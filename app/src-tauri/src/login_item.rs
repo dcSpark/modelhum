@@ -11,7 +11,7 @@ pub fn switched_off() -> bool {
     use objc2_foundation::{NSString, NSURL};
     use objc2_service_management::{SMAppService, SMAppServiceStatus};
     // The definition that `modelhum app install` writes, in the home that the client uses.
-    let definition = crate::place::user_home().join("Library/LaunchAgents/io.dcspark.modelhum.menu.plist");
+    let definition = crate::place::user_home().join(format!("Library/LaunchAgents/{}.menu.plist", crate::flavor::IDENTIFIER));
     if !definition.exists() {
         return false;
     }

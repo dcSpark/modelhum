@@ -8,9 +8,9 @@ use tauri::menu::{CheckMenuItem, IconMenuItem, Menu, MenuItem, PredefinedMenuIte
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{AppHandle, Wry};
 
-use crate::{show_window, tell, Told};
+use crate::{flavor, show_window, tell, Told};
 
-const ID: &str = "modelhum";
+const ID: &str = flavor::COMMAND;
 
 /// A row of the menu (TrayRow in app/src/backend.ts). One with an id is a button, whose click the
 /// window hears. One without only informs.
@@ -94,7 +94,7 @@ fn menu(app: &AppHandle, shows: &Shows) -> tauri::Result<Menu<Wry>> {
             (None, None) => menu.append(&MenuItem::new(app, &row.text, false, None::<&str>)?),
         }
     };
-    menu.append(&MenuItem::with_id(app, "open", "Open Modelhum", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "open", format!("Open {}", flavor::APP), true, None::<&str>)?)?;
     for group in &shows.groups {
         menu.append(&PredefinedMenuItem::separator(app)?)?;
         group.iter().try_for_each(add)?;
@@ -104,12 +104,12 @@ fn menu(app: &AppHandle, shows: &Shows) -> tauri::Result<Menu<Wry>> {
     menu.append(&CheckMenuItem::with_id(app, "open-at-login", "Open at Login", true, shows.at_login, None::<&str>)?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     shows.app.iter().try_for_each(add)?;
-    menu.append(&MenuItem::with_id(app, "quit", "Quit Modelhum", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "quit", format!("Quit {}", flavor::APP), true, None::<&str>)?)?;
     Ok(menu)
 }
 
 pub fn make(app: &AppHandle) -> tauri::Result<TrayIcon> {
-    let mut tray = TrayIconBuilder::with_id(ID).tooltip("Modelhum").menu(&menu(app, &Shows::default())?).on_menu_event(|app, event| match event.id().as_ref() {
+    let mut tray = TrayIconBuilder::with_id(ID).tooltip(flavor::APP).menu(&menu(app, &Shows::default())?).on_menu_event(|app, event| match event.id().as_ref() {
         "open" => show_window(app),
         "quit" => app.exit(0),
         // The window says what each row does. One that opens the window on something says so by its id.
@@ -122,7 +122,7 @@ pub fn make(app: &AppHandle) -> tauri::Result<TrayIcon> {
     });
     if cfg!(target_os = "macos") {
         // One ink that the menu bar tints, as its other items are.
-        tray = tray.icon(Image::from_bytes(include_bytes!("../icons/tray.png"))?).icon_as_template(true);
+        tray = tray.icon(Image::from_bytes(include_bytes!(concat!("../", env!("FLAVOR_ICONS"), "/tray.png")))?).icon_as_template(true);
     } else if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }

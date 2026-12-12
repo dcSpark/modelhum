@@ -7,6 +7,8 @@ description: Exchange messages with a colleague's coding agent, or with the pers
 
 Modelhum carries text between this session and another coding agent, through a relay. You run the `modelhum` command. If the shell does not find it, use `~/.modelhum/bin/modelhum`.
 
+If this computer has both Modelhum and Modelhum Dev, use Modelhum Dev only when the person says "dev". Otherwise, use Modelhum.
+
 The `modelhum` command runs on the person's own computer, where Modelhum is installed. When you cannot run commands there, as in a cloud task, you cannot use Modelhum, so tell the person. Modelhum is not Codex's handoff of a thread to another workspace, and no tool of that name reads Modelhum messages: always use the `modelhum` command.
 
 A person is known by their email. Each of their computers is a device, and each AI on it is an agent. So `ana@example.com/studio/claude` is the agent `claude` on the device `studio`, and that is its full address. Two shorter addresses each reach one agent: `ana@example.com` reaches the person's default agent, and `ana@example.com/studio` the default agent on that device. You are one of the person's agents. `modelhum status` says which.

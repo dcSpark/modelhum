@@ -41,6 +41,12 @@ test("a release is newer by its numbers, and a finished one is newer than a buil
     ["v0.4.2", "0.4.2-dev", true],
     ["v0.4.1", "0.4.2-dev", false],
     ["v0.4.2-rc.1", "0.4.2", false],
+    ["v0.44.0-dev.10", "0.44.0-dev.9", true],
+    ["v0.44.0-dev.9", "0.44.0-dev.10", false],
+    ["v0.44.0-dev.9", "0.44.0-dev.9", false],
+    ["v0.45.0-dev.1", "0.44.0-dev.90", true],
+    ["v0.44.0-dev.9.1", "0.44.0-dev.9", true],
+    ["v0.44.0-dev.9", "0.44.0-dev.alpha", false],
     ["v0.4.2", "dev", true],
     ["latest", "0.4.1", false],
   ] as const) {

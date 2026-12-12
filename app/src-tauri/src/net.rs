@@ -114,7 +114,7 @@ fn held() -> &'static Mutex<HashMap<String, Option<String>>> {
 /// MODELHUM_KEYCHAIN_SERVICE: on macOS a keychain entry belongs to the program that made it, and
 /// a build that is signed locally is a new program each time.
 fn kept(host: &str) -> Result<keyring::Entry, keyring::Error> {
-    let service = place::variable("MODELHUM_KEYCHAIN_SERVICE").unwrap_or_else(|| place::IDENTIFIER.to_string());
+    let service = place::variable("MODELHUM_KEYCHAIN_SERVICE").unwrap_or_else(|| crate::flavor::IDENTIFIER.to_string());
     keyring::Entry::new(&service, &format!("clerk-client:{host}"))
 }
 

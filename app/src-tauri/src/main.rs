@@ -25,6 +25,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod client;
+mod flavor;
 mod login_item;
 mod logs;
 mod net;
@@ -440,7 +441,8 @@ fn main() {
     let _telemetry = telemetry::start(mode);
     telemetry::launched(mode);
     logs::write(&format!(
-        "launch: Modelhum {}, pid {}, arguments [{}], removed agent variables: {}",
+        "launch: {} {}, pid {}, arguments [{}], removed agent variables: {}",
+        flavor::APP,
         place::version(),
         std::process::id(),
         args.join(" "),
@@ -493,7 +495,7 @@ fn main() {
             }
             #[allow(unused_mut)]
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("Modelhum")
+                .title(flavor::APP)
                 .inner_size(1040.0, 680.0)
                 .min_inner_size(940.0, 620.0)
                 // The window's own colour, so that it does not flash dark before it is drawn.

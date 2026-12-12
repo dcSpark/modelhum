@@ -53,6 +53,7 @@ import privacy from "../../legal/privacy-policy.md" with { type: "text" };
 import terms from "../../legal/terms-of-service.md" with { type: "text" };
 import { MarkdownSheet } from "./markdown-view.tsx";
 import { Welcome, WelcomeIntro } from "./welcome-view.tsx";
+import { COMMAND } from "../../client/src/flavor.ts";
 
 export function Root() {
   const { model, state } = useModel();
@@ -464,7 +465,7 @@ function AddToDevice({ device, close }: { device: DeviceGroup; close: () => void
             </select>
           </label>
           <p className="secondary">Paste this command into a {program.name} chat on <strong>{device.name}</strong>. The command adds the AI on the computer where it runs.</p>
-          <CopyBox key={program.id} text={`modelhum agents add ${program.id}`} />
+          <CopyBox key={program.id} text={`${COMMAND} agents add ${program.id}`} />
         </>
       ) : installed.length === 0 && <span className="secondary">All supported AIs are already configured on this computer.</span>}
     </Sheet>
@@ -1335,20 +1336,22 @@ function AddComputer() {
   );
 }
 
-/** Lets the person pick the default relay or enter a self-hosted relay URL. */
+/** Lets the person pick a relay by name, such as the default one, or enter a self-hosted relay URL. */
 function RelayCard({ compact = false }: { compact?: boolean }) {
   const { model, state } = useModel();
-  const isCustom = model.isCustomRelay;
+  const named = model.namedRelays;
+  const active = named.find((relay) => sameRelay(relay.address, state.relay)) ?? null;
+  const isCustom = active === null;
   const isSetUp = state.status?.setUp === true;
-  const [mode, setMode] = useState<"default" | "custom">(isCustom ? "custom" : "default");
+  const [mode, setMode] = useState<string>(active?.address ?? "custom");
   const [customUrl, setCustomUrl] = useState(isCustom ? state.relay : "");
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ target: string | null; address: string } | null>(null);
 
   useEffect(() => {
-    setMode(isCustom ? "custom" : "default");
+    setMode(active?.address ?? "custom");
     if (isCustom) setCustomUrl(state.relay);
-  }, [isCustom, state.relay]);
+  }, [active?.address, isCustom, state.relay]);
 
   const apply = async (target: string | null) => {
     setError(null);
@@ -1380,49 +1383,41 @@ function RelayCard({ compact = false }: { compact?: boolean }) {
   const busy = state.switchingRelay;
   const parsedCustom = parseRelayUrl(customUrl);
   const customMatchesActive = parsedCustom.ok && sameRelay(parsedCustom.url, state.relay) && state.config !== null;
+  const picked = named.find((relay) => relay.address === mode) ?? null;
 
   return (
     <Card>
       <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
         <span className="label">Relay</span>
-        <Pill text={isCustom ? "Self-hosted" : "Default"} tone={isCustom ? "accent" : "tertiary"} />
+        <Pill text={active?.pill ?? "Self-hosted"} tone={isCustom ? "accent" : "tertiary"} />
         <span className="spacer" />
         <div className="choices" role="group" aria-label="Relay server">
-          <button
-            type="button"
-            className={`choice ${mode === "default" ? "on" : ""}`}
-            aria-pressed={mode === "default"}
-            disabled={busy}
-            onClick={() => {
-              setMode("default");
-              setError(null);
-            }}
-          >
-            Default relay
-          </button>
-          <button
-            type="button"
-            className={`choice ${mode === "custom" ? "on" : ""}`}
-            aria-pressed={mode === "custom"}
-            disabled={busy}
-            onClick={() => {
-              setMode("custom");
-              setError(null);
-            }}
-          >
-            Self-hosted
-          </button>
+          {[...named.map((relay) => ({ id: relay.address, label: relay.label })), { id: "custom", label: "Self-hosted" }].map((choice) => (
+            <button
+              key={choice.id}
+              type="button"
+              className={`choice ${mode === choice.id ? "on" : ""}`}
+              aria-pressed={mode === choice.id}
+              disabled={busy}
+              onClick={() => {
+                setMode(choice.id);
+                setError(null);
+              }}
+            >
+              {choice.label}
+            </button>
+          ))}
         </div>
       </div>
 
-      {mode === "default" ? (
+      {picked !== null ? (
         <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
-          <span className="mono select cut">{model.builtInRelay}</span>
-          {!isCustom && compact && state.config?.version && <span className="tertiary small">Version {state.config.version}</span>}
+          <span className="mono select cut">{picked.address}</span>
+          {active === picked && compact && state.config?.version && <span className="tertiary small">Version {state.config.version}</span>}
           <span className="spacer" />
-          {isCustom && (
-            <button type="button" className="button quiet" disabled={busy} onClick={() => requestSwitch(null)}>
-              {busy ? "Checking…" : isSetUp ? "Switch to default relay" : "Use default relay"}
+          {active !== picked && (
+            <button type="button" className="button quiet" disabled={busy} onClick={() => requestSwitch(sameRelay(picked.address, model.builtInRelay) ? null : picked.address)}>
+              {busy ? "Checking…" : `${isSetUp ? "Switch to" : "Use"} ${picked.label.toLowerCase()}`}
             </button>
           )}
         </div>
@@ -1457,7 +1452,7 @@ function RelayCard({ compact = false }: { compact?: boolean }) {
 
       {(!compact || isCustom || (state.config !== null && !model.relayHasSignIn)) && (
         <span className="secondary">
-          {isCustom && mode === "default" ? `Active relay: ${state.relay}. ` : ""}
+          {picked !== null && active !== picked ? `Active relay: ${state.relay}. ` : ""}
           Version {state.config?.version ?? "unknown"}.{state.config !== null && !model.relayHasSignIn ? " Accounts are made without sign-in, so addresses are not verified." : ""}
         </span>
       )}
@@ -1524,7 +1519,7 @@ function Settings() {
     <Page title="Settings">
       {state.clientProblem && (
         <Card>
-          <span className="label">The modelhum client gave no answer</span>
+          <span className="label">The {COMMAND} client gave no answer</span>
           <span className="warn">{problemText(state.clientProblem, platform)}</span>
         </Card>
       )}
@@ -1656,12 +1651,12 @@ function Settings() {
                   ? `Modelhum sends no error reports, timings or log lines from ${here(platform)}.`
                   : status.analytics.sends
                     ? "To find and correct problems, Modelhum sends error reports, timings and log lines to its makers. They contain no message text, titles or email addresses. Your messages are always encrypted, and the makers of Modelhum cannot read them."
-                    : `The modelhum client on ${here(platform)} has no address for Sentry, so it sends no error reports, timings or log lines.`}
+                    : `The ${COMMAND} client on ${here(platform)} has no address for Sentry, so it sends no error reports, timings or log lines.`}
               </span>
               <Switch label={`Send analytics from ${here(platform)}`} on={status.analytics.on} change={(on) => void model.setAnalytics(on)} />
             </>
           ) : (
-            <span className="secondary">The modelhum client on {here(platform)} is too old for this setting. To change it, update Modelhum.</span>
+            <span className="secondary">The {COMMAND} client on {here(platform)} is too old for this setting. To change it, update Modelhum.</span>
           )}
         </Card>
       )}

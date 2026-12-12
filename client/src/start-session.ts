@@ -19,6 +19,7 @@ import { atOf, keyHash, newId, sealMessage, type Content, type PublicKeys } from
 import { listChannelsAndRooms } from "./room-client.ts";
 import { folderHere } from "./sessions.ts";
 import { decideOpen, decideSend, emailOf, sameKeys, type Pins } from "./trust.ts";
+import { COMMAND } from "./flavor.ts";
 
 interface Starter {
   command: string;
@@ -39,7 +40,7 @@ const STARTERS: Record<string, Starter> = {
       bypassPermissions: "It can change files and run commands without asking.",
     },
     promptOnStdin: true,
-    words: (mode) => ["-p", ...(mode ? ["--permission-mode", mode] : []), "--allowedTools", "Bash(modelhum *)"],
+    words: (mode) => ["-p", ...(mode ? ["--permission-mode", mode] : []), "--allowedTools", `Bash(${COMMAND} *)`],
     can: "It can read files and run modelhum, and Claude Code refuses the rest.",
   },
   codex: {
@@ -68,8 +69,8 @@ const STARTERS: Record<string, Starter> = {
   },
 };
 
-const REQUEST_TITLE = "modelhum start-session";
-const RESULT_TITLE = "modelhum start-session result";
+const REQUEST_TITLE = `${COMMAND} start-session`;
+const RESULT_TITLE = `${COMMAND} start-session result`;
 const REQUEST_FRESH_MS = 5 * 60_000;
 const MOST_RUNNING = 3;
 const MOST_STARTS_AN_HOUR = 10;
@@ -164,8 +165,8 @@ const promptFor = (line: string, channel: string) =>
     "Run this line:",
     `  ${line}`,
     "Then follow the connect-to-channel skill of Modelhum, with these changes:",
-    "- Do not run modelhum notices on.",
-    `- Listen in the foreground with: modelhum inbox --wait 540 --channel ${channel}`,
+    `- Do not run ${COMMAND} notices on.`,
+    `- Listen in the foreground with: ${COMMAND} inbox --wait 540 --channel ${channel}`,
     "  Give that shell command a time limit of 10 minutes. Run it again each time it ends, also when nothing arrived.",
     "- Do not end your turn while the channel is open. Send what you find, and each question, on the channel.",
     "- When this program refuses a tool, say so on the channel and go on.",
@@ -285,7 +286,7 @@ async function sendSealed(config: Config, to: string, box: string, content: Cont
 
 const isMatched = (pins: Pins, email: string, keys: PublicKeys) => pins.some((pin) => pin.email === email && pin.comparison === "matched" && sameKeys(pin.keys, keys));
 
-const howToVerify = (address: string) => `To compare its key code and remember its keys, run on this machine:\n  modelhum contacts verify ${address}`;
+const howToVerify = (address: string) => `To compare its key code and remember its keys, run on this machine:\n  ${COMMAND} contacts verify ${address}`;
 
 /** Whether one of these can be a request to start a session, without a wait: the watcher then tells the person of ordinary messages as fast as before. */
 export function mayAskToStart(fresh: { from: string }[]): boolean {
@@ -385,7 +386,7 @@ const refusalLines = (why: StartRefusal, request: StartRequest, from: string): s
   ({
     "not compared": `this machine has not compared the keys of ${from}, so it starts nothing for it.\n${howToVerify(from)}`,
     old: "the request is older than 5 minutes.",
-    mode: `this machine starts no session in the mode ${request.mode} for another device.\nTo allow modes, the person runs at a terminal on this machine:\n  modelhum remote-sessions modes on`,
+    mode: `this machine starts no session in the mode ${request.mode} for another device.\nTo allow modes, the person runs at a terminal on this machine:\n  ${COMMAND} remote-sessions modes on`,
     answered: "this machine answered the request before.",
     "too many running": `this machine already runs ${MOST_RUNNING} sessions that other devices started.\nClose a channel to end one.`,
     "too many starts": `this machine started ${MOST_STARTS_AN_HOUR} sessions in the last hour, which is the most.`,
@@ -427,8 +428,8 @@ async function startFor(request: StartRequest, asked: Asked): Promise<{ ignored:
 }
 
 const USAGE =
-  "usage: modelhum start-session-on-device <device> [--program claude|codex|antigravity] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]\n" +
-  "       modelhum start-session-on-device --here [--program claude|codex|antigravity] [--folder <folder>] [--mode <mode>]";
+  `usage: ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]\n` +
+  `       ${COMMAND} start-session-on-device --here [--program claude|codex|antigravity] [--folder <folder>] [--mode <mode>]`;
 
 /** modelhum start-session-on-device: opens a channel with full trust that this session holds, and starts a session that connects to it. */
 export async function startSessionOnDevice(args: Args): Promise<void> {
@@ -437,7 +438,7 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
   const device = args.positional[0];
   if (args.positional.length !== (here ? 0 : 1)) throw new Exit(EXIT.usage, USAGE);
   if (atTerminal()) {
-    throw new Exit(EXIT.refused, "the channel that modelhum start-session-on-device opens is held by the AI session that runs it, and this command runs in none.\nAsk the AI to run /start-session-on-device in the session that is to talk with the new one.");
+    throw new Exit(EXIT.refused, `the channel that ${COMMAND} start-session-on-device opens is held by the AI session that runs it, and this command runs in none.\nAsk the AI to run /start-session-on-device in the session that is to talk with the new one.`);
   }
   const program = flag(args, "program") ?? (harness() !== null && STARTERS[harness()!] ? harness()! : "claude");
   const starter = STARTERS[program];
@@ -453,12 +454,12 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
 
   const config = await ready();
   const me = await whoAmI(config);
-  if (!here && device === me.device) throw new Exit(EXIT.usage, `${device} is this machine.\n\nTo start the session here, run:\n  modelhum start-session-on-device --here`);
+  if (!here && device === me.device) throw new Exit(EXIT.usage, `${device} is this machine.\n\nTo start the session here, run:\n  ${COMMAND} start-session-on-device --here`);
   if (here) {
     const stored = loadStored();
     const agent = stored && agentForProgram(stored, program);
     if (!agent || !stored?.agents[agent]?.registered) {
-      throw new Exit(EXIT.refused, `${PROGRAMS[program]} has no agent of its own on this machine.\nTo add one, run:\n  modelhum agents add ${program}`);
+      throw new Exit(EXIT.refused, `${PROGRAMS[program]} has no agent of its own on this machine.\nTo add one, run:\n  ${COMMAND} agents add ${program}`);
     }
     if (agent === config.agent && (sessionHere() === null || program === "antigravity")) {
       throw new Exit(EXIT.refused, "a channel between two sessions of one agent needs a session id from both programs.\nSelect a program that has a different agent.");
@@ -471,7 +472,7 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
   const request: StartRequest = { channel, program, folder: here ? (folder ?? folderHere() ?? null) : folder, mode };
   await updateEnds((ends) => void ends.push({ channel, startRequestThread: target?.thread, startRequestId, owner: config.keys.sign.public, session: sessionHere(), folder: folderHere(), peer: null, trust: "full", last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
   const forget = () => updateEnds((ends) => void ends.splice(0, ends.length, ...ends.filter((end) => end.channel !== channel)));
-  const listen = `To wait for its first message, run:\n  modelhum inbox --wait 120 --channel ${channel}`;
+  const listen = `To wait for its first message, run:\n  ${COMMAND} inbox --wait 120 --channel ${channel}`;
 
   if (target === null) {
     let started: Started;
@@ -502,7 +503,7 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
   for (;;) {
     const listing = await listInbox(config.relay, config.token);
     if (listing.messages.some((m) => m.thread === channel)) {
-      out(`The session on ${device} connected.\n\nTo read its first message, run:\n  modelhum inbox --channel ${channel}`);
+      out(`The session on ${device} connected.\n\nTo read its first message, run:\n  ${COMMAND} inbox --channel ${channel}`);
       return;
     }
     const result = listing.messages.find((m) => m.re === asked);
@@ -515,7 +516,7 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, Math.min(1500, Math.max(0, until - Date.now()))));
   }
   out(`${device} did not answer in ${plural(wait, "second")}.\nIt answers when Modelhum's watcher runs there, with a version that starts sessions, and when the person did not turn this off there.\nThe channel stays open.\n`);
-  out(`${listen}\nTo look at that machine, the person runs there:\n  modelhum status`);
+  out(`${listen}\nTo look at that machine, the person runs there:\n  ${COMMAND} status`);
 }
 
 /** The agent on the device that the request goes to: one whose keys this machine compared, and the program's own if it is one of them. */
@@ -525,7 +526,7 @@ async function targetOn(config: Config, agents: AgentView[], device: string, pro
     const devices = [...new Set(agents.map((a) => a.device))].filter((d) => d !== config.device);
     throw new Exit(
       EXIT.refused,
-      `${config.email} has no device named ${device}.\n${devices.length > 0 ? `The other devices are:\n${devices.map((d) => `  ${d}`).join("\n")}` : "This machine is the only device."}\n\nTo add a computer, run:\n  modelhum agents invite`,
+      `${config.email} has no device named ${device}.\n${devices.length > 0 ? `The other devices are:\n${devices.map((d) => `  ${d}`).join("\n")}` : "This machine is the only device."}\n\nTo add a computer, run:\n  ${COMMAND} agents invite`,
     );
   }
   const ordered = [...there.filter((a) => a.agent === program), ...there.filter((a) => a.agent !== program)];
@@ -553,19 +554,19 @@ async function refusalIn(config: Config, id: string): Promise<string> {
 /** modelhum remote-sessions: whether other devices of the person can start sessions here, and the sessions that run. */
 export async function remoteSessionsCommand(args: Args): Promise<void> {
   only(args, []);
-  const usage = "usage: modelhum remote-sessions [on|off]\n       modelhum remote-sessions modes on|off\n       modelhum remote-sessions stop <channel-id>";
+  const usage = `usage: ${COMMAND} remote-sessions [on|off]\n       ${COMMAND} remote-sessions modes on|off\n       ${COMMAND} remote-sessions stop <channel-id>`;
   const [first, second, ...rest] = args.positional;
   if (rest.length > 0) throw new Exit(EXIT.usage, usage);
   if (first === "stop") {
     const session = readSessions().started.find((s) => s.channel === second);
-    if (!session || !alive(session.pid)) throw new Exit(EXIT.refused, `this machine runs no session that it started for the channel ${second ?? ""}.\n\nTo list them, run:\n  modelhum remote-sessions`);
+    if (!session || !alive(session.pid)) throw new Exit(EXIT.refused, `this machine runs no session that it started for the channel ${second ?? ""}.\n\nTo list them, run:\n  ${COMMAND} remote-sessions`);
     process.kill(session.pid, "SIGTERM");
     return out(`Stopped the ${PROGRAMS[session.program] ?? session.program} session of the channel ${session.channel} (process ${session.pid}).`);
   }
   if (first === "modes") {
     if (second !== "on" && second !== "off") throw new Exit(EXIT.usage, usage);
     if (second === "on" && !atTerminal()) {
-      throw new Exit(EXIT.refused, "only the person can let other devices start sessions here in a wider mode.\nA session in such a mode can change files and run commands with no person at it.\n\nTell the person to run this at a terminal:\n  modelhum remote-sessions modes on");
+      throw new Exit(EXIT.refused, `only the person can let other devices start sessions here in a wider mode.\nA session in such a mode can change files and run commands with no person at it.\n\nTell the person to run this at a terminal:\n  ${COMMAND} remote-sessions modes on`);
     }
     await changeSetting((setting) => void (setting.modes = second === "on"));
   } else if (first === "on" || first === "off") {
@@ -584,7 +585,7 @@ export async function remoteSessionsCommand(args: Args): Promise<void> {
   if (running.length > 0) {
     out(`\n${plural(running.length, "session")} that this machine started:`);
     for (const s of running) out(`  ${s.channel}  ${PROGRAMS[s.program] ?? s.program}  process ${s.pid}  in ${s.folder}${s.from ? `  for ${s.from}` : ""}`);
-    out("\nTo end one, close its channel, or run:\n  modelhum remote-sessions stop <channel-id>");
+    out(`\nTo end one, close its channel, or run:\n  ${COMMAND} remote-sessions stop <channel-id>`);
   }
-  out(`\nTo turn this ${setting.on ? "off" : "on"}, run:\n  modelhum remote-sessions ${setting.on ? "off" : "on"}`);
+  out(`\nTo turn this ${setting.on ? "off" : "on"}, run:\n  ${COMMAND} remote-sessions ${setting.on ? "off" : "on"}`);
 }

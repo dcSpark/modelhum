@@ -5,12 +5,13 @@ import { join } from "node:path";
 import { alive, api, appProgram, BUILT_IN_RELAY, checkRelayUrl, clientCommand, Exit, EXIT, flag, home, installedClient, loadStored, logFailure, logsFolder, only, out, unmarked, VERSION, withLock, writeAtomic, type Args } from "./lib.ts";
 import { selfCommand, watcherState } from "./notices.ts";
 import { findPrograms, firstLine } from "./plugin.ts";
+import { COMMAND, FLAVOR } from "./flavor.ts";
 
 const TAG = /^v(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.]+)?$/;
 const INSTALL_MINUTES = 15;
 const LOOK_EVERY_MS = 6 * 60 * 60 * 1000;
 const LOOK_AGAIN_WHEN_REFUSED_MS = 60_000;
-const USAGE = "usage: modelhum update [--check] [--json]\n       modelhum update --auto on|off";
+const USAGE = `usage: ${COMMAND} update [--check] [--json]\n       ${COMMAND} update --auto on|off`;
 
 export function isNewer(latest: string, current: string): boolean {
   const there = TAG.exec(latest);
@@ -21,7 +22,23 @@ export function isNewer(latest: string, current: string): boolean {
     const difference = Number(there[part]) - Number(here[part]);
     if (difference !== 0) return difference > 0;
   }
-  return there[4] === undefined && here[4] !== undefined;
+  if (there[4] === undefined || here[4] === undefined) return there[4] === undefined && here[4] !== undefined;
+  return laterPrerelease(there[4].slice(1), here[4].slice(1));
+}
+
+/** Semantic Versioning's order of two prerelease parts, such as dev.10 after dev.9: https://semver.org/#spec-item-11 */
+function laterPrerelease(there: string, here: string): boolean {
+  const a = there.split("."), b = here.split(".");
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i], y = b[i];
+    if (x === undefined || y === undefined) return y === undefined;
+    if (x === y) continue;
+    const xNumber = /^\d+$/.test(x), yNumber = /^\d+$/.test(y);
+    if (xNumber && yNumber) return Number(x) > Number(y);
+    if (xNumber || yNumber) return yNumber;
+    return x > y;
+  }
+  return false;
 }
 
 async function text(url: string, what: string): Promise<string> {
@@ -64,7 +81,9 @@ export class NoReleases extends Exit {
 }
 
 async function look(pending: ReturnType<typeof interrupted>, current: string): Promise<Found> {
-  const relay = loadStored()?.relay ?? checkRelayUrl(process.env.MODELHUM_RELAY ?? BUILT_IN_RELAY);
+  // Only Modelhum Dev's own relay holds its builds, so it updates from there on any relay.
+  const own = checkRelayUrl(process.env.MODELHUM_RELAY ?? BUILT_IN_RELAY);
+  const relay = FLAVOR.name === "production" ? (loadStored()?.relay ?? own) : own;
   const config = await api<{ downloads?: string | null }>(relay, "GET", "/v1/config");
   if (typeof config.downloads !== "string" || config.downloads === "") throw new NoReleases(relay);
   let tag = (await text(`${relay}/download/latest`, "the latest release")).trim();
@@ -138,7 +157,7 @@ async function install(found: Found, pending: ReturnType<typeof interrupted>, st
     const hasApp = (!process.env.MODELHUM_NO_APP || process.env.MODELHUM_NO_APP === "0") && (pending?.app ?? appProgram() !== null);
     // MODELHUM_UPDATING says that this is an update, for install.ps1: Windows keeps no variable
     // whose value is empty, as MODELHUM_UPDATE_FROM is when no client was installed.
-    const env = { ...process.env, MODELHUM_VERSION: `v${latest}`, MODELHUM_UPDATE_FROM: start ?? "", MODELHUM_UPDATING: "1", MODELHUM_PLUGIN_LATER: "1", MODELHUM_HOME: home(), MODELHUM_NO_APP: hasApp ? "0" : "1" };
+    const env = { ...process.env, MODELHUM_FLAVOR: FLAVOR.name, MODELHUM_VERSION: `v${latest}`, MODELHUM_UPDATE_FROM: start ?? "", MODELHUM_UPDATING: "1", MODELHUM_PLUGIN_LATER: "1", MODELHUM_HOME: home(), MODELHUM_NO_APP: hasApp ? "0" : "1" };
     const [command, args] = windows ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file]] : ["sh", [file]];
     const ran = spawnSync(command!, args as string[], { env, encoding: "utf8", timeout: INSTALL_MINUTES * 60_000, windowsHide: true });
     if (ran.status !== 0) {
@@ -159,7 +178,7 @@ async function install(found: Found, pending: ReturnType<typeof interrupted>, st
   let watcher = "";
   if (watcherState().service && existsSync(installed)) {
     const restarted = spawnSync(installed, ["watch", "install"], { encoding: "utf8", timeout: 60_000 });
-    watcher = restarted.status === 0 ? "\nRestarted the background watcher." : "\nThe background watcher still runs the old version.\n\nTo restart it, run:\n  modelhum watch install";
+    watcher = restarted.status === 0 ? "\nRestarted the background watcher." : `\nThe background watcher still runs the old version.\n\nTo restart it, run:\n  ${COMMAND} watch install`;
   }
   return `Updated Modelhum from ${current} to ${latest}.${watcher}${plugin}`;
 }
@@ -208,7 +227,8 @@ function changeAuto<T>(change: (state: AutoUpdate) => T): Promise<T> {
 }
 
 /** A build from source, or one for a test, never replaces the installed release by itself. */
-export const isRelease = /^\d+\.\d+\.\d+$/.test(VERSION);
+/** A release of production, or a build of main for Modelhum Dev, such as 0.44.0-dev.57. */
+export const isRelease = /^\d+\.\d+\.\d+(-dev\.\d+)?$/.test(VERSION);
 const autoOff = () => !isRelease || process.env.MODELHUM_AUTO_UPDATE === "off";
 const updating = (state: AutoUpdate) => state.running !== null && Date.now() - state.lookedAt < INSTALL_MINUTES * 60_000 && alive(state.running);
 

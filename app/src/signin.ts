@@ -9,9 +9,10 @@
 // that Clerk signs for a minute, and that the relay takes as proof of who the person is.
 
 import type { Backend } from "./backend.ts";
+import { FLAVOR } from "../../client/src/flavor.ts";
 
 /** Where a sign-in service sends the person back to. The app is registered for this address. */
-export const CALLBACK = "io.dcspark.modelhum://callback";
+export const CALLBACK = `${FLAVOR.identifier}://callback`;
 
 /** The services the app offers, in the order it shows them, when the Clerk application has them on. */
 const KNOWN = [

@@ -5,6 +5,7 @@ import { idTime, isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./se
 import { FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
 import type { RoomMode } from "./rooms.ts";
 import { emailOf, sameKeys } from "./trust.ts";
+import { COMMAND, FLAVOR } from "./flavor.ts";
 
 export interface RoomState {
   epoch: number;
@@ -256,13 +257,13 @@ export const samePerson = (address: string, config: Config): boolean => emailOf(
 export const fullTrust = (end: ChannelEnd, config: Config): boolean => end.trust === "full" && (end.peer === null || samePerson(end.peer, config));
 
 export const connectLine = (address: string, channel: string, opts: { end?: "opened" | "joined"; fullTrust?: boolean } = {}): string =>
-  `modelhum connect-to-channel ${address} ${channel}${opts.end === undefined ? "" : ` --end ${opts.end}`}${opts.fullTrust ? " --full-trust" : ""}`;
+  `${COMMAND} connect-to-channel ${address} ${channel}${opts.end === undefined ? "" : ` --end ${opts.end}`}${opts.fullTrust ? " --full-trust" : ""}`;
 
 export const withInstallHint = (relay: string, line: string): string =>
-  `${line}  # If modelhum is not installed here, run curl -fsSL ${relay}/install.sh | sh and follow what it prints. Then run this line with ~/.modelhum/bin/modelhum in place of modelhum.`;
+  `${line}  # If ${COMMAND} is not installed here, run curl -fsSL ${relay}/install.sh | sh and follow what it prints. Then run this line with ~/${FLAVOR.home}/bin/${COMMAND} in place of ${COMMAND}.`;
 
 export const joinLine = (relay: string, address: string, channel: string, seed: string, opts: { fullTrust?: boolean } = {}): string =>
-  withInstallHint(relay, `modelhum connect-to-channel ${address} ${channel} --join ${seed}${opts.fullTrust ? " --full-trust" : ""}`);
+  withInstallHint(relay, `${COMMAND} connect-to-channel ${address} ${channel} --join ${seed}${opts.fullTrust ? " --full-trust" : ""}`);
 
 /** The line that connects a session of this agent to a message's channel: it names the channel's other end, also for a message that this agent sent. */
 export function offerLine(message: { thread: string; from: { address: string }; to: { address: string } }, config: Config): string | null {

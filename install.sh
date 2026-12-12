@@ -100,7 +100,19 @@
 #                          client meanwhile, and leaves update-pending until the client is in place
 #   MODELHUM_PLUGIN_LATER   1, set by modelhum update, which then runs modelhum plugin update itself and
 #                          shows what it says. The install then leaves that step out
+#   MODELHUM_FLAVOR         production (the default), or dev for Modelhum Dev,
+#                          which has its own command, folder, skills, plugin, and app, so that both
+#                          can be on one computer. The names in these notes are production's. A
+#                          relay that serves this script writes its own flavor in as the default
 set -eu
+
+# The names of each flavor, as flavors.json and client/src/flavor.ts give them.
+FLAVOR="${MODELHUM_FLAVOR:-production}"
+case "$FLAVOR" in
+  production) FLAVOR_APP="Modelhum" FLAVOR_APP_FILE="Modelhum" FLAVOR_IDENTIFIER="io.dcspark.modelhum" FLAVOR_COMMAND="modelhum" FLAVOR_HOME=".modelhum" FLAVOR_SKILL_PREFIX="" ;;
+  dev) FLAVOR_APP="Modelhum Dev" FLAVOR_APP_FILE="Modelhum-Dev" FLAVOR_IDENTIFIER="io.dcspark.modelhum.dev" FLAVOR_COMMAND="modelhum-dev" FLAVOR_HOME=".modelhum-dev" FLAVOR_SKILL_PREFIX="modelhum-dev-" ;;
+  *) printf 'modelhum: MODELHUM_FLAVOR is %s, which is not a flavor of Modelhum.\nSet it to production or dev.\n' "$FLAVOR" >&2; exit 1 ;;
+esac
 
 JOIN=""
 HARNESS=""
@@ -117,7 +129,7 @@ while [ $# -gt 0 ]; do
 done
 if [ -n "$JOIN" ] && ! printf '%s' "$JOIN" | grep -Eq '^hi_[A-Za-z0-9_-]{43}\.[0-9A-HJKMNP-TV-Z]{32}$'; then
   echo "modelhum: $JOIN is not an invite." >&2
-  echo "An invite is hi_, 43 letters and digits, a dot, and 32 more, as in the line from the Modelhum app." >&2
+  echo "An invite is hi_, 43 letters and digits, a dot, and 32 more, as in the line from the $FLAVOR_APP app." >&2
   exit 1
 fi
 for name in "$AI_NAME" "$COMPUTER_NAME"; do
@@ -140,7 +152,7 @@ esac
 
 REPO="${MODELHUM_REPO:-dcSpark/modelhum}"
 VERSION="${MODELHUM_VERSION:-latest}"
-DIR="${MODELHUM_HOME:-$HOME/.modelhum}"
+DIR="${MODELHUM_HOME:-$HOME/$FLAVOR_HOME}"
 DOWNLOADS="${MODELHUM_DOWNLOADS:-}"
 RELAY="${MODELHUM_RELAY:-}"
 SIGN_IN_RELAY="${MODELHUM_SIGN_IN_RELAY:-}"
@@ -157,7 +169,8 @@ case "$(uname -m)" in
   x86_64 | amd64) arch=x64 ;;
   *) echo "modelhum: $(uname -m) processors are not supported yet." >&2; exit 1 ;;
 esac
-asset="modelhum-$os-$arch"
+asset="$FLAVOR_COMMAND-$os-$arch"
+client="$DIR/bin/$FLAVOR_COMMAND"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -190,7 +203,8 @@ else
         ;;
     esac
   fi
-  if [ -z "$source" ]; then
+  # Only production's releases are on GitHub. A build of main for Modelhum Dev is only on R2.
+  if [ -z "$source" ] && [ "$FLAVOR" = production ]; then
     if [ "$VERSION" = latest ]; then
       base="https://github.com/$REPO/releases/latest/download"
     else
@@ -209,8 +223,10 @@ if [ -z "$source" ]; then
     echo "Looked at $MODELHUM_DOWNLOAD_BASE" >&2
   else
     if [ -n "$DOWNLOADS" ]; then echo "Looked at $DOWNLOADS" >&2; fi
-    echo "Looked at the GitHub repository $REPO." >&2
-    printf '\nIf it is not public, install the GitHub CLI, then run:\n  gh auth login\n' >&2
+    if [ "$FLAVOR" = production ]; then
+      echo "Looked at the GitHub repository $REPO." >&2
+      printf '\nIf it is not public, install the GitHub CLI, then run:\n  gh auth login\n' >&2
+    fi
   fi
   exit 1
 fi
@@ -248,8 +264,10 @@ if [ "$os" = windows ]; then
   fetch install.ps1
   verify install.ps1
   # The files come from where this script found them, so that both install the same release. The
-  # relay's addresses, which a relay writes into this script and not into install.ps1 of the
-  # release, go along too, so that setup there uses the same relay.
+  # flavor and the relay's addresses, which a relay writes into this script and not into
+  # install.ps1 of the release, go along too, so that install.ps1 installs the same flavor and
+  # setup there uses the same relay.
+  MODELHUM_FLAVOR="$FLAVOR" && export MODELHUM_FLAVOR
   if [ "$source" = address ]; then MODELHUM_DOWNLOAD_BASE="$base" && export MODELHUM_DOWNLOAD_BASE; fi
   if [ -n "$RELAY" ]; then MODELHUM_RELAY="$RELAY" && export MODELHUM_RELAY; fi
   if [ -n "$SIGN_IN_RELAY" ]; then MODELHUM_SIGN_IN_RELAY="$SIGN_IN_RELAY" && export MODELHUM_SIGN_IN_RELAY; fi
@@ -265,28 +283,28 @@ if [ "$os" = windows ]; then
 fi
 
 fetch "$asset"
-fetch SKILL.md
+fetch "${FLAVOR_SKILL_PREFIX}SKILL.md"
 verify "$asset"
-verify SKILL.md
+verify "${FLAVOR_SKILL_PREFIX}SKILL.md"
 channel_skills=""
 # Each release has one skill that opens a channel, which its client needs: create-channel-here, or
 # in 0.21.0 open-channel.
 opener=create-channel-here
-if ! listed create-channel-here.SKILL.md && listed open-channel.SKILL.md; then opener=open-channel; fi
+if ! listed "${FLAVOR_SKILL_PREFIX}create-channel-here.SKILL.md" && listed "${FLAVOR_SKILL_PREFIX}open-channel.SKILL.md"; then opener=open-channel; fi
 for name in $opener connect-to-channel disconnect-from-channel-here start-session-on-device; do
-  if listed "$name.SKILL.md"; then
-    fetch "$name.SKILL.md"
-    verify "$name.SKILL.md"
+  if listed "$FLAVOR_SKILL_PREFIX$name.SKILL.md"; then
+    fetch "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
+    verify "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
     channel_skills="$channel_skills $name"
   fi
 done
 
 plugin=""
-if listed modelhum-plugin.tar.gz; then
-  fetch modelhum-plugin.tar.gz
-  verify modelhum-plugin.tar.gz
+if listed "$FLAVOR_COMMAND-plugin.tar.gz"; then
+  fetch "$FLAVOR_COMMAND-plugin.tar.gz"
+  verify "$FLAVOR_COMMAND-plugin.tar.gz"
   mkdir "$tmp/plugin"
-  tar -xzf "$tmp/modelhum-plugin.tar.gz" -C "$tmp/plugin"
+  tar -xzf "$tmp/$FLAVOR_COMMAND-plugin.tar.gz" -C "$tmp/plugin"
   if [ ! -f "$tmp/plugin/.agents/plugins/marketplace.json" ] || [ ! -f "$tmp/plugin/plugins/modelhum/.codex-plugin/plugin.json" ] ||
     [ ! -f "$tmp/plugin/.claude-plugin/marketplace.json" ] || [ ! -f "$tmp/plugin/plugins/claude-code/.claude-plugin/plugin.json" ]; then
     echo "modelhum: the release's plugin is incomplete." >&2
@@ -297,7 +315,7 @@ if listed modelhum-plugin.tar.gz; then
 fi
 
 # The Modelhum app is in the release's checksums when the release has one for this machine: an
-# archive of Modelhum.app for macOS, and an AppImage for Linux. On macOS it goes where a Mac's apps
+# archive of <app>.app for macOS, and an AppImage for Linux. On macOS it goes where a Mac's apps
 # go: /Applications, or ~/Applications for a person who cannot write there. /Applications is the
 # Mac's own, so a home that is not this user's, as a test makes, keeps the app in its own
 # Applications folder. On Linux it goes next to the client. The client looks in the same places.
@@ -309,8 +327,8 @@ fi
 no_app=""
 case "${MODELHUM_NO_APP:-}" in "" | 0) ;; *) no_app=yes ;; esac
 case "$os" in
-  darwin) app_file="Modelhum-$os-$arch.zip"; installed_app="Modelhum.app" ;;
-  *) app_file="Modelhum-$os-$arch.AppImage"; installed_app="Modelhum.AppImage" ;;
+  darwin) app_file="$FLAVOR_APP_FILE-$os-$arch.zip"; installed_app="$FLAVOR_APP.app" ;;
+  *) app_file="$FLAVOR_APP_FILE-$os-$arch.AppImage"; installed_app="$FLAVOR_APP_FILE.AppImage" ;;
 esac
 app=""
 left_out=""
@@ -370,7 +388,7 @@ if [ "$os" = darwin ]; then
 else
   set -- flock -w 120 9
 fi
-"$@" || { printf 'modelhum: another install of Modelhum on this computer is still running after two minutes.\nTry again when it ends.\n' >&2; exit 1; }
+"$@" || { printf 'modelhum: another install of %s on this computer is still running after two minutes.\nTry again when it ends.\n' "$FLAVOR_APP" >&2; exit 1; }
 
 stage="$DIR/.install-stage"
 # All destinations have their old or new bytes. The last rename, of the client, commits
@@ -414,7 +432,7 @@ recover_stage
 # under the lock, before changing any installation state. A pinned bootstrap may downgrade.
 if [ -n "${MODELHUM_UPDATE_FROM+set}" ]; then
   installed=""
-  if [ -x "$DIR/bin/modelhum" ]; then installed=$("$DIR/bin/modelhum" version); fi
+  if [ -x "$client" ]; then installed=$("$client" version); fi
   if [ "$installed" != "${MODELHUM_UPDATE_FROM:-}" ] && [ "$installed" != "${VERSION#v}" ]; then
     echo "modelhum: the installed client changed from ${MODELHUM_UPDATE_FROM:-absent} to ${installed:-absent} during the download." >&2
     echo "Nothing was installed." >&2
@@ -449,21 +467,24 @@ candidate="$DIR/bin/.modelhum-new-$$"
 cp "$tmp/$asset" "$candidate"
 chmod 755 "$candidate"
 installed_version=$("$candidate" version)
-if [ -d "$DIR/bin/modelhum" ]; then echo "modelhum: $DIR/bin/modelhum is a directory" >&2; exit 1; fi
+if [ -d "$client" ]; then echo "modelhum: $client is a directory" >&2; exit 1; fi
 if [ -n "$app" ] && [ "$os" = darwin ]; then
-  # The archive holds Modelhum.app.
+  # The archive holds <app>.app.
   ditto -x -k "$tmp/$app" "$stage"
-  if [ ! -f "$stage/Modelhum.app/Contents/MacOS/Modelhum" ]; then echo "modelhum: the release app is incomplete" >&2; exit 1; fi
+  if [ ! -f "$stage/$installed_app/Contents/MacOS/$FLAVOR_APP_FILE" ]; then echo "modelhum: the release app is incomplete" >&2; exit 1; fi
 elif [ -n "$app" ]; then
   # An AppImage is the app in one file, which runs as it is.
   cp "$tmp/$app" "$stage/$installed_app"
   chmod 755 "$stage/$installed_app"
 fi
-stage_skill "$tmp/SKILL.md" "$DIR/SKILL.md"
-for name in $channel_skills; do stage_skill "$tmp/$name.SKILL.md" "$DIR/$name.SKILL.md"; done
+# A release has each flavor's skills under the flavor's skill prefix, and the flavor's folder keeps
+# them under production's names. In a program's skills folder, which both flavors share, the main
+# skill's folder is the command, and each other one has the skill prefix.
+stage_skill "$tmp/${FLAVOR_SKILL_PREFIX}SKILL.md" "$DIR/SKILL.md"
+for name in $channel_skills; do stage_skill "$tmp/$FLAVOR_SKILL_PREFIX$name.SKILL.md" "$DIR/$name.SKILL.md"; done
 for dest in $skills; do
-  stage_skill "$tmp/SKILL.md" "$HOME/$dest/modelhum/SKILL.md"
-  for name in $channel_skills; do stage_skill "$tmp/$name.SKILL.md" "$HOME/$dest/$name/SKILL.md"; done
+  stage_skill "$tmp/${FLAVOR_SKILL_PREFIX}SKILL.md" "$HOME/$dest/$FLAVOR_COMMAND/SKILL.md"
+  for name in $channel_skills; do stage_skill "$tmp/$FLAVOR_SKILL_PREFIX$name.SKILL.md" "$HOME/$dest/$FLAVOR_SKILL_PREFIX$name/SKILL.md"; done
 done
 : > "$stage/publishing"
 for entry in "$stage"/target-*; do
@@ -489,7 +510,7 @@ if [ -n "$plugin" ]; then
   mv "$DIR/.plugin-new" "$DIR/plugin"
   rm -rf "$DIR/.plugin-old"
 fi
-mv -f "$candidate" "$DIR/bin/modelhum"
+mv -f "$candidate" "$client"
 rm -f "$DIR/update-pending"
 recover_stage
 trap 'rm -rf "$tmp"' EXIT
@@ -498,8 +519,8 @@ trap 'rm -rf "$tmp"' EXIT
 if [ "$opener" = open-channel ]; then older=create-channel-here; else older=open-channel; fi
 for name in $older; do
   for dest in $skills; do
-    old="$HOME/$dest/$name"
-    if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $name"; then
+    old="$HOME/$dest/$FLAVOR_SKILL_PREFIX$name"
+    if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $FLAVOR_SKILL_PREFIX$name"; then
       rm -f "$old/SKILL.md"
       rmdir "$old" 2>/dev/null || :
     fi
@@ -508,9 +529,9 @@ for name in $older; do
 done
 dropped=""
 if [ -z "$muse" ]; then
-  for name in modelhum create-channel-here open-channel connect-to-channel disconnect-from-channel-here start-session-on-device; do
-    old="$HOME/.agents/skills/$name"
-    if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $name"; then
+  for folder in "$FLAVOR_COMMAND" "${FLAVOR_SKILL_PREFIX}create-channel-here" "${FLAVOR_SKILL_PREFIX}open-channel" "${FLAVOR_SKILL_PREFIX}connect-to-channel" "${FLAVOR_SKILL_PREFIX}disconnect-from-channel-here" "${FLAVOR_SKILL_PREFIX}start-session-on-device"; do
+    old="$HOME/.agents/skills/$folder"
+    if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $folder"; then
       rm -f "$old/SKILL.md"
       rmdir "$old" 2>/dev/null || :
       dropped=yes
@@ -519,41 +540,43 @@ if [ -z "$muse" ]; then
 fi
 exec 9>&-
 
-echo "Installed modelhum $installed_version at $DIR/bin/modelhum."
+echo "Installed $FLAVOR_COMMAND $installed_version at $client."
 if [ -n "$skills" ]; then
-  printf 'Installed the skills modelhum%s in:' "$channel_skills"
+  printf 'Installed the skills %s' "$FLAVOR_COMMAND"
+  for name in $channel_skills; do printf ' %s%s' "$FLAVOR_SKILL_PREFIX" "$name"; done
+  printf ' in:'
   for dest in $skills; do printf ' ~/%s' "$dest"; done
   printf '\n'
 elif [ -z "$codex" ] && [ -z "$claude_plugin" ]; then
   echo "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, or Antigravity, so no skill was installed."
 fi
-if [ -n "$claude_plugin" ]; then echo "Claude Code gets the skills from the Modelhum plugin."; fi
+if [ -n "$claude_plugin" ]; then echo "Claude Code gets the skills from the $FLAVOR_APP plugin."; fi
 if [ -n "$dropped" ]; then
-  echo "Removed the Modelhum skills that an earlier install put in ~/.agents/skills."
-  echo "Codex gets them from the Modelhum plugin now."
+  echo "Removed the $FLAVOR_APP skills that an earlier install put in ~/.agents/skills."
+  echo "Codex gets them from the $FLAVOR_APP plugin now."
 fi
 if [ -n "$app" ]; then
-  echo "Installed the Modelhum app at $place/$installed_app."
+  echo "Installed the $FLAVOR_APP app at $place/$installed_app."
   echo "Open it from there, or run:"
-  echo "  $DIR/bin/modelhum app"
+  echo "  $client app"
 elif [ "$left_out" = no-desktop ]; then
-  echo "Did not install the Modelhum app, because this machine shows no desktop here."
+  echo "Did not install the $FLAVOR_APP app, because this machine shows no desktop here."
   echo "Everything works from the command line."
   echo "To add the app, run the install command again in a terminal on its desktop."
 elif [ "$left_out" = removed ]; then
-  echo "Removed the Modelhum app from $place, because MODELHUM_NO_APP is set."
+  echo "Removed the $FLAVOR_APP app from $place, because MODELHUM_NO_APP is set."
   echo "Everything works from the command line."
   echo "If the app opened at login, also run:"
-  echo "  $DIR/bin/modelhum app uninstall"
+  echo "  $client app uninstall"
 elif [ -n "$left_out" ]; then
-  echo "Did not install the Modelhum app, because MODELHUM_NO_APP is set."
+  echo "Did not install the $FLAVOR_APP app, because MODELHUM_NO_APP is set."
   echo "Everything works from the command line."
   echo "To add the app later, run the install command again without MODELHUM_NO_APP."
 fi
 # The program that runs this goes along, for Claude Code before its folder is there.
 if [ -n "$plugin" ] && [ "${MODELHUM_PLUGIN_LATER:-}" != 1 ]; then
   if [ -n "$HARNESS" ]; then set -- --harness "$HARNESS"; else set --; fi
-  "$DIR/bin/modelhum" plugin update "$@" || :
+  "$client" plugin update "$@" || :
 fi
 echo
 if [ -n "$JOIN" ]; then
@@ -564,17 +587,17 @@ if [ -n "$JOIN" ]; then
   if [ -n "$COMPUTER_NAME" ]; then set -- "$@" --device "$COMPUTER_NAME"; fi
   setup_relay="${SIGN_IN_RELAY:-$RELAY}"
   if [ -n "$setup_relay" ] && [ ! -e "$DIR/config.json" ]; then set -- "$@" --relay "$setup_relay"; fi
-  "$DIR/bin/modelhum" "$@"
+  "$client" "$@"
 elif [ -e "$DIR/config.json" ]; then
   echo "This machine is already set up."
   echo "To give an AI on it its own agent, run:"
-  echo "  $DIR/bin/modelhum agents add"
+  echo "  $client agents add"
 else
   echo "To set up this machine, run:"
   if [ -z "$SIGN_IN_RELAY" ]; then
-    echo "  $DIR/bin/modelhum setup --email <your email>${RELAY:+ --relay $RELAY}"
+    echo "  $client setup --email <your email>${RELAY:+ --relay $RELAY}"
   else
-    echo "  $DIR/bin/modelhum setup --relay $SIGN_IN_RELAY"
+    echo "  $client setup --relay $SIGN_IN_RELAY"
     echo "It opens the relay's page in this machine's browser."
     echo "There you sign in and approve an agent for each AI program on this machine."
     echo "Over SSH, it shows an address and a code instead."
@@ -582,13 +605,13 @@ else
   fi
   echo
   echo "Then, to add a contact, run:"
-  echo "  $DIR/bin/modelhum contacts add <colleague's email>"
+  echo "  $client contacts add <colleague's email>"
   echo "To hear about new messages without asking, run:"
-  echo "  $DIR/bin/modelhum notices on"
+  echo "  $client notices on"
 fi
-if [ -e "$HOME/Library/LaunchAgents/io.dcspark.modelhum.watch.plist" ] || [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/modelhum-watch.service" ]; then
+if [ -e "$HOME/Library/LaunchAgents/$FLAVOR_IDENTIFIER.watch.plist" ] || [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$FLAVOR_COMMAND-watch.service" ]; then
   echo
   echo "The background watcher still runs the old version."
   echo "To restart it, run:"
-  echo "  $DIR/bin/modelhum watch install"
+  echo "  $client watch install"
 fi

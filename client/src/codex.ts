@@ -6,9 +6,10 @@ import { spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { COMMAND } from "./flavor.ts";
 
-export const PLUGIN = "modelhum";
-export const MARKETPLACE = "modelhum";
+export const PLUGIN = COMMAND;
+export const MARKETPLACE = COMMAND;
 export const PLUGIN_KEY = `${PLUGIN}@${MARKETPLACE}`;
 
 export const codexHome = () => process.env.CODEX_HOME || join(homedir(), ".codex");

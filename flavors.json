@@ -1,0 +1,22 @@
+{
+  "production": {
+    "app": "Modelhum",
+    "identifier": "io.dcspark.modelhum",
+    "command": "modelhum",
+    "home": ".modelhum",
+    "relay": "https://relay.modelhum.com",
+    "site": "https://modelhum.com",
+    "worker": "modelhum-relay",
+    "latest": "latest"
+  },
+  "dev": {
+    "app": "Modelhum Dev",
+    "identifier": "io.dcspark.modelhum.dev",
+    "command": "modelhum-dev",
+    "home": ".modelhum-dev",
+    "relay": "https://relay-dev.modelhum.com",
+    "site": null,
+    "worker": "modelhum-relay-dev",
+    "latest": "dev/latest"
+  }
+}

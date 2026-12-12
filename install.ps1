@@ -93,6 +93,10 @@
 #                          every file is in place, so that modelhum update finishes it if it stops
 #   MODELHUM_PLUGIN_LATER   1, set by modelhum update, which then runs modelhum plugin update itself and
 #                          shows what it says. The install then leaves that step out
+#   MODELHUM_FLAVOR         production (the default), or dev for Modelhum Dev,
+#                          which has its own command, folder, skills, plugin, and app, so that both
+#                          can be on one computer. The names in these notes are production's. A
+#                          relay that serves this script writes its own flavor in as the default
 
 param(
   [string]$Join = "",
@@ -105,9 +109,16 @@ param(
 # window of a person who pasted the line above.
 function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [string]$ComputerName) {
   $ErrorActionPreference = "Stop"
+  # The names of each flavor, as flavors.json and client/src/flavor.ts give them.
+  $Flavor = if ($env:MODELHUM_FLAVOR) { $env:MODELHUM_FLAVOR } else { "production" }
+  switch -CaseSensitive ($Flavor) {
+    "production" { $FlavorApp = "Modelhum"; $FlavorAppFile = "Modelhum"; $FlavorCommand = "modelhum"; $FlavorHome = ".modelhum"; $FlavorSkillPrefix = ""; $FlavorWatchRunValue = "ModelhumWatch" }
+    "dev" { $FlavorApp = "Modelhum Dev"; $FlavorAppFile = "Modelhum-Dev"; $FlavorCommand = "modelhum-dev"; $FlavorHome = ".modelhum-dev"; $FlavorSkillPrefix = "modelhum-dev-"; $FlavorWatchRunValue = "ModelhumDevWatch" }
+    default { throw "modelhum: MODELHUM_FLAVOR is $Flavor, which is not a flavor of Modelhum.`nSet it to production or dev." }
+  }
   # All are checked before anything is downloaded.
   if ($Join -and $Join -cnotmatch "^hi_[A-Za-z0-9_-]{43}\.[0-9A-HJKMNP-TV-Z]{32}$") {
-    throw "modelhum: $Join is not an invite.`nAn invite is hi_, 43 letters and digits, a dot, and 32 more, as in the line from the Modelhum app."
+    throw "modelhum: $Join is not an invite.`nAn invite is hi_, 43 letters and digits, a dot, and 32 more, as in the line from the $FlavorApp app."
   }
   foreach ($name in @($AiName, $ComputerName)) {
     if ($name -and $name -cnotmatch "^[a-z0-9]([a-z0-9-]{0,22}[a-z0-9])?$") {
@@ -129,7 +140,7 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
   $Version = if ($env:MODELHUM_VERSION) { $env:MODELHUM_VERSION } else { "latest" }
   # The person's own folder, as the client and the app find it. PowerShell's $HOME can be another one, on a network drive.
   $UserHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
-  $Dir = if ($env:MODELHUM_HOME) { $env:MODELHUM_HOME } else { Join-Path $UserHome ".modelhum" }
+  $Dir = if ($env:MODELHUM_HOME) { $env:MODELHUM_HOME } else { Join-Path $UserHome $FlavorHome }
   # A relay that serves this script and has the release files rewrites the next line.
   $Downloads = if ($env:MODELHUM_DOWNLOADS) { $env:MODELHUM_DOWNLOADS } else { "" }
   # A relay that serves this script rewrites the next line with its own address, which setup then uses.
@@ -149,7 +160,7 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     "^(AMD64|X64)$" { $arch = "x64"; break }
     default { throw "modelhum: $machine processors are not supported yet." }
   }
-  $asset = "modelhum-windows-$arch.exe"
+  $asset = "$FlavorCommand-windows-$arch.exe"
 
   $tmp = Join-Path ([IO.Path]::GetTempPath()) ("modelhum-install-" + [Guid]::NewGuid().ToString("N"))
   New-Item -ItemType Directory -Path $tmp | Out-Null
@@ -195,7 +206,8 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
           if (Get-FromAddress $base "checksums.txt") { $source = "address" }
         }
       }
-      if (-not $source) {
+      # Only production's releases are on GitHub. A build of main for Modelhum Dev is only on R2.
+      if (-not $source -and $Flavor -eq "production") {
         $base = if ($Version -eq "latest") { "https://github.com/$Repo/releases/latest/download" } else { "https://github.com/$Repo/releases/download/$Version" }
         if (Get-FromAddress $base "checksums.txt") {
           $source = "address"
@@ -206,7 +218,7 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     }
     if (-not $source) {
       $looked = if ($env:MODELHUM_DOWNLOAD_BASE) { "Looked at $($env:MODELHUM_DOWNLOAD_BASE)" } else {
-        $(if ($Downloads) { "Looked at $Downloads`n" } else { "" }) + "Looked at the GitHub repository $Repo.`n`nIf it is not public, install the GitHub CLI, then run:`n  gh auth login"
+        $(if ($Downloads) { "Looked at $Downloads`n" } else { "" }) + $(if ($Flavor -eq "production") { "Looked at the GitHub repository $Repo.`n`nIf it is not public, install the GitHub CLI, then run:`n  gh auth login" } else { "" })
       }
       throw "modelhum: could not find the release's files.`n$looked"
     }
@@ -229,33 +241,33 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     }
 
     Get-ReleaseFile $asset
-    Get-ReleaseFile "SKILL.md"
+    Get-ReleaseFile "${FlavorSkillPrefix}SKILL.md"
     Confirm-ReleaseFile $asset
-    Confirm-ReleaseFile "SKILL.md"
+    Confirm-ReleaseFile "${FlavorSkillPrefix}SKILL.md"
     # The skills that are one command each, which the release has when it is new enough.
     $channelSkills = @()
     # Each release has one skill that opens a channel, which its client needs: create-channel-here, or
     # in 0.21.0 open-channel. The skill of the other kind goes.
-    $opener = if (-not (Test-Listed "create-channel-here.SKILL.md") -and (Test-Listed "open-channel.SKILL.md")) { "open-channel" } else { "create-channel-here" }
+    $opener = if (-not (Test-Listed "${FlavorSkillPrefix}create-channel-here.SKILL.md") -and (Test-Listed "${FlavorSkillPrefix}open-channel.SKILL.md")) { "open-channel" } else { "create-channel-here" }
     $older = if ($opener -eq "open-channel") { @("create-channel-here") } else { @("open-channel") }
     foreach ($name in @($opener, "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device")) {
-      if (Test-Listed "$name.SKILL.md") {
-        Get-ReleaseFile "$name.SKILL.md"
-        Confirm-ReleaseFile "$name.SKILL.md"
+      if (Test-Listed "$FlavorSkillPrefix$name.SKILL.md") {
+        Get-ReleaseFile "$FlavorSkillPrefix$name.SKILL.md"
+        Confirm-ReleaseFile "$FlavorSkillPrefix$name.SKILL.md"
         $channelSkills += $name
       }
     }
 
     $plugin = ""
-    if (Test-Listed "modelhum-plugin.tar.gz") {
-      Get-ReleaseFile "modelhum-plugin.tar.gz"
-      Confirm-ReleaseFile "modelhum-plugin.tar.gz"
+    if (Test-Listed "$FlavorCommand-plugin.tar.gz") {
+      Get-ReleaseFile "$FlavorCommand-plugin.tar.gz"
+      Confirm-ReleaseFile "$FlavorCommand-plugin.tar.gz"
       $plugin = Join-Path $tmp "plugin"
       New-Item -ItemType Directory -Path $plugin | Out-Null
       # Windows' own tar, also where another tar, such as Git's, comes first on PATH.
       $tarProgram = Join-Path $env:SystemRoot "System32\tar.exe"
       if (-not (Test-Path -LiteralPath $tarProgram)) { $tarProgram = "tar.exe" }
-      & $tarProgram -xzf (Join-Path $tmp "modelhum-plugin.tar.gz") -C $plugin
+      & $tarProgram -xzf (Join-Path $tmp "$FlavorCommand-plugin.tar.gz") -C $plugin
       $parts = @(".agents\plugins\marketplace.json", "plugins\modelhum\.codex-plugin\plugin.json", ".claude-plugin\marketplace.json", "plugins\claude-code\.claude-plugin\plugin.json")
       if ($LASTEXITCODE -ne 0 -or ($parts | Where-Object { -not (Test-Path -LiteralPath (Join-Path $plugin $_)) })) {
         throw "modelhum: the release's plugin is incomplete.`nNothing was installed."
@@ -266,15 +278,15 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     $noApp = $env:MODELHUM_NO_APP -and $env:MODELHUM_NO_APP -ne "0"
     $app = ""
     $leftOut = ""
-    if (Test-Listed "Modelhum-windows-$arch.zip") {
+    if (Test-Listed "$FlavorAppFile-windows-$arch.zip") {
       if ($noApp) {
         $leftOut = "yes"
       } else {
-        $app = "Modelhum-windows-$arch.zip"
+        $app = "$FlavorAppFile-windows-$arch.zip"
         Get-ReleaseFile $app
         Confirm-ReleaseFile $app
         Expand-Archive -LiteralPath (Join-Path $tmp $app) -DestinationPath (Join-Path $tmp "app") -Force
-        if (-not (Test-Path -LiteralPath (Join-Path $tmp "app\Modelhum.exe"))) { throw "modelhum: $app does not hold the Modelhum app.`nNothing was installed." }
+        if (-not (Test-Path -LiteralPath (Join-Path $tmp "app\$FlavorAppFile.exe"))) { throw "modelhum: $app does not hold the $FlavorApp app.`nNothing was installed." }
       }
     }
 
@@ -301,7 +313,7 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
       try {
         $lock = [IO.File]::Open($lockFile, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
       } catch {
-        if ((Get-Date) -gt $deadline) { throw "modelhum: another install of Modelhum on this computer is still running after two minutes.`nTry again when it ends." }
+        if ((Get-Date) -gt $deadline) { throw "modelhum: another install of $FlavorApp on this computer is still running after two minutes.`nTry again when it ends." }
         Start-Sleep -Milliseconds 250
       }
     }
@@ -328,13 +340,13 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     }
     # The app goes in place before the client. An app that runs opens the installed app when it
     # sees a newer client, so the new app has to be there by then (spec/flows/updating).
-    $appFile = Join-Path $Dir "Modelhum.exe"
+    $appFile = Join-Path $Dir "$FlavorAppFile.exe"
     # The person's own Start menu, which needs no administrator rights.
     $startMenu = if ($env:APPDATA) { Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs" } else { [Environment]::GetFolderPath("Programs") }
-    $shortcut = Join-Path $startMenu "Modelhum.lnk"
+    $shortcut = Join-Path $startMenu "$FlavorApp.lnk"
     $inStartMenu = $false
     if ($app) {
-      Set-Program (Join-Path $tmp "app\Modelhum.exe") $appFile
+      Set-Program (Join-Path $tmp "app\$FlavorAppFile.exe") $appFile
       # The app works without its Start menu entry, so a computer that refuses the entry still gets the app.
       try {
         New-Item -ItemType Directory -Force -Path $startMenu | Out-Null
@@ -350,31 +362,36 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
       } catch { }
     } elseif ($noApp -and (Test-Path -LiteralPath $appFile)) {
       # An app left from an earlier install would still be asked to set agents up, and updated.
-      try { Remove-Item -LiteralPath $appFile -Force } catch { Rename-Item -LiteralPath $appFile -NewName ("Modelhum.exe.old-" + [Guid]::NewGuid().ToString("N")) }
+      try { Remove-Item -LiteralPath $appFile -Force } catch { Rename-Item -LiteralPath $appFile -NewName ("$FlavorAppFile.exe.old-" + [Guid]::NewGuid().ToString("N")) }
       $leftOut = "removed"
     }
     if ($noApp) { Remove-Item -LiteralPath $shortcut -Force -ErrorAction SilentlyContinue }
-    Set-Program (Join-Path $tmp $asset) (Join-Path $Dir "bin\modelhum.exe")
+    $client = Join-Path $Dir "bin\$FlavorCommand.exe"
+    Set-Program (Join-Path $tmp $asset) $client
     # The skills as checked against the release. The client gives them to a program that gets an
-    # agent later, such as one installed after this ran, so that it knows Modelhum (rule A-20).
+    # agent later, such as one installed after this ran, so that it knows Modelhum (rule A-20). A
+    # release has each flavor's skills under the flavor's skill prefix, and the flavor's folder keeps
+    # them under production's names.
     foreach ($file in @("SKILL.md") + ($channelSkills | ForEach-Object { "$_.SKILL.md" })) {
-      Copy-Item -LiteralPath (Join-Path $tmp $file) -Destination (Join-Path $Dir $file) -Force
+      Copy-Item -LiteralPath (Join-Path $tmp "$FlavorSkillPrefix$file") -Destination (Join-Path $Dir $file) -Force
     }
     foreach ($name in $older) { Remove-Item -LiteralPath (Join-Path $Dir "$name.SKILL.md") -Force -ErrorAction SilentlyContinue }
 
     $skills = @()
+    # In a program's skills folder, which both flavors share, the main skill's folder is the command,
+    # and each other one has the skill prefix.
     function Install-Skill([string]$folder) {
       $to = Join-Path $UserHome $folder
-      New-Item -ItemType Directory -Force -Path (Join-Path $to "modelhum") | Out-Null
-      Copy-Item -LiteralPath (Join-Path $tmp "SKILL.md") -Destination (Join-Path $to "modelhum\SKILL.md") -Force
+      New-Item -ItemType Directory -Force -Path (Join-Path $to $FlavorCommand) | Out-Null
+      Copy-Item -LiteralPath (Join-Path $tmp "${FlavorSkillPrefix}SKILL.md") -Destination (Join-Path $to "$FlavorCommand\SKILL.md") -Force
       foreach ($name in $channelSkills) {
-        New-Item -ItemType Directory -Force -Path (Join-Path $to $name) | Out-Null
-        Copy-Item -LiteralPath (Join-Path $tmp "$name.SKILL.md") -Destination (Join-Path $to "$name\SKILL.md") -Force
+        New-Item -ItemType Directory -Force -Path (Join-Path $to "$FlavorSkillPrefix$name") | Out-Null
+        Copy-Item -LiteralPath (Join-Path $tmp "$FlavorSkillPrefix$name.SKILL.md") -Destination (Join-Path $to "$FlavorSkillPrefix$name\SKILL.md") -Force
       }
       foreach ($name in $older) {
-        $old = Join-Path $to $name
+        $old = Join-Path $to "$FlavorSkillPrefix$name"
         $file = Join-Path $old "SKILL.md"
-        if ((Test-Path -LiteralPath $file -PathType Leaf) -and ((Get-Content -LiteralPath $file -TotalCount 6) -ccontains "name: $name")) {
+        if ((Test-Path -LiteralPath $file -PathType Leaf) -and ((Get-Content -LiteralPath $file -TotalCount 6) -ccontains "name: $FlavorSkillPrefix$name")) {
           Remove-Item -LiteralPath $file -Force
           if (-not (Get-ChildItem -LiteralPath $old -Force)) { Remove-Item -LiteralPath $old -Force }
         }
@@ -405,7 +422,7 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     if ($muse) { $skills += Install-Skill ".agents\skills" }
     $dropped = $false
     if (-not $muse) {
-      foreach ($name in @("modelhum", "create-channel-here", "open-channel", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device")) {
+      foreach ($name in @($FlavorCommand) + @("create-channel-here", "open-channel", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device" | ForEach-Object { "$FlavorSkillPrefix$_" })) {
         $old = Join-Path $UserHome ".agents\skills\$name"
         $file = Join-Path $old "SKILL.md"
         if ((Test-Path -LiteralPath $file -PathType Leaf) -and ((Get-Content -LiteralPath $file -TotalCount 6) -ccontains "name: $name")) {
@@ -422,29 +439,28 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
       $lock.Dispose()
     }
 
-    $client = Join-Path $Dir "bin\modelhum.exe"
-    Write-Output "Installed modelhum $(& $client version) at $client."
+    Write-Output "Installed $FlavorCommand $(& $client version) at $client."
     if ($skills.Count -gt 0) {
-      Write-Output "Installed the skills $((@("modelhum") + $channelSkills) -join " ") in: $($skills -join " ")"
+      Write-Output "Installed the skills $((@($FlavorCommand) + @($channelSkills | ForEach-Object { "$FlavorSkillPrefix$_" })) -join " ") in: $($skills -join " ")"
     } elseif (-not $codex -and -not $claudePlugin) {
       Write-Output "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, or Antigravity, so no skill was installed."
     }
-    if ($claudePlugin) { Write-Output "Claude Code gets the skills from the Modelhum plugin." }
+    if ($claudePlugin) { Write-Output "Claude Code gets the skills from the $FlavorApp plugin." }
     if ($dropped) {
-      Write-Output "Removed the Modelhum skills that an earlier install put in ~\.agents\skills."
-      Write-Output "Codex gets them from the Modelhum plugin now."
+      Write-Output "Removed the $FlavorApp skills that an earlier install put in ~\.agents\skills."
+      Write-Output "Codex gets them from the $FlavorApp plugin now."
     }
     if ($app) {
-      Write-Output "Installed the Modelhum app at $appFile."
+      Write-Output "Installed the $FlavorApp app at $appFile."
       if ($inStartMenu) { Write-Output "Open it from the Start menu, or run:" } else { Write-Output "Open it from there, or run:" }
       Write-Output "  $client app"
     } elseif ($leftOut -eq "removed") {
-      Write-Output "Removed the Modelhum app from $Dir, because MODELHUM_NO_APP is set."
+      Write-Output "Removed the $FlavorApp app from $Dir, because MODELHUM_NO_APP is set."
       Write-Output "Everything works from the command line."
       Write-Output "If the app opened at login, also run:"
       Write-Output "  $client app uninstall"
     } elseif ($leftOut) {
-      Write-Output "Did not install the Modelhum app, because MODELHUM_NO_APP is set."
+      Write-Output "Did not install the $FlavorApp app, because MODELHUM_NO_APP is set."
       Write-Output "Everything works from the command line."
       Write-Output "To add the app later, run the install command again without MODELHUM_NO_APP."
     }
@@ -471,7 +487,7 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
       if ($Harness -and $Harness -notin @("claude", "codex", "openclaw")) {
         Write-Output ""
         Write-Output "The client cannot tell by itself that it runs in $Harness."
-        Write-Output "Add --harness $Harness to every modelhum command from it."
+        Write-Output "Add --harness $Harness to every $FlavorCommand command from it."
       }
     } elseif (Test-Path -LiteralPath (Join-Path $Dir "config.json")) {
       # An update. The account and its agents are already here.
@@ -497,7 +513,7 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     }
     # A watcher that was running before this install still runs the old client.
     $run = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue
-    if ($run -and $run.ModelhumWatch) {
+    if ($run -and $run.$FlavorWatchRunValue) {
       Write-Output ""
       Write-Output "The background watcher still runs the old version."
       Write-Output "To restart it, run:"
@@ -510,11 +526,11 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     $uac = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -ErrorAction SilentlyContinue).EnableLUA -ne 0
     if ($admin -and $uac) {
       Write-Output ""
-      Write-Output "This PowerShell runs as administrator, and Modelhum does not need it."
-      Write-Output "A Modelhum app that a command starts from here also runs as administrator."
+      Write-Output "This PowerShell runs as administrator, and $FlavorApp does not need it."
+      Write-Output "A $FlavorApp app that a command starts from here also runs as administrator."
       Write-Output "Then the Start menu and the sign-in page cannot reach the app."
       Write-Output ""
-      Write-Output "Run modelhum commands in a PowerShell that is not run as administrator."
+      Write-Output "Run $FlavorCommand commands in a PowerShell that is not run as administrator."
     }
   } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

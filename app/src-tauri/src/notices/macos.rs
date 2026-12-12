@@ -21,6 +21,7 @@ use objc2_user_notifications::{
 };
 
 use super::{end, trace};
+use crate::flavor;
 
 /// Whether this program is inside an app, which is what gives it a name to notify under. The
 /// notification centre cannot be asked for by a program outside one.
@@ -35,7 +36,7 @@ fn said(problem: *mut NSError) -> String {
 
 fn post(text: &str, section: Option<&str>, center: &UNUserNotificationCenter) {
     let content = UNMutableNotificationContent::new();
-    content.setTitle(ns_string!("Modelhum"));
+    content.setTitle(ns_string!(flavor::APP));
     content.setBody(&NSString::from_str(text));
     // Notifications about messages stack together in Notification Centre, and those of the app's
     // own, such as for a computer that asks to join, apart from them.
@@ -58,7 +59,7 @@ fn post(text: &str, section: Option<&str>, center: &UNUserNotificationCenter) {
 /// the app's loop runs, and each of them ends the program.
 pub fn show(text: &str, section: Option<&str>) -> Result<String, String> {
     if !in_an_app() {
-        return Err("this program is not inside the Modelhum app, so it has no name to notify under".into());
+        return Err(format!("this program is not inside the {} app, so it has no name to notify under", flavor::APP));
     }
     let Some(main) = MainThreadMarker::new() else {
         return Err("a notification is shown from the program's first thread".into());
@@ -80,7 +81,7 @@ pub fn show(text: &str, section: Option<&str>) -> Result<String, String> {
             // SAFETY: the settings live for the call.
             let status = unsafe { settings.as_ref() }.authorizationStatus();
             if status == UNAuthorizationStatus::Denied {
-                end(0, "notifications for Modelhum are switched off in System Settings");
+                end(0, &format!("notifications for {} are switched off in System Settings", flavor::APP));
             }
             if status != UNAuthorizationStatus::NotDetermined {
                 return post(&text, section.as_deref(), &center);
@@ -99,7 +100,7 @@ pub fn show(text: &str, section: Option<&str>) -> Result<String, String> {
                 let now = RcBlock::new(|settings: NonNull<UNNotificationSettings>| {
                     // SAFETY: the settings live for the call.
                     if unsafe { settings.as_ref() }.authorizationStatus() == UNAuthorizationStatus::Denied {
-                        end(0, "the person did not allow notifications for Modelhum");
+                        end(0, &format!("the person did not allow notifications for {}", flavor::APP));
                     }
                     end(2, "the person has not answered macOS's question yet");
                 });
@@ -190,5 +191,5 @@ pub fn switched_off() -> bool {
 
 /// Opens the page of System Settings where Modelhum's notifications are switched on and off.
 pub fn open_settings() {
-    let _ = open::that_detached(format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={}", crate::place::IDENTIFIER));
+    let _ = open::that_detached(format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={}", flavor::IDENTIFIER));
 }

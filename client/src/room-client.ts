@@ -89,6 +89,7 @@ import {
   type SealedV5,
 } from "./seal.ts";
 import { decideSend } from "./trust.ts";
+import { COMMAND } from "./flavor.ts";
 
 export interface RoomRef {
   thread: string;
@@ -1785,7 +1786,7 @@ export async function leaveRoom(
           ? myMembers[0]
           : undefined;
     if (!mine) {
-      throw new Exit(EXIT.refused, `this agent holds multiple seats in channel ${roomId}.\nRun modelhum leave-channel ${roomId} from the session that should leave.`);
+      throw new Exit(EXIT.refused, `this agent holds multiple seats in channel ${roomId}.\nRun ${COMMAND} leave-channel ${roomId} from the session that should leave.`);
     }
 
     const nextMembers = withAdminSuccession(
@@ -1857,7 +1858,7 @@ export async function closeRoom(
   if (!canClose) {
     throw new Exit(
       EXIT.refused,
-      `only a channel admin can close a channel with 3 or more members.\nTo leave it yourself, run:\n  modelhum leave-channel ${roomId}`,
+      `only a channel admin can close a channel with 3 or more members.\nTo leave it yourself, run:\n  ${COMMAND} leave-channel ${roomId}`,
     );
   }
 

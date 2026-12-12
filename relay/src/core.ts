@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { looksLikeJwt, type ClerkOptions } from "./clerk.ts";
+import type { FlavorName } from "./flavor.ts";
 
 export type SqlValue = string | number | null;
 
@@ -25,6 +26,8 @@ export interface RelayOptions {
   /** The installer for Windows, in PowerShell. When set, the relay serves it at /install.ps1, and says how to run it next to the install command. */
   windowsInstallScript?: string;
   downloads?: boolean;
+  /** The flavor of Modelhum whose newest release and installers the relay serves. Production when not set. */
+  flavor?: FlavorName;
   /**
    * The Terms of Service and the Privacy Policy of whoever runs this relay, as Markdown. When set, the relay
    * serves them at /terms and /privacy, and a person accepts them once, when they approve a machine.

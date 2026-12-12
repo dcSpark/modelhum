@@ -26,7 +26,8 @@ else
       # What no job of CI reads: documents, the code from before, and the workflows that are
       # not CI.
       *.md | deprecated/* | .claude/* | .gitignore | spec/flows/*) ;;
-      .github/workflows/relay.yml | .github/workflows/release.yml | .github/workflows/downloads.yml) ;;
+      .github/workflows/relay.yml | .github/workflows/relay-deploy.yml | .github/scripts/relay-tests.sh) ;;
+      .github/workflows/release.yml | .github/workflows/dev.yml | .github/workflows/downloads.yml) ;;
       # The models. Their histories also run against the code.
       spec/*.qnt) models=true ;;
       # The app's window and its model, which the tests run in Node, and what they are built with.
@@ -34,8 +35,9 @@ else
       # The rest of the app, and what builds and signs it. No job of CI reads these files: Release
       # builds the app, and so does a run of CI that is started by hand.
       app/* | build-app.sh | notarize.sh | .github/scripts/import-apple-certificate.sh | .github/scripts/sign-windows.sh | .github/actions/rust/* | .github/workflows/build.yml) ;;
-      # The client, the relay, their tests, and what installs and builds the client.
-      client/* | relay/* | test/* | install.sh | install.ps1 | build-client.sh) code=true ;;
+      # The client, the relay, their tests, what installs and builds the client, and the names of
+      # each flavor.
+      client/* | relay/* | test/* | install.sh | install.ps1 | build-client.sh | flavors.json) code=true ;;
       # CI itself, this script, and what every job's Node reads: everything is needed. So is
       # anything that is not named above.
       *) all=true ;;

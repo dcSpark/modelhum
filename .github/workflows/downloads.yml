@@ -1,5 +1,11 @@
 name: Downloads
 
+# Puts every file of a release on R2 under its tag, and points the flavor's key at the tag when
+# the tag is not older than the one it names now: "latest" for production, "dev/latest" for
+# Modelhum Dev. Release calls it for a production tag, whose files are on its GitHub release.
+# Dev calls it for a build of main, whose files are the artifact "release-files" of the run,
+# because a build of main has no GitHub release. A person can run it again for a production tag.
+#
 # It needs the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. The token needs
 # the permission "Workers R2 Storage: Edit", and R2 has to be switched on for the account, which
 # is done once in the Cloudflare dashboard.
@@ -10,17 +16,29 @@ on:
       tag:
         required: true
         type: string
+      flavor:
+        required: true
+        type: string
+      from-run:
+        description: Take the files from the artifact release-files of this run, not from the GitHub release
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       tag:
         description: A published release's tag, such as v0.4.0
         required: true
+      flavor:
+        description: The flavor whose key on R2 names the tag
+        type: choice
+        options: [production]
+        default: production
 
 permissions:
   contents: read
 
 concurrency:
-  group: downloads
+  group: downloads-${{ inputs.flavor }}
   cancel-in-progress: false
 
 jobs:
@@ -31,14 +49,18 @@ jobs:
       WRANGLER_VERSION: 4.160.0
       BUCKET: modelhum-downloads
       TAG: ${{ inputs.tag }}
+      FLAVOR: ${{ inputs.flavor }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      # The job checks nothing out, so it cannot use .github/actions/own-home, and a self-hosted
-      # runner keeps its work folder from one job to the next. So the job's home, and the files it
-      # downloads, are in the runner's temporary folder, which is empty when a job starts. Files
-      # of an earlier release left in the work folder would otherwise go to R2 under this tag.
+      # A self-hosted runner keeps its work folder from one job to the next. So the job's home, and
+      # the files it downloads, are in the runner's temporary folder, which is empty when a job
+      # starts. Files of an earlier release left in the work folder would otherwise go to R2 under
+      # this tag. The checkout is for client/names.ts only.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Use a home directory of this job's own
         run: mkdir -p "$RUNNER_TEMP/home" && echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -60,14 +82,21 @@ jobs:
           echo "$sha  $RUNNER_TEMP/$archive.tar.gz" | sha256sum --check --quiet
           tar -xzf "$RUNNER_TEMP/$archive.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/$archive/bin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.from-run
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/files
       - name: Download the release's files and check them
         working-directory: ${{ runner.temp }}
+        env:
+          FROM_RUN: ${{ inputs.from-run }}
         run: |
           case "$TAG" in
             v[0-9]*) ;;
             *) echo "::error::$TAG is not a release tag. Release tags start with v."; exit 1 ;;
           esac
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir files
+          if [ "$FROM_RUN" != true ]; then gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir files; fi
           cd files
           sha256sum --check checksums.txt
       - name: Make the bucket if it is not there
@@ -80,20 +109,33 @@ jobs:
           if ! npx --yes "wrangler@$WRANGLER_VERSION" r2 bucket info "$BUCKET" > /dev/null 2>&1; then
             npx --yes "wrangler@$WRANGLER_VERSION" r2 bucket create "$BUCKET"
           fi
+      # checksums.txt last, so that a tag's checksums.txt on R2 is the sign that every file that it
+      # names is there.
       - name: Upload the files
         working-directory: ${{ runner.temp }}
         run: |
           for file in files/*; do
+            if [ "$file" = files/checksums.txt ]; then continue; fi
             npx --yes "wrangler@$WRANGLER_VERSION" r2 object put "$BUCKET/$TAG/$(basename "$file")" --file "$file" --remote
           done
-      - name: Point "latest" at this release when it is the newest
-        working-directory: ${{ runner.temp }}
+          npx --yes "wrangler@$WRANGLER_VERSION" r2 object put "$BUCKET/$TAG/checksums.txt" --file files/checksums.txt --remote
+      # A run for an older tag, such as a run again, leaves the flavor on the newer release. sort -V
+      # orders v0.44.0-dev.9 before v0.44.0-dev.10.
+      - name: Point the flavor's key at this release when it is not older
         run: |
-          newest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          names=$(node client/names.ts "$FLAVOR")
+          eval "$names"
+          if ! npx --yes "wrangler@$WRANGLER_VERSION" r2 object get "$BUCKET/$FLAVOR_LATEST" --file "$RUNNER_TEMP/current" --remote > "$RUNNER_TEMP/get.log" 2>&1; then
+            echo "::notice::wrangler did not read \"$FLAVOR_LATEST\", which is not there before the first release of $FLAVOR_APP:"
+            cat "$RUNNER_TEMP/get.log"
+            : > "$RUNNER_TEMP/current"
+          fi
+          current=$(head -n 1 "$RUNNER_TEMP/current")
+          newest=$(printf '%s\n%s\n' "$current" "$TAG" | sed '/^$/d' | sort -V | tail -n 1)
           if [ "$newest" != "$TAG" ]; then
-            echo "::notice::$TAG is on R2. The newest release is $newest, so \"latest\" was left as it is."
+            echo "::notice::$TAG is on R2. \"$FLAVOR_LATEST\" names $current, which is newer, so it was left as it is."
             exit 0
           fi
-          printf '%s\n' "$TAG" > latest
-          npx --yes "wrangler@$WRANGLER_VERSION" r2 object put "$BUCKET/latest" --file latest --remote
-          echo "::notice::$TAG is on R2, and \"latest\" points to it."
+          printf '%s\n' "$TAG" > "$RUNNER_TEMP/latest"
+          npx --yes "wrangler@$WRANGLER_VERSION" r2 object put "$BUCKET/$FLAVOR_LATEST" --file "$RUNNER_TEMP/latest" --remote
+          echo "::notice::$TAG is on R2, and \"$FLAVOR_LATEST\" points to it."

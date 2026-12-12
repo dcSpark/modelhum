@@ -51,6 +51,7 @@ import {
   type Side,
   type WaitingCode,
 } from "./types.ts";
+import { COMMAND, FLAVOR, flavorNamed, type Flavor } from "../../client/src/flavor.ts";
 
 // ---- words ----------------------------------------------------------------------------------
 
@@ -86,7 +87,7 @@ export function here(platform: Platform, capital = false): string {
 }
 
 /** What a person types to run the client, as the installer puts it. */
-export const CLIENT = "~/.modelhum/bin/modelhum";
+export const CLIENT = `~/${FLAVOR.home}/bin/${COMMAND}`;
 
 /**
  * Whether the version `version` of Modelhum is older than `than`. A build from source ("dev")
@@ -118,7 +119,7 @@ export function versionSaid(version: string | null, mine: string | null, platfor
   const label = `Modelhum ${version}`;
   const older = mine !== null && isOlder(version, mine);
   if (!older) return { label, words: label, older, help: `The newest message from this computer came from Modelhum ${version}.` };
-  return { label, words: `${label}, older`, older, help: `${here(platform, true)} has Modelhum ${mine}. To update that computer, run ${CLIENT} update there (on Windows: ~\\.modelhum\\bin\\modelhum.exe update).` };
+  return { label, words: `${label}, older`, older, help: `${here(platform, true)} has Modelhum ${mine}. To update that computer, run ${CLIENT} update there (on Windows: ~\\${FLAVOR.home}\\bin\\${COMMAND}.exe update).` };
 }
 
 // ---- what the client says when it gives no answer --------------------------------------------
@@ -137,11 +138,11 @@ export type ClientProblem =
 export function problemText(problem: ClientProblem, platform: Platform): string {
   switch (problem.kind) {
     case "notInstalled":
-      return `The modelhum client is not installed on ${here(platform)}. Open My Devices for the install command.`;
+      return `The ${COMMAND} client is not installed on ${here(platform)}. Open My Devices for the install command.`;
     case "refused":
       return problem.said;
     case "unreadable":
-      return `This app could not read what the modelhum client on ${here(platform)} answered: ${problem.what}. The app and the client are probably of different versions. Updating Modelhum brings both to the same one.`;
+      return `This app could not read what the ${COMMAND} client on ${here(platform)} answered: ${problem.what}. The app and the client are probably of different versions. Updating Modelhum brings both to the same one.`;
   }
 }
 
@@ -149,7 +150,7 @@ export function problemText(problem: ClientProblem, platform: Platform): string 
 export function complaint(result: Output, platform: Platform): string {
   if (!result.launched) return problemText({ kind: "notInstalled" }, platform);
   let line = (result.err === "" ? result.out : result.err).trim();
-  if (line.startsWith("modelhum: ")) line = line.slice("modelhum: ".length);
+  if (line.startsWith(`${COMMAND}: `)) line = line.slice(`${COMMAND}: `.length);
   return line.slice(0, 1).toUpperCase() + line.slice(1);
 }
 
@@ -1035,13 +1036,13 @@ function answered<T>(read: Reader<T>, body: string): T {
   }
 }
 
-/** Extracts the `modelhum connect-to-channel ... --join ...` line, with the comment that ends it, from JSON or text client output. */
+/** Extracts the `<command> connect-to-channel ... --join ...` line, with the comment that ends it, from JSON or text client output. */
 export function parseInviteLine(printed: string): string | null {
   try {
     const parsed = parse(channelInvite, printed).line.trim();
     if (parsed !== "") return parsed;
   } catch {}
-  const match = /^\s*(modelhum connect-to-channel\s+\S+\s+thr_[0-9A-Z]{26}\s+--join\s+\S+(?:\s+--full-trust)?(?:[ \t]+#.*\S)?)\s*$/m.exec(printed);
+  const match = new RegExp(String.raw`^\s*(${COMMAND} connect-to-channel\s+\S+\s+thr_[0-9A-Z]{26}\s+--join\s+\S+(?:\s+--full-trust)?(?:[ \t]+#.*\S)?)\s*$`, "m").exec(printed);
   return match?.[1] ?? null;
 }
 
@@ -1132,7 +1133,26 @@ export interface State {
   feedback: FeedbackForm | null;
 }
 
-const DEFAULT_RELAY = "https://relay.modelhum.com";
+const DEFAULT_RELAY = FLAVOR.relay;
+
+export interface NamedRelay {
+  label: string;
+  pill: string;
+  address: string;
+}
+
+/**
+ * The relays that the person picks by name, the built-in one first. Modelhum Dev also offers
+ * production's relay, as the default one, so that a person can try a build of main there.
+ */
+export function namedRelays(flavor: Flavor, builtIn: string): NamedRelay[] {
+  if (flavor.name === "production") return [{ label: "Default relay", pill: "Default", address: builtIn }];
+  const production = flavorNamed("production").relay;
+  return [
+    { label: `${flavor.app.replace(/^Modelhum /, "")} relay`, pill: flavor.app.replace(/^Modelhum /, ""), address: builtIn },
+    ...(sameRelay(production, builtIn) ? [] : [{ label: "Default relay", pill: "Default", address: production }]),
+  ];
+}
 
 export class AppModel {
   readonly backend: Backend;
@@ -1260,6 +1280,11 @@ export class AppModel {
     return !sameRelay(this.state.relay, this.builtInRelay);
   }
 
+  /** The relays that the person picks by name: see namedRelays. */
+  get namedRelays(): NamedRelay[] {
+    return namedRelays(FLAVOR, this.builtInRelay);
+  }
+
   // ---- what follows from what the app knows ----
 
   /** Whether this relay knows people by sign-in. */
@@ -1321,7 +1346,7 @@ export class AppModel {
     const update: TrayRow = list.update !== null ? { id: "update", text: list.update } : { id: "show:settings:check-updates", text: "Check for Updates…" };
     return {
       title: count > 0 ? String(count) : "",
-      tooltip: count > 0 ? `Modelhum: ${[roomJoinText, joins, requests].filter(Boolean).join(", ")}` : "Modelhum",
+      tooltip: count > 0 ? `${FLAVOR.app}: ${[roomJoinText, joins, requests].filter(Boolean).join(", ")}` : FLAVOR.app,
       // Who is signed in, then what waits.
       groups: [
         ...(email ? [[{ id: null, text: email }]] : []),
@@ -1838,7 +1863,7 @@ export class AppModel {
     if (checked.ok) return this.set({ doctor: { kind: "done", report: checked.value } });
     // A client from before doctor refuses it in these words.
     const tooOld = checked.why.kind === "refused" && checked.why.said.startsWith('Unknown command "doctor"');
-    this.set({ doctor: { kind: "failed", why: tooOld ? `The modelhum client on ${here(this.platform)} is too old for this check. To use it, update Modelhum.` : problemText(checked.why, this.platform) } });
+    this.set({ doctor: { kind: "failed", why: tooOld ? `The ${COMMAND} client on ${here(this.platform)} is too old for this check. To use it, update Modelhum.` : problemText(checked.why, this.platform) } });
   }
 
   /** Has the client write `modelhum logs` into a file, which Settings then points to. */
@@ -1968,7 +1993,7 @@ export class AppModel {
     const line = parseInviteLine(result.out);
     await this.loadChannels();
     if (line === null) {
-      this.set({ problem: "The modelhum client did not print a channel invite line." });
+      this.set({ problem: `The ${COMMAND} client did not print a channel invite line.` });
       return null;
     }
     return line;
@@ -2538,7 +2563,7 @@ export class AppModel {
       return { ok: true, value: parse(read, result.out) };
     } catch (problem) {
       const what = problem instanceof Unreadable ? problem.part : "it is not JSON";
-      void this.backend.log(`modelhum ${args.join(" ")} answered what the app cannot read: ${what}`);
+      void this.backend.log(`${COMMAND} ${args.join(" ")} answered what the app cannot read: ${what}`);
       return { ok: false, why: { kind: "unreadable", what } };
     }
   }

@@ -45,6 +45,7 @@ import { opensAtLogin } from "./menu.ts";
 import { hooksState, selfCommand, watcherState } from "./notices.ts";
 import { firstLine, pluginCopy, pluginReview, versionOf } from "./plugin.ts";
 import { clientVersion, interrupted, isNewer, isRelease, lookNow, NoReleases, type ClientVersion } from "./update.ts";
+import { COMMAND, FLAVOR } from "./flavor.ts";
 
 type Part = "client" | "PATH" | "setup" | "relay" | "updates" | "app" | "Claude Code" | "Codex" | "other AI programs" | "MCP server" | "watcher";
 
@@ -73,7 +74,7 @@ const and = (words: string[]) => (words.length < 2 ? words.join("") : `${words.s
 function saidBy(e: unknown): string {
   const said = e instanceof RelayError ? relayProblem(e) : e instanceof Error ? e.message : String(e);
   const sentence = said.charAt(0).toUpperCase() + said.slice(1);
-  return e instanceof Unreachable ? `${sentence}\n\nCheck the network, then run this again:\n  modelhum doctor` : sentence;
+  return e instanceof Unreachable ? `${sentence}\n\nCheck the network, then run this again:\n  ${COMMAND} doctor` : sentence;
 }
 
 let installedAsked: Promise<ClientVersion> | undefined;
@@ -100,9 +101,9 @@ async function checkClient(): Promise<Found> {
   const asked = await installed();
   if (asked.state === "runs") return fine(`${asked.version} at ${path}`);
   if (asked.state === "missing") {
-    return problem(`not installed at ${path}`, `The modelhum client is not installed at ${path}.\nThe plugins' hooks, the MCP server and the Modelhum app run it from there.\n\nTo install it, run:\n  ${installCommand()}`);
+    return problem(`not installed at ${path}`, `The ${COMMAND} client is not installed at ${path}.\nThe plugins' hooks, the MCP server and the ${FLAVOR.app} app run it from there.\n\nTo install it, run:\n  ${installCommand()}`);
   }
-  return problem(`at ${path}, and it does not run`, `The modelhum client at ${path} does not run.\nIt said: ${asked.said}\n\nTo install it again, run:\n  ${installCommand()}`);
+  return problem(`at ${path}, and it does not run`, `The ${COMMAND} client at ${path} does not run.\nIt said: ${asked.said}\n\nTo install it again, run:\n  ${installCommand()}`);
 }
 
 /** How to put the installed client's folder on PATH, for the shell that runs this. */
@@ -111,7 +112,7 @@ function pathFix(): string {
   if (platform() === "win32") {
     return `To put it on PATH, run this in PowerShell:\n  [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";${folder}", "User")`;
   }
-  const written = process.env.MODELHUM_HOME ? folder : "$HOME/.modelhum/bin";
+  const written = process.env.MODELHUM_HOME ? folder : `$HOME/${FLAVOR.home}/bin`;
   const shell = basename(process.env.SHELL ?? "");
   if (shell === "fish") return `To put it on PATH, run this in fish:\n  fish_add_path "${written}"`;
   const file = shell === "zsh" ? "~/.zshrc" : shell !== "bash" ? "~/.profile" : platform() === "darwin" ? "~/.bash_profile" : "~/.bashrc";
@@ -127,14 +128,14 @@ async function checkPath(): Promise<Found> {
   const here = onPath("modelhum");
   const found = here ?? (await findCommand("modelhum"));
   if (found === null) {
-    return problem("no modelhum command", `The modelhum command is not on PATH.\nAn AI then has to run it as ${shown(client)}.\n\n${pathFix()}\nNew terminals and new AI sessions then find it.`);
+    return problem(`no ${COMMAND} command`, `The ${COMMAND} command is not on PATH.\nAn AI then has to run it as ${shown(client)}.\n\n${pathFix()}\nNew terminals and new AI sessions then find it.`);
   }
-  if (samePath(found, client)) return fine(`modelhum is ${shown(found)}${here === null ? ", on the PATH of the person's shell" : ""}`);
+  if (samePath(found, client)) return fine(`${COMMAND} is ${shown(found)}${here === null ? ", on the PATH of the person's shell" : ""}`);
   const [other, own] = await Promise.all([clientVersion(found), installed()]);
   const version = (asked: ClientVersion) => (asked.state === "runs" ? `, version ${asked.version}` : "");
   return problem(
-    `modelhum is ${shown(found)}, another client`,
-    `The modelhum command on PATH is ${shown(found)}${version(other)}.\nIt is not the installed client ${shown(client)}${version(own)}.\n\nTo use the installed client, remove ${shown(found)}, or put ${shown(dirname(client))} first on PATH.`,
+    `${COMMAND} is ${shown(found)}, another client`,
+    `The ${COMMAND} command on PATH is ${shown(found)}${version(other)}.\nIt is not the installed client ${shown(client)}${version(own)}.\n\nTo use the installed client, remove ${shown(found)}, or put ${shown(dirname(client))} first on PATH.`,
   );
 }
 
@@ -147,8 +148,8 @@ async function checkSetup(): Promise<Found> {
 
 // forgetRemoved, which setup and agents add run first, forgets each agent that the relay does not accept.
 const goneAgent = (name: string) =>
-  `The relay does not accept the agent ${name} of this computer.\nIt was removed from the person's account, perhaps on another computer.\n\n- To add it again, run:\n    modelhum agents add ${name}\n- To forget it here, run:\n    modelhum setup`;
-const ALL_GONE = "The relay does not accept any agent of this computer.\nThey were removed from the person's account, or the account was removed.\n\nTo set up this computer again, run:\n  modelhum setup";
+  `The relay does not accept the agent ${name} of this computer.\nIt was removed from the person's account, perhaps on another computer.\n\n- To add it again, run:\n    ${COMMAND} agents add ${name}\n- To forget it here, run:\n    ${COMMAND} setup`;
+const ALL_GONE = `The relay does not accept any agent of this computer.\nThey were removed from the person's account, or the account was removed.\n\nTo set up this computer again, run:\n  ${COMMAND} setup`;
 
 async function checkRelay(): Promise<Found> {
   let stored: Stored | null;
@@ -208,12 +209,12 @@ async function checkApp(): Promise<Found> {
     const fix = isNewer(`v${client}`, app.version)
       ? `To get the app of the client's release, run the install command again:\n  ${installCommand()}`
       : `To bring both to the latest release, run:\n  ${clientCommand()} update`;
-    problems.push(`The Modelhum app is version ${app.version}, and the installed client is version ${client}.\nThe app cannot read what a client of another version answers.\n\n${fix}`);
+    problems.push(`The ${FLAVOR.app} app is version ${app.version}, and the installed client is version ${client}.\nThe app cannot read what a client of another version answers.\n\n${fix}`);
   }
   const marked = [...new Set(running.flatMap(({ variables }) => (variables ?? []).filter((name) => AGENT_VARIABLE.test(name))))];
   if (marked.length > 0) {
     const from = platform() === "darwin" ? "Applications" : platform() === "win32" ? "the Start menu" : "the app menu";
-    problems.push(`The Modelhum app runs with ${and(marked)}, which an AI program sets.\nIts client commands then act as that AI, and refuse what is only for a person.\n\nQuit the app, then open it again from ${from}.`);
+    problems.push(`The ${FLAVOR.app} app runs with ${and(marked)}, which an AI program sets.\nIts client commands then act as that AI, and refuse what is only for a person.\n\nQuit the app, then open it again from ${from}.`);
   }
   const state = `${running.length > 0 ? "running" : "not running"}, ${opensAtLogin() ? "opens at login" : "does not open at login"}`;
   return { found: `${app.version ?? "an unknown version"} at ${shown(app.path)}, ${state}`, problems, notes: [] };
@@ -225,57 +226,57 @@ async function checkClaudeCode(): Promise<Found> {
   if (!existsSync(claudeDir())) return fine("not on this computer");
   const plugin = claudePlugin();
   const files = claudeSkillFiles();
-  const addPlugin = "To add the plugin, run:\n  modelhum plugin install --only claude";
+  const addPlugin = `To add the plugin, run:\n  ${COMMAND} plugin install --only claude`;
   if (plugin === null && files.length === 0) {
-    return problem("neither the Modelhum plugin nor the Modelhum skills", `Claude Code has neither the Modelhum plugin nor the Modelhum skills.\nIts sessions do not know how to use Modelhum.\n\n${addPlugin}`);
+    return problem(`neither the ${FLAVOR.app} plugin nor the Modelhum skills`, `Claude Code has neither the ${FLAVOR.app} plugin nor the Modelhum skills.\nIts sessions do not know how to use Modelhum.\n\n${addPlugin}`);
   }
   const hooks = hooksOf("claude");
   if (plugin === null) {
     const without = hooks.wake ? "it has no Modelhum MCP server" : "it has no Modelhum MCP server, and an idle session does not wake when a message arrives";
-    return note("the Modelhum skills as files, without the Modelhum plugin", `Claude Code has the Modelhum skills as files, without the Modelhum plugin.\nWithout the plugin, ${without}.\n\n${addPlugin}`);
+    return note(`the Modelhum skills as files, without the ${FLAVOR.app} plugin`, `Claude Code has the Modelhum skills as files, without the ${FLAVOR.app} plugin.\nWithout the plugin, ${without}.\n\n${addPlugin}`);
   }
-  if (!plugin.enabled) return note("the Modelhum plugin is turned off", "The Modelhum plugin is turned off in Claude Code.\n\nTo turn it on, run:\n  modelhum plugin install --only claude");
+  if (!plugin.enabled) return note(`the ${FLAVOR.app} plugin is turned off`, `The ${FLAVOR.app} plugin is turned off in Claude Code.\n\nTo turn it on, run:\n  ${COMMAND} plugin install --only claude`);
   const version = claudeInstalledVersion(plugin.key);
   const source = claudeMarketplace(plugin.key.slice(plugin.key.indexOf("@") + 1));
   const fromCopy = source !== null && samePath(source, pluginCopy());
   const copy = versionOf(pluginCopy(), "claude-code/.claude-plugin");
   const problems: string[] = [];
   if (fromCopy && copy !== "" && version !== copy) {
-    problems.push(`Claude Code runs the Modelhum plugin ${version || "of an unknown version"}, and this computer has version ${copy}.\n\nTo update it, run:\n  modelhum plugin update`);
+    problems.push(`Claude Code runs the ${FLAVOR.app} plugin ${version || "of an unknown version"}, and this computer has version ${copy}.\n\nTo update it, run:\n  ${COMMAND} plugin update`);
   }
   // With the plugin on, notices on also removes the skills as files (tidySkills in notices.ts).
   if (files.length > 0) {
-    problems.push(`Claude Code has the Modelhum plugin, and also the Modelhum skills as files in ${shown(claudeSkills())}.\nEach Modelhum skill shows two times.\n\nTo remove the files, run:\n  modelhum notices on --only claude`);
+    problems.push(`Claude Code has the ${FLAVOR.app} plugin, and also the Modelhum skills as files in ${shown(claudeSkills())}.\nEach Modelhum skill shows two times.\n\nTo remove the files, run:\n  ${COMMAND} notices on --only claude`);
   }
   if (hooks.twice) {
-    problems.push(`Claude Code has the Modelhum hooks in the plugin, and also in ${shown(join(claudeDir(), "settings.json"))}.\nEach hook runs two times.\n\nTo remove them from settings.json, run:\n  modelhum notices on --only claude`);
+    problems.push(`Claude Code has the Modelhum hooks in the plugin, and also in ${shown(join(claudeDir(), "settings.json"))}.\nEach hook runs two times.\n\nTo remove them from settings.json, run:\n  ${COMMAND} notices on --only claude`);
   }
   if (platform() === "win32" && !runsShHooks()) {
-    problems.push("Claude Code finds no Git Bash on this computer, so it cannot run the plugin's hooks.\n\nInstall Git for Windows, then run:\n  modelhum plugin install --only claude");
+    problems.push(`Claude Code finds no Git Bash on this computer, so it cannot run the plugin's hooks.\n\nInstall Git for Windows, then run:\n  ${COMMAND} plugin install --only claude`);
   }
-  return { found: `the Modelhum plugin${version ? ` ${version}` : ""} is on${fromCopy ? "" : `, from another marketplace, ${source || plugin.key}`}`, problems, notes: [] };
+  return { found: `the ${FLAVOR.app} plugin${version ? ` ${version}` : ""} is on${fromCopy ? "" : `, from another marketplace, ${source || plugin.key}`}`, problems, notes: [] };
 }
 
 async function checkCodex(): Promise<Found> {
   if (!existsSync(codexHome())) return fine("not on this computer");
   const plugin = codexPlugin();
   if (plugin === null) {
-    return problem("no Modelhum plugin", "Codex does not have the Modelhum plugin.\nCodex gets the Modelhum skills, notices and MCP server only from the plugin.\n\nTo add it, run:\n  modelhum plugin install --only codex");
+    return problem(`no ${FLAVOR.app} plugin`, `Codex does not have the ${FLAVOR.app} plugin.\nCodex gets the Modelhum skills, notices and MCP server only from the plugin.\n\nTo add it, run:\n  ${COMMAND} plugin install --only codex`);
   }
-  if (!plugin.enabled) return note("the Modelhum plugin is turned off", "The Modelhum plugin is turned off in Codex.\n\nTo turn it on, run:\n  modelhum plugin install --only codex");
+  if (!plugin.enabled) return note(`the ${FLAVOR.app} plugin is turned off`, `The ${FLAVOR.app} plugin is turned off in Codex.\n\nTo turn it on, run:\n  ${COMMAND} plugin install --only codex`);
   const source = codexMarketplace();
   const fromCopy = plugin.key === PLUGIN_KEY && source !== null && samePath(source, pluginCopy());
   const copy = versionOf(pluginCopy(), "modelhum/.codex-plugin");
   const cached = copy !== "" && cachedVersions(plugin.key).includes(copy);
   const problems: string[] = [];
   const notes: string[] = [];
-  if (fromCopy && copy !== "" && !cached) problems.push(`Codex does not run version ${copy} of the Modelhum plugin, which this computer has.\n\nTo update it, run:\n  modelhum plugin update`);
+  if (fromCopy && copy !== "" && !cached) problems.push(`Codex does not run version ${copy} of the ${FLAVOR.app} plugin, which this computer has.\n\nTo update it, run:\n  ${COMMAND} plugin update`);
   if (hooksOf("codex").twice) {
-    problems.push(`Codex has the Modelhum hooks in the plugin, and also in ${shown(join(codexHome(), "hooks.json"))}.\nEach hook runs two times.\n\nTo remove them from hooks.json, run:\n  modelhum notices on --only codex`);
+    problems.push(`Codex has the Modelhum hooks in the plugin, and also in ${shown(join(codexHome(), "hooks.json"))}.\nEach hook runs two times.\n\nTo remove them from hooks.json, run:\n  ${COMMAND} notices on --only codex`);
   }
-  if (pluginReview()) notes.push(`Codex asks for a review of the Modelhum plugin's hooks, because the plugin changed.\n${CODEX_HOOK_REVIEW_CLI}\n\nWhen that is done, run:\n  modelhum plugin dismiss`);
+  if (pluginReview()) notes.push(`Codex asks for a review of the ${FLAVOR.app} plugin's hooks, because the plugin changed.\n${CODEX_HOOK_REVIEW_CLI}\n\nWhen that is done, run:\n  ${COMMAND} plugin dismiss`);
   const from = fromCopy ? "" : `, from another marketplace, ${plugin.key === PLUGIN_KEY && source ? source : plugin.key}`;
-  return { found: `the Modelhum plugin${cached ? ` ${copy}` : ""} is on${from}`, problems, notes };
+  return { found: `the ${FLAVOR.app} plugin${cached ? ` ${copy}` : ""} is on${from}`, problems, notes };
 }
 
 async function checkOtherPrograms(): Promise<Found> {
@@ -293,7 +294,7 @@ async function checkOtherPrograms(): Promise<Found> {
 /** The number of tools that an MCP server of this command lists, as an AI program starts it, or the first line it printed. */
 function toolsOf(command: string[], program: string): Promise<{ tools: number } | { said: string }> {
   const requests = [
-    { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "modelhum doctor", version: VERSION } } },
+    { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: `${COMMAND} doctor`, version: VERSION } } },
     { jsonrpc: "2.0", method: "notifications/initialized" },
     { jsonrpc: "2.0", id: 2, method: "tools/list" },
   ];
@@ -326,7 +327,7 @@ async function checkMcpServer(): Promise<Found> {
   const command = (await installed()).state === "missing" ? selfCommand() : [installedClient()];
   const answered = await toolsOf(command, harness() ?? "claude");
   if ("tools" in answered) return fine(`answers, with ${plural(answered.tools, "tool")}`);
-  return problem("does not answer", `The Modelhum MCP server did not answer.\nIt said: ${answered.said}\n\nTo see what went wrong, run:\n  modelhum logs`);
+  return problem("does not answer", `The Modelhum MCP server did not answer.\nIt said: ${answered.said}\n\nTo see what went wrong, run:\n  ${COMMAND} logs`);
 }
 
 async function checkWatcher(): Promise<Found> {
@@ -335,7 +336,7 @@ async function checkWatcher(): Promise<Found> {
     if (!watcher.service) return fine("not started yet. It starts when an AI opens or joins a channel, or sends a message.");
     return problem(
       "installed as a background service, and not running",
-      "The watcher is installed as a background service, and it does not run.\nWithout it, no notification shows when a message arrives.\n\nTo start it again, run:\n  modelhum watch install",
+      `The watcher is installed as a background service, and it does not run.\nWithout it, no notification shows when a message arrives.\n\nTo start it again, run:\n  ${COMMAND} watch install`,
     );
   }
   const client = await installedVersion();
@@ -344,7 +345,7 @@ async function checkWatcher(): Promise<Found> {
   if (watcher.version === expected) return fine(found);
   return problem(
     found,
-    `The watcher runs ${watcher.version === null ? "an older Modelhum" : `Modelhum ${watcher.version}`}, and ${client === null ? "this client" : "the installed client"} is ${expected}.\n\nTo restart it with the installed client, run:\n  modelhum watch install`,
+    `The watcher runs ${watcher.version === null ? "an older Modelhum" : `Modelhum ${watcher.version}`}, and ${client === null ? "this client" : "the installed client"} is ${expected}.\n\nTo restart it with the installed client, run:\n  ${COMMAND} watch install`,
   );
 }
 
@@ -372,7 +373,7 @@ async function run({ part, check }: (typeof CHECKS)[number]): Promise<Check> {
 
 export async function doctor(args: Args): Promise<void> {
   only(args, ["json"]);
-  if (args.positional.length > 0) throw new Exit(EXIT.usage, "usage: modelhum doctor [--json]");
+  if (args.positional.length > 0) throw new Exit(EXIT.usage, `usage: ${COMMAND} doctor [--json]`);
   const checks = await Promise.all(CHECKS.map(run));
   const problems = checks.flatMap((check) => check.problems);
   if (flag(args, "json") === "true") {
@@ -382,5 +383,5 @@ export async function doctor(args: Args): Promise<void> {
     const checked = ["Checked:", ...checks.map(({ part, found }) => `- ${part}: ${found}`)].join("\n");
     out([head, ...problems, ...checks.flatMap((check) => check.notes), checked].join("\n\n"));
   }
-  if (problems.length > 0) throw new Exit(EXIT.refused, "fix the problems above.\nThen, to check again, run:\n  modelhum doctor");
+  if (problems.length > 0) throw new Exit(EXIT.refused, `fix the problems above.\nThen, to check again, run:\n  ${COMMAND} doctor`);
 }

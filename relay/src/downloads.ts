@@ -1,9 +1,12 @@
 // Serves the files of a release, so that installing needs no access to the repository: the
 // client for each platform, the app, the skill, the installer, and their checksums.
 //
-//   GET /download/latest           the tag of the newest release, as text
-//   GET /download/latest/<file>    a file of the newest release
+//   GET /download/latest           the tag of the newest release of the relay's flavor, as text
+//   GET /download/latest/<file>    a file of that release
 //   GET /download/<tag>/<file>     a file of one release, such as /download/v0.4.0/checksums.txt
+//
+// A release holds the files of every flavor. The store keeps the tag of each flavor's newest
+// release under the flavor's latest key (latestKey in flavor.ts).
 
 export interface StoredFile {
   body: BodyInit | null;
@@ -34,14 +37,15 @@ function contentType(file: string): string {
 const refuse = (status: number, error: string, detail: string) =>
   new Response(JSON.stringify({ error, detail }), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
-async function latestTag(store: FileStore): Promise<string | null> {
-  const pointer = await store.get("latest", true);
+async function latestTag(store: FileStore, latest: string): Promise<string | null> {
+  const pointer = await store.get(latest, true);
   if (!pointer || pointer.body === null) return null;
   const tag = (await new Response(pointer.body).text()).trim();
   return TAG.test(tag) ? tag : null;
 }
 
-export async function serveDownload(request: Request, store: FileStore): Promise<Response | null> {
+/** `latest` is the key in the store that holds the tag of the newest release: latestKey() of the relay's flavor. */
+export async function serveDownload(request: Request, store: FileStore, latest = "latest"): Promise<Response | null> {
   const { pathname } = new URL(request.url);
   if (pathname !== DOWNLOAD_PREFIX && !pathname.startsWith(`${DOWNLOAD_PREFIX}/`)) return null;
   if (request.method !== "GET" && request.method !== "HEAD") return refuse(405, "method_not_allowed", "release files can only be read");
@@ -50,7 +54,7 @@ export async function serveDownload(request: Request, store: FileStore): Promise
   const [release = "", file] = parts;
 
   if (parts.length === 1 && release === "latest") {
-    const tag = await latestTag(store);
+    const tag = await latestTag(store, latest);
     if (!tag) return refuse(404, "no_release", "no release has been published here yet");
     return new Response(withBody ? `${tag}\n` : null, { status: 200, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
   }
@@ -58,7 +62,7 @@ export async function serveDownload(request: Request, store: FileStore): Promise
     return refuse(404, "not_found", "ask for /download/latest/<file> or /download/<release tag>/<file>");
   }
 
-  const tag = release === "latest" ? await latestTag(store) : release;
+  const tag = release === "latest" ? await latestTag(store, latest) : release;
   if (!tag) return refuse(404, "no_release", "no release has been published here yet");
   const found = await store.get(`${tag}/${file}`, withBody);
   if (!found) return refuse(404, "not_found", `release ${tag} has no file ${file}`);

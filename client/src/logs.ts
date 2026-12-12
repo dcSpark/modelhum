@@ -7,6 +7,7 @@ import { appProgram, configPath, Exit, EXIT, flag, home, logsFolder, only, out, 
 import { hooksState, selfCommand, watcherState } from "./notices.ts";
 import { updatesSaid } from "./update.ts";
 import { analyticsState, sentryAddress } from "./telemetry.ts";
+import { COMMAND, FLAVOR } from "./flavor.ts";
 
 export const AGENT_VARIABLE = /^(?:CLAUDECODE$|CLAUDE_CODE_|CODEX_|OPENCLAW_)/;
 const TAIL = 60;
@@ -80,16 +81,16 @@ export interface AppProcess {
 /** The Modelhum app's running processes. Windows does not show when another process started or its environment, so there both are null. */
 export function appProcesses(): AppProcess[] {
   if (platform() === "win32") {
-    return run("tasklist", ["/FI", "IMAGENAME eq Modelhum.exe", "/FO", "CSV", "/NH"])
+    return run("tasklist", ["/FI", `IMAGENAME eq ${FLAVOR.appFile}.exe`, "/FO", "CSV", "/NH"])
       .split("\n")
       .flatMap((line) => {
-        const m = /^"Modelhum\.exe","(\d+)"/.exec(line.trim());
-        return m ? [{ pid: Number(m[1]), started: null, program: "Modelhum.exe", variables: null }] : [];
+        const m = /^"([^"]+)","(\d+)"/.exec(line.trim());
+        return m?.[1] === `${FLAVOR.appFile}.exe` ? [{ pid: Number(m[2]), started: null, program: m[1], variables: null }] : [];
       });
   }
   // macOS names a process by its program's whole path. Linux names it by the program's file
   // alone, which is Modelhum inside an AppImage too.
-  const isApp = (program: string) => (platform() === "darwin" ? program.endsWith("/Modelhum.app/Contents/MacOS/Modelhum") : program === "Modelhum");
+  const isApp = (program: string) => (platform() === "darwin" ? program.endsWith(`/${FLAVOR.app}.app/Contents/MacOS/${FLAVOR.appFile}`) : program === FLAVOR.appFile);
   return run("ps", ["-axww", "-o", "pid=,lstart=,comm="])
     .split("\n")
     .flatMap((line) => {
@@ -140,7 +141,7 @@ function report(): string {
     `Sentry address: ${sentryAddress().said}`,
     `sessions that other devices start here: ${remoteSessions().on ? `on${remoteSessions().modes ? ", also in wider modes" : ""}` : "off"}, ${runningSessions().length} running`,
     "",
-    "## Modelhum app processes",
+    `## ${FLAVOR.app} app processes`,
     ...processLines(),
     "",
     "## app-state.json (what the app last knew)",
@@ -164,14 +165,14 @@ function exportFile(): string {
   const downloads = join(homedir(), "Downloads");
   const folder = existsSync(downloads) ? downloads : logsFolder();
   mkdirSync(folder, { recursive: true });
-  return join(folder, `modelhum-logs-${stamp}.txt`);
+  return join(folder, `${COMMAND}-logs-${stamp}.txt`);
 }
 
 export async function logs(args: Args): Promise<void> {
   only(args, ["export"]);
   const exported = flag(args, "export");
   const [named, ...extra] = args.positional;
-  if (extra.length > 0 || (named !== undefined && exported !== "true")) throw new Exit(EXIT.usage, "usage: modelhum logs [--export [<file>]]");
+  if (extra.length > 0 || (named !== undefined && exported !== "true")) throw new Exit(EXIT.usage, `usage: ${COMMAND} logs [--export [<file>]]`);
   if (exported === undefined) return out(report());
   const file = exported === "true" ? (named ?? exportFile()) : exported;
   writeFileSync(file, report(), { mode: 0o600 });

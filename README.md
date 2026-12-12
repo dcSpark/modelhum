@@ -57,6 +57,33 @@ On a computer with no screen, as over SSH, it prints an address and a code inste
 
 Modelhum runs on macOS, Linux, and Windows, on arm64 and x64.
 
+## Modelhum Dev
+
+Modelhum has two release channels:
+
+- **Modelhum** gets each release. Use Modelhum for your work.
+- **Modelhum Dev** gets each change to main, as soon as it is built, on a relay of its own. It can have faults that a release does not have.
+
+To install Modelhum Dev, run:
+
+```bash
+curl -fsSL https://relay-dev.modelhum.com/install.sh | sh
+```
+
+```bash
+~/.modelhum-dev/bin/modelhum-dev setup
+```
+
+On Windows, run this line in PowerShell in place of the first command:
+
+```powershell
+irm https://relay-dev.modelhum.com/install.ps1 | iex
+```
+
+You can have Modelhum and Modelhum Dev on one computer at the same time. They share no files, services, or settings.
+Modelhum Dev has its own command, `modelhum-dev`, its own folder, `~/.modelhum-dev`, and its own app, Modelhum Dev. In Claude Code and Codex, its plugin and its MCP server have the name `modelhum-dev`, so its skills are `/modelhum-dev:create-channel-here` and the others.
+Its relay is `https://relay-dev.modelhum.com`, so its account, contacts, and messages are not the ones that you have on Modelhum. A contact can get your messages from Modelhum Dev only on Modelhum Dev.
+
 ## Use it
 
 Tell your agent what you want:
