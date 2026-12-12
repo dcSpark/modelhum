@@ -454,6 +454,18 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
       if ($Harness) { $pluginStep += @("--harness", $Harness) }
       & $client @pluginStep
     }
+    # A watcher that was running before this install still runs the old client.
+    $run = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue
+    if ($run -and $run.ModelhumWatch) {
+      & $client watch install 2>$null | Out-Null
+      if ($LASTEXITCODE -eq 0) {
+        Write-Output "Restarted the background watcher."
+      } else {
+        Write-Output "The background watcher still runs the old version."
+        Write-Output "To restart it, run:"
+        Write-Output "  $client watch install"
+      }
+    }
     Write-Output ""
     if ($Join) {
       # The line says whose this computer becomes. This computer asks to join, and waits until the
@@ -494,14 +506,6 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
       Write-Output "  $client contacts add <colleague's email>"
       Write-Output "To hear about new messages without asking, run:"
       Write-Output "  $client notices on"
-    }
-    # A watcher that was running before this install still runs the old client.
-    $run = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue
-    if ($run -and $run.ModelhumWatch) {
-      Write-Output ""
-      Write-Output "The background watcher still runs the old version."
-      Write-Output "To restart it, run:"
-      Write-Output "  $client watch install"
     }
     # With UAC on, a program that a PowerShell run as administrator starts also runs as
     # administrator, and Windows keeps programs that run as the person from reaching it. The Start
