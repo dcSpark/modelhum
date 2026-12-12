@@ -6,14 +6,14 @@ import { localRelay, sqliteSql } from "../relay/src/node.ts";
 
 const FAULT = "the disk is full";
 
-async function relayWithBrokenStore() {
+async function relayWithBrokenStore(fault: () => Error = () => new Error(FAULT)) {
   const sql = sqliteSql(":memory:");
   let broken = false;
   const relay = localRelay({
     sql: {
       ...sql,
       all: <T>(query: string, ...params: SqlValue[]): T[] => {
-        if (broken) throw new Error(FAULT);
+        if (broken) throw fault();
         return sql.all<T>(query, ...params);
       },
     },
@@ -68,6 +68,53 @@ test("for an error about one mailbox, the printed line names the account and the
   assert.deepEqual(printed.mock.calls.map((call) => call.arguments), [[`relay: the mailbox of ${account} did not move:`, FAULT]]);
   assert.deepEqual(reported.map(({ where }) => where), ["a mailbox did not move"]);
   assert.equal((reported[0]!.error as Error).message, FAULT);
+});
+
+const RESET = "Durable Object reset because its code was updated.";
+
+/** An error as Cloudflare gives it for a call to a Durable Object: https://developers.cloudflare.com/durable-objects/best-practices/error-handling/ */
+const cloudflareError = (message: string, marks: { retryable?: boolean; overloaded?: boolean }) => Object.assign(new Error(message), marks);
+
+test("a call that Cloudflare marks as retryable gets 503 and a request to try again, is printed, and is not reported", async (t) => {
+  const printed = t.mock.method(console, "error", () => {});
+  const reported: { error: unknown; where: string }[] = [];
+  reportInternalErrorsTo((error, where) => reported.push({ error, where }));
+  t.after(() => reportInternalErrorsTo(() => {}));
+  const relay = await relayWithBrokenStore(() => cloudflareError(RESET, { retryable: true }));
+
+  const response = await relay.handle(askMe());
+
+  assert.equal(response.status, 503);
+  assert.equal(((await response.json()) as { error: string }).error, "unavailable");
+  assert.deepEqual(reported, []);
+  assert.deepEqual(printed.mock.calls.map((call) => call.arguments), [["relay: a call was interrupted:", RESET]]);
+});
+
+test("a call that Cloudflare marks as overloaded is still an internal error, and is reported", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const reported: { error: unknown; where: string }[] = [];
+  reportInternalErrorsTo((error, where) => reported.push({ error, where }));
+  t.after(() => reportInternalErrorsTo(() => {}));
+  const relay = await relayWithBrokenStore(() => cloudflareError("Durable Object is overloaded. Too many requests queued.", { retryable: true, overloaded: true }));
+
+  const response = await relay.handle(askMe());
+
+  assert.equal(response.status, 500);
+  assert.deepEqual(reported.map(({ where }) => where), ["internal error"]);
+});
+
+test("work that the relay drops because of a retryable call is printed, and is not reported", async (t) => {
+  const printed = t.mock.method(console, "error", () => {});
+  const reported: { error: unknown; where: string }[] = [];
+  reportInternalErrorsTo((error, where) => reported.push({ error, where }));
+  t.after(() => reportInternalErrorsTo(() => {}));
+  const account = "acc_01JDQ8Z3V5W6X7Y8Z9A0B1C2D3" as AccountId;
+  const stored = { unmoved: () => [account] } as Partial<StoredRows> as StoredRows;
+
+  await moveSome(stored, () => Promise.reject(cloudflareError("Network connection lost.", { retryable: true })));
+
+  assert.deepEqual(reported, []);
+  assert.deepEqual(printed.mock.calls.map((call) => call.arguments), [[`relay: the mailbox of ${account} did not move:`, "Network connection lost."]]);
 });
 
 const OUTBOX_TARGETS = "SELECT DISTINCT target FROM outbox WHERE owner = ?";
