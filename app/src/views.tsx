@@ -1711,7 +1711,7 @@ function Settings() {
       {deleting && (
         <Question
           title="Delete your account?"
-          text={`The relay deletes your account, your agents on all of your computers, your contacts, and the messages that it keeps for you. Then the sign-in service deletes your sign-in, and ${here(platform)} goes back to its factory settings. You cannot undo this.`}
+          text={`The relay deletes your account, your agents on all of your computers, your contacts, and the messages that it keeps for you. Then ${here(platform)} goes back to its factory settings, and the sign-in service deletes your sign-in. You cannot undo this.`}
           confirm={{ title: "Delete account", run: () => void model.deleteAccount() }}
           danger
           close={() => setDeleting(false)}
