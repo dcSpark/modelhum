@@ -1248,7 +1248,7 @@ test("Settings offers Manage account and Delete account to a person signed in on
     await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1" && document.body.textContent.includes("Manage account")`).catch(() => false), "Settings, signed in", 60_000);
     await page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Manage account").click()`);
     const opened = vic.env({}).MODELHUM_OPEN_FILE!;
-    await eventually(async () => existsSync(opened) && readFileSync(opened, "utf8").split("\n").includes("https://accounts.service.test/user"), "the account page");
+    await eventually(async () => existsSync(opened) && readFileSync(opened, "utf8").split("\n").some((line) => line === "https://accounts.service.test/user"), "the account page");
     await page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Delete").click()`);
     const question = await eventually(() => page.run<string>(`document.querySelector("[role=alertdialog]")?.innerText ?? ""`), "the question");
     assert.match(question, /Delete your account\?/);
