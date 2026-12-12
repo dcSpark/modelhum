@@ -9,10 +9,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { flavorNamed } from "../client/src/flavor.ts";
 import { messageId, PRODUCTION_NAMES, relayAndMachines, wrapped } from "./harness.ts";
+import { testRelease } from "./release.ts";
 
 const DEV = flavorNamed("dev");
 const SOURCE = join(import.meta.dirname, "../client/src/modelhum-dev.ts");
 const { relay, machine } = relayAndMachines({}, undefined, [process.execPath, [SOURCE]]);
+const updates = relayAndMachines({ installScript: '#!/bin/sh\nprintf "%s" "$MODELHUM_UPDATE_FROM" > "$MODELHUM_HOME/update-from"\n' }, testRelease("v9.9.9").store, [process.execPath, [SOURCE]]);
 
 /** The command that a hook or a service runs, quoted as the client writes it on macOS and Linux. */
 const SELF = [process.execPath, SOURCE].map((word) => (/^[A-Za-z0-9_./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`)).join(" ");
@@ -176,4 +178,14 @@ test("the watcher's service and the app's entry at login have Modelhum Dev's lab
   }
   await dee.ok(["app", "uninstall"], undefined, { MODELHUM_APP: app });
   assert.equal(existsSync(entry), false);
+});
+
+test("update tells the installer the version of modelhum-dev, the client that it replaces", async () => {
+  const kim = updates.machine("kim");
+  const folder = join(kim.userHome, DEV.home);
+  mkdirSync(join(folder, "bin"), { recursive: true });
+  writeFileSync(join(folder, "bin", process.platform === "win32" ? `${DEV.command}.exe` : DEV.command), "#!/bin/sh\necho 0.44.0-dev.4\n", { mode: 0o755 });
+  const result = await kim.run(["update"], undefined, { MODELHUM_HOME: "" });
+  assert.equal(readFileSync(join(folder, "update-from"), "utf8"), "0.44.0-dev.4", `${result.stderr}${result.stdout}`);
+  assert.deepEqual(productionNamesIn(result.stdout + result.stderr), []);
 });
