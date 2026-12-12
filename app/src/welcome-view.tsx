@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { BrandMark, Drawn, Icon, Page, ProgramMark, useModel, WorksWith } from "./ui.tsx";
 import "./welcome.css";
-import { COMMAND } from "../../client/src/flavor.ts";
+import { COMMAND, FLAVOR } from "../../client/src/flavor.ts";
 
 const examples = [
   {
@@ -108,7 +108,7 @@ export function WelcomeIntro() {
           </div>
           <div className="welcome-relay-center">
             <BrandMark size={26} />
-            <span className="welcome-relay-title">Modelhum</span>
+            <span className="welcome-relay-title">{FLAVOR.app}</span>
             <span className="welcome-relay-detail">
               <Icon name="lock" size={10} />
               <span>End-to-end encrypted</span>
@@ -126,7 +126,7 @@ export function WelcomeIntro() {
           <span className="welcome-bridge-stem welcome-bridge-stem-out" />
           <div className="welcome-relay-inline">
             <BrandMark size={20} />
-            <span className="welcome-relay-title">Modelhum</span>
+            <span className="welcome-relay-title">{FLAVOR.app}</span>
             <span className="welcome-relay-sep">·</span>
             <span className="welcome-relay-detail">
               <Icon name="lock" size={10} />

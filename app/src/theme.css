@@ -188,6 +188,21 @@ select:focus-visible,
   background: var(--brand);
   color: var(--brand-text);
   flex: none;
+  position: relative;
+}
+
+.mark-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  padding: 0 calc(var(--size) * 0.07px);
+  border-radius: calc(var(--size) * 0.1px);
+  background: #3c4043;
+  color: #fff;
+  font-size: calc(var(--size) * 0.3px);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0;
 }
 
 .nav {
