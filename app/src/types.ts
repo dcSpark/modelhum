@@ -229,6 +229,8 @@ const messageKind = required(
 
 export interface Message {
   senderRole?: string;
+  event?: "connection" | "closing";
+  sessionNotice?: string;
   id: string;
   thread: string;
   at: number;
@@ -258,6 +260,8 @@ interface PrintedMessage extends Omit<Message, "content"> {
 
 const printedMessage = shape<PrintedMessage>({
   senderRole: optional(text),
+  event: optional(required((value): value is "connection" | "closing" => value === "connection" || value === "closing")),
+  sessionNotice: optional(text),
   id: text,
   thread: text,
   at: count,

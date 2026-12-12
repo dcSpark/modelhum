@@ -36,6 +36,8 @@ export interface ChannelEnd {
   lastAt: number;
   at: number;
   sent: string[];
+  connectionId?: string;
+  closingIds?: string[];
   seat?: string;
   room?: RoomState;
 }
@@ -131,7 +133,13 @@ export const pendingJoins = (config: Config, channel: string): string[] =>
   rawEnds().filter(isPendingJoin).filter((join) => join.channel === channel && join.owner === config.keys.sign.public).map((join) => join.last);
 
 export function loadEnds(): ChannelEnd[] {
-  return rawEnds().filter(isEnd).map((end) => ({ ...end, peerKeys: isPublicKeys(end.peerKeys) ? end.peerKeys : undefined, sent: Array.isArray(end.sent) ? end.sent.filter((id) => typeof id === "string" && MESSAGE_ID.test(id)) : [] }));
+  const ids = (value: unknown) => Array.isArray(value) ? value.filter((id): id is string => typeof id === "string" && MESSAGE_ID.test(id)) : [];
+  return rawEnds().filter(isEnd).map((end) => ({
+    ...end,
+    peerKeys: isPublicKeys(end.peerKeys) ? end.peerKeys : undefined,
+    sent: ids(end.sent),
+    closingIds: end.closingIds ? ids(end.closingIds) : undefined,
+  }));
 }
 
 /**
@@ -181,7 +189,11 @@ export function updateEnds<T>(change: (ends: ChannelEnd[], pending: PendingJoin[
     const joins = rawEnds().filter(isPendingJoin);
     const result = change(ends, joins);
     const oldest = Date.now() - SENT_KEPT_MS;
-    for (const end of ends) end.sent = end.sent.filter((id) => idTime(id) > oldest);
+    for (const end of ends) {
+      end.sent = end.sent.filter((id) => idTime(id) > oldest);
+      if (end.connectionId && !end.sent.includes(end.connectionId)) delete end.connectionId;
+      if (end.closingIds) end.closingIds = end.closingIds.filter((id) => idTime(id) > oldest);
+    }
     // A pending join stays until its agent takes the joined end of its channel. On a channel to itself, the end that opened it is the agent's too.
     const pending = joins.filter((join) => !ends.some((end) => end.channel === join.channel && end.owner === join.owner && end.role === "joined"));
     writeAtomic(endsFile(), `${JSON.stringify([...ends, ...pending], null, 2)}\n`);
@@ -288,12 +300,15 @@ export async function learn(config: Config, messages: Heard[]): Promise<void> {
   if (apply(loadEnds())) await updateEnds(apply);
 }
 
-export async function noteSent(config: Config, session: string | null, message: { id: string; thread: string; to: string; peerKeys: PublicKeys }): Promise<void> {
+export async function noteSent(config: Config, session: string | null, message: { id: string; thread: string; to: string; peerKeys: PublicKeys; closing?: boolean }): Promise<void> {
   if (endsOf(loadEnds(), message.thread, config).length === 0) return;
   const at = Date.now();
   await updateEnds((ends) => {
     const here = endFor(ends, message.thread, config, session);
-    if (here) here.sent.push(message.id);
+    if (here) {
+      here.sent.push(message.id);
+      if (message.closing) (here.closingIds ??= []).push(message.id);
+    }
     for (const end of endsOf(ends, message.thread, config)) {
       if (!end.peerKeys || sameKeys(end.peerKeys, message.peerKeys)) {
         end.peer = message.to;

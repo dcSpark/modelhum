@@ -1,3 +1,4 @@
+import { displayName } from "../../client/src/display-name.ts";
 import { useState, type ReactNode } from "react";
 import {
   ago,
@@ -21,6 +22,7 @@ import {
   problemText,
   sideAI,
   sideOwner,
+  sideSession,
   type AppModel,
   type ChannelItem,
   type ChannelMember,
@@ -28,7 +30,7 @@ import {
 } from "./model.ts";
 import { PROGRAM_ICONS } from "./program-icons.ts";
 import type { Message } from "./types.ts";
-import { Menu, CopyBox, Drawn, Empty, Icon, MiddleCut, Pill, Question, Sheet, useContextMenu, useModel, VersionLabel, when } from "./ui.tsx";
+import { graphemes, Menu, CopyBox, Drawn, Empty, Icon, MiddleCut, Pill, Question, Sheet, useContextMenu, useModel, VersionLabel, when } from "./ui.tsx";
 
 const memberCountLabel = (count: number): string => (count === 1 ? "1 member" : `${count} members`);
 const pendingJoinLabel = (count: number): string => (count === 1 ? "1 join request" : `${count} join requests`);
@@ -56,8 +58,9 @@ export function Channels() {
       {renaming && <Question title="Rename channel" text={`This name stays on ${here(platform)}. Clear it to use the original title.`}
         field={{ start: titleOf(renaming), placeholder: channelTitle(renaming) }}
         confirm={{ title: "Save", run: (name) => {
+          if (name.trim() === titleOf(renaming)) return;
           const key = channelLabelKey(renaming.id);
-          if (name.trim()) localStorage.setItem(key, name.trim());
+          if (displayName(name)) localStorage.setItem(key, name.trim());
           else localStorage.removeItem(key);
           setQuery("");
         } }} close={() => setRenaming(null)} />}
@@ -176,7 +179,7 @@ function StartGuide({ close }: { close: () => void }) {
   </Sheet>;
 }
 
-const titleOf = (channel: ChannelItem) => localStorage.getItem(channelLabelKey(channel.id)) || channelTitle(channel);
+const titleOf = (channel: ChannelItem) => displayName(localStorage.getItem(channelLabelKey(channel.id))) ?? channelTitle(channel);
 
 interface ChannelActions {
   channel: ChannelItem;
@@ -264,7 +267,8 @@ function ChannelRow(props: ChannelActions & { selected: boolean }) {
   const title = titleOf(channel);
   const time = closed ? channel.closesAt : channel.conversation?.last.at ?? channel.opened;
   const waiting = channel.state === "waiting";
-  const second = channel.joiner?.session;
+  const second = channel.joiner && (channel.joiner.session || channel.joiner.folder !== channel.opener.folder)
+    ? sideSession(channel.joiner) : null;
   const names = participants(channel);
   const summary = [names === title ? null : names, second && second !== title ? second : null].filter(Boolean).join(" · ");
   return <>
@@ -632,19 +636,16 @@ function ChannelDetail(props: ChannelActions & { messages: Message[] }) {
   );
 }
 
-function channelEvent(message: Message) {
-  if ("held" in message.content) return null;
-  const { title, text } = message.content;
-  if (title === `Connected to channel ${message.thread}` && text.startsWith(`${message.from.address} connected to this channel from `)) return "Connection message";
-  if ((title === "Closed this channel" || title === "Left this channel") && text.endsWith("Neither side can send on it now.")) return "Closing message";
-  return null;
+function messagePreview(text: string) {
+  const end = text.length > 520 ? graphemes.segment(text).containing(520)!.index : text.length;
+  return text.slice(0, end).split("\n", 8).join("\n").replace(/\r$/, "");
 }
 
 function Transcript({ messages, channel, title }: { messages: Message[]; channel: ChannelItem; title: string }) {
   return <div className="transcript">
     {messages.map((message, index) => {
       const previous = messages[index - 1];
-      const grouped = previous && !channelEvent(previous) && previous.from.address === message.from.address &&
+      const grouped = previous && !previous.event && previous.from.address === message.from.address &&
         previous.senderRole === message.senderRole && messageSender(previous, channel) === messageSender(message, channel) &&
         message.at - previous.at < 5 * 60_000 && new Date(previous.at).toDateString() === new Date(message.at).toDateString();
       return <MessageEntry key={message.id} message={message} channel={channel} title={title} grouped={!!grouped} />;
@@ -661,21 +662,22 @@ function delivery(message: Message): string {
 
 function MessageEntry({ message, channel, grouped, title }: { message: Message; channel: ChannelItem; grouped: boolean; title: string }) {
   const [expanded, setExpanded] = useState(false);
-  const content = message.content;
+  const content = message.sessionNotice && "text" in message.content ? { title: "", text: message.sessionNotice } : message.content;
   const sender = messageSender(message, channel);
   const side = channel.members.find(({ side }) => side.address === message.from.address)?.side;
-  const preview = "text" in content ? content.text.slice(0, 520).split("\n", 8).join("\n") : "";
+  const preview = "text" in content ? messagePreview(content.text) : "";
   const long = "text" in content && content.text.length > preview.length;
-  const event = channelEvent(message);
+  const event = message.event && (message.event === "connection" ? "Connection message" : "Closing message");
   const meta = <>
     <div className="select">{messageRoute(message, channel)} · {when(message.at)} · {delivery(message)}</div>
     <div className="select">{message.from.address} → {message.to.address}</div>
     {message.client && <div>Modelhum {message.client}</div>}
+    {message.sessionNotice && "text" in message.content && <div className="select as-written">{message.content.text}</div>}
   </>;
   const status = <>
     {message.state === "undelivered" && <Pill text="Not delivered" tone="warn" />}
     {!message.encrypted && <span className="warn">Not encrypted</span>}
-    {message.incoming && message.from.email !== message.to.email && !message.from.verified && <span className="warn">Unverified email</span>}
+    {message.incoming && message.seq === undefined && message.from.email !== message.to.email && !message.from.verified && <span className="warn">Unverified email</span>}
   </>;
   if (event && "text" in content) {
     return <details className="channel-event small secondary">
@@ -700,6 +702,7 @@ function MessageEntry({ message, channel, grouped, title }: { message: Message; 
       {"held" in content ? <>
         <span className="warn">This message can't be shown.</span>
         <HeldReason why={content.held} />
+        <RemoveHeld message={message} />
       </> : <>
         {content.title && content.title !== title && <strong className="select">{content.title}</strong>}
         <div className="select as-written">{long && !expanded ? preview + "…" : content.text}</div>
@@ -707,6 +710,24 @@ function MessageEntry({ message, channel, grouped, title }: { message: Message; 
       </>}
     </div>
   </article>;
+}
+
+function RemoveHeld({ message }: { message: Message }) {
+  const { model } = useModel();
+  const [confirming, setConfirming] = useState(false);
+  const computer = here(model.platform);
+  return <>
+    <button type="button" className="link" onClick={() => setConfirming(true)}>Remove from {computer}…</button>
+    {confirming && <Question
+      title={`Remove this held message from ${computer}?`}
+      text={message.seq === undefined
+        ? "The sender keeps their copy and sees this message as read. Other messages stay in your AI’s inbox."
+        : "Only this message is removed. This also marks all earlier messages in the group as read for your AIs on this computer."}
+      confirm={{ title: "Remove", run: () => void model.deleteHere(message.id) }}
+      danger
+      close={() => setConfirming(false)}
+    />}
+  </>;
 }
 
 /** Why the client held a message, behind a toggle. The reason is the client's own words, and holds nothing that a sender wrote. */

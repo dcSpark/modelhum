@@ -1874,6 +1874,10 @@ test("My Devices groups connected AIs by computer and keeps available programs s
     assert.equal(await page.run(`document.querySelectorAll(".routes .route").length`), 3);
     await page.run(`document.querySelector(".route .menu button").click()`);
     await eventually(() => page.run<boolean>(`document.querySelectorAll(".route [role=menuitem]").length === 5`), "all five default choices");
+    await page.run(`document.querySelector(".add-device-tile").click()`);
+    await eventually(() => page.run<boolean>(`!!document.querySelector("[role=dialog] .link")`), "device setup");
+    await page.run(`[...document.querySelectorAll("[role=dialog] button")].find(b => b.innerText.trim() === "Set up with an AI instead").click()`);
+    await eventually(() => page.run<boolean>(`document.querySelector("[role=dialog] .copybox .said")?.textContent.includes("--join hi_")`), "new computer invite line");
     assert.deepEqual(page.problems, []);
   } finally {
     await page.close();

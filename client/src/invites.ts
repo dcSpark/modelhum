@@ -90,7 +90,7 @@ const noteAnswered = (id: string): Promise<void> =>
     writeAtomic(answeredPath(), `${JSON.stringify(kept, null, 2)}\n`, 0o600);
   });
 
-/** What `modelhum agents invite --json` prints, and the app puts in the line under Add an AI. */
+/** What `modelhum agents invite --json` prints, and the app puts in the line under Add a device. */
 export interface MadeInvite {
   token: string;
   id: string;
@@ -278,7 +278,8 @@ const numbered = (name: string, n: number) => (n === 1 ? name : `${name.slice(0,
 /** The request that this computer makes, as join.json holds it. */
 const requestFor = (p: Pending): JoinRequest => requestOf({ secret: "", fingerprint: p.fingerprint, invite: p.invite }, p, publicKeysOf(p.keys));
 
-const NEW_LINE = "Ask the person for a new line.\nThey make one in the Modelhum app under Add an AI, or on a machine that is set up with:\n  modelhum agents invite";
+export const INVITE_HELP = "In the Modelhum app, open My Devices, choose Add a device, then Set up with an AI instead.\nOn a machine that is set up, you can also run:\n  modelhum agents invite";
+const NEW_LINE = "Ask the person for a new line.\n" + INVITE_HELP;
 
 /** Asks the relay to join with the line, as the device asked for, or, for a name that the computer gave and another machine has, that name with -2, -3 and so on (rule A-15). */
 async function ask(p: Pending, line: Line, chosen: boolean): Promise<Pending> {

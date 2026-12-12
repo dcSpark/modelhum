@@ -53,6 +53,12 @@ test("A-23: a device starts a session on another device of the person, which con
   const asked = await home.ok(["start-session-on-device", "sol-away", "--program", "codex", "--wait", "0"], undefined, claude("asks"));
   assert.match(asked, /^Asked sol@acme\.test\/sol-away\/\S+ to start Codex on sol-away, with no person at it\.\nIt can read files, change files in its folder, and use the network\.\n/);
   const channel = threadId(asked);
+  for (const computer of [home, away]) {
+    const { conversations } = JSON.parse(await computer.ok(["channels", "--json"]));
+    assert.equal(conversations.length, 1);
+    assert.equal(conversations[0].subject, undefined);
+    assert.equal(conversations[0].last.sessionNotice, "Requested a new Codex session.");
+  }
 
   await away.ok(["watch", "--once"], undefined, programs.env);
   const started = await programs.started();

@@ -104,7 +104,7 @@ import { update } from "./update.ts";
 import { logs } from "./logs.ts";
 import { forgetLink, setupInBrowser } from "./link.ts";
 import { parseToken, type Line } from "./join.ts";
-import { approveJoin, declineJoin, forgetInvite, joinWithLine, listJoins, makeInvite } from "./invites.ts";
+import { INVITE_HELP, approveJoin, declineJoin, forgetInvite, joinWithLine, listJoins, makeInvite } from "./invites.ts";
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
 import { folderHere } from "./sessions.ts";
 import { remoteSessionsCommand, startSessionOnDevice } from "./start-session.ts";
@@ -225,7 +225,7 @@ async function setup(args: Args): Promise<SetupOutcome> {
   if (given !== undefined && !line) {
     throw new Exit(
       EXIT.usage,
-      "--invite takes the invite from the line.\nThe invite is hi_, 43 letters and digits, a dot, and 32 more.\n\nThe Modelhum app gives the line under Add an AI.\nOn a machine that is set up, you can also run:\n  modelhum agents invite",
+      "--invite takes the invite from the line.\nThe invite is hi_, 43 letters and digits, a dot, and 32 more.\n\n" + INVITE_HELP,
     );
   }
   if (line && email) throw new Exit(EXIT.usage, "--invite takes no --email.\nThe line says whose computer this becomes.");
@@ -1261,7 +1261,7 @@ async function closeChannel(args: Args): Promise<void> {
     allowed: new Set<string>(),
   };
   const sent = await deliver(config, draft, { to: end.peer, re: end.last, thread: channel, channel: "resume", peerKeys: end.peerKeys, newAgent: false });
-  await noteSent(config, sessionHere(), sent);
+  await noteSent(config, sessionHere(), { ...sent, closing: true });
   const closed = await api<{ closesAt: number }>(config.relay, "POST", "/v1/channels/close", { token: config.token, body: at === undefined ? { thread: channel } : { thread: channel, at } });
   if (when) return out(`The channel ${channel} closes at ${new Date(closed.closesAt).toISOString()} (${fromNow(closed.closesAt)}).\nTold ${end.peer} in message ${sent.id}.`);
   out(`${word === "left" ? "Left" : "Closed"} the channel ${channel} with ${end.peer}.\nTold ${end.peer} in message ${sent.id}.\nNeither end can send on it now.`);
@@ -1448,7 +1448,7 @@ function finishJoin(config: Config, id: string, sent: { to: string; thread: stri
     if (!sent) return;
     const now = Date.now();
     for (const side of endsOf(ends, sent.thread, config)) Object.assign(side, { last: id, lastAt: now, peer: sent.to, peerKeys: sent.peerKeys });
-    const joined = { channel: sent.thread, owner: config.keys.sign.public, session: join!.session ?? null, folder: join!.folder, peer: sent.to, peerKeys: sent.peerKeys, trust: join!.trust, last: id, lastAt: now, at: now, sent: [id], role: "joined" as const };
+    const joined = { channel: sent.thread, owner: config.keys.sign.public, session: join!.session ?? null, folder: join!.folder, peer: sent.to, peerKeys: sent.peerKeys, trust: join!.trust, last: id, lastAt: now, at: now, sent: [id], connectionId: id, role: "joined" as const };
     const there = endsOf(ends, sent.thread, config).find((end) => end.role === "joined");
     if (there) Object.assign(there, { ...joined, sent: [...new Set([...there.sent, id])] });
     else ends.push(joined);

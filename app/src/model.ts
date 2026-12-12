@@ -10,6 +10,7 @@
 // Nothing here draws, and nothing here knows the program around the window: that is Backend. So
 // the tests run this file as it is, in Node, with a stand-in for that program.
 
+import { displayName } from "../../client/src/display-name.ts";
 import { CODEX_HOOK_REVIEW } from "../../client/src/codex-hook-review.ts";
 import type { AppEvent, Backend, Launch, Output, Platform, Tray, TrayDot, TrayRow } from "./backend.ts";
 import { ClerkSignIn } from "./signin.ts";
@@ -723,7 +724,9 @@ export const channelComputers = (channel: ChannelItem): string => {
   return channel.joiner ? `${sideComputer(channel.opener)} ↔ ${sideComputer(channel.joiner)}` : sideComputer(channel.opener);
 };
 /** A session as Channels names it: its name, else the last part of its folder. */
-export const sideSession = (side: ChannelSide): string | null => side.session ?? (side.folder === null ? null : (side.folder.split(/[\\/]/).filter(Boolean).pop() ?? side.folder));
+export function sideSession(side: ChannelSide): string | null {
+  return displayName(side.session) ?? displayName(side.folder?.split(/[\\/]/).filter(Boolean).pop() ?? side.folder);
+}
 /**
  * ["Fix the relay", "Review notes"]: the sessions that hold a channel whose ends are all on this
  * computer, opener first, or the one that waits. Null when an end is on another computer, for a
@@ -759,8 +762,8 @@ export const channelListEmpty = (list: ChannelList): boolean => list.groups.ever
 export const findChannel = (list: ChannelList, id: string | null): ChannelItem | null => list.groups.flatMap((group) => group.items).find((item) => item.id === id) ?? null;
 
 export function channelTitle(channel: ChannelItem): string {
-  return channel.opener.session?.trim() || channel.joiner?.session?.trim() || channel.conversation?.subject ||
-    sideSession(channel.opener) || (channel.joiner && sideSession(channel.joiner)) || channelNames(channel);
+  return displayName(channel.conversation?.subject) ?? displayName(channel.opener.session) ?? displayName(channel.joiner?.session) ??
+    sideSession(channel.opener) ?? (channel.joiner && sideSession(channel.joiner)) ?? channelNames(channel);
 }
 
 export function approvalsHere(channel: ChannelItem): number {
@@ -780,15 +783,17 @@ export function firstShown(list: ChannelList): string | null {
 
 export function messageSender(message: Message, channel: ChannelItem): string {
   if (isGroupChannel(channel) || message.mentions !== undefined) return messageRoute(message, channel);
-  const { opener, joiner } = channel;
-  if (joiner && opener.address === joiner.address) {
-    const side = [opener, joiner].find((s) => s.role === message.senderRole);
-    if (!side) return sideAI(opener);
-    const name = sideSession(side);
-    const distinct = name && sideSession(opener) !== sideSession(joiner);
-    return sideAI(side) + " · " + (distinct ? name : side === opener ? "Session 1" : "Session 2");
-  }
-  return sideName(message.from, message);
+  return sessionSender(message, channel) ?? sideName(message.from, message);
+}
+
+function sessionSender(message: Message, channel?: ChannelItem | null): string | null {
+  if (!channel || !message.senderRole) return null;
+  const sides = channel.members.map((member) => member.side).filter((side) => side.address === message.from.address);
+  const sender = sides.find((side) => side.role === message.senderRole);
+  if (!sender || sides.length < 2) return null;
+  const name = sideSession(sender);
+  const unique = name && sides.every((side) => side === sender || sideSession(side) !== name);
+  return sideAI(sender) + " · " + (unique ? name : sender.role === "opened" ? "Session 1" : "Session 2");
 }
 
 const labelPrefix = "modelhum.channel.";
@@ -846,12 +851,13 @@ export function formatMentions(mentions: string[], channel?: ChannelItem | null)
 /** Who sent a message and who it targets: "from → to" for 1:1, or mentions / all / FYI for group messages. */
 export function messageRoute(message: Message, channel?: ChannelItem | null): string {
   const isRoomMessage = message.mentions !== undefined || message.kind !== undefined || message.seq !== undefined;
-  if (!isRoomMessage) return `${sideName(message.from, message)} → ${sideName(message.to, message)}`;
+  const session = sessionSender(message, channel);
+  if (!isRoomMessage) return `${session ?? sideName(message.from, message)} → ${sideName(message.to, message)}`;
   const fromMember = channel?.members.find((member) => member.side.address.toLowerCase() === message.from.address.toLowerCase());
-  const from =
+  const from = session ?? (
     fromMember && !fromMember.side.own && fromMember.side.person
       ? fromMember.side.person
-      : sideName(message.from, message);
+      : sideName(message.from, message));
   const mentions = message.mentions ?? [];
   const targets = mentions.length > 0 ? formatMentions(mentions, channel) : null;
   if (message.kind === "fyi") return targets ? `${from} → ${targets} (FYI)` : `${from} (FYI)`;
