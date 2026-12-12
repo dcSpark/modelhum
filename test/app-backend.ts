@@ -127,9 +127,7 @@ export function fakeClerk(people: Record<string, string> = {}) {
         case "POST /client/sessions/sess_ID/remove":
           session = null;
           return answer({ status: "removed" });
-        // DELETE /v1/me, as Clerk's Frontend API takes it from a client that sends only GET and POST.
-        case "POST /me": {
-          if (query._method !== "DELETE") return refuse(405, "method_not_allowed", "Only DELETE.");
+        case "DELETE /me": {
           if (!session || query._clerk_session_id !== session.id) return refuse(404, "resource_not_found", "No such session.");
           const { email } = session;
           delete people[email];

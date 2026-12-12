@@ -128,14 +128,10 @@ export class ClerkSignIn {
     return answer.jwt;
   }
 
-  /**
-   * Deletes the person's account at the sign-in service, which signs this app out. Clerk's
-   * Frontend API takes a DELETE as a POST with `_method`, as Clerk's own client sends it
-   * (packages/clerk-js/src/core/fapiClient.ts), and the app sends only GET and POST.
-   */
+  /** Deletes the person's account at the sign-in service, which signs this app out. */
   async deleteUser(): Promise<void> {
     if (!this.session) throw new Error("Nobody is signed in.");
-    await this.ask("POST", "/me", { query: { _method: "DELETE", _clerk_session_id: this.session.id } });
+    await this.ask("DELETE", "/me", { query: { _clerk_session_id: this.session.id } });
     this.end();
     await this.backend.clerkForget(this.key);
     this.tell();

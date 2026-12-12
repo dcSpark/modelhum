@@ -315,6 +315,7 @@ fn method(method: &str) -> &'static str {
     match method {
         "GET" => "GET",
         "POST" => "POST",
+        "DELETE" => "DELETE",
         _ => "other",
     }
 }
@@ -569,7 +570,7 @@ mod tests {
         assert_eq!(super::route("/v1/contacts/accept", super::RELAY_WORDS), "/v1/contacts/accept");
         assert_eq!(super::route("/v1/channels/ch_01J8ZZ/messages?after=ana%40acme.test", super::RELAY_WORDS), "/v1/channels/:id/messages");
         assert_eq!(super::route("/client/sessions/sess_2abc/tokens", super::CLERK_WORDS), "/client/sessions/:id/tokens");
-        assert_eq!(super::route("/me?_method=DELETE", super::CLERK_WORDS), "/me");
+        assert_eq!(super::route("/me", super::CLERK_WORDS), "/me");
         assert_eq!(super::route("/v1/accounts/delete", super::RELAY_WORDS), "/v1/accounts/delete");
     }
 
