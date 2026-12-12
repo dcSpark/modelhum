@@ -58,7 +58,9 @@ test("modelhum mcp answers initialize, and lists the app's actions as tools, wit
   const started = answer(0).result!;
   assert.equal(started.protocolVersion, "2025-06-18");
   assert.deepEqual(started.capabilities, { tools: {} });
-  assert.deepEqual(started.serverInfo, { name: "modelhum", version: "dev" });
+  const server = started.serverInfo as { name: string; version: string };
+  assert.equal(server.name, "modelhum");
+  assert.match(server.version, /^(dev|\d+\.\d+\.\d+(-dev\.\d+)?)$/, "dev from source, or the version of a built client");
   const newest = answer(3).result!.protocolVersion as string;
   assert.match(newest, /^\d{4}-\d{2}-\d{2}$/);
   assert.notEqual(newest, "1999-01-01", "a version that it does not know gets its newest");
