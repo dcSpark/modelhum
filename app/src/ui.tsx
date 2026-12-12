@@ -239,7 +239,7 @@ export function Page({ title, action, children }: { title: string; action?: { ti
   );
 }
 
-const graphemes = new Intl.Segmenter();
+export const graphemes = new Intl.Segmenter();
 
 /**
  * One line of text that loses its middle when it does not fit, so that its start and its end

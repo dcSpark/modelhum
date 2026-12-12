@@ -13,7 +13,7 @@ import { startIngest } from "./ingest.ts";
 import { newAgentKeys } from "../client/src/seal.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
 import { runOnce } from "../app/src/perform.ts";
-import { BIN, BIN_ARGS, installClient, messageId, PATH_WITHOUT_MODELHUM, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
+import { BIN, BIN_ARGS, installClient, messageId, PATH_WITHOUT_MODELHUM, relayAndMachines, threadId, until, waitingJoin, wrapped } from "./harness.ts";
 
 /** Where build-app.sh leaves the app: a bundle on macOS, and the program itself elsewhere. */
 const BUILT = process.env.MODELHUM_APP ?? join(import.meta.dirname, "../dist", process.platform === "darwin" ? "Modelhum.app" : process.platform === "win32" ? "Modelhum.exe" : "Modelhum");
@@ -488,12 +488,12 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
   // which Claude Code holds. Her message to Codex opened one, which waits for a session of Codex. Bob's held message
   // came as an older client's, and it waits for a session of Claude Code. Nothing a held message's sender wrote shows.
   assert.deepEqual(seen.menu.slice(0, 6).map((line) => line.replace(/ · (now|just now|\d+[mhd]|\d+[mhd] ago)$/, " · <age>")), [
-    "[active] Claude Code ↔ main · ana ↔ bob · Bob Lee",
-    "Waits for Claude Code · They were migrated by hand. · <age>",
     "[waiting] main ↔ Claude Code · bob · Bob Lee ↔ ana",
     "Connect a Claude Code session to read it",
     "[waiting] Claude Code ↔ Codex",
     "Connect a Codex session to read it",
+    "[active] Claude Code ↔ main · ana ↔ bob · Bob Lee",
+    "Waits for Claude Code · They were migrated by hand. · <age>",
   ]);
   assert.ok(!seen.menu.includes("Unread"), "the menu has no group of conversations outside channels");
 
@@ -606,12 +606,12 @@ test("a client whose answer the app cannot read is not taken for a missing clien
   assert.match(seenIn(action.out).problem, /^The modelhum client is not installed on this (Mac|PC|computer)/);
 });
 
-test("the tray carries the number of unread messages and of requests that wait", { skip }, async () => {
+test("the tray does not count messages waiting for an AI", { skip }, async () => {
   const quiet = await press(machine("zed"), person("zed@acme.test", "Zed"), "show");
   assert.deepEqual(quiet.tray, { title: "", tooltip: "Modelhum" });
   const busy = await press(ana, anaToken(), "show");
   assert.equal(busy.unread, 1);
-  assert.deepEqual(busy.tray, { title: "1", tooltip: "Modelhum: 1 unread message" });
+  assert.deepEqual(busy.tray, { title: "", tooltip: "Modelhum" });
 });
 
 test("P-23: each computer shows the version of Modelhum that its newest message came from, and one older than this computer's is marked", () => {
@@ -705,19 +705,19 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
   ];
   const list = menu(ends, conversations);
   assert.deepEqual(menuLines(list), [
-    "[active] Claude Code ↔ Codex · Fix the relay ↔ notes",
-    "Waits for Claude Code · Review notes · 31m ago",
     "[waiting] Claude Code · Deploy the worker",
     "Waits for the other AI to connect",
+    "[active] Claude Code ↔ Codex · Fix the relay ↔ notes",
+    "Waits for Claude Code · Review notes · 31m ago",
     "[idle] Grok ↔ Claude Code · vm ↔ studio",
     "Idle · Can we move the retries out of… · 2d ago",
     "vm wants to join · Approve in Modelhum…",
     "kit wants to join · Approve on the computer that made the line",
   ]);
   // Each channel's row opens it, and a newer release is offered.
-  assert.deepEqual([list.channels.map((c) => c.thread), list.update], [["thr_1", "thr_w", "thr_2"], "Update to 9.9.9"]);
+  assert.deepEqual([list.channels.map((c) => c.thread), list.update], [["thr_w", "thr_1", "thr_2"], "Update to 9.9.9"]);
 
-  // Two more: one with another person's AI, which waits for it, and one idle for nine days. Three show, active first, newest first.
+  // Two more: one with another person's AI, which waits for it, and one idle for nine days. The three most recent show.
   const more = menu(
     [...ends, end("thr_3", claude, bob, "opened", now - 20 * minute), end("thr_4", codex, grok, "opened", now - 10 * day)],
     [...conversations, conversation("thr_3", 0, now - 10 * 1000, claude, bob, "", "Done"), conversation("thr_4", 0, now - 9 * day, grok, codex, "Old", "")],
@@ -725,10 +725,10 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
   assert.deepEqual(menuLines(more).slice(0, 7), [
     "[active] Claude Code ↔ main · studio ↔ laptop · Bob Lee",
     "Waits for Bob Lee's main · Done · just now",
-    "[active] Claude Code ↔ Codex · Fix the relay ↔ notes",
-    "Waits for Claude Code · Review notes · 31m ago",
     "[waiting] Claude Code · Deploy the worker",
     "Waits for the other AI to connect",
+    "[active] Claude Code ↔ Codex · Fix the relay ↔ notes",
+    "Waits for Claude Code · Review notes · 31m ago",
     "2 more in Modelhum…",
   ]);
 });
@@ -1207,7 +1207,12 @@ test("the window draws each section, and the sign-in screen", { skip: onlyWithPi
     assert.equal(seen.section, section);
     assert.ok(picture.length > 20_000, `${section} is more than an empty window`);
     assert.deepEqual(nav.slice(0, 2), ["Welcome", "How To Use It"]);
-    if (section === "devices") assert.match(text, /Modelhum dev/);
+    if (section === "devices") {
+      assert.doesNotMatch(text, /Modelhum dev|Remove all…|ana@acme.test\/ana\//);
+      const details = await drawn(ana, anaToken(), "section-device-details", section, ["show"], {}, ["Details"]);
+      assert.match(details.text, /Modelhum dev/);
+      assert.match(details.text, /ana@acme.test\/ana\/codex/);
+    }
   }
   // A run for a picture uses nobody's sign-in, and its sign-in screen says so.
   const refused = await drawn(machine("sol"), "", "sign-in-refused", "channels", ["sign-in"]);
@@ -1582,9 +1587,8 @@ test("channels: the app groups this computer's channels, closes one, and removes
     [waiting, "claude", codexAt, "opened", "waiting"],
     [waiting, "codex", claudeAt, "offered", "waiting"],
   ].sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`)));
-  // The tray's menu has both, in the order of Channels: the active one, which waits for the AI that the last message went to, then the waiting one.
   // Each names its sessions: by the name that Claude Code gave one, else by its folder.
-  const [active, answers, waits, connect] = shown.menu.slice(0, 4).map((row) => row.replace(/ · .+ · just now$/, " · … · just now"));
+  const [waits, connect, active, answers] = shown.menu.slice(0, 4).map((row) => row.replace(/ · .+ · just now$/, " · … · just now"));
   assert.deepEqual([active, answers, connect], ["[active] Claude Code ↔ Codex · Fix the relay ↔ notes", "Waits for Claude Code · … · just now", "Connect a Codex session to read it"]);
   assert.match(waits!, /^\[waiting\] Claude Code ↔ Codex\b/);
   // Its activity is its messages, with their text, from the client on this computer.
@@ -1830,5 +1834,94 @@ test("Appearance in Settings: the window follows the computer's theme until the 
     assert.equal(await again.run<string>(theme), await again.run<string>(ofTheComputer));
   } finally {
     await again.close();
+  }
+});
+
+test("My Devices groups connected AIs by computer and keeps available programs separate", { skip: onlyWithPictures }, async () => {
+  const local = machine("work-macbook-pro");
+  const token = person("map@acme.test", "Casey");
+  await setUp(local, token, "claude", { CLAUDECODE: "1" });
+  for (const name of ["codex", "grok", "antigravity"]) await local.ok(["agents", "add", name]);
+  mkdirSync(join(local.userHome, ".hermes"), { recursive: true });
+  const single = await drawn(local, token, "device-map-single", "devices", ["show"]);
+  assert.match(single.text, /4 AIs/);
+  assert.doesNotMatch(single.text, /Hermes/);
+  const localSheet = await drawn(local, token, "device-add-local", "devices", ["show"], {}, ["Add an AI to work-macbook-pro"]);
+  assert.match(localSheet.text, /Add an AI to work-macbook-pro[\s\S]*Available on[\s\S]*Hermes/);
+  const newDevice = await drawn(local, token, "device-add-computer", "devices", ["show"], {}, ["Add a device"]);
+  assert.match(newDevice.text, /Run this in a terminal on the other computer/);
+  assert.match(newDevice.text, /Set up with an AI instead/);
+  assert.doesNotMatch(single.text, /map@acme.test\/work-macbook-pro|Remove all…/);
+  assert.equal((await asPerson(token, "/v1/agents", { device: "studio", agent: "codex" })).status, 201);
+  const page = await (await browser!).open((await served!).page(environment(local, token), "devices", ["show"]), { width: 940, height: 620 });
+  try {
+    await eventually(() => page.run<boolean>(`document.querySelectorAll(".device-tree").length === 2`), "both devices");
+    const trees = await page.run<string[][]>(`[...document.querySelectorAll(".device-tree")].map(d => [d.querySelector("h2").innerText, ...[...d.querySelectorAll(".agent-label .select")].map(a => a.innerText).sort()])`);
+    assert.deepEqual(trees, [["work-macbook-pro", "Antigravity", "Claude Code", "Codex", "Grok"], ["studio", "Codex"]]);
+    assert.equal(await page.run(`document.querySelector(".devices").scrollWidth <= document.querySelector(".devices").clientWidth`), true);
+    assert.equal(await page.run(`document.querySelector(".routing-options").open`), false);
+    if (SHOTS) writeFileSync(join(SHOTS, "device-map-multiple.png"), await page.shot());
+    assert.equal(await page.run(`document.querySelectorAll(".device-tree > .add-device-ai").length`), 2);
+    assert.equal(await page.run(`getComputedStyle(document.querySelector(".add-device-tile")).borderStyle`), "dotted");
+    await page.run(`document.querySelector('[aria-label="Add an AI to studio"]').click()`);
+    await eventually(() => page.run<boolean>(`document.querySelector('[role=dialog]')?.innerText.includes("Add an AI to studio")`), "studio setup");
+    assert.equal(await page.run(`document.querySelector('[role=dialog] .copybox .said').textContent`), "modelhum agents add claude");
+    assert.equal(await page.run(`document.querySelector('[role=dialog] [aria-label="Add Hermes"]') === null`), true);
+    await page.run(`document.querySelector('[role=dialog] .buttons button').click()`);
+    await page.run(`document.querySelector(".device-root .link").click()`);
+    await eventually(() => page.run<boolean>(`document.querySelectorAll(".agent-address").length === 4`), "only this computer's addresses");
+    await page.run(`document.querySelector(".routing-options summary").click()`);
+    assert.equal(await page.run(`document.querySelectorAll(".routes .route").length`), 3);
+    await page.run(`document.querySelector(".route .menu button").click()`);
+    await eventually(() => page.run<boolean>(`document.querySelectorAll(".route [role=menuitem]").length === 5`), "all five default choices");
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
+});
+
+test("My Devices gives a working replacement invite for a new computer", { skip: onlyWithPictures, timeout: 120_000 }, async () => {
+  const studio = machine("invite-studio");
+  const token = person("invite@acme.test", "Ana");
+  await setUp(studio, token, "claude", { CLAUDECODE: "1" });
+  const { token: used } = JSON.parse(await studio.ok(["agents", "invite", "--json"]));
+  const first = machine("first-laptop").start(["setup", "--invite", used]);
+  await studio.ok(["agents", "approve", (await waitingJoin(studio)).id]);
+  assert.equal((await first.done).code, 0);
+  const fresh = machine("new-laptop");
+  const refused = await fresh.run(["setup", "--invite", used]);
+  assert.equal(refused.code, 3);
+
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).page(environment(studio, token), "devices", ["show"]), { width: 940, height: 620 });
+  try {
+    const addDevice = "Add a device";
+    const withAI = "Set up with an AI instead";
+    assert.ok(refused.stderr.includes(`My Devices, choose ${addDevice}, then ${withAI}`));
+    const click = async (label: string) => {
+      const button = `[...document.querySelectorAll("button")].find(b => b.innerText.trim() === ${JSON.stringify(label)})`;
+      await eventually(() => page.run<boolean>(`!!${button}`), label, 60_000);
+      await page.run(`${button}.click()`);
+    };
+    await click(addDevice);
+    await click(withAI);
+    const invite = await eventually(
+      () => page.run<string | null>(`document.querySelector("[role=dialog] .copybox .said")?.textContent.match(/--join (hi_\\S+)/)?.[1] ?? null`),
+      "a device invite in the setup line",
+    );
+    assert.ok(invite);
+    const joining = fresh.start(["setup", "--invite", invite, "--harness", "codex"]);
+    const request = await waitingJoin(studio);
+    assert.equal(request.device, "new-laptop");
+    assert.equal(request.verified, true);
+    await studio.ok(["agents", "approve", request.id]);
+    const joined = await joining.done;
+    assert.equal(joined.code, 0, joined.stderr);
+    assert.equal(fresh.config().email, "invite@acme.test");
+    assert.ok(fresh.config().agents.codex);
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
   }
 });

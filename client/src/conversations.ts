@@ -5,7 +5,9 @@
 //     { "conversations": CONVERSATION[], "channels": CHANNEL[], "clients": CLIENT[] }   newest first
 //     CONVERSATION = { "id": "thr_…", "messages": 3, "unread": 1, "started": 1700000000000, "last": MESSAGE & { "preview": string | null } }
 //     Each conversation is a channel (rule A-21). started is when its first message that this
-//     machine knows was sent, in milliseconds.
+//     machine knows was sent, in milliseconds. subject is the first non-control title, if present.
+//     fullTrust on an end comes from the local trust decision. senderRole on a message is the
+//     local end that sent it, when this computer still has its sent ID.
 //     CHANNEL = { "id": "thr_…", "agent": "claude", "address": FULL ADDRESS, "peer": FULL ADDRESS | null,
 //                 "role": "opened" | "joined" | "offered" | "sent", "opened": ms, "closesAt": ms | null, "closed": boolean,
 //                 "line": "modelhum connect-to-channel …" | null,
@@ -42,6 +44,8 @@
 //     "from": SIDE, "to": SIDE,
 //     "incoming": true,              it is for an agent on this machine
 //     "encrypted": true,             false for a message from before encryption
+//     "event"?: "connection" | "closing",  a local notice or a signed group control matched to a close
+//     "sessionNotice"?: string,      readable summary of a session request or reply between this person's devices
 //     "title": string | null,
 //     "client": string | null,       the version of Modelhum that sent it, which its sender signed. null for a held one
 //     "held": string | null          why the message is not shown. title, client, preview, and body are then null
@@ -81,7 +85,9 @@ import { listInbox } from "./inbox.ts";
 import { MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
 import { api, Exit, EXIT, flag, fullAddress, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, RelayError, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
 import { fetchAllRoomEvents, fetchVerifiedRoom, listChannelsAndRooms, loadRoomWatermark, recordRoomWatermark, type RoomRef, type VerifiedRoom } from "./room-client.ts";
-import { membershipHash, validateEventStreamOrder, verifyInviteGrant, verifyRoomJoinRequest, type RoomMode } from "./rooms.ts";
+import { membershipHash, roomFullTrust, validateEventStreamOrder, verifyInviteGrant, verifyRoomJoinRequest, type RoomMode } from "./rooms.ts";
+import { displayName } from "./display-name.ts";
+import { sessionNotice } from "./start-session.ts";
 import { INVISIBLE } from "./scan.ts";
 import { isSealedV5, keyHash, openRoomMessage, SealError, type MessageKind } from "./seal.ts";
 import { sessionName, shortFolder } from "./sessions.ts";
@@ -125,6 +131,8 @@ interface Entry {
   mentions?: string[];
   kind?: MessageKind;
   seq?: number;
+  event?: "connection" | "closing";
+  sessionNotice?: string;
   one?: Known;
 }
 
@@ -205,6 +213,8 @@ function entryOf(one: Known, opened: Opened, boxes: Set<string>): Entry {
         };
   return {
     ...base,
+    sessionNotice: opened.do === "show" && base.from.email === base.to.email && base.from.device !== base.to.device
+      ? sessionNotice(opened.content, base.thread, base.re !== null) : undefined,
     bytes: info.bytes,
     state: info.state,
     encrypted: opened.do !== "show plain",
@@ -232,6 +242,8 @@ function described(e: Entry) {
     title: e.title,
     client: e.client,
     held: e.held,
+    event: e.event,
+    sessionNotice: e.sessionNotice,
     ...(e.mentions !== undefined ? { mentions: e.mentions } : {}),
     ...(e.kind !== undefined ? { kind: e.kind } : {}),
     ...(e.seq !== undefined ? { seq: e.seq } : {}),
@@ -460,6 +472,7 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
         }
       }
 
+      const next = verified.byEpoch.get(activeEpoch + 1)?.body;
       entries.push({
         id: event.id,
         thread: roomId,
@@ -478,6 +491,7 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
         unread: isUnread,
         ...(mentions !== undefined ? { mentions } : {}),
         ...(kind !== undefined ? { kind } : {}),
+        event: kind === "control" && next?.action === "close" && next.actorSign === sender?.sign ? "closing" : undefined,
         seq: event.seq,
       });
     }
@@ -486,14 +500,21 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
   return { closing, rooms, entries, allMessageIds };
 }
 
+function hasSubject(message: Entry): boolean {
+  const title = displayName(message.title);
+  if (!title || message.event || message.sessionNotice || message.kind === "control") return false;
+  return title !== `Connected to channel ${message.thread}` && title !== "Closed this channel" &&
+    title !== "Left this channel" && !title.startsWith("Closing this channel at ");
+}
+
 function preview(text: string): string {
   const line = [...text.replace(/\s+/g, " ").trim()];
   return line.length > PREVIEW_CHARS ? `${line.slice(0, PREVIEW_CHARS).join("")}…` : line.join("");
 }
 
 type Described = ReturnType<typeof described>;
-type Listed = { id: string; messages: number; unread: number; started: number; last: Described & { preview: string | null } };
-type Shown = Described & { body: string | null };
+type Listed = { id: string; subject?: string; messages: number; unread: number; started: number; last: Described & { preview: string | null } };
+type Shown = Described & { body: string | null; senderRole?: string };
 
 const plain = (text: string) => text.replace(INVISIBLE, "");
 const oneLine = (text: string) => plain(text).replace(/\s+/g, " ").trim();
@@ -640,11 +661,18 @@ export async function conversations(args: Args): Promise<void> {
   const [knownMap, gathered] = await Promise.all([known(agents), gatherRooms(agents, deleted)]);
   const knownHere = [...knownMap.values()].filter((one) => !deleted.has(one.info.id));
   const got = await Promise.all(knownHere.map(fetched));
+  const localEnds = loadEnds();
   const byId = new Map<string, Entry>();
   for (const [i, one] of knownHere.entries()) {
     const { info } = one;
     const message = { ...got[i]!.message, thread: info.thread, re: info.re, from: info.from, to: info.to };
     const entry = entryOf(one, await openAndUpdatePins(got[i]!.config, message, info.id), boxes);
+    if (one.sender && entry.encrypted && entry.held === null) {
+      for (const end of endsOf(localEnds, entry.thread, one.sender.config)) {
+        if (end.connectionId === entry.id) entry.event = "connection";
+        if (end.closingIds?.includes(entry.id)) entry.event = "closing";
+      }
+    }
     byId.set(entry.id, entry);
   }
   for (const entry of gathered.entries) {
@@ -655,7 +683,13 @@ export async function conversations(args: Args): Promise<void> {
   if (thread !== undefined) {
     const inThread = all.filter((s) => s.thread === thread);
     if (inThread.length === 0) throw new Exit(EXIT.refused, `this machine's agents have no message in the conversation ${thread}`);
-    const messages: Shown[] = inThread.map((s) => ({ ...described(s), body: s.body }));
+    const senders = new Map<string, string>();
+    for (const end of localEnds) {
+      if (end.channel === thread && end.role) {
+        for (const id of end.sent) senders.set(id, end.role);
+      }
+    }
+    const messages: Shown[] = inThread.map((s) => ({ ...described(s), body: s.body, senderRole: senders.get(s.id) }));
     return json ? out(JSON.stringify({ id: thread, messages }, null, 2)) : printThread(thread, messages);
   }
 
@@ -666,8 +700,10 @@ export async function conversations(args: Args): Promise<void> {
     .sort(([, a], [, b]) => b.at(-1)!.at - a.at(-1)!.at || b.at(-1)!.id.localeCompare(a.at(-1)!.id))
     .map(([id, messages]) => {
       const last = messages.at(-1)!;
+      const subject = messages.find(hasSubject)?.title;
       return {
         id,
+        subject: subject ? preview(subject) : undefined,
         messages: messages.length,
         unread: messages.filter((s) => s.unread).length,
         started: messages[0]!.at,
@@ -702,6 +738,7 @@ type ChannelInfo = {
   line: string | null;
   session: string | null;
   folder: string | null;
+  fullTrust?: boolean;
   isGroup?: boolean;
   mode?: RoomMode;
   maxAutoTurns?: number;
@@ -794,6 +831,7 @@ function channelsOf(configs: Config[], entries: Entry[], gathered: GatheredRooms
         opened: end.at,
         ...closes(end.channel),
         line: end.peer === null && role === "opened" && !room ? withInstallHint(config.relay, connectLine(address, end.channel, { fullTrust: fullTrust(end, config) })) : null,
+        fullTrust: room ? roomFullTrust(end.trust, room.verified.current, config.email) : !end.room && fullTrust(end, config),
         session: end.session === null ? null : sessionName(end.session),
         folder: end.folder === undefined ? null : shortFolder(end.folder),
         ...roomAddon(room),

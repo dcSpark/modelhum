@@ -1,41 +1,36 @@
-// Channels: the channels between AI sessions of this computer's agents, grouped by how they
-// stand. Each conversation is a channel (rule A-21). Modelhum is no place to chat, so
-// the screen is for what is connected, what waits, and what closes. The messages stay reachable
-// as each channel's record of what happened on it.
-//
-// Everything a sender wrote is drawn as plain text. Nothing in a message is a link, a command,
-// or markup to this app.
-
-import { Fragment, useState, type ReactNode } from "react";
+import { displayName } from "../../client/src/display-name.ts";
+import { useState, type ReactNode } from "react";
 import {
   ago,
   channelComputers,
   channelListEmpty,
   channelMine,
   channelNames,
-  channelSessions,
+  channelTitle,
+  channelLabelKey,
+  messageSender,
+  openChannels,
+  approvalsHere,
   channelsIn,
   closeVerb,
   findChannel,
   fromNow,
-  headline,
   here,
   isGroupChannel,
   localMinute,
-  messageCount,
   messageRoute,
   problemText,
   sideAI,
   sideOwner,
+  sideSession,
   type AppModel,
   type ChannelItem,
-  type ChannelList,
   type ChannelMember,
   type ChannelSide,
 } from "./model.ts";
 import { PROGRAM_ICONS } from "./program-icons.ts";
 import type { Message } from "./types.ts";
-import { CopyBox, Drawn, Empty, Icon, MiddleCut, Pill, Question, Sheet, useContextMenu, useModel, VersionLabel, when } from "./ui.tsx";
+import { graphemes, Menu, CopyBox, Drawn, Empty, Icon, MiddleCut, Pill, Question, Sheet, useContextMenu, useModel, VersionLabel, when } from "./ui.tsx";
 
 const memberCountLabel = (count: number): string => (count === 1 ? "1 member" : `${count} members`);
 const pendingJoinLabel = (count: number): string => (count === 1 ? "1 join request" : `${count} join requests`);
@@ -46,6 +41,9 @@ export function Channels() {
   const { model, state } = useModel();
   const platform = model.platform;
   const [showClosed, setShowClosed] = useState(false);
+  const [query, setQuery] = useState("");
+  const [guide, setGuide] = useState(false);
+  const [renaming, setRenaming] = useState<ChannelItem | null>(null);
   // The channel the person asked to close or leave, while they say when, and while they pick a time.
   const [closing, setClosing] = useState<ChannelItem | null>(null);
   const [closingAt, setClosingAt] = useState<ChannelItem | null>(null);
@@ -56,6 +54,16 @@ export function Channels() {
 
   const over = (
     <>
+      {guide && <StartGuide close={() => setGuide(false)} />}
+      {renaming && <Question title="Rename channel" text={`This name stays on ${here(platform)}. Clear it to use the original title.`}
+        field={{ start: titleOf(renaming), placeholder: channelTitle(renaming) }}
+        confirm={{ title: "Save", run: (name) => {
+          if (name.trim() === titleOf(renaming)) return;
+          const key = channelLabelKey(renaming.id);
+          if (displayName(name)) localStorage.setItem(key, name.trim());
+          else localStorage.removeItem(key);
+          setQuery("");
+        } }} close={() => setRenaming(null)} />}
       {closing && <CloseQuestion channel={closing} close={() => setClosing(null)} pickTime={() => setClosingAt(closing)} />}
       {closingAt && <CloseAtSheet channel={closingAt} close={() => setClosingAt(null)} />}
       {leaving && (
@@ -70,7 +78,7 @@ export function Channels() {
       {removing && (
         <Question
           title={`Remove this channel from ${here(platform)}?`}
-          text="Unread messages in it are marked read. The other side keeps its copy."
+          text="This also clears any pending messages from your AI’s inbox and marks them as read for the sender. The other side keeps its copy."
           confirm={{ title: "Remove", run: () => void model.deleteHere(removing) }}
           danger
           close={() => setRemoving(null)}
@@ -91,77 +99,112 @@ export function Channels() {
     );
   }
   if (channelListEmpty(list) && state.channelsProblem !== null) return <Empty icon="warning" title="The channels could not be read" text={state.channelsProblem} />;
-  if (channelListEmpty(list)) {
-    return <Empty icon="conversations" title="No channels yet" text="Run /create-channel-here in an AI session, and paste the line it gives into another session. The channel between them shows here." />;
-  }
-
-  // A closed channel on show keeps its group open.
-  const closedOpen = showClosed || findChannel(list, state.selectedThread)?.state === "closed";
+  const selected = findChannel(list, state.selectedThread);
+  const closed = channelsIn(list, "closed");
+  const open = openChannels(list);
+  const history = selected ? selected.state === "closed" : showClosed;
+  const search = query.trim().toLowerCase();
+  const rows = (history ? closed : open).filter((c) => !search || [
+    titleOf(c), channelTitle(c), c.conversation?.subject, channelNames(c), channelComputers(c),
+    ...c.members.flatMap(({ side }) => [side.address, side.session, side.folder, side.person, sideAI(side)]),
+  ].some((part) => part?.toLowerCase().includes(search)));
+  const pickTab = (past: boolean) => {
+    setShowClosed(past);
+    setQuery("");
+    void model.select((past ? closed : open)[0]?.id ?? null);
+  };
+  const actions = (channel: ChannelItem) => ({
+    channel, close: () => setClosing(channel), leave: () => setLeaving(channel),
+    remove: () => setRemoving(channel.id), rename: () => setRenaming(channel),
+  });
+  const detail = rows.find((item) => item.id === selected?.id);
   return (
     <div className="channels fill">
-      <div className="column" style={{ gap: 3 }}>
+      <div className="row channel-heading">
         <h1 className="display page-title">Channels</h1>
-        {/* Only this computer holds the keys that open these messages, so the relay cannot show the rest. */}
-        <span className="small tertiary">The channels of the AIs on {here(platform)}. Your other computers show their own.</span>
-        {state.channelsProblem !== null && <span className="small warn as-written">{state.channelsProblem}</span>}
+        <span className="secondary fill" title="Other computers show their own channels">{here(platform, true)}</span>
+        <button type="button" className="button row" onClick={() => setGuide(true)}><Icon name="plus" size={13} /> New channel</button>
       </div>
+      {state.channelsProblem && <span className="small warn as-written">{state.channelsProblem}</span>}
       <div className="channels-body">
-        <Groups list={list} closedOpen={closedOpen} toggleClosed={() => setShowClosed(!closedOpen)} close={setClosing} leave={setLeaving} remove={setRemoving} />
-        <Detail list={list} close={setClosing} leave={setLeaving} remove={setRemoving} />
+        <div className="channel-groups">
+          <div className="channel-tabs">
+            <button aria-pressed={!history} onClick={() => pickTab(false)}>Open <span>{open.length}</span></button>
+            <button aria-pressed={history} onClick={() => pickTab(true)}>Closed <span>{closed.length}</span></button>
+          </div>
+          <input type="search" className="field" aria-label="Search channels" placeholder="Search channels" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <div className="scroll channel-list">
+            {rows.map((channel) => (
+              <ChannelRow key={channel.id} {...actions(channel)} selected={channel === detail} />
+            ))}
+            {search && !rows.length && <p className="secondary">No matching {history ? "closed" : "open"} channels.</p>}
+          </div>
+        </div>
+        {detail ? <ChannelDetail key={detail.id} {...actions(detail)} messages={state.messages.filter((m) => m.thread === detail.id)} /> :
+          <div className="detail-panel nothing">
+            <Icon name="conversations" size={28} />
+            {!history && !open.length ? <>
+              <h2 className="display">{closed.length ? "No open channels" : "No channels yet"}</h2>
+              <p className="secondary">Connect two AI chats or start a new session on another device.</p>
+              <button className="link" onClick={() => setGuide(true)}>How to start a channel</button>
+              {closed.length > 0 && <button className="button quiet" onClick={() => pickTab(true)}>View closed channels ({closed.length})</button>}
+            </> : <span className="secondary">{history && !closed.length ? "No closed channels" : "Select a channel to read the conversation."}</span>}
+          </div>}
       </div>
       {over}
     </div>
   );
 }
 
-// ---- the list ----------------------------------------------------------------------------------
-
-function Groups({ list, closedOpen, toggleClosed, close, leave, remove }: { list: ChannelList; closedOpen: boolean; toggleClosed: () => void; close: (channel: ChannelItem) => void; leave: (channel: ChannelItem) => void; remove: (thread: string) => void }) {
-  const { state } = useModel();
-  const closed = channelsIn(list, "closed");
-  const titles = { active: "Active", waiting: "Waiting", idle: "Idle" } as const;
-  return (
-    <div className="channel-groups scroll">
-      {(["active", "waiting", "idle"] as const).map((group) => {
-        const items = channelsIn(list, group);
-        if (items.length === 0) return null;
-        return (
-          <section key={group} className="channel-group">
-            <GroupTitle title={titles[group]} count={items.length} />
-            {items.map((channel) => (
-              <ChannelRow key={channel.id} channel={channel} selected={channel.id === state.selectedThread} close={() => close(channel)} leave={() => leave(channel)} remove={() => remove(channel.id)} />
-            ))}
-          </section>
-        );
-      })}
-      {closed.length > 0 && (
-        <section className="channel-group">
-          <button type="button" className="group-toggle" onClick={toggleClosed} title={closedOpen ? "Hide the closed channels" : "Show the closed channels"} aria-expanded={closedOpen}>
-            <GroupTitle title="Closed" count={closed.length} open={closedOpen} />
-          </button>
-          {closedOpen &&
-            closed.map((channel) => (
-              <ChannelRow key={channel.id} channel={channel} selected={channel.id === state.selectedThread} close={() => close(channel)} leave={() => leave(channel)} remove={() => remove(channel.id)} />
-            ))}
-        </section>
-      )}
-    </div>
-  );
+function StartGuide({ close }: { close: () => void }) {
+  const { model } = useModel();
+  const devices = model.devices.filter((device) => !device.thisComputer);
+  const [choice, setChoice] = useState("");
+  const device = devices.find((d) => d.name === choice) ?? devices[0];
+  return <Sheet close={close} buttons={<button className="button" onClick={close}>Done</button>}>
+    <h2 className="display">New channel</h2>
+    <h3>Connect two existing chats</h3>
+    <p>Paste this command into the first AI chat. Copy the connection line it gives you into the second chat.</p>
+    <CopyBox text="/create-channel-here" />
+    <h3>Start a session on another device</h3>
+    {device ? <>
+      <label className="row">Device
+        <select className="picker" value={device.name} onChange={(e) => setChoice(e.target.value)}>
+          {devices.map((item) => <option key={item.name}>{item.name}</option>)}
+        </select>
+      </label>
+      <p>Paste this command into your AI chat. The new session runs unattended with full trust.</p>
+      <CopyBox key={device.name} text={`/start-session-on-device ${device.name}`} />
+    </> : <p>To use /start-session-on-device, add another computer in <button className="link" onClick={() => model.set({ section: "devices" })}>My Devices</button>.</p>}
+  </Sheet>;
 }
 
-/** "Active (2)": a group's name, and how many it has. */
-function GroupTitle({ title, count, open }: { title: string; count?: number; open?: boolean }) {
-  return (
-    <span className="group-title row">
-      <span className="display">{title}</span>
-      {count !== undefined && <span className="display tertiary">({count})</span>}
-      {open !== undefined && (
-        <span className={`tertiary chevron ${open ? "open" : ""}`}>
-          <Drawn name="chevron" size={12} weight={2.2} />
-        </span>
-      )}
-    </span>
-  );
+const titleOf = (channel: ChannelItem) => displayName(localStorage.getItem(channelLabelKey(channel.id))) ?? channelTitle(channel);
+
+interface ChannelActions {
+  channel: ChannelItem;
+  close: () => void;
+  leave: () => void;
+  remove: () => void;
+  rename: () => void;
+}
+
+function channelActions(model: AppModel, { channel, close, leave, remove, rename }: ChannelActions) {
+  const group = isGroupChannel(channel);
+  return [
+    { title: "Rename channel…", run: rename },
+    ...(group && channel.canLeave ? [{ title: "Leave channel", danger: true, run: leave }] : []),
+    ...(group && channel.canClose ? [{ title: "Close channel", danger: true, run: close }] : []),
+    ...(!group && channel.state !== "closed" && channel.held ? [{ title: `${closeVerb(channel)} channel`, danger: true, run: close }] : []),
+    ...(channel.conversation && (group ? !channel.canLeave && !channel.canClose : channel.state === "closed" || !channel.held)
+      ? [{ title: `Remove from ${here(model.platform)}…`, danger: true, run: remove }] : []),
+  ];
+}
+
+function participants(channel: ChannelItem) {
+  const other = channel.members.filter(({ side }) => !side.here);
+  const where = other.length ? [...new Set(other.map(({ side }) => [sideOwner(side), side.device].filter(Boolean).join(" · ")))].join(", ") : "";
+  return [channelNames(channel), where].filter(Boolean).join(" · ");
 }
 
 /** The colour of an AI program's mark. Claude's is its own orange, and the others are drawn in the text colour. */
@@ -201,13 +244,11 @@ function EndMarks({ channel }: { channel: ChannelItem }) {
   );
 }
 
-function ChannelRow({ channel, selected, close, leave, remove }: { channel: ChannelItem; selected: boolean; close: () => void; leave: () => void; remove: () => void }) {
+function ChannelRow(props: ChannelActions & { selected: boolean }) {
+  const { channel, selected } = props;
   const { model } = useModel();
-  const now = Date.now();
-  const group = isGroupChannel(channel);
   const canInviteLine = channel.canInvite && (channel.isGroup || channel.line === null);
   const context = useContextMenu([
-    ...(unreadOf(channel) > 0 ? [{ title: "Mark as read", run: () => void model.markRead(channel.id) }] : []),
     ...(channel.state === "waiting" && channel.line !== null ? [{ title: "Copy connect line", run: () => void copyOrSay(channel.line!, model) }] : []),
     ...(canInviteLine
       ? [
@@ -220,114 +261,33 @@ function ChannelRow({ channel, selected, close, leave, remove }: { channel: Chan
           },
         ]
       : []),
-    ...(group
-      ? [
-          ...(channel.canLeave ? [{ title: "Leave channel…", danger: true, run: leave }] : []),
-          ...(channel.canClose ? [{ title: "Close channel…", danger: true, run: close }] : []),
-          ...(!channel.canLeave && !channel.canClose && channel.conversation !== null ? [{ title: `Remove from ${here(model.platform)}…`, danger: true, run: remove }] : []),
-        ]
-      : channel.state !== "closed" && channel.held
-        ? [{ title: `${closeVerb(channel)} channel…`, danger: true, run: close }]
-        : channel.conversation !== null
-          ? [{ title: `Remove from ${here(model.platform)}…`, danger: true, run: remove }]
-          : []),
+    ...channelActions(model, props),
   ]);
-  const conversation = channel.conversation;
-  const groupSummary = showGroupUI(channel);
-  return (
-    <>
-      <div className={`channel-row ${selected ? "on" : ""}`} role="button" tabIndex={0} onClick={() => void model.select(channel.id)} onKeyDown={(event) => event.key === "Enter" && void model.select(channel.id)} onContextMenu={context.open}>
-        <EndMarks channel={channel} />
-        <span className="column fill" style={{ gap: 3 }}>
-          <MiddleCut style={{ fontSize: 13, fontWeight: 600 }} text={channelNames(channel)} />
-          <Where channel={channel} />
-          {groupSummary && (
-            <span className="row group-meta">
-              <span className="group-badge">
-                {memberCountLabel(channel.members.length)}
-                {channel.mode !== null ? ` · ${channel.mode}` : ""}
-              </span>
-              {channel.pendingJoins.length > 0 && <Pill text={pendingJoinLabel(channel.pendingJoins.length)} tone="warn" />}
-            </span>
-          )}
+  const closed = channel.state === "closed";
+  const title = titleOf(channel);
+  const time = closed ? channel.closesAt : channel.conversation?.last.at ?? channel.opened;
+  const waiting = channel.state === "waiting";
+  const second = channel.joiner && (channel.joiner.session || channel.joiner.folder !== channel.opener.folder)
+    ? sideSession(channel.joiner) : null;
+  const names = participants(channel);
+  const summary = [names === title ? null : names, second && second !== title ? second : null].filter(Boolean).join(" · ");
+  return <>
+    <button type="button" className={`channel-row ${selected ? "on" : ""}`} aria-pressed={selected}
+      onClick={() => void model.select(channel.id)} onContextMenu={context.open}>
+      <EndMarks channel={channel} />
+      <span className="column fill">
+        <strong className="channel-title" title={title}>{title}</strong>
+        {summary && <span className="small secondary cut" title={summary}>{summary}</span>}
+        <span className="row group-meta">
+          {waiting && <span className="secondary">Waiting for connection</span>}
+          {showGroupUI(channel) && <span className="group-badge">{memberCountLabel(channel.members.length)}{channel.mode && ` · ${channel.mode}`}</span>}
+          {approvalsHere(channel) > 0 && <Pill text="Approval required" tone="warn" />}
+          {time !== null && <span className="secondary" title={when(time)}>{closed ? (isGroupChannel(channel) || channel.openedHere ? "Closed " : "Left ") : ""}{ago(time)}</span>}
         </span>
-        <span className="channel-status column">
-          {channel.state === "waiting" ? (
-            <>
-              <span className="row status-line">
-                <span className="waiting-mark" />
-                {channel.offered ? "Waiting for a session" : "Waiting for peer"}
-              </span>
-              <span className="row status-line">
-                <Icon name="history" size={10} />
-                Opened {ago(channel.opened, now)}
-              </span>
-            </>
-          ) : (
-            <>
-              {conversation && (
-                <span className="row status-line">
-                  {channel.state === "active" && <span className="dot" style={{ background: "var(--success)" }} />}
-                  {messageCount(conversation.messages)} · {ago(conversation.last.at, now)}
-                </span>
-              )}
-              <StatusAfter channel={channel} now={now} />
-            </>
-          )}
-        </span>
-        {channel.state === "waiting" && channel.line !== null && <CopyLine line={channel.line} compact />}
-      </div>
-      {context.menu}
-    </>
-  );
-}
-
-const unreadOf = (channel: ChannelItem): number => channel.conversation?.unread ?? 0;
-
-/** A row's grey line: the sessions of a channel here, each cut at its end so that the arrow between them stays, else its computers. */
-function Where({ channel }: { channel: ChannelItem }) {
-  const sessions = channelSessions(channel);
-  if (sessions === null) return <MiddleCut className="small tertiary" text={channelComputers(channel)} />;
-  return (
-    <span className="row small tertiary" style={{ gap: 4, minWidth: 0 }} title={sessions.join(" ↔ ")}>
-      {sessions.map((name, index) => (
-        <Fragment key={index}>
-          {index > 0 && <span style={{ flexShrink: 0 }}>↔</span>}
-          <span className="cut">{name}</span>
-        </Fragment>
-      ))}
-    </span>
-  );
-}
-
-/** The second line of a row's status: closed, unread, or when it closes. */
-function StatusAfter({ channel, now }: { channel: ChannelItem; now: number }) {
-  if (channel.state === "closed") {
-    const word = isGroupChannel(channel) || channel.openedHere ? "Closed" : "Left";
-    return (
-      <span className="row status-line">
-        <Icon name="close" size={9} />
-        {`${word} ${channel.closesAt !== null ? ago(channel.closesAt, now) : ""}`}
       </span>
-    );
-  }
-  if (unreadOf(channel) > 0) {
-    return (
-      <span className="row status-line" style={{ color: "var(--text)" }}>
-        <Icon name="conversations" size={10} />
-        {unreadOf(channel)} unread
-      </span>
-    );
-  }
-  if (channel.closesAt !== null) {
-    return (
-      <span className="row status-line warn">
-        <Icon name="history" size={10} />
-        Closes {fromNow(channel.closesAt, now)}
-      </span>
-    );
-  }
-  return null;
+    </button>
+    {context.menu}
+  </>;
 }
 
 /** Puts text on the clipboard, and says whether it is there. */
@@ -355,7 +315,7 @@ async function copyOrSay(line: string, model: AppModel): Promise<boolean> {
 }
 
 /** The button that copies a waiting channel's connect line, which the other AI session runs. */
-function CopyLine({ line, compact = false }: { line: string; compact?: boolean }) {
+function CopyLine({ line }: { line: string }) {
   const { model } = useModel();
   const [copied, setCopied] = useState(false);
   const run = (event: { stopPropagation: () => void }) => {
@@ -367,11 +327,11 @@ function CopyLine({ line, compact = false }: { line: string; compact?: boolean }
     });
   };
   return (
-    <button type="button" className={compact ? "copy-line" : "button quiet row"} style={compact ? undefined : { gap: 6 }} onClick={run} title={`Copy ${line}`}>
+    <button type="button" className="button quiet row" onClick={run} title={`Copy ${line}`}>
       <span className={copied ? "good" : undefined}>
-        <Icon name={copied ? "check" : "link"} size={compact ? 11 : 13} />
+        <Icon name={copied ? "check" : "link"} size={13} />
       </span>
-      <span className={copied ? "good" : undefined}>{copied ? "Copied" : compact ? "Copy line" : "Copy connect line"}</span>
+      <span className={copied ? "good" : undefined}>{copied ? "Copied" : "Copy connect line"}</span>
     </button>
   );
 }
@@ -414,30 +374,12 @@ function InviteButton({ channelId, onCreated }: { channelId: string; onCreated: 
 
 // ---- the one on show ---------------------------------------------------------------------------
 
-function Detail({ list, close, leave, remove }: { list: ChannelList; close: (channel: ChannelItem) => void; leave: (channel: ChannelItem) => void; remove: (thread: string) => void }) {
-  const { state } = useModel();
-  const selected = state.selectedThread;
-  // The messages of the one on show only, also while another one's are still on their way.
-  const messages = state.messages.filter((message) => message.thread === selected);
-  const channel = findChannel(list, selected);
-  if (channel) return <ChannelDetail key={channel.id} channel={channel} messages={messages} close={() => close(channel)} leave={() => leave(channel)} remove={() => remove(channel.id)} />;
-  return (
-    <div className="detail-panel nothing">
-      <span className="tertiary">
-        <Icon name="conversations" size={26} />
-      </span>
-      <span className="secondary">Pick a channel to see its members and what happened on it.</span>
-    </div>
-  );
-}
-
-/** The panel on the right, with the button that puts it away. */
 function DetailPanel({ children }: { children: ReactNode }) {
   const { model } = useModel();
   return (
     <div className="detail-panel shown">
       <div className="scroll">{children}</div>
-      <button type="button" className="icon-button tertiary put-away" title="Close" aria-label="Close" onClick={() => void model.select(null)}>
+      <button type="button" className="icon-button tertiary put-away" title="Hide conversation" aria-label="Hide conversation" onClick={() => void model.select(null)}>
         <Icon name="close" size={11} />
       </button>
     </div>
@@ -529,7 +471,7 @@ function PendingJoins({ channel, now }: { channel: ChannelItem; now: number }) {
   const [busy, setBusy] = useState<string | null>(null);
   const ownEmail = (state.email ?? channel.opener.email).toLowerCase();
   const allOwnNow = channel.members.length > 0 && channel.members.every((member) => member.side.own);
-  const canAnswer = channel.members.some((member) => member.side.here && member.role === "admin");
+  const canAnswer = approvalsHere(channel) > 0;
 
   const answer = async (requestId: string, approve: boolean) => {
     setBusy(requestId);
@@ -544,7 +486,7 @@ function PendingJoins({ channel, now }: { channel: ChannelItem; now: number }) {
   return (
     <section className="pending-joins card">
       <span className="label">
-        {channel.pendingJoins.length === 1 ? "Join request waiting" : `Join requests waiting (${channel.pendingJoins.length})`}
+        {canAnswer ? "Approval required" : "Waiting for an admin"} · {pendingJoinLabel(channel.pendingJoins.length)}
       </span>
       <div className="column" style={{ gap: 10 }}>
         {channel.pendingJoins.map((request) => {
@@ -560,18 +502,18 @@ function PendingJoins({ channel, now }: { channel: ChannelItem; now: number }) {
                     Asked {ago(request.at, now)}
                   </span>
                 </div>
-                <div className="row" style={{ gap: 6, flex: "none" }}>
-                  <button type="button" className="button quiet" disabled={!canAnswer || working} onClick={() => void answer(request.id, false)}>
+                {canAnswer && <div className="row" style={{ gap: 6, flex: "none" }}>
+                  <button type="button" className="button quiet" disabled={working} onClick={() => void answer(request.id, false)}>
                     Decline
                   </button>
-                  <button type="button" className="button" disabled={!canAnswer || working} onClick={() => void answer(request.id, true)}>
+                  <button type="button" className="button" disabled={working} onClick={() => void answer(request.id, true)}>
                     Approve
                   </button>
-                </div>
+                </div>}
               </div>
               {isExternal && (
                 <span className="small warn">
-                  {allOwnNow
+                  {canAnswer && allOwnNow
                     ? "This agent belongs to another person. If you approve it, full trust turns off for this channel."
                     : "This agent belongs to another person."}
                 </span>
@@ -609,10 +551,14 @@ function Facts({ facts }: { facts: Fact[] }) {
   );
 }
 
-function ChannelDetail({ channel, messages, close, leave, remove }: { channel: ChannelItem; messages: Message[]; close: () => void; leave: () => void; remove: () => void }) {
+function ChannelDetail(props: ChannelActions & { messages: Message[] }) {
+  const { channel, messages } = props;
   const { model } = useModel();
+  const [details, setDetails] = useState(false);
   const [inviteLine, setInviteLine] = useState<string | null>(null);
   const now = Date.now();
+  const title = titleOf(channel);
+  const names = participants(channel);
   const end = (side: ChannelSide) => <EndView mark={<ProgramMark program={side.program ?? side.agent} size={28} />} name={sideAI(side)} computer={side.device} session={side.session} folder={side.folder} owner={sideOwner(side)} email={side.email} address={side.address} />;
   const conversation = channel.conversation;
   const group = isGroupChannel(channel);
@@ -643,87 +589,41 @@ function ChannelDetail({ channel, messages, close, leave, remove }: { channel: C
   if (channel.state === "closed" && channel.closesAt !== null) facts.push({ label: word, value: ago(channel.closesAt, now), at: channel.closesAt });
   else if (channel.closesAt !== null) facts.push({ label: "Closes at", value: `${when(channel.closesAt)} (${fromNow(channel.closesAt, now)})`, at: channel.closesAt, tone: "warn" });
 
-  // What happened on it, oldest first: its opening, its connection, each message, and its end.
-  const moments: Moment[] = [{ kind: "start", id: "opened", title: "Channel opened", at: channel.opened }];
-  if (conversation && !channel.offered) moments.push({ kind: "start", id: "connected", title: "Connected", at: conversation.started });
-  moments.push(...messages.map((message) => ({ kind: "message" as const, id: message.id, message })));
-  if (channel.closesAt !== null) {
-    moments.push(channel.state === "closed" ? { kind: "end", id: "closed", title: word, at: channel.closesAt } : { kind: "later", id: "closes", title: group || channel.openedHere ? "Closes" : "Leaves", at: channel.closesAt });
-  }
-
   const canInviteLine = channel.canInvite && (channel.isGroup || channel.line === null);
 
   return (
     <DetailPanel>
-      {showGroupHeader ? (
-        <MembersGrid members={channel.members} />
-      ) : (
-        <Ends
-          left={end(channel.opener)}
-          right={
-            channel.joiner ? (
-              end(channel.joiner)
-            ) : (
-              <div className="end-view">
-                <span className="waiting-mark big" />
-                <span className="secondary" style={{ fontSize: 15, fontWeight: 600 }}>
-                  Waiting for peer
-                </span>
-                <span className="tertiary" style={{ fontSize: 12 }}>
-                  Not connected yet
-                </span>
-              </div>
-            )
-          }
-        />
-      )}
-      <Facts facts={facts} />
+      <header className="conversation-heading column">
+        <h2 className="display">{title}</h2>
+        {names !== title && <span className="secondary">{names}</span>}
+        <div className="row conversation-state">
+          {channel.state === "closed" ? <span>{word} {channel.closesAt !== null && ago(channel.closesAt)}</span>
+            : channel.state === "waiting" ? <span className="secondary">Waiting for connection</span>
+            : <span>Open</span>}
+          {channel.fullTrust && <Pill text="Full trust" tone="warn" />}
+          {channel.closesAt !== null && channel.state !== "closed" && <span className="warn">Closes {fromNow(channel.closesAt)}</span>}
+          <span className="fill" />
+          <button className="link" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? "Hide details" : "Details"}</button>
+          <Menu items={channelActions(model, props)} />
+        </div>
+      </header>
+      {details && <div className="column channel-details">
+        {showGroupHeader ? <MembersGrid members={channel.members} /> :
+          <Ends left={end(channel.opener)} right={channel.joiner ? end(channel.joiner) : <span className="secondary">Waiting for connection</span>} />}
+        <Facts facts={facts} />
+        <span className="small secondary">Channel ID</span>
+        <CopyBox text={channel.id} oneLine />
+      </div>}
       {channel.pendingJoins.length > 0 && <PendingJoins channel={channel} now={now} />}
+      {channel.state === "waiting" && !waitsHere && channel.line && <p className="secondary">Paste the connection line into the other AI chat.</p>}
       {waitsHere !== null && (
-        <p className="secondary" style={{ fontSize: 13 }}>
-          Paste the line into a {sideAI(waitsHere)} session on {waitsHere.device}. That session reads the message, and its answers go back on this channel.
+        <p className="secondary" style={{ fontSize: 13, margin: 0 }}>
+          Paste the connection line into a {sideAI(waitsHere)} chat on {waitsHere.device} to read and reply.
         </p>
       )}
       <div className="row actions">
         {channel.state === "waiting" && channel.line !== null && <CopyLine line={channel.line} />}
         {canInviteLine && <InviteButton channelId={channel.id} onCreated={setInviteLine} />}
-        {unreadOf(channel) > 0 && (
-          <button type="button" className="button quiet row" style={{ gap: 6 }} onClick={() => void model.markRead(channel.id)}>
-            <Icon name="check" size={13} />
-            Mark as read
-          </button>
-        )}
-        {group ? (
-          <>
-            {channel.canLeave && (
-              <button type="button" className="button quiet" onClick={leave} title="Leave this channel. Other members stay connected.">
-                Leave channel
-              </button>
-            )}
-            {channel.canClose && (
-              <button type="button" className="button" style={{ background: "var(--danger)" }} onClick={close} title="Close this channel for all members, now or later">
-                Close channel
-              </button>
-            )}
-            {!channel.canLeave && !channel.canClose && conversation && (
-              <button type="button" className="button quiet row" style={{ gap: 6 }} onClick={remove}>
-                <Icon name="trash" size={13} />
-                Remove from {here(model.platform)}
-              </button>
-            )}
-          </>
-        ) : channel.state !== "closed" && channel.held ? (
-          <button type="button" className="button" style={{ background: "var(--danger)" }} onClick={close} title={channel.openedHere ? "Close this channel, now or later" : "Leave this channel, now or later"}>
-            {closeVerb(channel)} channel
-          </button>
-        ) : (
-          conversation && (
-            <button type="button" className="button quiet row" style={{ gap: 6 }} onClick={remove}>
-              <Icon name="trash" size={13} />
-              Remove from {here(model.platform)}
-            </button>
-          )
-        )}
       </div>
       {inviteLine !== null && channel.state !== "closed" && (
         <div className="column" style={{ gap: 6 }}>
@@ -731,117 +631,103 @@ function ChannelDetail({ channel, messages, close, leave, remove }: { channel: C
           <CopyBox text={inviteLine} oneLine />
         </div>
       )}
-      <div className="divider" />
-      <h2 className="display" style={{ fontSize: 17 }}>
-        Activity
-      </h2>
-      <Timeline moments={moments} channel={channel} />
+      <Transcript messages={messages} channel={channel} title={title} />
     </DetailPanel>
   );
 }
 
-// ---- the timeline ------------------------------------------------------------------------------
-
-/** Something on a channel's timeline. */
-type Moment = { kind: "start" | "end" | "later"; id: string; title: string; at: number } | { kind: "message"; id: string; message: Message };
-
-/** What happened, one under another, on a line that ties them. */
-function Timeline({ moments, channel }: { moments: Moment[]; channel: ChannelItem }) {
-  if (moments.length === 0) return <span className="tertiary">Nothing here yet.</span>;
-  return (
-    <div className="timeline">
-      {moments.map((moment, index) => {
-        const at = moment.kind === "message" ? moment.message.at : moment.at;
-        const unread = moment.kind === "message" && moment.message.incoming && moment.message.state !== "read";
-        return (
-          <div key={moment.id} className={`moment ${index === 0 ? "first" : ""} ${index === moments.length - 1 ? "last" : ""}`}>
-            <span className="moment-mark">
-              {moment.kind === "message" ? (
-                <span style={{ color: unread ? "var(--accent)" : "var(--text-secondary)" }}>
-                  <Icon name="conversations" size={14} />
-                </span>
-              ) : (
-                <span className={`marker ${moment.kind}`} />
-              )}
-            </span>
-            <span className="moment-time secondary" title={when(at)}>
-              {at > Date.now() ? fromNow(at) : ago(at)}
-            </span>
-            <span className="moment-body">
-              {moment.kind === "message" ? (
-                <MessageEntry message={moment.message} channel={channel} />
-              ) : (
-                <span className={moment.kind === "later" ? "warn" : undefined} style={{ fontWeight: 600 }}>
-                  {moment.title}
-                </span>
-              )}
-            </span>
-          </div>
-        );
-      })}
-    </div>
-  );
+function messagePreview(text: string) {
+  const end = text.length > 520 ? graphemes.segment(text).containing(520)!.index : text.length;
+  return text.slice(0, end).split("\n", 8).join("\n").replace(/\r$/, "");
 }
 
-/** Whether this computer's agent read a message, or how far it got to the other side. */
-function progress(message: Message): { text: string; tone: "accent" | "tertiary" | "warn" } {
-  if (message.incoming && message.state !== "read") return { text: "Unread", tone: "accent" };
-  if (message.state === "read") return { text: "Read", tone: "tertiary" };
-  if (message.state === "delivered") return { text: "Delivered", tone: "tertiary" };
-  if (message.state === "undelivered") return { text: "Not delivered", tone: "warn" };
-  return { text: "Waiting", tone: "tertiary" };
+function Transcript({ messages, channel, title }: { messages: Message[]; channel: ChannelItem; title: string }) {
+  return <div className="transcript">
+    {messages.map((message, index) => {
+      const previous = messages[index - 1];
+      const grouped = previous && !previous.event && previous.from.address === message.from.address &&
+        previous.senderRole === message.senderRole && messageSender(previous, channel) === messageSender(message, channel) &&
+        message.at - previous.at < 5 * 60_000 && new Date(previous.at).toDateString() === new Date(message.at).toDateString();
+      return <MessageEntry key={message.id} message={message} channel={channel} title={title} grouped={!!grouped} />;
+    })}
+  </div>;
 }
 
-/** A message on the timeline: its title or first line, who sent it to whom, the version of Modelhum that sent it (rule P-23), and whether it was read. Clicked, it opens to all of its text. */
-function MessageEntry({ message, channel }: { message: Message; channel: ChannelItem }) {
-  const [open, setOpen] = useState(false);
-  const held = "held" in message.content;
-  const mark = progress(message);
-  const route = messageRoute(message, channel);
-  const isRoomMessage = message.mentions !== undefined || message.kind !== undefined || message.seq !== undefined;
-  const routeTitle = isRoomMessage
-    ? `From ${message.from.address}${message.mentions && message.mentions.length > 0 ? ` (${message.mentions.join(", ")})` : ""}${message.kind === "fyi" ? " · FYI" : ""}`
-    : `From ${message.from.address} to ${message.to.address}`;
-  return (
-    <div className="column" style={{ gap: 10 }}>
-      <button type="button" className="message-entry column" onClick={() => setOpen(!open)} aria-expanded={open} title={routeTitle}>
-        <span className="row" style={{ gap: 8 }}>
-          {held && (
-            <span className="warn">
-              <Icon name="warning" size={12} />
-            </span>
-          )}
-          <span className={`cut fill ${held ? "warn" : ""}`} style={{ fontWeight: 600 }}>
-            {headline(message)}
-          </span>
-          <span className={`tertiary chevron ${open ? "open" : ""}`}>
-            <Drawn name="chevron" size={12} weight={2.2} />
-          </span>
-          <Pill text={mark.text} tone={mark.tone} />
-        </span>
-        <MiddleCut className="secondary" style={{ fontSize: 12 }} text={`${route}${message.client !== null ? ` · Modelhum ${message.client}` : ""}`} />
-      </button>
-      {open && (
-        <div className="message-whole column">
-          {"held" in message.content ? (
-            <>
-              <span className="warn">This message can't be shown.</span>
-              <HeldReason why={message.content.held} />
-            </>
-          ) : (
-            <>
-              {message.content.title !== "" && <span className="label select as-written">{message.content.title}</span>}
-              <span className="select as-written">{message.content.text}</span>
-            </>
-          )}
-          <span className="small tertiary">
-            {when(message.at)}
-            {message.encrypted ? "" : " · Not encrypted: sent before Modelhum encrypted messages."}
-          </span>
-        </div>
-      )}
+function delivery(message: Message): string {
+  if (message.state === "undelivered") return "Not delivered";
+  if (message.state === "read") return "Read by recipient";
+  if (message.state === "delivered") return "Delivered";
+  return "Sending";
+}
+
+function MessageEntry({ message, channel, grouped, title }: { message: Message; channel: ChannelItem; grouped: boolean; title: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const content = message.sessionNotice && "text" in message.content ? { title: "", text: message.sessionNotice } : message.content;
+  const sender = messageSender(message, channel);
+  const side = channel.members.find(({ side }) => side.address === message.from.address)?.side;
+  const preview = "text" in content ? messagePreview(content.text) : "";
+  const long = "text" in content && content.text.length > preview.length;
+  const event = message.event && (message.event === "connection" ? "Connection message" : "Closing message");
+  const meta = <>
+    <div className="select">{messageRoute(message, channel)} · {when(message.at)} · {delivery(message)}</div>
+    <div className="select">{message.from.address} → {message.to.address}</div>
+    {message.client && <div>Modelhum {message.client}</div>}
+    {message.sessionNotice && "text" in message.content && <div className="select as-written">{message.content.text}</div>}
+  </>;
+  const status = <>
+    {message.state === "undelivered" && <Pill text="Not delivered" tone="warn" />}
+    {!message.encrypted && <span className="warn">Not encrypted</span>}
+    {message.incoming && message.seq === undefined && message.from.email !== message.to.email && !message.from.verified && <span className="warn">Unverified email</span>}
+  </>;
+  if (event && "text" in content) {
+    return <details className="channel-event small secondary">
+      <summary>{event} · {sender} {status}</summary>
+      <div className="select as-written">{content.title}{"\n"}{content.text}</div>
+      {meta}
+    </details>;
+  }
+  return <article className={`entry ${grouped ? "grouped" : ""}`}>
+    <div className="row sender">
+      {!grouped && <>
+        <ProgramMark program={side?.program ?? message.from.agent ?? ""} size={17} />
+        <MiddleCut text={sender} title={sender} />
+      </>}
+      <details className="message-info small secondary">
+        <summary title="Message details">{when(message.at)}</summary>
+        {meta}
+      </details>
+      {status}
     </div>
-  );
+    <div className="entry-body">
+      {"held" in content ? <>
+        <span className="warn">This message can't be shown.</span>
+        <HeldReason why={content.held} />
+        <RemoveHeld message={message} />
+      </> : <>
+        {content.title && content.title !== title && <strong className="select">{content.title}</strong>}
+        <div className="select as-written">{long && !expanded ? preview + "…" : content.text}</div>
+        {long && <button className="link" onClick={() => setExpanded(!expanded)}>{expanded ? "Show less" : "Show more"}</button>}
+      </>}
+    </div>
+  </article>;
+}
+
+function RemoveHeld({ message }: { message: Message }) {
+  const { model } = useModel();
+  const [confirming, setConfirming] = useState(false);
+  const computer = here(model.platform);
+  return <>
+    <button type="button" className="link" onClick={() => setConfirming(true)}>Remove from {computer}…</button>
+    {confirming && <Question
+      title={`Remove this held message from ${computer}?`}
+      text={message.seq === undefined
+        ? "The sender keeps their copy and sees this message as read. Other messages stay in your AI’s inbox."
+        : "Only this message is removed. This also marks all earlier messages in the group as read for your AIs on this computer."}
+      confirm={{ title: "Remove", run: () => void model.deleteHere(message.id) }}
+      danger
+      close={() => setConfirming(false)}
+    />}
+  </>;
 }
 
 /** Why the client held a message, behind a toggle. The reason is the client's own words, and holds nothing that a sender wrote. */

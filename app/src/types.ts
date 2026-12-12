@@ -228,6 +228,9 @@ const messageKind = required(
 );
 
 export interface Message {
+  senderRole?: string;
+  event?: "connection" | "closing";
+  sessionNotice?: string;
   id: string;
   thread: string;
   at: number;
@@ -256,6 +259,9 @@ interface PrintedMessage extends Omit<Message, "content"> {
 }
 
 const printedMessage = shape<PrintedMessage>({
+  senderRole: optional(text),
+  event: optional(required((value): value is "connection" | "closing" => value === "connection" || value === "closing")),
+  sessionNotice: optional(text),
   id: text,
   thread: text,
   at: count,
@@ -281,6 +287,7 @@ const message: Reader<Message> = (value, path) => {
 };
 
 export interface Conversation {
+  subject?: string;
   id: string;
   messages: number;
   /** The messages for this computer's agents that they have not read. */
@@ -318,6 +325,7 @@ const pendingRoomJoin = shape<PendingRoomJoin>({
 
 /** One of this computer's ends of a channel (rule A-21). A channel with both ends here comes twice, once for each agent. */
 export interface ChannelEnd {
+  fullTrust?: boolean;
   /** The channel's id, which is the thread id of its conversation once it has messages. */
   id: string;
   /** This computer's agent that holds this end, and its full address: email/device/agent. */
@@ -351,6 +359,7 @@ export interface ChannelEnd {
 }
 
 const channelEnd = shape<ChannelEnd>({
+  fullTrust: optional(flag),
   id: text,
   agent: text,
   address: text,
@@ -389,7 +398,7 @@ export interface ClientVersion {
  * them, and the version of Modelhum on each computer that a message here came from.
  */
 export const channelsListed = shape<{ conversations: Conversation[]; channels: ChannelEnd[]; clients: ClientVersion[] }>({
-  conversations: list(shape<Conversation>({ id: text, messages: count, unread: count, started: count, last: message })),
+  conversations: list(shape<Conversation>({ subject: optional(text), id: text, messages: count, unread: count, started: count, last: message })),
   channels: list(channelEnd),
   clients: list(shape<ClientVersion>({ device: text, client: text, at: count })),
 });

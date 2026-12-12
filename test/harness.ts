@@ -192,7 +192,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     };
     const config = () => JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as StoredConfig;
 
-    const sendRaw = async (agent: string, to: string, content: { title?: string; body: string }, signer?: AgentKeys, client = "dev"): Promise<string> => {
+    const sendRaw = async (agent: string, to: string, content: { title?: string; body: string; reply?: { thread: string; id: string } }, signer?: AgentKeys, client = "dev"): Promise<string> => {
       const { token, keys } = config().agents[agent]!;
       const ask = async (method: string, path: string, body?: object) => {
         const response = await fetch(`${relay.url}${path}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...PROTOCOL_HEADER }, body: body ? JSON.stringify(body) : undefined });
@@ -201,7 +201,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       };
       const from = (await ask("GET", "/v1/me")).address as string;
       const found = (await ask("GET", `/v1/keys?address=${encodeURIComponent(to)}`)) as { address: string; keys: PublicKeys };
-      const envelope = { id: newId("msg"), thread: newId("thr"), from, to: found.address, toBox: keyHash(found.keys.box), re: null, at: atOf(Date.now()) };
+      const envelope = { id: newId("msg"), thread: content.reply?.thread ?? newId("thr"), from, to: found.address, toBox: keyHash(found.keys.box), re: content.reply?.id ?? null, at: atOf(Date.now()) };
       const sealed = sealMessage({ title: content.title ?? "", body: content.body }, envelope, signer ?? keys, found.keys.box, client);
       return (await ask("POST", "/v1/messages", { envelope, sealed })).id as string;
     };

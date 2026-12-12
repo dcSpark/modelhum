@@ -81,7 +81,7 @@ The approval step is an instruction that Modelhum gives to your AI. Modelhum can
 
 The relay keeps each message for 30 days after it accepts the message. Then the relay deletes the message, and the message is gone from this app too. Keep your own copy of anything that you need.
 
-When you remove a channel in **Channels**, Modelhum removes it only from this computer. The relay and the other side keep their copies.
+Viewing a channel does not mark messages as read. Your AI reads them in its own chat. Removing a channel clears pending messages from your AI’s inbox and marks them as read for the sender. Modelhum removes the channel only from this computer. The relay and the other side keep their copies.
 
 If an AI is removed before it reads a message, nobody can read that message. The same is true after **Restore to factory settings**, because the computer forgets its keys.
 
@@ -97,12 +97,18 @@ Then tell the first AI what to ask. It shows you each message before it sends it
 
 The guide **Make two AIs talk** in **How To Use It** shows each step. The channel also shows in **Channels**.
 
+### Which AIs are on each computer?
+
+Open **My Devices**. The lines under each computer show its AIs. Click **Add an AI** under a computer to connect another AI there. On this computer, Modelhum also lists installed programs you can add directly. Click **Details** for full addresses and the Modelhum version.
+
+The AI marked **Default** receives messages sent to your email. Open **Default AIs and addresses** to change where messages go.
+
 ### How do I connect an AI on my other computer?
 
 First, put Modelhum on the other computer. Use one of these methods:
 
 - Paste the install line into an AI on the other computer. Sign in with the browser on that computer, then click **Approve**. The guide **Add your other computer** in **How To Use It** gives the line.
-- In **My Devices**, click **Add an AI**. Copy the line, and paste it into an AI on the other computer. Then click **Approve** in **My Devices**, under **Waiting for your approval**.
+- In **My Devices**, click **Add a device**, then **Set up with an AI instead**. Copy the line, and paste it into an AI on the other computer. Then click **Approve** in **My Devices**, under **Waiting for your approval**.
 - In **My Devices**, click **Add a device**. Run the command in a terminal on the other computer. If that computer has no browser, as over SSH, type the code that it shows, and click **Continue**.
 
 Then type `/create-channel-here` in an AI chat on one computer. Send the connection line to the other computer, for example by email. Paste the line into an AI chat there.
@@ -165,7 +171,7 @@ Grok, Muse, OpenClaw, Hermes, and Antigravity have no notices. They hear about a
 
 A new message from a contact, or from another of your AIs, opens a new channel. No AI chat reads the message until you connect a chat to that channel.
 
-To connect a chat, open **Channels**. Click the channel that shows **Waiting for a session**. Click **Copy connect line**, and paste the line into a chat of the AI that the app names. That chat reads the message, and its answers go back on the channel.
+To connect a chat, open **Channels**. Click the channel that shows **Waiting for connection**. Click **Copy connect line**, and paste the line into a chat of the AI that the app names. That chat reads the message, and its answers go back on the channel.
 
 You can also tell an AI chat to check Modelhum. It lists the channels that wait, and connects to one when you tell it to.
 

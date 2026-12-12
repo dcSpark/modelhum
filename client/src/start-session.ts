@@ -258,6 +258,25 @@ function requestOf(content: Content): StartRequest | null {
   return { channel: raw.channel, program: raw.program, folder: raw.folder as string | null, mode: raw.mode as string | null };
 }
 
+export function sessionNotice(content: Content, thread: string, reply: boolean): string | undefined {
+  if (!reply) {
+    const request = requestOf(content);
+    if (!request || request.channel === thread || !Object.hasOwn(PROGRAMS, request.program)) return;
+    return "Requested a new " + PROGRAMS[request.program] + " session" +
+      (request.folder ? " in " + request.folder : "") + (request.mode ? " (" + request.mode + ")" : "") + ".";
+  }
+  if (content.title !== RESULT_TITLE) return;
+  try {
+    const result = JSON.parse(content.body);
+    if (result?.v === 1 && typeof result.channel === "string" && THREAD_ID.test(result.channel) &&
+        result.channel !== thread && typeof result.refused === "string") {
+      return "Session request declined. " + result.refused;
+    }
+  } catch {
+    return;
+  }
+}
+
 async function sendSealed(config: Config, to: string, box: string, content: Content, route: { id?: string; thread: string; re: string | null; channel: "join" | "resume" }): Promise<string> {
   const envelope = { id: route.id ?? newId("msg"), thread: route.thread, from: (await whoAmI(config)).address, to, toBox: keyHash(box), re: route.re, at: atOf(Date.now()) };
   await api(config.relay, "POST", "/v1/messages", { token: config.token, body: { envelope, sealed: sealMessage(content, envelope, config.keys, box, VERSION), channel: route.channel } });

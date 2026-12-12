@@ -10,6 +10,7 @@
 // Nothing here draws, and nothing here knows the program around the window: that is Backend. So
 // the tests run this file as it is, in Node, with a stand-in for that program.
 
+import { displayName } from "../../client/src/display-name.ts";
 import { CODEX_HOOK_REVIEW } from "../../client/src/codex-hook-review.ts";
 import type { AppEvent, Backend, Launch, Output, Platform, Tray, TrayDot, TrayRow } from "./backend.ts";
 import { ClerkSignIn } from "./signin.ts";
@@ -391,7 +392,7 @@ export interface MenuList {
 const MENU_ROWS = 3;
 
 export function menuList(channels: ChannelList, waiting: Person[], asking: JoinRequest[], update: UpdateState, now: number): MenuList {
-  const open = channels.groups.flatMap((group) => group.items).filter((channel): channel is ChannelItem & { state: TrayDot } => channel.state !== "closed");
+  const open = openChannels(channels);
   return {
     channels: open.slice(0, MENU_ROWS).map((channel) => menuChannel(channel, now)),
     moreChannels: Math.max(0, open.length - MENU_ROWS),
@@ -439,7 +440,7 @@ function menuChannel(channel: ChannelItem & { state: TrayDot }, now: number): Me
     ? channel.members.some((m) => m.side.device !== opener.device || !m.side.own || !opener.own)
     : joiner !== null && (joiner.device !== opener.device || !joiner.own || !opener.own);
   const last = channel.conversation?.last ?? null;
-  const pending = channel.pendingJoins.length;
+  const pending = approvalsHere(channel);
   const detail =
     pending > 0
       ? `${pending} join request${pending === 1 ? "" : "s"} waiting · Approve in Modelhum…`
@@ -466,8 +467,6 @@ function menuChannel(channel: ChannelItem & { state: TrayDot }, now: number): Me
 }
 
 function groupActivity(channel: ChannelItem, last: Message): string {
-  const unread = channel.conversation?.unread ?? 0;
-  if (unread > 0) return `${unread} unread`;
   if (last.kind === "fyi") return "FYI";
   if (last.mentions && last.mentions.length > 0) {
     return last.mentions.includes("all") ? "To all" : `Waits for ${formatMentions(last.mentions, channel)}`;
@@ -557,6 +556,7 @@ export interface ChannelMember {
 
 /** A channel as Channels shows it: this computer's ends of it as one, with its conversation. */
 export interface ChannelItem {
+  fullTrust: boolean;
   id: string;
   /** The end that opened the channel, and the one that joined it, which is null while it waits. */
   opener: ChannelSide;
@@ -672,6 +672,7 @@ function channelItem(ends: ChannelEnd[], conversation: Conversation | null, prog
   const held = holder !== null;
   return {
     id: mine.id,
+    fullTrust: ends.some((end) => end.fullTrust),
     opener,
     joiner,
     openedHere,
@@ -723,7 +724,9 @@ export const channelComputers = (channel: ChannelItem): string => {
   return channel.joiner ? `${sideComputer(channel.opener)} ↔ ${sideComputer(channel.joiner)}` : sideComputer(channel.opener);
 };
 /** A session as Channels names it: its name, else the last part of its folder. */
-export const sideSession = (side: ChannelSide): string | null => side.session ?? (side.folder === null ? null : (side.folder.split(/[\\/]/).filter(Boolean).pop() ?? side.folder));
+export function sideSession(side: ChannelSide): string | null {
+  return displayName(side.session) ?? displayName(side.folder?.split(/[\\/]/).filter(Boolean).pop() ?? side.folder);
+}
 /**
  * ["Fix the relay", "Review notes"]: the sessions that hold a channel whose ends are all on this
  * computer, opener first, or the one that waits. Null when an end is on another computer, for a
@@ -758,10 +761,43 @@ export const channelsIn = (list: ChannelList, state: ChannelState): ChannelItem[
 export const channelListEmpty = (list: ChannelList): boolean => list.groups.every((group) => group.items.length === 0);
 export const findChannel = (list: ChannelList, id: string | null): ChannelItem | null => list.groups.flatMap((group) => group.items).find((item) => item.id === id) ?? null;
 
-/** What is on show before the person picks: the first channel that is not closed, else the newest closed channel. */
-export function firstShown(list: ChannelList): string | null {
-  return list.groups.filter((group) => group.state !== "closed").flatMap((group) => group.items)[0]?.id ?? channelsIn(list, "closed")[0]?.id ?? null;
+export function channelTitle(channel: ChannelItem): string {
+  return displayName(channel.conversation?.subject) ?? displayName(channel.opener.session) ?? displayName(channel.joiner?.session) ??
+    sideSession(channel.opener) ?? (channel.joiner && sideSession(channel.joiner)) ?? channelNames(channel);
 }
+
+export function approvalsHere(channel: ChannelItem): number {
+  return channel.state !== "closed" && channel.members.some((member) => member.side.here && member.role === "admin")
+    ? channel.pendingJoins.length : 0;
+}
+
+export function openChannels(list: ChannelList) {
+  return list.groups.flatMap((group) => group.items)
+    .filter((channel): channel is ChannelItem & { state: TrayDot } => channel.state !== "closed")
+    .sort((a, b) => lastActivity(b) - lastActivity(a) || (b.conversation?.last.id ?? b.id).localeCompare(a.conversation?.last.id ?? a.id));
+}
+
+export function firstShown(list: ChannelList): string | null {
+  return openChannels(list)[0]?.id ?? null;
+}
+
+export function messageSender(message: Message, channel: ChannelItem): string {
+  if (isGroupChannel(channel) || message.mentions !== undefined) return messageRoute(message, channel);
+  return sessionSender(message, channel) ?? sideName(message.from, message);
+}
+
+function sessionSender(message: Message, channel?: ChannelItem | null): string | null {
+  if (!channel || !message.senderRole) return null;
+  const sides = channel.members.map((member) => member.side).filter((side) => side.address === message.from.address);
+  const sender = sides.find((side) => side.role === message.senderRole);
+  if (!sender || sides.length < 2) return null;
+  const name = sideSession(sender);
+  const unique = name && sides.every((side) => side === sender || sideSession(side) !== name);
+  return sideAI(sender) + " · " + (unique ? name : sender.role === "opened" ? "Session 1" : "Session 2");
+}
+
+const labelPrefix = "modelhum.channel.";
+export const channelLabelKey = (id: string) => labelPrefix + id;
 
 /** "in 5m", "in 2h", "in 30 days". */
 export function fromNow(at: number, now: number = Date.now()): string {
@@ -771,8 +807,6 @@ export function fromNow(at: number, now: number = Date.now()): string {
   const days = Math.round(seconds / 86_400);
   return days === 1 ? "in 1 day" : `in ${days} days`;
 }
-
-export const messageCount = (count: number): string => (count === 1 ? "1 message" : `${count} messages`);
 
 /** Whether a side of a message is one of the person's own agents. */
 export function isOwn(side: Side, message: Message): boolean {
@@ -817,12 +851,13 @@ export function formatMentions(mentions: string[], channel?: ChannelItem | null)
 /** Who sent a message and who it targets: "from → to" for 1:1, or mentions / all / FYI for group messages. */
 export function messageRoute(message: Message, channel?: ChannelItem | null): string {
   const isRoomMessage = message.mentions !== undefined || message.kind !== undefined || message.seq !== undefined;
-  if (!isRoomMessage) return `${sideName(message.from, message)} → ${sideName(message.to, message)}`;
+  const session = sessionSender(message, channel);
+  if (!isRoomMessage) return `${session ?? sideName(message.from, message)} → ${sideName(message.to, message)}`;
   const fromMember = channel?.members.find((member) => member.side.address.toLowerCase() === message.from.address.toLowerCase());
-  const from =
+  const from = session ?? (
     fromMember && !fromMember.side.own && fromMember.side.person
       ? fromMember.side.person
-      : sideName(message.from, message);
+      : sideName(message.from, message));
   const mentions = message.mentions ?? [];
   const targets = mentions.length > 0 ? formatMentions(mentions, channel) : null;
   if (message.kind === "fyi") return targets ? `${from} → ${targets} (FYI)` : `${from} (FYI)`;
@@ -1278,22 +1313,19 @@ export class AppModel {
     return this.state.joins.filter((join) => join.verified !== null);
   }
 
-  /** External join requests waiting on open group channels. */
   get roomJoinsWaiting(): number {
-    return this.channelList.groups.flatMap((group) => group.items).reduce((sum, channel) => sum + (channel.state === "closed" ? 0 : channel.pendingJoins.length), 0);
+    return this.channelList.groups.flatMap((group) => group.items).reduce((sum, channel) => sum + approvalsHere(channel), 0);
   }
 
-  /** What the tray shows: the number of unread messages, channel join requests, contact requests and computers asking to join that wait here, and who is signed in. */
   get tray(): Tray {
-    const { unread, waiting } = this;
+    const { waiting } = this;
     const joining = this.joinsToAnswer.length;
     const roomJoins = this.roomJoinsWaiting;
     const email = this.state.email;
-    const messages = unread === 0 ? "No unread messages" : `${unread} unread message${unread === 1 ? "" : "s"}`;
     const roomJoinText = roomJoins > 0 ? `${roomJoins} channel join request${roomJoins === 1 ? "" : "s"} waiting` : null;
     const requests = waiting > 0 ? `${waiting} contact request${waiting === 1 ? "" : "s"} waiting` : null;
     const joins = joining > 0 ? `${joining} computer${joining === 1 ? "" : "s"} asking to join` : null;
-    const count = unread + roomJoins + waiting + joining;
+    const count = roomJoins + waiting + joining;
     const list = this.menuList;
     // A row's id says what its click does. "show:" ones open the window, on what they name.
     // The channels are one group. Each has a row that opens it, with its dot, and a grey row under it.
@@ -1316,7 +1348,7 @@ export class AppModel {
     const update: TrayRow = list.update !== null ? { id: "update", text: list.update } : { id: "show:settings:check-updates", text: "Check for Updates…" };
     return {
       title: count > 0 ? String(count) : "",
-      tooltip: count > 0 ? `Modelhum: ${[unread > 0 ? messages : null, roomJoinText, joins, requests].filter(Boolean).join(", ")}` : "Modelhum",
+      tooltip: count > 0 ? `Modelhum: ${[roomJoinText, joins, requests].filter(Boolean).join(", ")}` : "Modelhum",
       // Who is signed in, then what waits.
       groups: [
         ...(email ? [[{ id: null, text: email }]] : []),
@@ -1988,6 +2020,7 @@ export class AppModel {
 
   private async putAway(action: "mark-read" | "delete", target: string): Promise<void> {
     const result = await this.backend.client(["channels", action, target, "--json"]);
+    if (result.code === 0 && action === "delete" && typeof window !== "undefined") window.localStorage.removeItem(channelLabelKey(target));
     if (result.code !== 0) this.set({ problem: complaint(result, this.platform) });
     await this.refresh();
   }
@@ -2012,6 +2045,9 @@ export class AppModel {
       if (!reset.ok) {
         this.set({ problem: problemText(reset.why, this.platform) });
         return await this.refresh();
+      }
+      if (typeof window !== "undefined") {
+        for (const key of Object.keys(window.localStorage)) if (key.startsWith(labelPrefix)) window.localStorage.removeItem(key);
       }
       let notice = reset.value.kept;
       if (reset.value.relay === "kept" && this.state.signedIn && setUpFor !== null && this.state.email?.toLowerCase() === setUpFor) {
