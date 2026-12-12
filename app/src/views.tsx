@@ -53,7 +53,7 @@ import privacy from "../../legal/privacy-policy.md" with { type: "text" };
 import terms from "../../legal/terms-of-service.md" with { type: "text" };
 import { MarkdownSheet } from "./markdown-view.tsx";
 import { Welcome, WelcomeIntro } from "./welcome-view.tsx";
-import { COMMAND } from "../../client/src/flavor.ts";
+import { COMMAND, FLAVOR } from "../../client/src/flavor.ts";
 
 export function Root() {
   const { model, state } = useModel();
@@ -71,7 +71,7 @@ export function Root() {
       {state.loaded && model.devicesSheet === "addDevice" && <AddDeviceSheet />}
       {state.signingIn && <SignInSheet />}
       {state.feedback !== null && <FeedbackSheet form={state.feedback} />}
-      {state.problem !== null && state.loaded && <Question title="Modelhum could not do that" text={state.problem} close={() => model.set({ problem: null })} />}
+      {state.problem !== null && state.loaded && <Question title={`${FLAVOR.app} could not do that`} text={state.problem} close={() => model.set({ problem: null })} />}
       {state.notice !== null && <Question title="One more step" text={state.notice} close={() => void model.closeNotice()} />}
     </>
   );
@@ -117,7 +117,7 @@ function Sidebar() {
     <nav className="sidebar">
       <div className="brand">
         <BrandMark />
-        Modelhum
+        {FLAVOR.app}
       </div>
       {SECTIONS.map((section) => (
         <button type="button" key={section.id} className={`nav ${marked === section.id ? "on" : ""}`} onClick={() => model.set({ section: section.id })}>
@@ -171,7 +171,7 @@ function Onboarding() {
         <div className="row" style={{ gap: 10 }}>
           <BrandMark size={32} />
           <span className="display" style={{ fontSize: 18 }}>
-            Modelhum
+            {FLAVOR.app}
           </span>
         </div>
         <div className="onboarding-welcome">
@@ -179,7 +179,7 @@ function Onboarding() {
         </div>
         <div className="column onboarding-setup-head" style={{ gap: 4 }}>
           <h1 className="display" style={{ fontSize: 22 }}>
-            Set up Modelhum
+            Set up {FLAVOR.app}
           </h1>
           <span className="secondary">
             Messages are encrypted on {here(model.platform)}, so the relay in between can't read them.
@@ -210,7 +210,7 @@ function StepCard({ number, step, state }: { number: number; step: OnboardingSte
         if (state === "done") return line(app.email ? `Signed in as ${app.email}.` : "Signed in.");
         return (
           <>
-            {line("Sign in with your work email. Modelhum knows you by it.")}
+            {line(`Sign in with your work email. ${FLAVOR.app} knows you by it.`)}
             {model.canSignIn ? (
               <button type="button" className="button start" onClick={() => model.set({ signingIn: true })}>
                 Sign in
@@ -234,7 +234,7 @@ function StepCard({ number, step, state }: { number: number; step: OnboardingSte
         if (state === "later") return line(`Once ${here(platform)} is set up, connect with the people you work with.`);
         return (
           <>
-            {line('Tell your AI whom to reach, such as: "Connect me on Modelhum with ana@example.com." Or send them a request here.')}
+            {line(`Tell your AI whom to reach, such as: "Connect me on ${FLAVOR.app} with ana@example.com." Or send them a request here.`)}
             <ConnectField />
           </>
         );
@@ -271,7 +271,7 @@ function Devices() {
       <div className="inner">
         <h1 className="display page-title">My Devices</h1>
         {state.joins.length > 0 && <JoinsCard />}
-        {state.joinsProblem !== null && <span className="small tertiary as-written">Modelhum could not list the computers that ask to join: {state.joinsProblem}</span>}
+        {state.joinsProblem !== null && <span className="small tertiary as-written">{FLAVOR.app} could not list the computers that ask to join: {state.joinsProblem}</span>}
         {state.approvedElsewhere !== null && (
           <div className="told">
             <span className="secondary">{state.approvedElsewhere}</span>
@@ -622,7 +622,7 @@ function AddDeviceSheet() {
       {!model.hasAgentHere ? (
         <span className="secondary">Set up an AI on {here(model.platform)} first. It signs the approval for your new computer.</span>
       ) : !canInvite ? (
-        <span className="secondary">Modelhum could not get the installer. Check your connection and try again.</span>
+        <span className="secondary">{FLAVOR.app} could not get the installer. Check your connection and try again.</span>
       ) : preparing || state.makingAICode ? (
         <span className="row secondary" role="status"><Spinner /> Making your invitation…</span>
       ) : pending ? (
@@ -832,7 +832,7 @@ function AddAISheet() {
         Add an AI
       </h2>
       <span className="secondary">
-        Paste this into the AI, on {name} or another computer. It installs Modelhum and gives the AI its own address{state.email ? ` under ${state.email}` : ""}. A computer that is not one of yours yet asks to join, and you approve it here, in My Devices.
+        Paste this into the AI, on {name} or another computer. It installs {FLAVOR.app} and gives the AI its own address{state.email ? ` under ${state.email}` : ""}. A computer that is not one of yours yet asks to join, and you approve it here, in My Devices.
       </span>
       <WorksWith />
       {!model.hasAgentHere && (
@@ -1167,7 +1167,7 @@ function ThisComputerSetup() {
     return (
       <>
         <span className="secondary">
-          Modelhum's command-line client is not on {here(platform)} yet. Install it in a terminal, then set {here(platform)} up here.
+          {FLAVOR.app}'s command-line client is not on {here(platform)} yet. Install it in a terminal, then set {here(platform)} up here.
         </span>
         {state.config?.install && <CopyBox text={state.config.install.command} />}
       </>
@@ -1212,7 +1212,7 @@ function ThisComputerSetup() {
     return (
       <>
         <span className="secondary">
-          {found.length === 0 ? `No AI was found on ${here(platform)}. Setting it up gives it one agent, and an AI you install later shows up here.` : `Modelhum found ${spoken(found)} on ${here(platform)}. Each AI you approve gets its own address.`}
+          {found.length === 0 ? `No AI was found on ${here(platform)}. Setting it up gives it one agent, and an AI you install later shows up here.` : `${FLAVOR.app} found ${spoken(found)} on ${here(platform)}. Each AI you approve gets its own address.`}
         </span>
         <button type="button" className="button start" onClick={() => void model.setUpHere()}>
           Set up {here(platform)}
@@ -1484,7 +1484,7 @@ function AppearanceCard() {
       <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
         <div className="column" style={{ gap: 4 }}>
           <span className="label">Appearance</span>
-          <span className="secondary">{picked === "system" ? "Modelhum follows the theme of this computer." : `Modelhum uses the ${picked} theme.`}</span>
+          <span className="secondary">{picked === "system" ? `${FLAVOR.app} follows the theme of this computer.` : `${FLAVOR.app} uses the ${picked} theme.`}</span>
         </div>
         <span className="spacer" />
         <div className="choices" role="group" aria-label="Appearance">
@@ -1540,7 +1540,7 @@ function Settings() {
             )}
           </div>
         ) : (
-          <span className="secondary">Modelhum is not set up on {here(platform)} yet.</span>
+          <span className="secondary">{FLAVOR.app} is not set up on {here(platform)} yet.</span>
         )}
         {!state.signedIn && model.canSignIn && (
           <button type="button" className="button start" style={{ alignSelf: "flex-start" }} onClick={() => model.set({ signingIn: true })}>
@@ -1582,17 +1582,17 @@ function Settings() {
           ))}
         {state.noticesOff && status?.watcher.service === true && (
           <div className="row">
-            <span className="warn">Notifications for Modelhum are switched off in the system's settings, so a new message shows only as a number in the tray.</span>
+            <span className="warn">Notifications for {FLAVOR.app} are switched off in the system's settings, so a new message shows only as a number in the tray.</span>
             <span className="spacer" />
             <button type="button" className="button quiet" onClick={() => void model.backend.openNoticeSettings()}>
               Open the settings
             </button>
           </div>
         )}
-        <Switch label="Open Modelhum at login" on={status?.menu.atLogin ?? false} change={(on) => void model.setOpenAtLogin(on)} />
+        <Switch label={`Open ${FLAVOR.app} at login`} on={status?.menu.atLogin ?? false} change={(on) => void model.setOpenAtLogin(on)} />
         {state.loginItemOff && status?.menu.atLogin === true && (
           <div className="row">
-            <span className="warn">Modelhum is switched off in Login Items in System Settings, so it does not open at login. Switch it on there, under Allow in the Background.</span>
+            <span className="warn">{FLAVOR.app} is switched off in Login Items in System Settings, so it does not open at login. Switch it on there, under Allow in the Background.</span>
             <span className="spacer" />
             <button type="button" className="button quiet" onClick={() => void model.backend.openLoginItems()}>
               Open Login Items
@@ -1785,7 +1785,7 @@ function UpdateLine({ state, mine }: { state: UpdateState; mine: string }) {
   const { model } = useModel();
   switch (state.kind) {
     case "unknown":
-      return <span className="secondary">Modelhum {mine}</span>;
+      return <span className="secondary">{FLAVOR.app} {mine}</span>;
     case "checking":
       return <span className="secondary">Modelhum {mine}. Looking for a newer release…</span>;
     case "current":

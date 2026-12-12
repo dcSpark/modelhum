@@ -5,6 +5,7 @@ import { createContext, useContext, useEffect, useRef, useState, useSyncExternal
 import { ICONS, type IconName } from "./icons.ts";
 import { backTo, PROGRAMS, SECTIONS, type AppModel, type State } from "./model.ts";
 import { PROGRAM_ICONS } from "./program-icons.ts";
+import { FLAVOR } from "../../client/src/flavor.ts";
 
 // ---- the model ----
 
@@ -93,6 +94,7 @@ export function BrandMark({ size = 28 }: { size?: number }) {
   return (
     <span className="mark" style={{ "--size": size } as CSSProperties}>
       <Drawn name="mark" size={size * 0.84} weight={2.2} />
+      {FLAVOR.name !== "production" && <span className="mark-badge">{FLAVOR.app.replace(/^Modelhum /, "")}</span>}
     </span>
   );
 }
