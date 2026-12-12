@@ -52,6 +52,7 @@ interface Snapshot {
 }
 
 interface AgentWatch extends Snapshot {
+  retry?: string[];
   heartbeat: number;
 }
 
@@ -288,11 +289,11 @@ async function runWatcher(once: boolean): Promise<void> {
   const running = previous !== null && alive(previous.pid) && Date.now() - previous.heartbeat < STALE_MS;
   if (!once && running && previous.pid !== process.pid) return out(`A watcher is already running (process ${previous.pid}).`);
   const state: WatchState = { pid: once && running ? previous.pid : process.pid, version: once && running ? previous.version : VERSION, heartbeat: previous?.heartbeat ?? 0, relay: stored.relay, email: stored.email, agents: {} };
-  const known = new Map<string, Snapshot>();
+  const known = new Map<string, AgentWatch>();
   const notifying: Promise<void>[] = [];
   if (previous && previous.email === stored.email && previous.relay === stored.relay) {
     for (const [agent, last] of Object.entries(previous.agents)) {
-      known.set(agent, cleanSnapshot(last));
+      known.set(agent, { ...cleanSnapshot(last), heartbeat: last.heartbeat, retry: Array.isArray(last.retry) ? last.retry : undefined });
       if (once) state.agents[agent] = last;
     }
   }
@@ -312,11 +313,13 @@ async function runWatcher(once: boolean): Promise<void> {
   function record(agent: string, now: Snapshot): void {
     const seen = [...known.values()];
     const seenIds = new Set(seen.flatMap((snap) => snap.unread.map((i) => i.id)));
-    const fresh = now.unread.filter((i) => !seenIds.has(i.id));
+    const retry = new Set(known.get(agent)?.retry);
+    const fresh = now.unread.filter((i) => !seenIds.has(i.id) || retry.has(i.id));
     const freshRequests = Math.max(0, now.requests - Math.max(0, ...seen.map((snap) => snap.requests)));
-    known.set(agent, now);
-    state.agents[agent] = { heartbeat: Date.now(), ...now };
-    state.heartbeat = Date.now();
+    const current = { ...now, heartbeat: Date.now(), retry: undefined };
+    known.set(agent, current);
+    state.agents[agent] = current;
+    state.heartbeat = current.heartbeat;
     writeAtomic(watchFile(), JSON.stringify(state));
     const told = tell(agent, fresh, freshRequests).catch((e) => logFailure("watch", 0, e));
     if (once) notifying.push(told);
@@ -324,8 +327,17 @@ async function runWatcher(once: boolean): Promise<void> {
 
   /** Tells the person of what is new, after the requests to start a session that other devices of theirs sent are answered: those are no news. */
   async function tell(agent: string, arrived: Item[], freshRequests: number): Promise<void> {
-    const started = mayAskToStart(arrived) ? await answerStartRequests(agent, arrived) : new Set<string>();
-    const fresh = arrived.filter((i) => !started.has(i.id));
+    let fresh = arrived;
+    if (mayAskToStart(arrived)) {
+      const result = await answerStartRequests(agent, arrived);
+      fresh = arrived.filter((i) => !result.requests.has(i.id) && !result.retry.has(i.id));
+      const current = state.agents[agent];
+      if (current && result.retry.size > 0) {
+        const retry = new Set([...(current.retry ?? []), ...result.retry]);
+        current.retry = current.unread.filter((i) => retry.has(i.id)).map((i) => i.id);
+        writeAtomic(watchFile(), JSON.stringify(state));
+      }
+    }
     if (fresh.length > 0 || freshRequests > 0) {
       const owner = stored.agents[agent]?.keys?.sign.public;
       const ends = loadEnds().filter((end) => end.owner === owner);

@@ -1219,6 +1219,13 @@ async function closeChannel(args: Args): Promise<void> {
   const { config, end } = found[0]!;
   const word = end.role === "joined" ? "left" : "closed";
   if (end.peer === null || end.last === null) {
+    if (end.startRequestThread) {
+      try {
+        await api(config.relay, "POST", "/v1/channels/close", { token: config.token, body: { thread: end.startRequestThread } });
+      } catch (e) {
+        if (!(e instanceof RelayError && e.code === "channel_closed")) throw e;
+      }
+    }
     // No other session connected, so there is no one to tell. The relay keeps the closed id, so its line joins it no more; a relay from before that answers no_such_channel.
     try {
       await api(config.relay, "POST", "/v1/channels/close", { token: config.token, body: { thread: channel } });

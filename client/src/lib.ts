@@ -261,6 +261,11 @@ export function actingAgent(stored: Stored): string | null {
   }
   const program = harness();
   if (!program) return names.length === 1 ? names[0]! : null;
+  return agentForProgram(stored, program);
+}
+
+export function agentForProgram(stored: Stored, program: string): string | null {
+  const names = Object.keys(stored.agents);
   const bound = (name: string) => stored.agents[name]!.for;
   return (
     names.find((name) => bound(name) === program) ??
