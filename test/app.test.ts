@@ -13,7 +13,7 @@ import { startIngest } from "./ingest.ts";
 import { newAgentKeys } from "../client/src/seal.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
 import { runOnce } from "../app/src/perform.ts";
-import { BIN, BIN_ARGS, installClient, messageId, PATH_WITHOUT_MODELHUM, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
+import { BIN, BIN_ARGS, installClient, messageId, PATH_WITHOUT_MODELHUM, relayAndMachines, threadId, until, waitingJoin, wrapped } from "./harness.ts";
 
 /** Where build-app.sh leaves the app: a bundle on macOS, and the program itself elsewhere. */
 const BUILT = process.env.MODELHUM_APP ?? join(import.meta.dirname, "../dist", process.platform === "darwin" ? "Modelhum.app" : process.platform === "win32" ? "Modelhum.exe" : "Modelhum");
@@ -1874,10 +1874,52 @@ test("My Devices groups connected AIs by computer and keeps available programs s
     assert.equal(await page.run(`document.querySelectorAll(".routes .route").length`), 3);
     await page.run(`document.querySelector(".route .menu button").click()`);
     await eventually(() => page.run<boolean>(`document.querySelectorAll(".route [role=menuitem]").length === 5`), "all five default choices");
-    await page.run(`document.querySelector(".add-device-tile").click()`);
-    await eventually(() => page.run<boolean>(`!!document.querySelector("[role=dialog] .link")`), "device setup");
-    await page.run(`[...document.querySelectorAll("[role=dialog] button")].find(b => b.innerText.trim() === "Set up with an AI instead").click()`);
-    await eventually(() => page.run<boolean>(`document.querySelector("[role=dialog] .copybox .said")?.textContent.includes("--join hi_")`), "new computer invite line");
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
+});
+
+test("My Devices gives a working replacement invite for a new computer", { skip: onlyWithPictures, timeout: 120_000 }, async () => {
+  const studio = machine("invite-studio");
+  const token = person("invite@acme.test", "Ana");
+  await setUp(studio, token, "claude", { CLAUDECODE: "1" });
+  const { token: used } = JSON.parse(await studio.ok(["agents", "invite", "--json"]));
+  const first = machine("first-laptop").start(["setup", "--invite", used]);
+  await studio.ok(["agents", "approve", (await waitingJoin(studio)).id]);
+  assert.equal((await first.done).code, 0);
+  const fresh = machine("new-laptop");
+  const refused = await fresh.run(["setup", "--invite", used]);
+  assert.equal(refused.code, 3);
+
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).page(environment(studio, token), "devices", ["show"]), { width: 940, height: 620 });
+  try {
+    const addDevice = "Add a device";
+    const withAI = "Set up with an AI instead";
+    assert.ok(refused.stderr.includes(`My Devices, choose ${addDevice}, then ${withAI}`));
+    const click = async (label: string) => {
+      const button = `[...document.querySelectorAll("button")].find(b => b.innerText.trim() === ${JSON.stringify(label)})`;
+      await eventually(() => page.run<boolean>(`!!${button}`), label, 60_000);
+      await page.run(`${button}.click()`);
+    };
+    await click(addDevice);
+    await click(withAI);
+    const invite = await eventually(
+      () => page.run<string | null>(`document.querySelector("[role=dialog] .copybox .said")?.textContent.match(/--join (hi_\\S+)/)?.[1] ?? null`),
+      "a device invite in the setup line",
+    );
+    assert.ok(invite);
+    const joining = fresh.start(["setup", "--invite", invite, "--harness", "codex"]);
+    const request = await waitingJoin(studio);
+    assert.equal(request.device, "new-laptop");
+    assert.equal(request.verified, true);
+    await studio.ok(["agents", "approve", request.id]);
+    const joined = await joining.done;
+    assert.equal(joined.code, 0, joined.stderr);
+    assert.equal(fresh.config().email, "invite@acme.test");
+    assert.ok(fresh.config().agents.codex);
     assert.deepEqual(page.problems, []);
   } finally {
     await page.close();
