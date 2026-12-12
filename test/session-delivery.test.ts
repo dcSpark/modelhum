@@ -166,7 +166,7 @@ test("inbox --wait reports the first contact request that arrives while it is bl
 test("the watcher leaves a revoked token alone and keeps delivering for the other agent", async (t) => {
   const m = await programs("revoked");
   const remote = machine("revoker");
-  await joinWith(m, remote, { device: "revoker", inviterExtra: left });
+  await joinWith(m, remote, { device: "revoker" });
   await remote.ok(["agents", "remove", "revoked/codex"]);
   const token = m.config().agents.codex!.token;
   let attempts = 0;

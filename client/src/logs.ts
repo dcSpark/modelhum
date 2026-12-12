@@ -1,3 +1,4 @@
+import { remoteSessions, runningSessions } from "./start-session.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { arch, homedir, platform, release } from "node:os";
@@ -137,6 +138,7 @@ function report(): string {
     `updates: ${updatesSaid()}`,
     `analytics: ${{ off: "off", sends: "on", "no-address": "on, but this build sends nothing" }[analyticsState(home())]}`,
     `Sentry address: ${sentryAddress().said}`,
+    `sessions that other devices start here: ${remoteSessions().on ? `on${remoteSessions().modes ? ", also in wider modes" : ""}` : "off"}, ${runningSessions().length} running`,
     "",
     "## Modelhum app processes",
     ...processLines(),

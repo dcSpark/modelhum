@@ -107,6 +107,7 @@ import { parseToken, type Line } from "./join.ts";
 import { approveJoin, declineJoin, forgetInvite, joinWithLine, listJoins, makeInvite } from "./invites.ts";
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
 import { folderHere } from "./sessions.ts";
+import { remoteSessionsCommand, startSessionOnDevice } from "./start-session.ts";
 
 interface RoomInboxInfo {
   waking: OpenedRoomMessage[];
@@ -402,7 +403,7 @@ async function agents(args: Args): Promise<void> {
     out(`Computers that ask to join (${joins.length}):`);
     for (const j of joins) {
       out(`  ${j.id}  ${j.device} as ${j.agent}${j.program ? ` for ${PROGRAMS[j.program] ?? j.program}` : ""}, key code ${j.keyCode}, asked ${minute(j.asked)}, waits until ${minute(j.expires)}`);
-      if (j.verified === true) out(`    It holds a line that this machine made.\n    Only when the person says so, approve it with:\n      modelhum agents approve ${j.id}`);
+      if (j.verified === true) out(`    It holds a line that this machine made.\n    The person approves it in the Modelhum app, or at a terminal with:\n      modelhum agents approve ${j.id}\n    An AI approves it only with the key code that it read on that computer:\n      modelhum agents approve ${j.id} --key-code "<code>"`);
       else if (j.verified === false) out(`    It does not hold the line that this machine made.\n    It is likely not the person's AI.\n    To decline it, run:\n      modelhum agents decline ${j.id}`);
       else out("    Another of the person's computers made its line.\n    Approve it on that computer.");
     }
@@ -417,6 +418,13 @@ async function agents(args: Args): Promise<void> {
     if (action === "decline") {
       await declineJoin(config, id);
       return out(`Declined ${id}.\nThat computer was not set up.`);
+    }
+    // An AI session approves only the computer that it reached itself: it gives the key code that that computer printed (rule A-23).
+    if (!atTerminal() && flag(args, "key-code") === undefined) {
+      throw new Exit(
+        EXIT.refused,
+        `an AI approves a computer only with the key code that the computer itself printed when it asked to join.\nRead the code on that computer, not here, and run:\n  modelhum agents approve ${id} --key-code "<code>"\n\nWithout access to that computer, tell the person to approve it in the Modelhum app, or at a terminal.`,
+      );
     }
     const address = await approveJoin((await settle())!, config, id, flag(args, "key-code"));
     // One line: the Modelhum app shows it as it is, and adds what the new computer does next.
@@ -1211,6 +1219,20 @@ async function closeChannel(args: Args): Promise<void> {
   const { config, end } = found[0]!;
   const word = end.role === "joined" ? "left" : "closed";
   if (end.peer === null || end.last === null) {
+    if (end.startRequestThread) {
+      try {
+        await api(config.relay, "POST", "/v1/channels/close", { token: config.token, body: { thread: end.startRequestThread } });
+      } catch (e) {
+        if (!(e instanceof RelayError && e.code === "channel_closed")) throw e;
+        if (end.startRequestId) {
+          const request = await api<MessageInfo>(config.relay, "GET", `/v1/messages/${end.startRequestId}`, { token: config.token });
+          if (request.state !== "read") {
+            throw new Exit(EXIT.refused, "The watcher already claimed this request.\nThe channel is still open.\nTry again when the watcher has finished.");
+          }
+          out("The watcher already handled this request.\nClosing the channel does not cancel a launch already in progress.");
+        }
+      }
+    }
     // No other session connected, so there is no one to tell. The relay keeps the closed id, so its line joins it no more; a relay from before that answers no_such_channel.
     try {
       await api(config.relay, "POST", "/v1/channels/close", { token: config.token, body: { thread: channel } });
@@ -2271,6 +2293,18 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   modelhum channels mark-read|delete <thread-id>|<message-id> [--json]
                                      mark what an agent here has not read as read, a held message
                                      too, or also delete it from this machine's view. Never for an agent
+  modelhum start-session-on-device <device> [--program claude|codex|antigravity] [--folder <folder there>] [--mode <mode>]
+                                     open a channel with full trust that this session holds, and
+                                     ask another of your devices to start an AI session, with no
+                                     person at it, that connects to it. --here in place of the
+                                     device starts the session on this machine
+  modelhum remote-sessions [on|off]   whether your other devices can start AI sessions on this
+                                     machine. Alone, it says which, and lists the sessions that run
+  modelhum remote-sessions modes on|off
+                                     whether such a request can ask for a wider mode of the
+                                     program. Only the person turns it on
+  modelhum remote-sessions stop <channel-id>
+                                     end a session that this machine started
   modelhum update [--check]           install the latest release (--check: only say whether there is one)
   modelhum update --auto on|off       install new releases automatically, or not (off by default)
   modelhum logs [--export [<file>]]   what to look at when something goes wrong, without message text,
@@ -2321,6 +2355,8 @@ async function main(argv: string[]): Promise<void> {
     case "send": return send(args).then(startWatcher);
     case "create-channel-here": return createChannelHere(args).then(startWatcher);
     case "connect-to-channel": return connectToChannel(args).then(startWatcher);
+    case "start-session-on-device": return startSessionOnDevice(args).then(startWatcher);
+    case "remote-sessions": return remoteSessionsCommand(args);
     case "channel": return channelCmd(args);
     case "leave-channel": return leaveChannel(args);
     case "close-channel": return closeChannel(args);

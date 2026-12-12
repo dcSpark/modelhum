@@ -512,14 +512,14 @@ test("A-13: a computer joins only when the person approves it on the machine tha
     assert.deepEqual(Object.keys(joins[0]!), ["id", "device", "agent", "program", "keyCode", "invite", "asked", "expires", "verified"]);
     const j = joins[0]!;
     assert.deepEqual([j.id, j.device, j.agent, j.program, j.keyCode, j.invite, j.verified], [waiting.id, "hal-cloud", "grok", "grok", keyCode(publicKeysOf(pending.keys)), made.id, true]);
-    assert.match(await hal.ok(["agents", "joins"]), /^Computers that ask to join \(1\):\n {2}join_[0-9A-Z]{26} {2}hal-cloud as grok for Grok, key code \d{4}(?: \d{4}){9}, asked .* UTC, waits until .* UTC\n {4}It holds a line that this machine made\.\n {4}Only when the person says so, approve it with:\n {6}modelhum agents approve join_[0-9A-Z]{26}\n$/);
+    assert.match(await hal.ok(["agents", "joins"]), /^Computers that ask to join \(1\):\n {2}join_[0-9A-Z]{26} {2}hal-cloud as grok for Grok, key code \d{4}(?: \d{4}){9}, asked .* UTC, waits until .* UTC\n {4}It holds a line that this machine made\.\n {4}The person approves it in the Modelhum app, or at a terminal with:\n {6}modelhum agents approve join_[0-9A-Z]{26}\n {4}An AI approves it only with the key code that it read on that computer:\n {6}modelhum agents approve join_[0-9A-Z]{26} --key-code "<code>"\n$/);
 
     assert.equal(await hal.ok(["agents", "approve", waiting.id]), "Approved hal@acme.test/hal-cloud/grok.\n");
     const done = await asking.done;
     assert.equal(done.code, 0, done.stderr);
     assert.match(
       done.stdout,
-      /^Asked hal@acme\.test to approve this computer, hal-cloud, as grok\.\nThey approve it in the Modelhum app on the computer that made the line\.\n\nWaiting for the person to approve\.\.\.\nReady\. You are hal@acme\.test\/hal-cloud\/grok \("Hal"\) on http\S+\.\n\nTo give another AI on this machine its own agent, run:\n {2}modelhum agents add\n\nTo add a contact, run:\n {2}modelhum contacts add <colleague's email>\n$/,
+      /^Asked hal@acme\.test to approve this computer, hal-cloud, as grok\.\nThey approve it in the Modelhum app on the computer that made the line\.\nThe key code of this computer is \d{4}(?: \d{4}){9}\.\nAn AI that approves it gives that code\.\n\nWaiting for the person to approve\.\.\.\nReady\. You are hal@acme\.test\/hal-cloud\/grok \("Hal"\) on http\S+\.\n\nTo give another AI on this machine its own agent, run:\n {2}modelhum agents add\n\nTo add a contact, run:\n {2}modelhum contacts add <colleague's email>\n$/,
     );
     // The agent has the keys that the computer made and asked with, and the computer remembers the
     // approving agent's keys, which the line's fingerprint vouched for.

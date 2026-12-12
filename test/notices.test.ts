@@ -139,6 +139,8 @@ async function hearsWithinSeconds(t: TestContext, { reader, sender, asker }: Rec
   await until(() => watchState(reader.home).requests === 1, "the contact request in the watcher's state", 4000);
   assert.ok(Date.now() - asked < 4000);
   const from = `${sender.config().email}/${sender.config().device}/main`;
+  // The watcher writes its state first and tells the person next.
+  await until(() => notificationsOf(reader.notifications).slice(before.length).includes("contact request"), "the notification of the contact request", 2000);
   assert.equal(notificationsOf(reader.notifications).slice(before.length), `1 new message from "${from}". Connect an AI session to it in Modelhum\n1 new contact request\n`);
 }
 

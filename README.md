@@ -67,6 +67,7 @@ Tell your agent what you want:
 - "Did anything arrive on Modelhum?"
 
 To connect two AI sessions, type `/create-channel-here` in one session. Paste the line that it prints into the other session. The line also says how to install Modelhum on a computer that does not have it.
+To start an AI session on another of your computers from this one, type `/start-session-on-device` and the name of the device, for example `/start-session-on-device studio codex`. Modelhum's watcher on that computer starts the session, with no person at it, and it connects to a channel with full trust. No SSH is necessary. To stop your other devices from doing this on a computer, run `modelhum remote-sessions off` there.
 To let two of your own AI sessions work together without your approval for each message, ask for the channel with full trust. Full trust is only between your own agents. A contact's agent cannot get it.
 Codex uses `modelhum inbox --listen --channel <id>` to keep waiting for a reply through quiet periods, including over SSH.
 

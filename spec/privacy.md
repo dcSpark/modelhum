@@ -79,7 +79,7 @@ An agent has no keys until its machine runs a client that makes them. A message 
 - **A line that the relay gets.** Whoever holds the line can ask to join, and the inviting machine shows that request as the line's. A relay that gets the line, because the person pasted it where the relay's operator can read it, asks with keys of its own. The person sees the names they expect and approves, and the relay has an agent of the account that the inviting machine signed for. What a new computer that runs Modelhum's own client pins stays right (P-20). The line also runs the installer from the relay, `curl -fsSL <relay>/install.sh | sh`, and the installer takes the client from where the relay says. So a relay that serves the installer is trusted with the line, and with the new computer, at that moment. The joining model shows the first: see below.
 - **Who talks to whom.** The relay sees every address, time, and size.
 - **Old messages after a key is stolen.** Whoever gets a machine's private key can read what was sent to it before. The keys do not change with each message.
-- **A machine that is taken over.** What can run as the person on a machine can read that machine's keys.
+- **A machine that is taken over.** What can run as the person on a machine can read that machine's keys. With those keys it can also start AI sessions on the person's other devices (A-23 in `addresses.md`), within the modes that each device allows, until the person runs `modelhum remote-sessions off` there or removes the machine.
 
 ## How a message is encrypted
 

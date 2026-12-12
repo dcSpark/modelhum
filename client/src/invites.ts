@@ -214,6 +214,8 @@ export async function approveJoin(machine: Machine, asking: Config, id: string, 
   await forgetInvite(join.invite);
   await noteAnswered(id);
   const answer = await api<{ address: string }>(maker.relay, "POST", "/v1/joins/approve", { token: maker.token, body: { id, statement, signature } });
+  // The computer proved that it holds the line that this machine made, so its keys are the person's (rule A-23).
+  await updatePins((pins) => pinsOf(pins, machine.email, [{ address: answer.address, sign: join.keys.sign, box: join.keys.box }]));
   return answer.address;
 }
 
@@ -360,7 +362,7 @@ export async function joinWithLine(relay: string, line: Line, asked: Asked, wait
     first = null;
     p = await ask(p, line, asked.chosen);
   }
-  out(`Asked ${p.email} to approve this computer, ${p.device}, as ${p.agent}.\nThey approve it in the Modelhum app on the computer that made the line.\n\nWaiting for the person to approve...`);
+  out(`Asked ${p.email} to approve this computer, ${p.device}, as ${p.agent}.\nThey approve it in the Modelhum app on the computer that made the line.\nThe key code of this computer is ${keyCode(publicKeysOf(p.keys))}.\nAn AI that approves it gives that code.\n\nWaiting for the person to approve...`);
   const until = Date.now() + wait * 1000;
   const joining = p;
   const keepWaiting = throughOutages<Poll>({ state: "waiting" });
