@@ -465,7 +465,7 @@ function AddToDevice({ device, close }: { device: DeviceGroup; close: () => void
             </select>
           </label>
           <p className="secondary">Paste this command into a {program.name} chat on <strong>{device.name}</strong>. The command adds the AI on the computer where it runs.</p>
-          <CopyBox key={program.id} text={`modelhum agents add ${program.id}`} />
+          <CopyBox key={program.id} text={`${COMMAND} agents add ${program.id}`} />
         </>
       ) : installed.length === 0 && <span className="secondary">All supported AIs are already configured on this computer.</span>}
     </Sheet>

@@ -424,7 +424,7 @@ async function agents(args: Args): Promise<void> {
     if (!atTerminal() && flag(args, "key-code") === undefined) {
       throw new Exit(
         EXIT.refused,
-        `an AI approves a computer only with the key code that the computer itself printed when it asked to join.\nRead the code on that computer, not here, and run:\n  modelhum agents approve ${id} --key-code "<code>"\n\nWithout access to that computer, tell the person to approve it in the Modelhum app, or at a terminal.`,
+        `an AI approves a computer only with the key code that the computer itself printed when it asked to join.\nRead the code on that computer, not here, and run:\n  ${COMMAND} agents approve ${id} --key-code "<code>"\n\nWithout access to that computer, tell the person to approve it in the ${FLAVOR.app} app, or at a terminal.`,
       );
     }
     const address = await approveJoin((await settle())!, config, id, flag(args, "key-code"));

@@ -1839,7 +1839,7 @@ export class AppModel {
     if (checked.ok) return this.set({ doctor: { kind: "done", report: checked.value } });
     // A client from before doctor refuses it in these words.
     const tooOld = checked.why.kind === "refused" && checked.why.said.startsWith('Unknown command "doctor"');
-    this.set({ doctor: { kind: "failed", why: tooOld ? `The modelhum client on ${here(this.platform)} is too old for this check. To use it, update Modelhum.` : problemText(checked.why, this.platform) } });
+    this.set({ doctor: { kind: "failed", why: tooOld ? `The ${COMMAND} client on ${here(this.platform)} is too old for this check. To use it, update Modelhum.` : problemText(checked.why, this.platform) } });
   }
 
   /** Has the client write `modelhum logs` into a file, which Settings then points to. */

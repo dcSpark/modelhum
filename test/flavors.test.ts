@@ -40,6 +40,7 @@ test("production's names are the ones that installed clients, services and plugi
       ["create-channel-here", "create-channel-here.SKILL.md"],
       ["connect-to-channel", "connect-to-channel.SKILL.md"],
       ["disconnect-from-channel-here", "disconnect-from-channel-here.SKILL.md"],
+      ["start-session-on-device", "start-session-on-device.SKILL.md"],
     ],
   );
 });
