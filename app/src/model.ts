@@ -557,6 +557,7 @@ export interface ChannelMember {
 
 /** A channel as Channels shows it: this computer's ends of it as one, with its conversation. */
 export interface ChannelItem {
+  fullTrust: boolean;
   id: string;
   /** The end that opened the channel, and the one that joined it, which is null while it waits. */
   opener: ChannelSide;
@@ -672,6 +673,7 @@ function channelItem(ends: ChannelEnd[], conversation: Conversation | null, prog
   const held = holder !== null;
   return {
     id: mine.id,
+    fullTrust: ends.some((end) => end.fullTrust),
     opener,
     joiner,
     openedHere,
@@ -758,10 +760,42 @@ export const channelsIn = (list: ChannelList, state: ChannelState): ChannelItem[
 export const channelListEmpty = (list: ChannelList): boolean => list.groups.every((group) => group.items.length === 0);
 export const findChannel = (list: ChannelList, id: string | null): ChannelItem | null => list.groups.flatMap((group) => group.items).find((item) => item.id === id) ?? null;
 
-/** What is on show before the person picks: the first channel that is not closed, else the newest closed channel. */
-export function firstShown(list: ChannelList): string | null {
-  return list.groups.filter((group) => group.state !== "closed").flatMap((group) => group.items)[0]?.id ?? channelsIn(list, "closed")[0]?.id ?? null;
+export function channelTitle(channel: ChannelItem): string {
+  return channel.opener.session?.trim() || channel.joiner?.session?.trim() || channel.conversation?.subject ||
+    sideSession(channel.opener) || (channel.joiner && sideSession(channel.joiner)) || channelNames(channel);
 }
+
+function priority(channel: ChannelItem): number {
+  if (channel.pendingJoins.length || channel.offered) return 2;
+  return channel.conversation?.unread ? 1 : 0;
+}
+
+export const needsAttention = (channel: ChannelItem) => priority(channel) > 0;
+
+export function openChannels(list: ChannelList): ChannelItem[] {
+  return list.groups.filter((g) => g.state !== "closed").flatMap((g) => g.items)
+    .sort((a, b) => priority(b) - priority(a) || lastActivity(b) - lastActivity(a));
+}
+
+export function firstShown(list: ChannelList): string | null {
+  return openChannels(list)[0]?.id ?? null;
+}
+
+export function messageSender(message: Message, channel: ChannelItem): string {
+  if (isGroupChannel(channel) || message.mentions !== undefined) return messageRoute(message, channel);
+  const { opener, joiner } = channel;
+  if (joiner && opener.address === joiner.address) {
+    const side = [opener, joiner].find((s) => s.role === message.senderRole);
+    if (!side) return sideAI(opener);
+    const name = sideSession(side);
+    const distinct = name && sideSession(opener) !== sideSession(joiner);
+    return sideAI(side) + " · " + (distinct ? name : side === opener ? "Session 1" : "Session 2");
+  }
+  return sideName(message.from, message);
+}
+
+const labelPrefix = "modelhum.channel.";
+export const channelLabelKey = (id: string) => labelPrefix + id;
 
 /** "in 5m", "in 2h", "in 30 days". */
 export function fromNow(at: number, now: number = Date.now()): string {
@@ -771,8 +805,6 @@ export function fromNow(at: number, now: number = Date.now()): string {
   const days = Math.round(seconds / 86_400);
   return days === 1 ? "in 1 day" : `in ${days} days`;
 }
-
-export const messageCount = (count: number): string => (count === 1 ? "1 message" : `${count} messages`);
 
 /** Whether a side of a message is one of the person's own agents. */
 export function isOwn(side: Side, message: Message): boolean {
@@ -1988,6 +2020,7 @@ export class AppModel {
 
   private async putAway(action: "mark-read" | "delete", target: string): Promise<void> {
     const result = await this.backend.client(["channels", action, target, "--json"]);
+    if (result.code === 0 && action === "delete" && typeof window !== "undefined") window.localStorage.removeItem(channelLabelKey(target));
     if (result.code !== 0) this.set({ problem: complaint(result, this.platform) });
     await this.refresh();
   }
@@ -2012,6 +2045,9 @@ export class AppModel {
       if (!reset.ok) {
         this.set({ problem: problemText(reset.why, this.platform) });
         return await this.refresh();
+      }
+      if (typeof window !== "undefined") {
+        for (const key of Object.keys(window.localStorage)) if (key.startsWith(labelPrefix)) window.localStorage.removeItem(key);
       }
       let notice = reset.value.kept;
       if (reset.value.relay === "kept" && this.state.signedIn && setUpFor !== null && this.state.email?.toLowerCase() === setUpFor) {

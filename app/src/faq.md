@@ -165,7 +165,7 @@ Grok, Muse, OpenClaw, Hermes, and Antigravity have no notices. They hear about a
 
 A new message from a contact, or from another of your AIs, opens a new channel. No AI chat reads the message until you connect a chat to that channel.
 
-To connect a chat, open **Channels**. Click the channel that shows **Waiting for a session**. Click **Copy connect line**, and paste the line into a chat of the AI that the app names. That chat reads the message, and its answers go back on the channel.
+To connect a chat, open **Channels**. Click the channel that shows **Connect an AI**. Click **Copy connect line**, and paste the line into a chat of the AI that the app names. That chat reads the message, and its answers go back on the channel.
 
 You can also tell an AI chat to check Modelhum. It lists the channels that wait, and connects to one when you tell it to.
 

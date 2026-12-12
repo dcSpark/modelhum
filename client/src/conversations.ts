@@ -5,7 +5,9 @@
 //     { "conversations": CONVERSATION[], "channels": CHANNEL[], "clients": CLIENT[] }   newest first
 //     CONVERSATION = { "id": "thr_…", "messages": 3, "unread": 1, "started": 1700000000000, "last": MESSAGE & { "preview": string | null } }
 //     Each conversation is a channel (rule A-21). started is when its first message that this
-//     machine knows was sent, in milliseconds.
+//     machine knows was sent, in milliseconds. subject is the first non-control title, if present.
+//     fullTrust on an end comes from the local trust decision. senderRole on a message is the
+//     local end that sent it, when this computer still has its sent ID.
 //     CHANNEL = { "id": "thr_…", "agent": "claude", "address": FULL ADDRESS, "peer": FULL ADDRESS | null,
 //                 "role": "opened" | "joined" | "offered" | "sent", "opened": ms, "closesAt": ms | null, "closed": boolean,
 //                 "line": "modelhum connect-to-channel …" | null,
@@ -81,7 +83,7 @@ import { listInbox } from "./inbox.ts";
 import { MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
 import { api, Exit, EXIT, flag, fullAddress, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, RelayError, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
 import { fetchAllRoomEvents, fetchVerifiedRoom, listChannelsAndRooms, loadRoomWatermark, recordRoomWatermark, type RoomRef, type VerifiedRoom } from "./room-client.ts";
-import { membershipHash, validateEventStreamOrder, verifyInviteGrant, verifyRoomJoinRequest, type RoomMode } from "./rooms.ts";
+import { membershipHash, roomFullTrust, validateEventStreamOrder, verifyInviteGrant, verifyRoomJoinRequest, type RoomMode } from "./rooms.ts";
 import { INVISIBLE } from "./scan.ts";
 import { isSealedV5, keyHash, openRoomMessage, SealError, type MessageKind } from "./seal.ts";
 import { sessionName, shortFolder } from "./sessions.ts";
@@ -492,8 +494,8 @@ function preview(text: string): string {
 }
 
 type Described = ReturnType<typeof described>;
-type Listed = { id: string; messages: number; unread: number; started: number; last: Described & { preview: string | null } };
-type Shown = Described & { body: string | null };
+type Listed = { id: string; subject?: string; messages: number; unread: number; started: number; last: Described & { preview: string | null } };
+type Shown = Described & { body: string | null; senderRole?: string };
 
 const plain = (text: string) => text.replace(INVISIBLE, "");
 const oneLine = (text: string) => plain(text).replace(/\s+/g, " ").trim();
@@ -655,7 +657,13 @@ export async function conversations(args: Args): Promise<void> {
   if (thread !== undefined) {
     const inThread = all.filter((s) => s.thread === thread);
     if (inThread.length === 0) throw new Exit(EXIT.refused, `this machine's agents have no message in the conversation ${thread}`);
-    const messages: Shown[] = inThread.map((s) => ({ ...described(s), body: s.body }));
+    const senders = new Map<string, string>();
+    for (const end of loadEnds()) {
+      if (end.channel === thread && end.role) {
+        for (const id of end.sent) senders.set(id, end.role);
+      }
+    }
+    const messages: Shown[] = inThread.map((s) => ({ ...described(s), body: s.body, senderRole: senders.get(s.id) }));
     return json ? out(JSON.stringify({ id: thread, messages }, null, 2)) : printThread(thread, messages);
   }
 
@@ -666,8 +674,11 @@ export async function conversations(args: Args): Promise<void> {
     .sort(([, a], [, b]) => b.at(-1)!.at - a.at(-1)!.at || b.at(-1)!.id.localeCompare(a.at(-1)!.id))
     .map(([id, messages]) => {
       const last = messages.at(-1)!;
+      const subject = messages.find((m) => m.title?.trim() && m.kind !== "control" &&
+        m.title !== `Connected to channel ${id}` && m.title !== "Closed this channel" && m.title !== "Left this channel" && !m.title.startsWith("Closing this channel at "))?.title;
       return {
         id,
+        subject: subject ? preview(subject) : undefined,
         messages: messages.length,
         unread: messages.filter((s) => s.unread).length,
         started: messages[0]!.at,
@@ -702,6 +713,7 @@ type ChannelInfo = {
   line: string | null;
   session: string | null;
   folder: string | null;
+  fullTrust?: boolean;
   isGroup?: boolean;
   mode?: RoomMode;
   maxAutoTurns?: number;
@@ -794,6 +806,7 @@ function channelsOf(configs: Config[], entries: Entry[], gathered: GatheredRooms
         opened: end.at,
         ...closes(end.channel),
         line: end.peer === null && role === "opened" && !room ? withInstallHint(config.relay, connectLine(address, end.channel, { fullTrust: fullTrust(end, config) })) : null,
+        fullTrust: room ? roomFullTrust(end.trust, room.verified.current, config.email) : !end.room && fullTrust(end, config),
         session: end.session === null ? null : sessionName(end.session),
         folder: end.folder === undefined ? null : shortFolder(end.folder),
         ...roomAddon(room),

@@ -802,36 +802,74 @@ select:focus-visible,
   gap: 20px;
 }
 
+.channel-heading {
+  gap: 14px;
+}
+
 .channel-groups {
-  width: clamp(330px, 52%, 430px);
+  width: clamp(254px, 37%, 380px);
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-bottom: 12px;
+  gap: 12px;
 }
 
-.channel-group {
+.channel-tabs {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--divider);
+  padding: 3px;
+  background: var(--sunken);
+  border-radius: 9px;
 }
 
-.channel-group:last-child {
-  border-bottom: none;
+.channel-tabs button {
+  flex: 1;
+  padding: 6px 0;
+  color: var(--text-secondary);
+  border-radius: 6px;
+  font-weight: 500;
 }
 
-.group-title {
-  gap: 6px;
-  padding: 10px 4px 2px;
-  font-size: 16px;
+.channel-tabs span {
+  font-size: 12px;
+  margin-left: 4px;
+  color: var(--text-secondary);
 }
 
-.group-toggle {
-  text-align: left;
+.channel-tabs [aria-pressed=true] {
+  color: var(--text);
+  background: var(--raised);
+  box-shadow: 0 1px 3px rgb(var(--shade) / 0.14);
+}
+
+.channel-groups .field {
+  flex: none;
   width: 100%;
+  padding: 8px 12px;
+}
+
+.channel-list h2 {
+  padding: 6px 8px;
+  font-weight: 600;
+}
+
+.channel-list > div + div h2 {
+  border-top: 1px solid var(--divider);
+  margin-top: 10px;
+  padding-top: 14px;
+}
+
+.channel-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.channel-row .column {
+  gap: 4px;
 }
 
 .chevron {
@@ -868,7 +906,7 @@ select:focus-visible,
 .channel-row.on,
 .outside-row.on {
   background: var(--raised);
-  border-color: var(--primary);
+  border-color: var(--border-strong);
   box-shadow: 0 1px 3px rgb(var(--shade) / 0.06);
 }
 
@@ -918,47 +956,13 @@ select:focus-visible,
   color: var(--text-secondary);
 }
 
-.channel-status {
-  gap: 4px;
-  flex: none;
-  padding-left: 8px;
-  border-left: 1px solid var(--divider);
+.channel-row .group-meta {
   font-size: 11px;
-  color: var(--text-secondary);
 }
 
-.status-line {
-  gap: 5px;
-  white-space: nowrap;
-}
-
-.waiting-mark {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  border: 1px dashed var(--text-secondary);
-  flex: none;
-}
-
-.waiting-mark.big {
-  width: 28px;
-  height: 28px;
-  border: 1.5px dashed var(--text-tertiary);
-  margin-bottom: 2px;
-}
-
-.copy-line {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  padding: 4px 8px;
-  border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--accent) 70%, transparent);
+.channel-row .group-meta .accent {
   color: var(--accent);
-  font-size: 11px;
-  font-weight: 500;
-  white-space: nowrap;
+  font-weight: 600;
 }
 
 /* The one on show, on the right. */
@@ -1080,99 +1084,105 @@ select:focus-visible,
   background: var(--divider);
 }
 
-/* What happened on a channel, on a line that ties it together. */
-.timeline {
-  display: flex;
-  flex-direction: column;
+.conversation-heading {
+  gap: 5px;
+  border-bottom: 1px solid var(--divider);
+  padding-bottom: 12px;
+  overflow-wrap: anywhere;
 }
 
-.moment {
-  display: grid;
-  grid-template-columns: 18px 64px 1fr;
-  gap: 0 12px;
-  position: relative;
+.conversation-heading h2 {
+  font-size: 19px;
+  line-height: 1.3;
+  padding-right: 24px;
 }
 
-.moment::before {
-  content: "";
-  position: absolute;
-  left: 8.5px;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--border);
-}
-
-.moment.first::before {
-  top: 15px;
-}
-
-.moment.last::before {
-  bottom: auto;
-  height: 15px;
-}
-
-.moment.first.last::before {
-  display: none;
-}
-
-.moment-mark {
-  position: relative;
-  display: grid;
-  place-items: center;
-  height: 18px;
-  margin-top: 6px;
-  background: var(--raised);
-}
-
-.moment-time {
+.conversation-state {
   font-size: 12px;
-  padding-top: 7px;
-  white-space: nowrap;
+  flex-wrap: wrap;
+  color: var(--text-secondary);
 }
 
-.moment-body {
-  min-width: 0;
-  padding: 6px 0 12px;
-}
-
-.moment:not(.last) .moment-body {
+.channel-details {
+  gap: 14px;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--divider);
 }
 
-.marker {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
+.channel-details .end-view > * {
+  max-width: 100%;
 }
 
-.marker.start {
-  border: 1.5px solid var(--text-secondary);
+.detail-panel .actions:empty {
+  display: none;
 }
 
-.marker.end {
-  background: var(--danger);
+.transcript {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
 }
 
-.marker.later {
-  width: 10px;
-  height: 10px;
-  border: 1.5px dashed var(--warning);
+.entry .sender {
+  font-weight: 600;
+  line-height: 1.4;
+  margin-bottom: 5px;
+  flex-wrap: wrap;
 }
 
-.message-entry {
-  gap: 2px;
-  width: 100%;
-  text-align: left;
+.sender .middle-cut {
+  max-width: 100%;
 }
 
-.message-whole {
-  gap: 8px;
-  padding: 12px;
-  background: var(--sunken);
-  border: 1px solid var(--divider);
+.sender .secondary {
+  font-weight: 400;
+}
+
+.entry.grouped {
+  margin-top: -10px;
+}
+
+.entry-body {
+  padding-left: 25px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.entry-body > * {
+  max-width: 100%;
+}
+
+.channel-event, .message-info {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.entry.grouped .sender {
+  padding-left: 25px;
+}
+
+.transcript summary {
+  cursor: pointer;
+}
+
+.transcript summary:hover {
+  color: var(--accent);
+}
+
+.message-info {
+  font-size: 11px;
+}
+
+.channel-event[open], .message-info[open] {
+  padding: 8px 12px;
   border-radius: var(--radius);
+  background: var(--sunken);
 }
+
 .icon-button {
   display: grid;
   place-items: center;

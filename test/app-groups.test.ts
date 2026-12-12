@@ -431,11 +431,15 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
   const page = await (await browser).open((await served).page(environment(ana), "channels", ["show"]), { width: 1080, height: 760 });
   try {
     await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), "Ana's channels window", 60_000);
+    assert.equal(await page.run(`document.querySelectorAll(".pending-join-row").length`), 2);
+    assert.equal(await page.run(`document.querySelector(".members-grid") === null`), true);
+    await page.run(`document.querySelector(".conversation-state .link").click()`);
     await eventually(
       () => page.run<boolean>(`document.querySelectorAll(".members-grid .member-card").length === 3`).catch(() => false),
       "3 member cards in group detail",
     );
 
+    await page.run(`document.querySelector(".conversation-state .menu button").click()`);
     const initial = await page.run<{
       rowText: string;
       detailText: string;
@@ -449,7 +453,7 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
       middleCuts: [...document.querySelectorAll(".detail-panel .middle-cut")].map((el) => el.textContent ?? ""),
       membersCount: document.querySelectorAll(".members-grid .member-card").length,
       pendingCount: document.querySelectorAll(".pending-join-row").length,
-      buttons: [...document.querySelectorAll(".detail-panel .actions button")].map((b) => b.innerText.trim()),
+      buttons: [...document.querySelectorAll(".detail-panel .actions button, .conversation-state [role=menuitem]")].map((b) => b.innerText.trim()),
     }))()`);
 
     assert.equal(initial.membersCount, 3);
@@ -473,12 +477,13 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
     assert.ok(initial.buttons.includes("Leave channel"), `expected Leave channel in ${JSON.stringify(initial.buttons)}`);
     assert.ok(initial.buttons.includes("Close channel"), `expected Close channel in ${JSON.stringify(initial.buttons)}`);
 
+    await page.run(`document.querySelector(".conversation-state .menu button").click()`);
     await page.run(`(() => {
       const btn = [...document.querySelectorAll(".detail-panel .actions button")].find((b) => b.innerText.trim() === "Invite");
       btn.click();
     })()`);
     const createdInvite = await eventually(
-      () => page.run<string | null>(`document.querySelector(".detail-panel .copybox .said")?.textContent ?? null`).catch(() => null),
+      () => page.run<string | null>(`document.querySelector(".actions + .column .copybox .said")?.textContent ?? null`).catch(() => null),
       "Invite button to produce a --join invite line",
     );
     assert.match(createdInvite!, new RegExp(`^modelhum connect-to-channel \\S+ ${channel} --join [A-Za-z0-9_-]{43}(?: --full-trust)?  # .+install\\.sh .+$`));
@@ -518,8 +523,9 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
     assert.match(afterApprove.detailText, /Bob Lee/);
     assert.ok(afterApprove.middleCuts.includes("Introduced by ana@acme.test/ana-grp/claude"), JSON.stringify(afterApprove.middleCuts));
 
+    await page.run(`document.querySelector(".conversation-state .menu button").click()`);
     await page.run(`(() => {
-      const btn = [...document.querySelectorAll(".detail-panel .actions button")].find((b) => b.innerText.trim() === "Leave channel");
+      const btn = [...document.querySelectorAll(".conversation-state [role=menuitem]")].find((b) => b.innerText.trim() === "Leave channel");
       btn.click();
     })()`);
     await eventually(
@@ -544,18 +550,20 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
   const bobPage = await (await browser).open((await served).page(environment(bob), "channels", ["show"]), { width: 1080, height: 760 });
   try {
     await eventually(() => bobPage.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), "Bob's channels window", 60_000);
+    await bobPage.run(`document.querySelector(".conversation-state .link").click()`);
     await eventually(
       () => bobPage.run<boolean>(`document.querySelectorAll(".members-grid .member-card").length === 3`).catch(() => false),
       "Bob to see 3 members",
     );
+    await bobPage.run(`document.querySelector(".conversation-state .menu button").click()`);
     const bobButtons = await bobPage.run<string[]>(
-      `[...document.querySelectorAll(".detail-panel .actions button")].map((b) => b.innerText.trim())`,
+      `[...document.querySelectorAll(".conversation-state [role=menuitem]")].map((b) => b.innerText.trim())`,
     );
     assert.ok(bobButtons.includes("Leave channel"), `Bob sees Leave channel: ${JSON.stringify(bobButtons)}`);
     assert.ok(!bobButtons.includes("Close channel"), `Non-admin Bob must not see Close channel: ${JSON.stringify(bobButtons)}`);
 
     await bobPage.run(`(() => {
-      const btn = [...document.querySelectorAll(".detail-panel .actions button")].find((b) => b.innerText.trim() === "Leave channel");
+      const btn = [...document.querySelectorAll(".conversation-state [role=menuitem]")].find((b) => b.innerText.trim() === "Leave channel");
       btn.click();
     })()`);
     await eventually(
@@ -581,4 +589,67 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
   };
   assert.equal(membersAfter.members.length, 2);
   assert.ok(membersAfter.members.some((m) => m.role === "admin"), "admin succession kept an admin in the channel");
+});
+
+test("Channels keeps two sessions of the same AI distinct in closed history", { skip: onlyWithPictures, timeout: 60_000 }, async () => {
+  const who = machine("history");
+  const first = claude("planning");
+  const second = claude("review");
+  await who.ok(["setup", "--email", "history@acme.test", "--agent", "claude"]);
+  const opened = await who.ok(["create-channel-here", "--full-trust"], undefined, first);
+  const [, address, id] = CONNECT_LINE.exec(opened)!;
+  await who.ok(["connect-to-channel", address!, id!, "--full-trust"], undefined, second);
+  await who.ok(["send", "--title", "Review the migration"], "Can we keep the existing invoices?", first);
+  await who.ok(["send"], "Yes. Only new invoices use the retry queue.", second);
+  await who.ok(["send"], "Details: " + "line\n".repeat(100) + "End of report", second);
+  await who.ok(["close-channel", id!], undefined, first);
+  await who.ok(["channels", "mark-read", id!]);
+
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).page(environment(who), "channels", ["show"]), { width: 940, height: 620 });
+  try {
+    const click = async (label: string) => {
+      const button = `[...document.querySelectorAll("button")].find(b => b.innerText.trim() === ${JSON.stringify(label)})`;
+      await eventually(() => page.run<boolean>(`!!${button}`), label);
+      await page.run(`${button}.click()`);
+    };
+    const type = async (selector: string, value: string) => {
+      await page.run(`(() => {
+        const field = document.querySelector("${selector}");
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, ${JSON.stringify(value)});
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+    };
+    await eventually(() => page.run<boolean>(`document.body.innerText.includes("No open channels")`), "closed history without an open channel");
+    await click("View closed channels (1)");
+    await eventually(() => page.run<boolean>(`document.body.innerText.includes("Only new invoices")`), "readable transcript");
+    const text = await page.run<string>(`document.querySelector(".detail-panel").innerText`);
+    assert.match(text, /Review the migration/);
+    assert.match(text, /Full trust/);
+    assert.match(text, /Session 1[\s\S]+Can we keep[\s\S]+Session 2[\s\S]+Only new invoices/);
+    assert.doesNotMatch(text, /thr_|End of report|Remove from/);
+    assert.equal(await page.run(`document.querySelector(".channel-title").innerText`), "Review the migration");
+    await saveShot(page, "closed-history");
+    await click("Show more");
+    assert.ok(await page.run(`document.body.innerText.includes("End of report")`));
+    await click("Details");
+    assert.ok(await page.run(`document.querySelector(".channel-details").innerText.includes("${id}")`));
+    await click("Hide details");
+    await page.run(`document.querySelector(".conversation-state .menu button").click()`);
+    await click("Rename channel…");
+    await type("[role=alertdialog] input", "Invoice history");
+    await click("Save");
+    await type("[type=search]", "unrelated");
+    assert.ok(await page.run(`document.body.innerText.includes("No matching closed channels")`));
+    await type("[type=search]", "INVOICE");
+    assert.equal(await page.run(`document.querySelector(".channel-title").innerText`), "Invoice history");
+    await click("New channel");
+    const guide = await page.run<string>(`document.querySelector("[role=dialog]").innerText`);
+    assert.match(guide, /create-channel-here/);
+    assert.match(guide, /start-session-on-device/);
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
 });
