@@ -336,3 +336,72 @@ test("A-23: closing the channel cancels a request before the watcher starts the 
   assert.equal(existsSync(programs.log), false, "the watcher launched a program for a closed channel");
   assert.ok(!existsSync(away.notifications) || !/new message/.test(readFileSync(away.notifications, "utf8")));
 });
+
+for (const scenario of ["cancel", "running", "hourly"] as const) {
+  test(`A-23: ${scenario} while a remote launch is pending`, { skip: skip || !!process.env.MODELHUM_BIN }, async () => {
+    const { home, away } = await twoMachines(scenario);
+    const bin = mkdtempSync(join(relay.root, "launch-"));
+    const gate = join(bin, "paused");
+    const program = join(bin, "codex");
+    const trace = join(bin, "started");
+    const pause = join(bin, "pause.cjs");
+    writeFileSync(program, '#!/bin/sh\ncat >> "$TRACE"\n' + (scenario === "hourly" ? "" : "exec sleep 60\n"), { mode: 0o755 });
+    writeFileSync(pause, `
+      const cp = require("node:child_process");
+      const fs = require("node:fs");
+      const spawn = cp.spawn;
+      cp.spawn = function(file, args, options) {
+        if (file === process.env.PROGRAM || args.includes(process.env.PROGRAM)) {
+          fs.writeFileSync(process.env.GATE, "");
+          const deadline = Date.now() + 15000;
+          while (!fs.existsSync(process.env.GATE + ".go")) {
+            if (Date.now() >= deadline) throw Error("launch did not resume");
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+          }
+        }
+        return spawn(file, args, options);
+      };
+      require("node:module").syncBuiltinESMExports();
+    `);
+    const env = { PATH: bin + delimiter + SYSTEM_PATH, TRACE: trace };
+    const session = claude("asks");
+    const channels: string[] = [];
+    const request = async () => {
+      const asked = await home.ok(["start-session-on-device", scenario + "-away", "--program", "codex", "--wait", "0"], undefined, session);
+      const channel = threadId(asked);
+      channels.push(channel);
+      return channel;
+    };
+    const launched = (channel: string) => existsSync(trace) && readFileSync(trace, "utf8").includes(channel);
+    const initial = scenario === "running" ? 2 : scenario === "hourly" ? 9 : 0;
+    try {
+      for (let i = 0; i < initial; i++) {
+        const id = await request();
+        await away.ok(["watch", "--once"], undefined, env);
+        await until(() => launched(id), "the previous launch");
+      }
+      const first = await request();
+      const watcher = away.start(["watch", "--once"], undefined, { ...env, GATE: gate, PROGRAM: program, NODE_OPTIONS: "--require=" + pause });
+      await until(() => existsSync(gate), "the watcher to reach process creation");
+      if (scenario === "cancel") {
+        await home.ok(["close-channel", first], undefined, session);
+      } else {
+        await request();
+        await away.ok(["watch", "--once"], undefined, env);
+      }
+      writeFileSync(gate + ".go", "");
+      const result = await watcher.done;
+      assert.equal(result.code, 0, result.stderr);
+      if (scenario === "cancel") {
+        assert.doesNotMatch(await away.ok(["remote-sessions"]), new RegExp(first));
+        assert.ok(!launched(first), "the canceled program ran");
+      } else {
+        await until(() => launched(first), "the reserved launch");
+        assert.equal(channels.filter(launched).length, initial + 1);
+      }
+    } finally {
+      writeFileSync(gate + ".go", "");
+      for (const channel of channels) await away.run(["remote-sessions", "stop", channel]);
+    }
+  });
+}
