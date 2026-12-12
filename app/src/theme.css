@@ -1443,6 +1443,10 @@ select:focus-visible,
   gap: 24px;
 }
 
+.devices {
+  container-type: inline-size;
+}
+
 .device-map {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 302px), 1fr));
@@ -1458,8 +1462,44 @@ select:focus-visible,
   padding: 14px;
 }
 
-.device-tree:only-child {
-  max-width: 600px;
+.add-device-ai,
+.add-device-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.add-device-ai {
+  min-height: 46px;
+  margin-top: 16px;
+  border-radius: 9px;
+}
+
+.add-device-tile {
+  align-self: stretch;
+  flex-direction: column;
+  min-height: 170px;
+  border-radius: 14px;
+  border: 2px dotted var(--border-strong);
+  color: var(--text-secondary);
+}
+
+@container (width < 1002px) {
+  .device-tree + .add-device-tile:nth-child(odd) {
+    grid-column: 1 / -1;
+    min-height: 96px;
+  }
+}
+
+.add-device-tile:hover,
+.add-device-tile:focus-visible {
+  background: var(--raised);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .device-root {
@@ -1571,14 +1611,6 @@ select:focus-visible,
 .agent-address {
   font-size: 11px;
   overflow-wrap: anywhere;
-}
-
-.device-available {
-  display: grid;
-  gap: 10px;
-  margin-top: 18px;
-  border-top: 1px solid var(--divider);
-  padding: 14px 4px 0;
 }
 
 .routing-options summary {

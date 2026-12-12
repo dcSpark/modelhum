@@ -1845,7 +1845,12 @@ test("My Devices groups connected AIs by computer and keeps available programs s
   mkdirSync(join(local.userHome, ".hermes"), { recursive: true });
   const single = await drawn(local, token, "device-map-single", "devices", ["show"]);
   assert.match(single.text, /4 AIs/);
-  assert.match(single.text, /Available to add[\s\S]*Hermes/);
+  assert.doesNotMatch(single.text, /Hermes/);
+  const localSheet = await drawn(local, token, "device-add-local", "devices", ["show"], {}, ["Add an AI to work-macbook-pro"]);
+  assert.match(localSheet.text, /Add an AI to work-macbook-pro[\s\S]*Available on[\s\S]*Hermes/);
+  const newDevice = await drawn(local, token, "device-add-computer", "devices", ["show"], {}, ["Add a device"]);
+  assert.match(newDevice.text, /Run this in a terminal on the other computer/);
+  assert.match(newDevice.text, /Set up with an AI instead/);
   assert.doesNotMatch(single.text, /map@acme.test\/work-macbook-pro|Remove all…/);
   assert.equal((await asPerson(token, "/v1/agents", { device: "studio", agent: "codex" })).status, 201);
   const page = await (await browser!).open((await served!).page(environment(local, token), "devices", ["show"]), { width: 940, height: 620 });
@@ -1856,6 +1861,13 @@ test("My Devices groups connected AIs by computer and keeps available programs s
     assert.equal(await page.run(`document.querySelector(".devices").scrollWidth <= document.querySelector(".devices").clientWidth`), true);
     assert.equal(await page.run(`document.querySelector(".routing-options").open`), false);
     if (SHOTS) writeFileSync(join(SHOTS, "device-map-multiple.png"), await page.shot());
+    assert.equal(await page.run(`document.querySelectorAll(".device-tree > .add-device-ai").length`), 2);
+    assert.equal(await page.run(`getComputedStyle(document.querySelector(".add-device-tile")).borderStyle`), "dotted");
+    await page.run(`document.querySelector('[aria-label="Add an AI to studio"]').click()`);
+    await eventually(() => page.run<boolean>(`document.querySelector('[role=dialog]')?.innerText.includes("Add an AI to studio")`), "studio setup");
+    assert.equal(await page.run(`document.querySelector('[role=dialog] .copybox .said').textContent`), "modelhum agents add claude");
+    assert.equal(await page.run(`document.querySelector('[role=dialog] [aria-label="Add Hermes"]') === null`), true);
+    await page.run(`document.querySelector('[role=dialog] .buttons button').click()`);
     await page.run(`document.querySelector(".device-root .link").click()`);
     await eventually(() => page.run<boolean>(`document.querySelectorAll(".agent-address").length === 4`), "only this computer's addresses");
     await page.run(`document.querySelector(".routing-options summary").click()`);

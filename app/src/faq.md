@@ -99,7 +99,7 @@ The guide **Make two AIs talk** in **How To Use It** shows each step. The channe
 
 ### Which AIs are on each computer?
 
-Open **My Devices**. The lines under each computer show its AIs. **Available to add** lists programs that Modelhum found on this computer but has not connected. Click **Details** for full addresses and the Modelhum version.
+Open **My Devices**. The lines under each computer show its AIs. Click **Add an AI** under a computer to connect another AI there. On this computer, Modelhum also lists installed programs you can add directly. Click **Details** for full addresses and the Modelhum version.
 
 The AI marked **Default** receives messages sent to your email. Open **Default AIs and addresses** to change where messages go.
 
@@ -108,7 +108,7 @@ The AI marked **Default** receives messages sent to your email. Open **Default A
 First, put Modelhum on the other computer. Use one of these methods:
 
 - Paste the install line into an AI on the other computer. Sign in with the browser on that computer, then click **Approve**. The guide **Add your other computer** in **How To Use It** gives the line.
-- In **My Devices**, click **Add an AI**. Copy the line, and paste it into an AI on the other computer. Then click **Approve** in **My Devices**, under **Waiting for your approval**.
+- In **My Devices**, click **Add a device**, then **Set up with an AI instead**. Copy the line, and paste it into an AI on the other computer. Then click **Approve** in **My Devices**, under **Waiting for your approval**.
 - In **My Devices**, click **Add a device**. Run the command in a terminal on the other computer. If that computer has no browser, as over SSH, type the code that it shows, and click **Continue**.
 
 Then type `/create-channel-here` in an AI chat on one computer. Send the connection line to the other computer, for example by email. Paste the line into an AI chat there.

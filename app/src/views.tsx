@@ -27,6 +27,7 @@ import {
   routeLabel,
   routes,
   sameRelay,
+  PROGRAMS,
   programName,
   SECTIONS,
   selectionLimit,
@@ -271,21 +272,7 @@ function Devices() {
   return (
     <div className="devices scroll fill">
       <div className="inner">
-        <div className="row" style={{ gap: 10 }}>
-          <h1 className="display" style={{ fontSize: 24 }}>
-            My Devices
-          </h1>
-          <span className="spacer" />
-          {/* Any AI, on this computer or another: its line gives it the skill and its own agent. */}
-          {state.config?.install != null && (
-            <button type="button" className="button" onClick={() => model.set({ addingAI: true })}>
-              Add an AI
-            </button>
-          )}
-          <button type="button" className="button quiet" onClick={() => model.set({ addingDevice: true })}>
-            Add a device
-          </button>
-        </div>
+        <h1 className="display page-title">My Devices</h1>
         {state.joins.length > 0 && <JoinsCard />}
         {state.joinsProblem !== null && <span className="small tertiary as-written">Modelhum could not list the computers that ask to join: {state.joinsProblem}</span>}
         {state.approvedElsewhere !== null && (
@@ -305,11 +292,13 @@ function Devices() {
             </Card>
           </div>
         )}
-        {devices.length > 0 && (
-          <div className="device-map">
-            {devices.map((device) => <DeviceSection key={device.name} device={device} change={setChange} />)}
-          </div>
-        )}
+        <div className="device-map">
+          {devices.map((device) => <DeviceSection key={device.name} device={device} change={setChange} />)}
+          <button type="button" className="add-device-tile" onClick={() => model.set({ addingDevice: true })}>
+            <Icon name="plus" size={26} />
+            Add a device
+          </button>
+        </div>
         {email && devices.length > 0 && (
           <details className="routing-options">
             <summary>Default AIs and addresses</summary>
@@ -416,7 +405,7 @@ type DeviceChange = { kind: "renameAgent" | "removeAgent"; agent: AgentRow } | {
 function DeviceSection({ device, change }: { device: DeviceGroup; change: (wanted: DeviceChange) => void }) {
   const { model, state } = useModel();
   const [details, setDetails] = useState(false);
-  const found = device.thisComputer ? model.unconnectedHere : [];
+  const [adding, setAdding] = useState(false);
   const email = state.status?.email ?? state.email ?? "";
   const version = model.versionSaid(email, device.name);
   return (
@@ -445,13 +434,45 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
           </li>
         ))}
       </ul>
-      {found.length > 0 && (
-        <div className="device-available">
-          <span className="small secondary">Available to add</span>
-          {found.map((program) => <NotConnectedLine key={program} program={program} />)}
-        </div>
-      )}
+      <button type="button" className="button add-device-ai" aria-label={`Add an AI to ${device.name}`} onClick={() => setAdding(true)}>
+        <Icon name="plus" size={17} />
+        Add an AI
+      </button>
+      {adding && <AddToDevice device={device} close={() => setAdding(false)} />}
     </section>
+  );
+}
+
+function AddToDevice({ device, close }: { device: DeviceGroup; close: () => void }) {
+  const { model } = useModel();
+  const installed = device.thisComputer ? model.unconnectedHere : [];
+  const choices = PROGRAMS.filter(({ id }) => !installed.includes(id) && !device.agents.some((agent) => agent.program === id || agent.name === id));
+  const [selected, setSelected] = useState("");
+  const program = choices.find((item) => item.id === selected) ?? choices[0];
+  return (
+    <Sheet close={close} buttons={<button type="button" className="button quiet" onClick={close}>Done</button>}>
+      <h2 className="display">Add an AI to {device.name}</h2>
+      {installed.length > 0 && (
+        <>
+          <span className="label">Available on {here(model.platform)}</span>
+          <Card rows>
+            {installed.map((id) => <NotConnectedLine key={id} program={id} />)}
+          </Card>
+        </>
+      )}
+      {program ? (
+        <>
+          <label className="row">
+            {installed.length ? "Another AI" : "AI"}
+            <select className="picker" value={program.id} onChange={(event) => setSelected(event.target.value)}>
+              {choices.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
+          <p className="secondary">Paste this command into a {program.name} chat on <strong>{device.name}</strong>. The command adds the AI on the computer where it runs.</p>
+          <CopyBox key={program.id} text={`modelhum agents add ${program.id}`} />
+        </>
+      ) : installed.length === 0 && <span className="secondary">All supported AIs are already configured on this computer.</span>}
+    </Sheet>
   );
 }
 
@@ -560,14 +581,15 @@ function AddDeviceSheet() {
       ) : (
         <span className="tertiary">The relay could not be reached, so the line for another computer is not shown.</span>
       )}
+      {install && model.hasAgentHere && (
+        <button type="button" className="link" onClick={() => model.set({ addingDevice: false, addingAI: true })}>
+          Set up with an AI instead
+        </button>
+      )}
     </Sheet>
   );
 }
 
-/**
- * Adding an AI to the computer on show: one line to paste into any AI that Modelhum knows, on this
- * computer or another one, and on this computer the AIs installed here that one click connects.
- */
 /** The computers that ask to join with a line from Add an AI, each with what the person can do about it here (rule A-13). */
 function JoinsCard() {
   const { state } = useModel();
