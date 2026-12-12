@@ -1244,19 +1244,18 @@ test("Settings offers Manage account and Delete account to a person signed in on
   browser ??= launch(chrome!);
   served ??= windowServer();
   const page = await (await browser).open((await served).page(environment(vic, ""), "settings", null, { clerk: service, builtInRelay: relay.url }, "window"), { width: 1040, height: 680 });
-  const click = (text: string) => page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === ${JSON.stringify(text)}).click()`);
   try {
     await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1" && document.body.textContent.includes("Manage account")`).catch(() => false), "Settings, signed in", 60_000);
-    await click("Manage account");
+    await page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Manage account").click()`);
     const opened = vic.env({}).MODELHUM_OPEN_FILE!;
-    await eventually(async () => existsSync(opened) && readFileSync(opened, "utf8").includes("https://accounts.service.test/user"), "the account page");
-    await click("Delete");
+    await eventually(async () => existsSync(opened) && readFileSync(opened, "utf8").split("\n").includes("https://accounts.service.test/user"), "the account page");
+    await page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Delete").click()`);
     const question = await eventually(() => page.run<string>(`document.querySelector("[role=alertdialog]")?.innerText ?? ""`), "the question");
     assert.match(question, /Delete your account\?/);
     assert.match(question, /your agents on all of your computers, your contacts, and the messages that it keeps for you/);
     assert.match(question, /You cannot undo this\./);
     if (SHOTS) writeFileSync(join(SHOTS, "settings-delete-account.png"), await page.shot());
-    await click("Cancel");
+    await page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Cancel").click()`);
     await eventually(() => page.run<boolean>(`!document.querySelector("[role=alertdialog]")`), "the question to close");
     assert.deepEqual(service.deleted, []);
     assert.deepEqual(page.problems, []);
