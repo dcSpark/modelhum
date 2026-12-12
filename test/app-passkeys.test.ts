@@ -110,8 +110,12 @@ async function window(env: ReturnType<typeof environment>, instead: Instead): Pr
   return page;
 }
 
-const press = (page: Page, label: string) => page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === ${JSON.stringify(label)}).click()`);
 const buttons = (page: Page, within: string) => page.run<string[]>(`[...document.querySelectorAll(${JSON.stringify(`${within} button`)})].map((button) => button.textContent)`);
+async function press(page: Page, label: string): Promise<void> {
+  const at = (await buttons(page, "body")).indexOf(label);
+  assert.notEqual(at, -1, `no "${label}" button`);
+  await page.run(`document.querySelectorAll("body button")[${at}].click()`);
+}
 
 test("passkeys: the window offers them only on a system that has them", { skip: onlyWithPictures }, async () => {
   const rio = await setUpMachine("rio", "rio@acme.test");

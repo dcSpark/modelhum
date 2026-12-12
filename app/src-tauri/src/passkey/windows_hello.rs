@@ -18,6 +18,7 @@ use crate::logs;
 // The values of <webauthn.h> that this file uses.
 const TRANSPORTS: [(u32, &str); 5] = [(0x1, "usb"), (0x2, "nfc"), (0x4, "ble"), (0x10, "internal"), (0x20, "hybrid")];
 const TRANSPORT_INTERNAL: u32 = 0x10;
+const ASSERTION_WITH_TRANSPORT: u32 = 4;
 const ERROR_CANCELLED: u32 = 0x800704C7;
 const NTE_USER_CANCELLED: u32 = 0x80090036;
 
@@ -116,17 +117,18 @@ fn sign(owner: HWND, ceremony: &Ceremony) -> Result<Option<Credential>, String> 
     if asserted.is_null() {
         return Err("Windows gave no passkey.".into());
     }
-    // SAFETY: Windows filled it, and it is read before it is freed.
+    // SAFETY: Windows filled it, and it is read before it is freed. An older Windows fills a shorter
+    // structure, so it is read through the pointer, and each field only if its version has it.
     let credential = unsafe {
-        let one = &*asserted;
+        let used = if (*asserted).dwVersion >= ASSERTION_WITH_TRANSPORT { (*asserted).dwUsedTransport } else { 0 };
         let credential = Credential {
-            id: copied(one.Credential.pbId, one.Credential.cbId),
-            here: one.dwUsedTransport & TRANSPORT_INTERNAL != 0,
+            id: copied((*asserted).Credential.pbId, (*asserted).Credential.cbId),
+            here: used & TRANSPORT_INTERNAL != 0,
             client_data: json,
             response: Response::Signed {
-                authenticator_data: copied(one.pbAuthenticatorData, one.cbAuthenticatorData),
-                signature: copied(one.pbSignature, one.cbSignature),
-                user_handle: copied(one.pbUserId, one.cbUserId),
+                authenticator_data: copied((*asserted).pbAuthenticatorData, (*asserted).cbAuthenticatorData),
+                signature: copied((*asserted).pbSignature, (*asserted).cbSignature),
+                user_handle: copied((*asserted).pbUserId, (*asserted).cbUserId),
             },
         };
         WebAuthNFreeAssertion(asserted);
