@@ -128,7 +128,7 @@ export const newMachineId = () => randomBytes(16).toString("base64url");
 export const home = () => process.env.MODELHUM_HOME || join(homedir(), FLAVOR.home);
 
 /** The client that the installer puts in place. The plugins' hooks, the MCP server and the Modelhum app run it from here. */
-export const installedClient = () => join(home(), "bin", platform() === "win32" ? "modelhum.exe" : "modelhum");
+export const installedClient = () => join(home(), "bin", platform() === "win32" ? `${COMMAND}.exe` : COMMAND);
 
 /** A path under the person's home folder as ~/..., the way the person knows it. */
 export function shown(path: string, own: string = homedir()): string {

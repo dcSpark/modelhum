@@ -125,8 +125,8 @@ function pathFix(): string {
  */
 async function checkPath(): Promise<Found> {
   const client = installedClient();
-  const here = onPath("modelhum");
-  const found = here ?? (await findCommand("modelhum"));
+  const here = onPath(COMMAND);
+  const found = here ?? (await findCommand(COMMAND));
   if (found === null) {
     return problem(`no ${COMMAND} command`, `The ${COMMAND} command is not on PATH.\nAn AI then has to run it as ${shown(client)}.\n\n${pathFix()}\nNew terminals and new AI sessions then find it.`);
   }
