@@ -337,7 +337,7 @@ test("A-23: closing the channel cancels a request before the watcher starts the 
   assert.ok(!existsSync(away.notifications) || !/new message/.test(readFileSync(away.notifications, "utf8")));
 });
 
-for (const scenario of ["cancel", "running", "hourly"] as const) {
+for (const scenario of ["cancel", "claimed", "running", "hourly"] as const) {
   test(`A-23: ${scenario} while a remote launch is pending`, { skip: skip || !!process.env.MODELHUM_BIN }, async () => {
     const { home, away } = await twoMachines(scenario);
     const bin = mkdtempSync(join(relay.root, "launch-"));
@@ -349,19 +349,29 @@ for (const scenario of ["cancel", "running", "hourly"] as const) {
     writeFileSync(pause, `
       const cp = require("node:child_process");
       const fs = require("node:fs");
-      const spawn = cp.spawn;
-      cp.spawn = function(file, args, options) {
-        if (file === process.env.PROGRAM || args.includes(process.env.PROGRAM)) {
-          fs.writeFileSync(process.env.GATE, "");
-          const deadline = Date.now() + 15000;
-          while (!fs.existsSync(process.env.GATE + ".go")) {
-            if (Date.now() >= deadline) throw Error("launch did not resume");
-            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-          }
+      function pause() {
+        fs.writeFileSync(process.env.GATE, "");
+        const deadline = Date.now() + 15000;
+        while (!fs.existsSync(process.env.GATE + ".go")) {
+          if (Date.now() >= deadline) throw Error("launch did not resume");
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
         }
-        return spawn(file, args, options);
-      };
-      require("node:module").syncBuiltinESMExports();
+      }
+      if (process.env.PAUSE_AFTER_CLAIM === "yes") {
+        const send = globalThis.fetch;
+        globalThis.fetch = async (...args) => {
+          const response = await send(...args);
+          if (response.ok && response.url.endsWith("/v1/channels/close")) pause();
+          return response;
+        };
+      } else {
+        const spawn = cp.spawn;
+        cp.spawn = function(file, args, options) {
+          if (file === process.env.PROGRAM || args.includes(process.env.PROGRAM)) pause();
+          return spawn(file, args, options);
+        };
+        require("node:module").syncBuiltinESMExports();
+      }
     `);
     const env = { PATH: bin + delimiter + SYSTEM_PATH, TRACE: trace };
     const session = claude("asks");
@@ -381,10 +391,15 @@ for (const scenario of ["cancel", "running", "hourly"] as const) {
         await until(() => launched(id), "the previous launch");
       }
       const first = await request();
-      const watcher = away.start(["watch", "--once"], undefined, { ...env, GATE: gate, PROGRAM: program, NODE_OPTIONS: "--require=" + pause });
+      const watcher = away.start(["watch", "--once"], undefined, { ...env, GATE: gate, PROGRAM: program, PAUSE_AFTER_CLAIM: scenario === "claimed" ? "yes" : "no", NODE_OPTIONS: "--require=" + pause });
       await until(() => existsSync(gate), "the watcher to reach process creation");
       if (scenario === "cancel") {
         await home.ok(["close-channel", first], undefined, session);
+      } else if (scenario === "claimed") {
+        const close = await home.run(["close-channel", first], undefined, session);
+        assert.equal(close.code, 3);
+        assert.match(close.stderr, /channel is still open/);
+        assert.ok(!launched(first));
       } else {
         await request();
         await away.ok(["watch", "--once"], undefined, env);
@@ -395,6 +410,13 @@ for (const scenario of ["cancel", "running", "hourly"] as const) {
       if (scenario === "cancel") {
         assert.doesNotMatch(await away.ok(["remote-sessions"]), new RegExp(first));
         assert.ok(!launched(first), "the canceled program ran");
+        for (let i = 0; i < 3; i++) await request();
+        await away.ok(["watch", "--once"], undefined, env);
+        await until(() => channels.filter(launched).length === 3, "three launches after cancellation");
+        assert.ok(!launched(first));
+      } else if (scenario === "claimed") {
+        await until(() => launched(first), "the committed launch");
+        assert.match(await home.ok(["close-channel", first], undefined, session), /Closed the channel/);
       } else {
         await until(() => launched(first), "the reserved launch");
         assert.equal(channels.filter(launched).length, initial + 1);

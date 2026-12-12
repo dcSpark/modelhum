@@ -19,6 +19,7 @@ export interface RoomState {
 export interface ChannelEnd {
   channel: string;
   startRequestThread?: string;
+  startRequestId?: string;
   /** The signing key of this machine's agent that this end acts as, which a rename keeps. */
   owner: string;
   /** Whether this end opened the channel (create-channel-here or send --to) or joined it (connect-to-channel). */
@@ -76,6 +77,7 @@ const isEnd = (value: unknown): value is ChannelEnd => {
   const end = value as Partial<ChannelEnd> | null;
   return (
     typeof end?.channel === "string" && THREAD_ID.test(end.channel) &&
+    (end.startRequestId === undefined || MESSAGE_ID.test(end.startRequestId)) &&
     (end.startRequestThread === undefined || THREAD_ID.test(end.startRequestThread)) &&
     typeof end.owner === "string" && isSignKey(end.owner) &&
     // An end that an earlier client wrote while it sent a channel's join message: a line takes the end again (rule A-21).

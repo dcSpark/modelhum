@@ -1224,6 +1224,13 @@ async function closeChannel(args: Args): Promise<void> {
         await api(config.relay, "POST", "/v1/channels/close", { token: config.token, body: { thread: end.startRequestThread } });
       } catch (e) {
         if (!(e instanceof RelayError && e.code === "channel_closed")) throw e;
+        if (end.startRequestId) {
+          const request = await api<MessageInfo>(config.relay, "GET", `/v1/messages/${end.startRequestId}`, { token: config.token });
+          if (request.state !== "read") {
+            throw new Exit(EXIT.refused, "The watcher already claimed this request.\nThe channel is still open.\nTry again when the watcher has finished.");
+          }
+          out("The watcher already handled this request.\nClosing the channel does not cancel a launch already in progress.");
+        }
       }
     }
     // No other session connected, so there is no one to tell. The relay keeps the closed id, so its line joins it no more; a relay from before that answers no_such_channel.

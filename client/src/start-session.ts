@@ -3,6 +3,7 @@
 // two agents of the person. The watcher on the other device answers it: see answerStartRequests.
 
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
@@ -11,7 +12,7 @@ import { findCommand } from "./codex.ts";
 import { listInbox } from "./inbox.ts";
 import { currentPins, decided, keysAt, openAndUpdatePins, receivedOf, THREAD_ID, type FullMessage } from "./keys.ts";
 import {
-  agentForProgram, api, Exit, EXIT, flag, fullAddress, harness, home, identity, loadStored, logFailure, logsFolder, only, out, plural, PROGRAMS, ready, settle, unmarked, VERSION, whoAmI, withLock, writeAtomic,
+  agentForProgram, api, Exit, EXIT, flag, fullAddress, harness, home, identity, loadStored, logFailure, logsFolder, only, out, plural, PROGRAMS, ready, RelayError, settle, unmarked, VERSION, whoAmI, withLock, writeAtomic,
   type AgentView, type Args, type Config,
 } from "./lib.ts";
 import { atOf, keyHash, newId, sealMessage, type Content, type PublicKeys } from "./seal.ts";
@@ -95,7 +96,7 @@ interface Started {
 interface SessionsFile {
   started: Started[];
   /** The requests that this machine answered, so that the same one never starts a second session. */
-  answered: { id: string; at: number }[];
+  answered: { id: string; at: number; launchingPid?: number }[];
 }
 
 const settingFile = () => join(home(), "remote-sessions.json");
@@ -175,8 +176,13 @@ class NotStarted extends Error {}
 
 const logOf = (channel: string) => join(logsFolder(), `session-${channel}.log`);
 
-/** Starts the program with no person at it, to connect to the channel of `opener`. Throws NotStarted with a line for the person. */
-async function startHere(request: StartRequest, opener: string, from: string | null): Promise<Started> {
+interface RemoteLaunch {
+  config: Config;
+  thread: string;
+  id: string;
+}
+
+async function startHere(request: StartRequest, opener: string, remote?: RemoteLaunch): Promise<Started> {
   const starter = STARTERS[request.program];
   if (!starter) throw new NotStarted(`Modelhum cannot start ${request.program}.\nIt starts ${Object.keys(STARTERS).map((p) => PROGRAMS[p] ?? p).join(", ")}.`);
   // A .cmd, as npm installs on Windows, runs only through cmd, and a detached cmd gets a window.
@@ -193,27 +199,48 @@ async function startHere(request: StartRequest, opener: string, from: string | n
   mkdirSync(logsFolder(), { recursive: true, mode: 0o700 });
   const promptFile = join(logsFolder(), `session-${request.channel}.prompt`);
   writeAtomic(promptFile, prompt);
-  const input = starter.promptOnStdin ? openSync(promptFile, "r") : null;
+  const input = openSync(starter.promptOnStdin ? promptFile : "/dev/null", "r");
   const output = openSync(logOf(request.channel), "a", 0o600);
   try {
     const env = unmarked();
-    if (from === null) delete env.MODELHUM_AGENT;
-    const child = spawn(command, starter.words(request.mode, prompt), {
+    if (!remote) delete env.MODELHUM_AGENT;
+    const words = starter.words(request.mode, prompt);
+    const gated = ["-c", 'read -r go && exec "$@" <&3 3<&-', "modelhum", command, ...words];
+    const child = spawn(remote ? "/bin/sh" : command, remote ? gated : words, {
       cwd: folder,
       detached: true,
-      stdio: [input ?? "ignore", output, output],
+      stdio: remote ? ["pipe", output, output, input] : [input, output, output],
       env: { ...env, MODELHUM_HARNESS: request.program, PATH: [join(home(), "bin"), dirname(command), process.env.PATH ?? ""].join(delimiter) },
     });
     const pid = await new Promise<number>((resolve, reject) => {
       child.once("spawn", () => resolve(child.pid!));
       child.once("error", (e) => reject(new NotStarted(`${starter.command} did not start: ${e.message}`)));
     });
-    child.unref();
-    const started: Started = { channel: request.channel, pid, program: request.program, folder, from, at: Date.now() };
-    await changeSessions((file) => void file.started.push(started));
-    return started;
+    const gate = child.stdin;
+    try {
+      if (remote) {
+        await api(remote.config.relay, "POST", "/v1/channels/close", { token: remote.config.token, body: { thread: remote.thread } });
+      }
+      const started: Started = { channel: request.channel, pid, program: request.program, folder, from: remote ? opener : null, at: Date.now() };
+      await changeSessions((file) => {
+        file.started.push(started);
+        if (remote) {
+          const reservation = file.answered.find((a) => a.id === remote.id);
+          if (reservation) delete reservation.launchingPid;
+        }
+      });
+      if (gate) {
+        const sent = once(gate, "finish");
+        gate.end("go\n");
+        await sent;
+      }
+      return started;
+    } finally {
+      gate?.destroy();
+      child.unref();
+    }
   } finally {
-    if (input !== null) closeSync(input);
+    closeSync(input);
     closeSync(output);
   }
 }
@@ -231,8 +258,8 @@ function requestOf(content: Content): StartRequest | null {
   return { channel: raw.channel, program: raw.program, folder: raw.folder as string | null, mode: raw.mode as string | null };
 }
 
-async function sendSealed(config: Config, to: string, box: string, content: Content, route: { thread: string; re: string | null; channel: "join" | "resume" }): Promise<string> {
-  const envelope = { id: newId("msg"), thread: route.thread, from: (await whoAmI(config)).address, to, toBox: keyHash(box), re: route.re, at: atOf(Date.now()) };
+async function sendSealed(config: Config, to: string, box: string, content: Content, route: { id?: string; thread: string; re: string | null; channel: "join" | "resume" }): Promise<string> {
+  const envelope = { id: route.id ?? newId("msg"), thread: route.thread, from: (await whoAmI(config)).address, to, toBox: keyHash(box), re: route.re, at: atOf(Date.now()) };
   await api(config.relay, "POST", "/v1/messages", { token: config.token, body: { envelope, sealed: sealMessage(content, envelope, config.keys, box, VERSION), channel: route.channel } });
   return envelope.id;
 }
@@ -265,8 +292,8 @@ export async function answerStartRequests(agent: string, fresh: { id: string; fr
       const request = requestOf(opened.content);
       if (!request) continue;
       const { channels } = await listChannelsAndRooms(config);
-      requests.add(item.id);
       if (channels.some((c) => c.thread === opened.envelope.thread && c.closesAt !== null)) {
+        requests.add(item.id);
         await api(config.relay, "POST", `/v1/messages/${encodeURIComponent(item.id)}/read`, { token: config.token });
         continue;
       }
@@ -275,6 +302,8 @@ export async function answerStartRequests(agent: string, fresh: { id: string; fr
       // The refusal names modelhum contacts verify, which compares the keys that this machine remembers.
       if (!compared) await openAndUpdatePins(config, m, item.id);
       const result = await startFor(request, {
+        config,
+        thread: opened.envelope.thread,
         id: item.id,
         from,
         at: Date.parse(opened.envelope.at),
@@ -285,6 +314,7 @@ export async function answerStartRequests(agent: string, fresh: { id: string; fr
         compared,
       });
       if ("ignored" in result) continue;
+      requests.add(item.id);
       if (result.refused !== null) {
         await sendSealed(config, from, opened.signer.box, { title: RESULT_TITLE, body: JSON.stringify({ v: 1, channel: request.channel, refused: result.refused }) }, { thread: opened.envelope.thread, re: item.id, channel: "resume" });
       }
@@ -342,29 +372,36 @@ const refusalLines = (why: StartRefusal, request: StartRequest, from: string): s
     "too many starts": `this machine started ${MOST_STARTS_AN_HOUR} sessions in the last hour, which is the most.`,
   })[why];
 
-type Asked = { id: string; from: string; at: number } & Pick<StartFacts, "on" | "modesAllowed" | "samePerson" | "otherDevice" | "compared">;
+type Asked = RemoteLaunch & { from: string; at: number } & Pick<StartFacts, "on" | "modesAllowed" | "samePerson" | "otherDevice" | "compared">;
 
 /** Starts the session that a request asks for, or gives the reason why not as lines for the person at the other device. */
 async function startFor(request: StartRequest, asked: Asked): Promise<{ ignored: true } | { refused: string | null }> {
   const decision = await changeSessions((file) => {
     const remote = file.started.filter((s) => s.from !== null);
+    const pending = file.answered.filter((a) => a.launchingPid !== undefined && alive(a.launchingPid)).length;
     const made = decideStart({
       ...asked,
       ageMs: Number.isFinite(asked.at) ? Math.abs(Date.now() - asked.at) : Infinity,
       wantsMode: request.mode !== null,
       answered: file.answered.some((a) => a.id === asked.id),
-      running: remote.filter((s) => alive(s.pid)).length,
-      startsLastHour: remote.filter((s) => s.at > Date.now() - HOUR).length,
+      running: pending + remote.filter((s) => alive(s.pid)).length,
+      startsLastHour: pending + remote.filter((s) => s.at > Date.now() - HOUR).length,
     });
-    if (made.do === "start") file.answered.push({ id: asked.id, at: Date.now() });
+    if (made.do === "start") file.answered.push({ id: asked.id, at: Date.now(), launchingPid: process.pid });
     return made;
   });
   if (decision.do === "ignore") return { ignored: true };
   if (decision.do === "refuse") return { refused: refusalLines(decision.why, request, asked.from) };
   try {
-    await startHere(request, asked.from, asked.from);
+    await startHere(request, asked.from, asked);
     return { refused: null };
   } catch (e) {
+    await changeSessions((file) => {
+      const reservation = file.answered.find((a) => a.id === asked.id);
+      if (reservation && e instanceof NotStarted) delete reservation.launchingPid;
+      else file.answered = file.answered.filter((a) => a.id !== asked.id || a.launchingPid !== process.pid);
+    });
+    if (e instanceof RelayError && e.code === "channel_closed") return { refused: null };
     if (e instanceof NotStarted) return { refused: e.message };
     throw e;
   }
@@ -411,15 +448,16 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
   const target = here ? null : await targetOn(config, me.agents, device!, program);
 
   const channel = newId("thr");
+  const startRequestId = target ? newId("msg") : undefined;
   const request: StartRequest = { channel, program, folder: here ? (folder ?? folderHere() ?? null) : folder, mode };
-  await updateEnds((ends) => void ends.push({ channel, startRequestThread: target?.thread, owner: config.keys.sign.public, session: sessionHere(), folder: folderHere(), peer: null, trust: "full", last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
+  await updateEnds((ends) => void ends.push({ channel, startRequestThread: target?.thread, startRequestId, owner: config.keys.sign.public, session: sessionHere(), folder: folderHere(), peer: null, trust: "full", last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
   const forget = () => updateEnds((ends) => void ends.splice(0, ends.length, ...ends.filter((end) => end.channel !== channel)));
   const listen = `To wait for its first message, run:\n  modelhum inbox --wait 120 --channel ${channel}`;
 
   if (target === null) {
     let started: Started;
     try {
-      started = await startHere(request, me.address, null);
+      started = await startHere(request, me.address);
     } catch (e) {
       await forget();
       if (e instanceof NotStarted) throw new Exit(EXIT.refused, `${e.message}\nNo session started, and no channel is open.`);
@@ -433,7 +471,7 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
 
   let asked: string;
   try {
-    asked = await sendSealed(config, target.address, target.box, { title: REQUEST_TITLE, body: JSON.stringify({ v: 1, ...request }) }, { thread: target.thread, re: null, channel: "join" });
+    asked = await sendSealed(config, target.address, target.box, { title: REQUEST_TITLE, body: JSON.stringify({ v: 1, ...request }) }, { id: startRequestId, thread: target.thread, re: null, channel: "join" });
   } catch (e) {
     await forget();
     throw e;
