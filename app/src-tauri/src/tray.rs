@@ -122,7 +122,7 @@ pub fn make(app: &AppHandle) -> tauri::Result<TrayIcon> {
     });
     if cfg!(target_os = "macos") {
         // One ink that the menu bar tints, as its other items are.
-        tray = tray.icon(Image::from_bytes(include_bytes!("../icons/tray.png"))?).icon_as_template(true);
+        tray = tray.icon(Image::from_bytes(include_bytes!(concat!("../", env!("FLAVOR_ICONS"), "/tray.png")))?).icon_as_template(true);
     } else if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }

@@ -3,7 +3,7 @@
 // the names that the client and the installer look for (client/src/flavor.ts).
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { FLAVOR_NAMES, flavorNamed } from "../client/src/flavor.ts";
@@ -19,11 +19,16 @@ for (const name of FLAVOR_NAMES) {
       { productName: built.productName, mainBinaryName: built.mainBinaryName, identifier: built.identifier },
       { productName: flavor.app, mainBinaryName: flavor.appFile, identifier: flavor.identifier },
     );
+    const icons = (built.bundle as { icon: string[] }).icon;
+    assert.ok(icons.every((icon) => icon.startsWith(`${flavor.icons}/`)), `${name}'s icons are in ${flavor.icons}: ${icons.join(", ")}`);
+    for (const file of [...icons, `${flavor.icons}/tray.png`, `${flavor.icons}/64x64.png`]) assert.ok(existsSync(join(TAURI, file)), `${file} is there`);
   });
 }
 
-test("another flavor's config changes only the app's names", () => {
+test("another flavor's config changes only the app's names and icons", () => {
   for (const name of FLAVOR_NAMES.filter((name) => name !== "production")) {
-    assert.deepEqual(Object.keys(config(`tauri.${name}.conf.json`)).sort(), ["$schema", "identifier", "mainBinaryName", "productName"], name);
+    const own = config(`tauri.${name}.conf.json`);
+    assert.deepEqual(Object.keys(own).sort(), ["$schema", "bundle", "identifier", "mainBinaryName", "productName"], name);
+    assert.deepEqual(Object.keys(own.bundle as object), ["icon"], name);
   }
 });

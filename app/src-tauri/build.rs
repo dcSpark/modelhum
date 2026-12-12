@@ -16,11 +16,12 @@ struct Row {
 
 /// The names that src/flavor.rs gives the program, derived as flavorNamed in client/src/flavor.ts
 /// derives them, under the names that client/names.ts prints them with.
-fn names(flavor: &str, row: &Row) -> [(&'static str, String); 7] {
+fn names(flavor: &str, row: &Row) -> [(&'static str, String); 8] {
     [
         ("FLAVOR_NAME", flavor.to_string()),
         ("FLAVOR_APP", row.app.clone()),
         ("FLAVOR_APP_FILE", row.app.replace(' ', "-")),
+        ("FLAVOR_ICONS", if flavor == "production" { "icons".to_string() } else { format!("icons-{flavor}") }),
         ("FLAVOR_IDENTIFIER", row.identifier.clone()),
         ("FLAVOR_COMMAND", row.command.clone()),
         ("FLAVOR_HOME", row.home.clone()),

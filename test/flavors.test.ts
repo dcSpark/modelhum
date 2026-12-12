@@ -17,6 +17,7 @@ test("production's names are the ones that installed clients, services and plugi
     app: "Modelhum",
     appFile: "Modelhum",
     identifier: "io.dcspark.modelhum",
+    icons: "icons",
     command: "modelhum",
     home: ".modelhum",
     relay: "https://relay.modelhum.com",

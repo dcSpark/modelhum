@@ -59,10 +59,10 @@ copies() {
   skills "$1/modelhum"
   skills "$1/claude-code"
   mkdir -p "$1/modelhum/assets"
-  cp app/src-tauri/icons/128x128@2x.png "$1/modelhum/assets/logo.png"
-  cp app/src-tauri/icons/64x64.png "$1/modelhum/assets/composer-icon.png"
+  cp "app/src-tauri/$FLAVOR_ICONS/128x128@2x.png" "$1/modelhum/assets/logo.png"
+  cp "app/src-tauri/$FLAVOR_ICONS/64x64.png" "$1/modelhum/assets/composer-icon.png"
   mkdir -p "$1/claude-code/assets"
-  cp app/src-tauri/icons/128x128@2x.png "$1/claude-code/assets/logo.png"
+  cp "app/src-tauri/$FLAVOR_ICONS/128x128@2x.png" "$1/claude-code/assets/logo.png"
 }
 
 if [ -z "$archive$release" ]; then

@@ -38,6 +38,7 @@ mod tests {
         for (name, value) in [
             ("FLAVOR_APP", super::APP),
             ("FLAVOR_APP_FILE", super::APP_FILE),
+            ("FLAVOR_ICONS", env!("FLAVOR_ICONS")),
             ("FLAVOR_IDENTIFIER", super::IDENTIFIER),
             ("FLAVOR_COMMAND", super::COMMAND),
             ("FLAVOR_HOME", super::HOME),

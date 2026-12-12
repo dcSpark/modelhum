@@ -21,6 +21,8 @@ export interface Flavor {
   app: string;
   /** The app's name in a file name: its program, and its files in a release. */
   appFile: string;
+  /** The folder of the app's icons in app/src-tauri. The plugin's logo comes from it too. */
+  icons: string;
   /** The app's identifier, and the scheme of the addresses that open it. */
   identifier: string;
   /** The client's command. It also names the plugin, its marketplace and its MCP server. */
@@ -62,6 +64,7 @@ export function flavorNamed(name: string): Flavor {
     name: flavor,
     app: row.app,
     appFile: row.app.replaceAll(" ", "-"),
+    icons: flavor === "production" ? "icons" : `icons-${flavor}`,
     identifier: row.identifier,
     command: row.command,
     home: row.home,

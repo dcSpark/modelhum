@@ -13,7 +13,7 @@ use crate::{flavor, logs, place};
 #[cfg(not(target_os = "macos"))]
 fn icon_file() -> Option<std::path::PathBuf> {
     let file = place::home().join(format!("{}.png", flavor::APP_FILE));
-    let icon = include_bytes!("../icons/128x128@2x.png");
+    let icon = include_bytes!(concat!("../", env!("FLAVOR_ICONS"), "/128x128@2x.png"));
     if std::fs::read(&file).map(|there| there != icon).unwrap_or(true) {
         std::fs::create_dir_all(place::home()).ok()?;
         std::fs::write(&file, icon).ok()?;
