@@ -51,7 +51,7 @@ function release(flavor: Flavor): { folder: string; unpacked: string } {
 
 test("production's release is the committed plugin, and the skills of skill/ under their own names", { skip: onWindows }, () => {
   const { folder, unpacked } = release("production");
-  assert.deepEqual(readdirSync(folder).sort(), ["SKILL.md", "connect-to-channel.SKILL.md", "create-channel-here.SKILL.md", "disconnect-from-channel-here.SKILL.md", "modelhum-plugin.tar.gz"]);
+  assert.deepEqual(readdirSync(folder).sort(), ["SKILL.md", "connect-to-channel.SKILL.md", "create-channel-here.SKILL.md", "disconnect-from-channel-here.SKILL.md", "modelhum-plugin.tar.gz", "start-session-on-device.SKILL.md"]);
   for (const name of readdirSync(folder).filter((file) => file.endsWith(".md"))) assert.ok(readFileSync(join(folder, name)).equals(readFileSync(join(REPO, "skill", name))), name);
 
   const committed = [".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json", ...files(join(REPO, "plugins")).map((file) => `plugins/${file}`)].sort();
@@ -76,6 +76,7 @@ test("dev's release has the file names of the contract, and its loose skills are
     "modelhum-dev-create-channel-here.SKILL.md": ["create-channel-here", "modelhum-dev-create-channel-here"],
     "modelhum-dev-connect-to-channel.SKILL.md": ["connect-to-channel", "modelhum-dev-connect-to-channel"],
     "modelhum-dev-disconnect-from-channel-here.SKILL.md": ["disconnect-from-channel-here", "modelhum-dev-disconnect-from-channel-here"],
+    "modelhum-dev-start-session-on-device.SKILL.md": ["start-session-on-device", "modelhum-dev-start-session-on-device"],
   };
   assert.deepEqual(readdirSync(folder).sort(), [...Object.keys(loose), "modelhum-dev-plugin.tar.gz"].sort());
   for (const [file, [name, folderName]] of Object.entries(loose)) {
@@ -120,7 +121,13 @@ test("dev's plugin has production's layout, a name of its own everywhere else, a
     const back = readFileSync(join(unpacked, file), "utf8").replaceAll(INTRO, "").replaceAll(from, to).replaceAll('"displayName": "Modelhum Dev"', '"displayName": "Modelhum"').replaceAll("modelhum-dev", "modelhum");
     assert.equal(back, readFileSync(join(production, file), "utf8"), file);
   }
-  for (const file of files(unpacked).filter((name) => name.endsWith(".png"))) assert.ok(readFileSync(join(unpacked, file)).equals(readFileSync(join(production, file))), file);
+  const icons: Record<string, string> = {
+    "plugins/modelhum/assets/logo.png": "128x128@2x.png",
+    "plugins/modelhum/assets/composer-icon.png": "64x64.png",
+    "plugins/claude-code/assets/logo.png": "128x128@2x.png",
+  };
+  assert.deepEqual(files(unpacked).filter((name) => name.endsWith(".png")), Object.keys(icons).sort());
+  for (const [file, icon] of Object.entries(icons)) assert.ok(readFileSync(join(unpacked, file)).equals(readFileSync(join(REPO, "app", "src-tauri", flavorNamed("dev").icons, icon))), `${file} is Modelhum Dev's icon`);
   for (const file of ["plugins/claude-code/hooks/claude.sh", "plugins/modelhum/hooks/notice.sh", "plugins/modelhum/hooks/mcp.sh"]) assert.ok(statSync(join(unpacked, file)).mode & 0o100, `${file} can run`);
 
   const archive = join(root, "dev.tar.gz");

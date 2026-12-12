@@ -19,6 +19,8 @@ const NAMES: [find: string, name: string][] = [
   [`(?<="displayName": ")${escape(production.app)}(?=")`, FLAVOR.app],
   // The client's folder, as in ~/.modelhum/config.json and $HOME/.modelhum}, and not relay.modelhum.com.
   [`(?<![\\w.])${escape(production.home)}(?![\\w.-])`, FLAVOR.home],
+  // The session's files in the temp folder, as in /tmp/modelhum-<channel-id>.log.
+  [`(?<=/)${escape(production.command)}(?=-<)`, FLAVOR.command],
   // The plugin's skills, as in /modelhum:create-channel-here.
   [`(?<=/)${escape(production.command)}(?=:)`, FLAVOR.command],
   // The command as a word, which also names the plugin, the marketplace and the MCP server, and the
