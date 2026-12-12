@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { api, Exit, EXIT, FULL_ADDRESS, fullAddress, home, loadStored, locked, RelayError, writeAtomic, type Config, type MessageInfo, type Stored } from "./lib.ts";
 import { AT, isDigest, isPublicKeys, isSealed, isStatement, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
-import { decideOpen, sameKeys, type KeyAnswer, type OpenDecision, type Pin, type Pins, type Received, type RelaySays } from "./trust.ts";
+import { decideOpen, decideSend, sameKeys, type KeyAnswer, type OpenDecision, type Pin, type Pins, type Received, type RelaySays } from "./trust.ts";
 
 const pinsFile = () => join(home(), "keys.json");
 
@@ -107,7 +107,10 @@ export function keyAnswerOf(raw: unknown): KeyAnswer | null {
   return { address: answer.address, keys: { sign: answer.keys.sign, box: answer.keys.box }, statement: { at: answer.statement.at, signature: answer.statement.signature } };
 }
 
-export async function keysAt(config: Config, address: string): Promise<KeyAnswer> {
+/** What a question to the relay about keys needs of the agent that asks. */
+type Asker = Pick<Config, "relay" | "token">;
+
+export async function keysAt(config: Asker, address: string): Promise<KeyAnswer> {
   const raw = await api<unknown>(config.relay, "GET", `/v1/keys?address=${encodeURIComponent(address)}`, { token: config.token });
   const answer = keyAnswerOf(raw);
   if (!answer) {
@@ -116,7 +119,7 @@ export async function keysAt(config: Config, address: string): Promise<KeyAnswer
   return answer;
 }
 
-export async function keysOfKey(config: Config, sign: string): Promise<KeyAnswer | null> {
+export async function keysOfKey(config: Asker, sign: string): Promise<KeyAnswer | null> {
   try {
     return keyAnswerOf(await api<unknown>(config.relay, "GET", `/v1/keys?key=${encodeURIComponent(sign)}`, { token: config.token }));
   } catch (e) {
@@ -164,6 +167,24 @@ export function openAndUpdatePins(config: Config, m: FullMessage, id = m.id): Pr
   const allowed = plainAllowed(loadStored());
   const me = { address: fullAddress(config), keys: config.keys };
   return decided(config, (pins, incumbent) => decideOpen(pins, me, received, { plainAllowed: allowed, incumbent }));
+}
+
+/**
+ * How the keys that the relay gives for an address now stand to what this machine remembers. It
+ * is what a send there would decide (rules P-7 to P-9), and it saves nothing.
+ */
+export type Standing = "remembered" | "never written to" | "changed" | "mismatched" | "not signed";
+
+export async function standingOf(asker: Asker, address: string): Promise<Standing> {
+  const answer = await keysAt(asker, address);
+  const pins = currentPins();
+  let decision = decideSend(pins, address, answer, { newAgent: false });
+  if (decision.do === "look up") decision = decideSend(pins, address, answer, { newAgent: false, incumbent: await keysOfKey(asker, decision.keys.sign) });
+  if (decision.do === "send") return "remembered";
+  if (decision.do === "look up") return "changed";
+  if (decision.why === "first use") return "never written to";
+  if (decision.why === "changed" || decision.why === "mismatched") return decision.why;
+  return "not signed";
 }
 
 export const howToTrust = (address: string) =>

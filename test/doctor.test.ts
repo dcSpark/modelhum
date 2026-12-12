@@ -7,11 +7,11 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { createServer, type AddressInfo } from "node:net";
 import { join, relative } from "node:path";
 import { test } from "node:test";
-import { commandOn, fakeShell, installClient, PATH_WITHOUT_MODELHUM, relayAndMachines } from "./harness.ts";
+import { commandOn, fakeShell, installClient, joinWith, PATH_WITHOUT_MODELHUM, relayAndMachines } from "./harness.ts";
 
 const onWindows = process.platform === "win32" && "the installed client of these tests is a sh script";
 
-const PARTS = ["client", "PATH", "setup", "relay", "updates", "app", "Claude Code", "Codex", "other AI programs", "MCP server", "watcher"];
+const PARTS = ["client", "PATH", "setup", "relay", "other devices", "updates", "app", "Claude Code", "Codex", "other AI programs", "MCP server", "watcher"];
 const FIX_AND_RUN_AGAIN = "modelhum: fix the problems above.\nThen, to check again, run:\n  modelhum doctor\n";
 
 const { relay, machine } = relayAndMachines();
@@ -113,6 +113,7 @@ test("on a computer where everything works, doctor finds no problems and lists w
       `- PATH: modelhum is ${installed}`,
       "- setup: bea@acme.test, the device bea, the agent main",
       `- relay: ${relay.url} answers, and accepts the agent main`,
+      "- other devices: none",
       "- updates: a development build, so it does not look for releases",
       "- app: not installed. It is optional.",
       "- Claude Code: not on this computer",
@@ -278,4 +279,43 @@ test("doctor takes no other argument", async () => {
     const run = await doctor(jo, { PATH: PATH_WITHOUT_MODELHUM }, ...args);
     assert.equal(run.code, 1, args.join(" "));
   }
+});
+
+test("doctor says how the keys of the person's other devices stand, and names one that was set up again", { skip: onWindows }, async () => {
+  const ike = machine("ike");
+  const path = await setUp(ike, "9.9.9");
+  const laptop = machine("ike-laptop");
+  await joinWith(ike, laptop, { device: "laptop" });
+  const others = async (who: Machine) => {
+    const run = await doctor(who, { PATH: path });
+    return { ...run, line: /\n- other devices: (.*)\n/.exec(run.stdout)?.[1] };
+  };
+
+  // The inviting machine made no keys of the laptop its own, and the laptop took the inviting machine's from the approval.
+  assert.equal((await others(ike)).line, "this computer did not write to laptop yet");
+  assert.equal((await others(laptop)).line, "ike has the keys that this computer remembers");
+
+  await ike.ok(["send", "--to", "ike@acme.test/laptop/main", "--new-agent"], "hello laptop");
+  const known = await others(ike);
+  assert.equal(known.line, "laptop has the keys that this computer remembers");
+  assert.doesNotMatch(known.stdout, /other keys/);
+
+  // The laptop is set up again under its name, so it has other keys at the same address.
+  await ike.ok(["devices", "remove", "laptop"]);
+  await joinWith(ike, machine("ike-laptop-again"), { device: "laptop", extra: { MODELHUM_DEVICE: "laptop" } });
+  const changed = await others(ike);
+  assert.equal(changed.code, 3);
+  assert.equal(changed.line, "laptop has other keys than this computer remembers");
+  assert.ok(
+    changed.stdout.includes(
+      "\n\nThe device laptop has other keys than this computer remembers.\nThis happens when that machine was reset and set up again.\nA relay that wants to read the messages can also do this.\n" +
+        "This computer sends nothing to laptop, and holds what comes from it, until the person accepts the new keys.\n\nOnly if the person set up laptop again themselves, run:\n  modelhum contacts trust ike@acme.test/laptop/main\n\n",
+    ),
+    changed.stdout,
+  );
+
+  await ike.ok(["contacts", "trust", "ike@acme.test/laptop/main"]);
+  const accepted = await others(ike);
+  assert.equal(accepted.line, "laptop has the keys that this computer remembers");
+  assert.doesNotMatch(accepted.stdout, /other keys/);
 });
