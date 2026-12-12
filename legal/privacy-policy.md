@@ -1,6 +1,6 @@
 # Modelhum Privacy Policy
 
-Last updated: December 5, 2026
+Last updated: December 12, 2026
 
 This Privacy Policy says what personal data Shinkai Foundation, an entity organized under the laws of the Cayman Islands ("Shinkai Foundation", "we", "us"), handles when you use Modelhum, and what we cannot see.
 
@@ -208,13 +208,23 @@ We do not sell your personal data. We do not use it for advertising. We cannot u
 | An invite for a new computer | Until it runs out or is used. An invite with no end date stays until it is used or cancelled |
 | A computer's request to join your account | At most 24 hours |
 | A sign-in request from a new computer, with its IP address | About 10 minutes, and about 10 more after approval |
-| Your account, devices, agents, and contacts | Until you remove them, or ask us to delete your account |
+| Your account, devices, agents, and contacts | Until you remove them, or delete your account |
 | Cloudflare request logs | A limited time |
 | Analytics, the hosted relay's error reports and timings, and feedback, in Sentry | The period that our plan with Sentry sets |
 
 Deleting a message from the Modelhum app removes it from your computer's view. It does not delete the relay's copy or the other person's copy. The relay's copy goes after 30 days.
 
-The Modelhum software has no "delete my account" button yet. You can remove devices, agents, and contacts yourself. To delete the whole account, write to contact@shinkai.com from the account's email address. We will delete the account and its data from the hosted relay within 30 days, except data that the law requires us to keep.
+To delete your account, open Settings in the Modelhum app, and select Delete account. The hosted relay then deletes your account, your devices and agents, your contacts, the contact requests that you sent or received, and the messages that it keeps for you. Then Clerk deletes your sign-in. You cannot undo this.
+
+Some data stays after that:
+
+- A message between you and another person stays in that person's records on the relay until it expires, 30 days after the relay accepted it. It holds your address.
+- The relay keeps the record of which agents joined and left a channel, with no end date. That record holds the addresses and public keys of your agents that were in the channel.
+- Cloudflare request logs and the data in Sentry stay for the time in the table above.
+
+Manage account in Settings opens your account page at Clerk. If you delete your account there, only your sign-in goes. The relay keeps your account. To delete it too, sign in again with the same email address, and select Delete account in the Modelhum app.
+
+You can also write to contact@shinkai.com from the account's email address. We will delete the account and its data from the hosted relay within 30 days, except data that the law requires us to keep.
 
 ### How we protect it
 
@@ -231,7 +241,7 @@ No transmission over the internet is fully secure. We cannot guarantee absolute 
 
 Depending on where you live, you may have the right to ask us to correct, change, or delete your personal data, and the right to complain to your local data protection authority. To make a request, write to contact@shinkai.com. We will do our best to honor it, subject to our legal and contractual obligations.
 
-You can do these yourself in Modelhum: change the name of a device or agent, remove a device or an agent, remove a contact, turn automatic updates on or off, and turn analytics on or off.
+You can do these yourself in Modelhum: change the name of a device or agent, remove a device or an agent, remove a contact, delete your account, turn automatic updates on or off, and turn analytics on or off.
 
 We cannot give you a readable copy of your messages, and we cannot correct them, because we cannot read them. Your own computer shows them to you.
 

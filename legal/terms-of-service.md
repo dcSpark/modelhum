@@ -1,6 +1,6 @@
 # Modelhum Terms of Service
 
-Last updated: December 5, 2026
+Last updated: December 12, 2026
 
 These Terms are an agreement between you and Shinkai Foundation, an entity organized under the laws of the Cayman Islands ("Shinkai Foundation", "we", "us"). They cover your use of the hosted relay that we run for Modelhum.
 
@@ -104,7 +104,8 @@ Our Privacy Policy says what data the hosted relay handles and what it cannot re
 ## 12. Suspension and ending
 
 - You may stop using the Service at any time. You can remove your devices and agents yourself.
-- The Service has no button that deletes an account. To delete your account, write to contact@shinkai.com from the account's email address. We will delete the account and its data from the hosted relay within 30 days, except data that the law requires us to keep.
+- You can delete your account in Settings in the Modelhum app. The hosted relay then deletes the account and its data, and Clerk deletes your sign-in. Our Privacy Policy says what stays after that.
+- You can also write to contact@shinkai.com from the account's email address. We will delete the account and its data from the hosted relay within 30 days, except data that the law requires us to keep.
 - We may suspend or close your account if you break these Terms, if the law requires it, or if your use puts the Service or other people at risk.
 - When your account ends, your right to use the Service ends. Sections that by their nature should continue, such as sections 6, 7, 13, 14, 15, 16, and 17, continue.
 
