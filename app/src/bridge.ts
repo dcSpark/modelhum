@@ -19,6 +19,7 @@ export function bridgeBackend(run: string): Backend {
     client: ask("client"),
     http: ask("http"),
     clerk: ask("clerk"),
+    passkey: ask("passkey"),
     clerkForget: ask("clerkForget"),
     open: ask("open"),
     reveal: ask("reveal"),

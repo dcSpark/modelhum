@@ -46,7 +46,7 @@ import {
   type StepState,
   type UpdateState,
 } from "./model.ts";
-import { SignInSheet } from "./signin-view.tsx";
+import { AddPasskey, SignInSheet } from "./signin-view.tsx";
 import type { AgentPublicKeys, JoinRequest, Person } from "./types.ts";
 import { BrandMark, Card, ComputerMark, CopyBox, CopyButton, Drawn, Empty, Icon, Menu, MiddleCut, Page, Pill, ProgramMark, Question, Sheet, Spinner, StepNumber, Switch, useModel, VerifiedMark, VersionLabel, when, WorksWith } from "./ui.tsx";
 import privacy from "../../legal/privacy-policy.md" with { type: "text" };
@@ -1542,6 +1542,7 @@ function Settings() {
         ) : (
           <span className="secondary">{FLAVOR.app} is not set up on {here(platform)} yet.</span>
         )}
+        {state.signedIn && <AddPasskey />}
         {!state.signedIn && model.canSignIn && (
           <button type="button" className="button start" style={{ alignSelf: "flex-start" }} onClick={() => model.set({ signingIn: true })}>
             Sign in

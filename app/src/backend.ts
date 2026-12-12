@@ -33,6 +33,8 @@ export interface Launch {
    * local ingest that MODELHUM_SENTRY_DSN names. A run with --do takes only a local ingest.
    */
   canSendFeedback: boolean;
+  /** Whether this system can use a passkey in this app: Windows, and a macOS build that Apple lets use Clerk's domain. */
+  canUsePasskeys: boolean;
 }
 
 export interface Output {
@@ -105,6 +107,12 @@ export interface Backend {
    * system's keychain. The window never holds it.
    */
   clerk(request: { publishableKey: string; method: string; path: string; query?: Record<string, string>; form?: Record<string, string> }): Promise<HttpAnswer>;
+  /**
+   * Has the system sign with a passkey ("get") or make one ("create"), in its own dialog.
+   * `options` is the request as Clerk wrote it, and the answer is the credential as Clerk reads
+   * it. Null when the person closed the dialog.
+   */
+  passkey(request: { publishableKey: string; ceremony: "get" | "create"; options: string }): Promise<string | null>;
   /** Forgets the token that says which client this is, when the person signs out. */
   clerkForget(publishableKey: string): Promise<void>;
   /** Opens an address in the person's browser. Under test it is written to MODELHUM_OPEN_FILE instead. */

@@ -1,7 +1,8 @@
 // Signing a person in with Clerk, the way a native app does: the app's own screen asks, and
 // Clerk's Frontend API does the work. Google, GitHub or Discord sign the person in on their own
 // page, in the person's browser, and come back to the app through its address,
-// io.dcspark.modelhum://callback. A code by email stays in the app.
+// io.dcspark.modelhum://callback. A code by email stays in the app, and so does a passkey,
+// which the system's own dialog asks for (Backend.passkey).
 //
 // A native app is known to Clerk by a client token, which stands for every sign-in made with it.
 // The program around the window keeps that token in the system's keychain and adds it to each
@@ -52,7 +53,7 @@ interface Attempt {
   status: string;
   created_session_id: string | null;
   supported_first_factors?: { strategy: string; email_address_id?: string }[] | null;
-  first_factor_verification?: { status: string; external_verification_redirect_url?: string | null; error?: { code: string; message: string; long_message?: string } | null } | null;
+  first_factor_verification?: { status: string; nonce?: string | null; external_verification_redirect_url?: string | null; error?: { code: string; message: string; long_message?: string } | null } | null;
 }
 
 /** The part of a token that says when it ends, in milliseconds. Zero when it cannot be read. */
@@ -71,6 +72,7 @@ export class ClerkSignIn {
   private readonly key: string;
   private session: Session | null = null;
   private offered: Provider[] = [];
+  private passkeyOn = false;
   /** The sign-in that a service is asked about, until the person comes back from it. */
   private waiting: string | null = null;
   private held: { jwt: string; until: number } | null = null;
@@ -92,9 +94,16 @@ export class ClerkSignIn {
     return this.offered;
   }
 
+  /** Whether the Clerk application signs people in with a passkey. */
+  offersPasskey(): boolean {
+    return this.passkeyOn;
+  }
+
   /** Asks Clerk what it offers and whether this app is signed in already. */
   async load(): Promise<void> {
-    const environment = await this.ask<{ user_settings?: { social?: Record<string, { enabled?: boolean }> } }>("GET", "/environment");
+    const environment = await this.ask<{ user_settings?: { social?: Record<string, { enabled?: boolean }>; attributes?: { passkey?: { enabled?: boolean; used_for_first_factor?: boolean } } } }>("GET", "/environment");
+    const passkey = environment.user_settings?.attributes?.passkey;
+    this.passkeyOn = passkey?.enabled === true && passkey.used_for_first_factor === true;
     const social = environment.user_settings?.social ?? {};
     this.offered = KNOWN.filter((provider) => social[`oauth_${provider.id}`]?.enabled === true);
     await this.ask("GET", "/client");
@@ -172,6 +181,50 @@ export class ClerkSignIn {
     const path = step.kind === "sign-in" ? `/client/sign_ins/${step.id}/attempt_first_factor` : `/client/sign_ups/${step.id}/attempt_verification`;
     const attempt = await this.ask<Attempt>("POST", path, { form: { strategy: "email_code", code } });
     return attempt.status === "complete" ? this.finish(attempt.created_session_id) : false;
+  }
+
+  /** A passkey on this computer, on a phone or on a security key. False when the person closed the system's dialog. */
+  async withPasskey(): Promise<boolean> {
+    const attempt = await this.ask<Attempt>("POST", "/client/sign_ins", { form: { strategy: "passkey" } });
+    const credential = await this.passkey("get", attempt.first_factor_verification?.nonce);
+    if (credential === null) return false;
+    const signed = await this.ask<Attempt>("POST", `/client/sign_ins/${attempt.id}/attempt_first_factor`, { form: { strategy: "passkey", public_key_credential: credential } });
+    if (signed.status === "complete" && (await this.finish(signed.created_session_id))) return true;
+    throw new Error("The sign-in needs a step that this screen does not offer. Sign in another way.");
+  }
+
+  /** Makes a passkey for the person who is signed in. False when they closed the system's dialog. */
+  async addPasskey(): Promise<boolean> {
+    if (!this.session) throw new Error("Nobody is signed in.");
+    const query = { _clerk_session_id: this.session.id };
+    let added: { id: string; verification?: { nonce?: string | null } | null };
+    try {
+      added = await this.ask("POST", "/me/passkeys", { query });
+    } catch (problem) {
+      // Clerk adds a passkey only shortly after the person proved who they are.
+      if (problem instanceof ClerkProblem && problem.code === "session_reverification_required") throw new Error("Sign out, sign in again, and then add the passkey.");
+      throw problem;
+    }
+    // Clerk keeps a passkey that was never made until it is deleted. Its API takes a DELETE as a POST with _method.
+    const drop = () => this.ask("POST", `/me/passkeys/${added.id}`, { query: { ...query, _method: "DELETE" } }).catch(() => {});
+    let credential: string | null;
+    try {
+      credential = await this.passkey("create", added.verification?.nonce);
+    } catch (problem) {
+      await drop();
+      throw problem;
+    }
+    if (credential === null) {
+      await drop();
+      return false;
+    }
+    await this.ask("POST", `/me/passkeys/${added.id}/attempt_verification`, { query, form: { strategy: "passkey", public_key_credential: credential } });
+    return true;
+  }
+
+  private async passkey(ceremony: "get" | "create", options: string | null | undefined): Promise<string | null> {
+    if (!options) throw new Error("The sign-in service gave no passkey request.");
+    return this.backend.passkey({ publishableKey: this.key, ceremony, options });
   }
 
   private async finish(created: string | null): Promise<boolean> {

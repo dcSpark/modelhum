@@ -1,6 +1,6 @@
 // The sign-in screen. It is the app's own, in the app's look. Clerk does the work underneath
-// (signin.ts): it sends the person to Google, GitHub or Discord, or emails them a code, and tells
-// the app when they are signed in.
+// (signin.ts): it sends the person to Google, GitHub or Discord, emails them a code, or takes
+// their passkey, and tells the app when they are signed in.
 //
 // A service's own sign-in page always opens in the person's browser, never inside the app. No
 // app is allowed to collect a Google or GitHub password in its own fields.
@@ -53,6 +53,7 @@ export function SignInSheet() {
     });
 
   const providers = clerk?.providers() ?? [];
+  const passkey = model.launch.canUsePasskeys && clerk?.offersPasskey() === true;
   return (
     <Sheet
       width={400}
@@ -105,8 +106,14 @@ export function SignInSheet() {
         </div>
       ) : (
         <>
-          {providers.length > 0 && (
+          {(providers.length > 0 || passkey) && (
             <div className="column" style={{ gap: 10 }}>
+              {passkey && (
+                <button type="button" className="service" disabled={busy} onClick={() => void work(async () => void (await clerk.withPasskey()))}>
+                  <Icon name="lock" />
+                  Sign in with a passkey
+                </button>
+              )}
               {providers.map((provider) => (
                 <button type="button" className="service" key={provider.id} disabled={busy} onClick={() => void withProvider(provider)}>
                   <Icon name={provider.id as IconName} />
@@ -115,7 +122,7 @@ export function SignInSheet() {
               ))}
             </div>
           )}
-          {providers.length > 0 && <div className="or">or</div>}
+          {(providers.length > 0 || passkey) && <div className="or">or</div>}
           <div className="column" style={{ gap: 10 }}>
             <input className="field" style={{ padding: 10 }} type="email" placeholder="Your work email" autoFocus value={email} disabled={busy} onChange={(event) => setEmail(event.target.value)} onKeyDown={(event) => event.key === "Enter" && email.includes("@") && void sendCode()} />
             <button type="button" className="button wide" disabled={busy || !email.includes("@")} onClick={() => void sendCode()}>
@@ -131,5 +138,38 @@ export function SignInSheet() {
         </span>
       )}
     </Sheet>
+  );
+}
+
+/** In Settings, for a person who is signed in: makes a passkey, which signs them in the next time. */
+export function AddPasskey() {
+  const { model } = useModel();
+  const clerk = model.clerk;
+  const [busy, setBusy] = useState(false);
+  const [added, setAdded] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  if (!model.launch.canUsePasskeys || !clerk?.signedIn || !clerk.offersPasskey()) return null;
+
+  const add = async () => {
+    setBusy(true);
+    setAdded(false);
+    setProblem(null);
+    try {
+      setAdded(await clerk.addPasskey());
+    } catch (failed) {
+      setProblem(failed instanceof Error ? failed.message : String(failed));
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div className="row">
+      <button type="button" className="button quiet" disabled={busy} onClick={() => void add()}>
+        Add a passkey
+      </button>
+      {busy && <Spinner />}
+      {added && <span className="secondary">Passkey added.</span>}
+      {problem !== null && <span className="bad select">{problem}</span>}
+    </div>
   );
 }

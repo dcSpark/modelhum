@@ -38,7 +38,7 @@ const CLIENT_COMMANDS: &str = "agents analytics app channels close-channel conne
 const RELAY_WORDS: &str =
     "accept accounts agents answer approve cancel channels close config contacts decline default devices inbox invites joins keys links look me messages move person poll read remove rename sent";
 // The words of the paths of Clerk's Frontend API that app/src/signin.ts asks.
-const CLERK_WORDS: &str = "attempt_first_factor attempt_verification client environment prepare_first_factor prepare_verification remove sessions sign_ins sign_ups tokens touch";
+const CLERK_WORDS: &str = "attempt_first_factor attempt_verification client environment me passkeys prepare_first_factor prepare_verification remove sessions sign_ins sign_ups tokens touch";
 
 /// Whether the person lets Modelhum send analytics from this computer, by `<home>/analytics.json`:
 /// on with `{"off": false}`, off with no file and with anything else, also a file that cannot be

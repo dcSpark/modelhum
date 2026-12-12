@@ -1159,7 +1159,7 @@ export function namedRelays(flavor: Flavor, builtIn: string): NamedRelay[] {
 
 export class AppModel {
   readonly backend: Backend;
-  launch: Launch = { version: "dev", builtInRelay: DEFAULT_RELAY, platform: "macos", mode: "window", section: null, action: null, relay: null, personToken: null, canSendFeedback: false };
+  launch: Launch = { version: "dev", builtInRelay: DEFAULT_RELAY, platform: "macos", mode: "window", section: null, action: null, relay: null, personToken: null, canSendFeedback: false, canUsePasskeys: false };
   state: State = {
     section: "channels",
     relay: DEFAULT_RELAY,
