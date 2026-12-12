@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
 import type { MessageInfo } from "../client/src/lib.ts";
-import { atOf, newAgentKeys, publicKeysOf, sealMessage, signStatement } from "../client/src/seal.ts";
+import { atOf, keyHash, newAgentKeys, publicKeysOf, sealMessage, signStatement } from "../client/src/seal.ts";
 import { lyingRelay } from "./lying-relay.ts";
 import { joinWith, messageId, relayAndMachines, threadId, until, wrapped, PROTOCOL_HEADER } from "./harness.ts";
 
@@ -71,7 +71,7 @@ test("P-8: keys of the relay's own that a first use remembered under another add
   const anaKeys = publicKeysOf(ana.config().agents.main!.keys);
   const template = await real(`/v1/messages/${fromCarol}`);
   const fake = `msg_${"0".repeat(25)}1`;
-  const envelope = { id: fake, thread: `thr_${"0".repeat(25)}1`, from: EVE, to: ANA, toBox: anaKeys.box, re: null, at: atOf(Date.now()) };
+  const envelope = { id: fake, thread: `thr_${"0".repeat(25)}1`, from: EVE, to: ANA, toBox: keyHash(anaKeys.box), re: null, at: atOf(Date.now()) };
   const forged = {
     ...template,
     id: fake,
@@ -79,7 +79,7 @@ test("P-8: keys of the relay's own that a first use remembered under another add
     re: null,
     from: { ...template.from, email: "eve@evil.test", name: "Eve", device: "x", agent: "y", address: EVE },
     envelope,
-    sealed: sealMessage({ title: "", body: "hi, just saying hello" }, envelope, own, "dev"),
+    sealed: sealMessage({ title: "", body: "hi, just saying hello" }, envelope, own, anaKeys.box, "dev"),
     fromAnswer: { address: EVE, keys: publicKeysOf(own), statement: signStatement(own, EVE, atOf(Date.now())) },
   };
   let captured = false;
@@ -390,11 +390,25 @@ test("finding 4: commands that remember keys at the same moment keep each other'
 test("finding 4: a keys.json that cannot be read stops what needs it, in words, and is not taken as remembering nothing", async () => {
   const file = join(desk.home, "keys.json");
   const kept = readFileSync(file, "utf8");
-  writeFileSync(file, kept.slice(0, kept.length / 2));
-  for (const args of [["inbox", "--sent"], ["contacts", "verify", "una@acme.test/studio/claude"]]) {
-    const got = await desk.run(args, "x");
-    assert.equal(got.code, 3, args.join(" "));
-    assert.match(got.stderr, /keys\.json cannot be read\.\nIt has the keys of other agents\.\nUntil it can be read, nothing is sent or shown\.\n\nTell the person\.\nThey can do one of these:\n- Put back a copy of the file\.\n- Delete the file\. /);
+  // Half of the file, and a whole file of a version that this client does not know.
+  for (const unreadable of [kept.slice(0, kept.length / 2), JSON.stringify({ v: 5, pins: [] })]) {
+    writeFileSync(file, unreadable);
+    for (const args of [["inbox", "--sent"], ["contacts", "verify", "una@acme.test/studio/claude"]]) {
+      const got = await desk.run(args, "x");
+      assert.equal(got.code, 3, args.join(" "));
+      assert.match(got.stderr, /keys\.json cannot be read\.\nIt has the keys of other agents\.\nUntil it can be read, nothing is sent or shown\.\n\nTell the person\.\nThey can do one of these:\n- Put back a copy of the file\.\n- Delete the file\. /);
+    }
   }
+  writeFileSync(file, kept);
+});
+
+test("a keys.json from before ML-KEM and ML-DSA remembers nothing, and the client goes on without it", async () => {
+  const file = join(desk.home, "keys.json");
+  const kept = readFileSync(file, "utf8");
+  const old = { sign: Buffer.alloc(32, 1).toString("base64url"), box: Buffer.alloc(32, 2).toString("base64url") };
+  writeFileSync(file, JSON.stringify({ v: 3, pins: [{ keys: old, email: "una@acme.test", address: "una@acme.test/studio/claude", comparison: "matched", statedAt: "" }] }));
+  const got = await desk.run(["inbox", "--sent"], "x");
+  assert.equal(got.code, 0, got.stderr);
+  assert.doesNotMatch(got.stderr, /keys\.json/);
   writeFileSync(file, kept);
 });

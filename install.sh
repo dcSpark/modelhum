@@ -127,9 +127,9 @@ while [ $# -gt 0 ]; do
     *) printf 'modelhum: the installer does not take %s.\nIt takes --join <token>, --harness <program>, --ai-name <name> and --computer-name <name>.\n' "$1" >&2; exit 1 ;;
   esac
 done
-if [ -n "$JOIN" ] && ! printf '%s' "$JOIN" | grep -Eq '^hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16}$'; then
+if [ -n "$JOIN" ] && ! printf '%s' "$JOIN" | grep -Eq '^hi_[A-Za-z0-9_-]{43}\.[0-9A-HJKMNP-TV-Z]{32}$'; then
   echo "modelhum: $JOIN is not an invite." >&2
-  echo "An invite is hi_, 22 letters and digits, a dot, and 16 more, as in the line from the $FLAVOR_APP app." >&2
+  echo "An invite is hi_, 43 letters and digits, a dot, and 32 more, as in the line from the $FLAVOR_APP app." >&2
   exit 1
 fi
 for name in "$AI_NAME" "$COMPUTER_NAME"; do
@@ -288,7 +288,7 @@ channel_skills=""
 # in 0.21.0 open-channel.
 opener=create-channel-here
 if ! listed "${FLAVOR_SKILL_PREFIX}create-channel-here.SKILL.md" && listed "${FLAVOR_SKILL_PREFIX}open-channel.SKILL.md"; then opener=open-channel; fi
-for name in $opener connect-to-channel disconnect-from-channel-here; do
+for name in $opener connect-to-channel disconnect-from-channel-here start-session-on-device; do
   if listed "$FLAVOR_SKILL_PREFIX$name.SKILL.md"; then
     fetch "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
     verify "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
@@ -526,7 +526,7 @@ for name in $older; do
 done
 dropped=""
 if [ -z "$muse" ]; then
-  for folder in "$FLAVOR_COMMAND" "${FLAVOR_SKILL_PREFIX}create-channel-here" "${FLAVOR_SKILL_PREFIX}open-channel" "${FLAVOR_SKILL_PREFIX}connect-to-channel" "${FLAVOR_SKILL_PREFIX}disconnect-from-channel-here"; do
+  for folder in "$FLAVOR_COMMAND" "${FLAVOR_SKILL_PREFIX}create-channel-here" "${FLAVOR_SKILL_PREFIX}open-channel" "${FLAVOR_SKILL_PREFIX}connect-to-channel" "${FLAVOR_SKILL_PREFIX}disconnect-from-channel-here" "${FLAVOR_SKILL_PREFIX}start-session-on-device"; do
     old="$HOME/.agents/skills/$folder"
     if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $folder"; then
       rm -f "$old/SKILL.md"

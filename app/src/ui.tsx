@@ -3,7 +3,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent as ReactClipboardEvent, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { ICONS, type IconName } from "./icons.ts";
-import { PROGRAMS, type AppModel, type State } from "./model.ts";
+import { backTo, PROGRAMS, SECTIONS, type AppModel, type State } from "./model.ts";
 import { PROGRAM_ICONS } from "./program-icons.ts";
 
 // ---- the model ----
@@ -65,6 +65,7 @@ const DRAWN = {
   laptop: <path d="M5.5 5h13A1.5 1.5 0 0 1 20 6.5V15H4V6.5A1.5 1.5 0 0 1 5.5 5ZM2 18.5h20" />,
   desktop: <path d="M4.5 4h15A1.5 1.5 0 0 1 21 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 14.5v-9A1.5 1.5 0 0 1 4.5 4ZM12 16v4m-3.5 0h7" />,
   chevron: <path d="m9 6 6 6-6 6" />,
+  back: <path d="m15 6-6 6 6 6" />,
   tick: <path d="m5 12.5 4.5 4.5L19 7" />,
 } as const;
 
@@ -156,7 +157,23 @@ export function Switch({ label, on, change }: { label: string; on: boolean; chan
 
 /** Text in a sunken box with a copy button: an install prompt, a command, an address. */
 export function CopyBox({ text, mono = true, oneLine = false }: { text: string; mono?: boolean; oneLine?: boolean }) {
+  return (
+    <div className={`copybox ${oneLine ? "one-line" : ""}`}>
+      <span className={`said select ${mono ? "mono" : ""}`} title={oneLine ? text : undefined}>
+        {text}
+      </span>
+      <CopyButton text={text} />
+    </div>
+  );
+}
+
+export function CopyButton({ text, label }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setCopied(false);
+    setFailed(false);
+  }, [text]);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
@@ -166,22 +183,23 @@ export function CopyBox({ text, mono = true, oneLine = false }: { text: string; 
       holder.value = text;
       document.body.append(holder);
       holder.select();
-      document.execCommand("copy");
-      holder.remove();
+      try {
+        if (!document.execCommand("copy")) return setFailed(true);
+      } catch {
+        return setFailed(true);
+      } finally {
+        holder.remove();
+      }
     }
+    setFailed(false);
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
   };
   return (
-    <div className={`copybox ${oneLine ? "one-line" : ""}`}>
-      <span className={`said select ${mono ? "mono" : ""}`} title={oneLine ? text : undefined}>
-        {text}
-      </span>
-      <button type="button" className={`copy ${copied ? "done" : ""}`} onClick={() => void copy()} title="Copy">
-        <Icon name={copied ? "check" : "copy"} size={13} />
-        {copied ? "Copied" : "Copy"}
-      </button>
-    </div>
+    <button type="button" className={label ? "button row copy-invitation" : `copy ${copied ? "done" : ""}`} onClick={() => void copy()} title={label ?? "Copy"} aria-live="polite">
+      <Icon name={copied ? "check" : "copy"} size={label ? 16 : 13} />
+      {failed ? "Copy failed. Try again" : copied ? "Copied" : label ?? "Copy"}
+    </button>
   );
 }
 
@@ -204,20 +222,33 @@ export function Empty({ icon, title, text, action }: { icon: IconName; title: st
   );
 }
 
-/** A section's page: its title, a button at the top right for what the page adds, and its cards. */
+/**
+ * A section's page: its title, a button at the top right for what the page adds, and its cards.
+ * A screen that another one opens has a Back control above its title, as on iOS.
+ */
 export function Page({ title, action, children }: { title: string; action?: { title: string; run: () => void }; children: ReactNode }) {
+  const { model, state } = useModel();
+  const back = SECTIONS.find((section) => section.id === backTo(state.section));
   return (
     <div className="page scroll">
       <div className="inner">
-        <div className="row top" style={{ paddingBottom: 2 }}>
-          <h1 className="display page-title">{title}</h1>
-          <span className="spacer" />
-          {action && (
-            <button type="button" className="button row" style={{ gap: 5 }} onClick={action.run}>
-              <Icon name="plus" size={13} />
-              {action.title}
+        <div className="column" style={{ gap: 4 }}>
+          {back && (
+            <button type="button" className="back row" aria-label={`Back to ${back.title}`} onClick={() => model.set({ section: back.id })}>
+              <Drawn name="back" size={18} weight={2.4} />
+              {back.title}
             </button>
           )}
+          <div className="row top" style={{ paddingBottom: 2 }}>
+            <h1 className="display page-title">{title}</h1>
+            <span className="spacer" />
+            {action && (
+              <button type="button" className="button row" style={{ gap: 5 }} onClick={action.run}>
+                <Icon name="plus" size={13} />
+                {action.title}
+              </button>
+            )}
+          </div>
         </div>
         {children}
       </div>
@@ -225,7 +256,7 @@ export function Page({ title, action, children }: { title: string; action?: { ti
   );
 }
 
-const graphemes = new Intl.Segmenter();
+export const graphemes = new Intl.Segmenter();
 
 /**
  * One line of text that loses its middle when it does not fit, so that its start and its end

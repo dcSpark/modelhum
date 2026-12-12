@@ -9,8 +9,8 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { platform } from "node:os";
 import { join, resolve } from "node:path";
 import { claudeDir, claudeInstalledVersion, claudeMarketplace, claudePlugin, runsShHooks, tidyClaudeSkills } from "./claude.ts";
-import { cachedVersions, codexHome, codexMarketplace, codexPlugin, findCommand, MARKETPLACE, PLUGIN_KEY, runCodex as runProgram, sameFolder } from "./codex.ts";
-import { Exit, EXIT, flag, harness, home, only, out, PROGRAMS, putSkills, writeAtomic, type Args } from "./lib.ts";
+import { cachedVersions, codexHome, codexMarketplace, codexPlugin, findCommand, MARKETPLACE, PLUGIN_KEY, runCodex as runProgram, samePath } from "./codex.ts";
+import { clientCommand, Exit, EXIT, flag, harness, home, only, out, PROGRAMS, putSkills, writeAtomic, type Args } from "./lib.ts";
 import { CODEX_HOOK_REVIEW, CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { dropHooksOf } from "./notices.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
@@ -36,7 +36,7 @@ function installedHomes(): string[] {
   }
 }
 
-const installedHere = () => installedHomes().some((folder) => sameFolder(folder, codexHome()));
+const installedHere = () => installedHomes().some((folder) => samePath(folder, codexHome()));
 
 function recordInstall(): void {
   if (installedHere()) return;
@@ -46,7 +46,7 @@ function recordInstall(): void {
 const TAKERS = ["claude", "codex"] as const;
 type Taker = (typeof TAKERS)[number];
 
-function versionOf(folder: string, manifest: string): string {
+export function versionOf(folder: string, manifest: string): string {
   try {
     const parsed = JSON.parse(readFileSync(join(folder, "plugins", manifest, "plugin.json"), "utf8")) as { version?: unknown };
     return typeof parsed.version === "string" && /^[0-9A-Za-z.-]{1,40}$/.test(parsed.version) ? parsed.version : "";
@@ -57,7 +57,7 @@ function versionOf(folder: string, manifest: string): string {
 
 const typed = (path: string) => (/^[A-Za-z0-9_.:/\\-]+$/.test(path) ? path : platform() === "win32" ? `"${path}"` : `'${path.replaceAll("'", `'\\''`)}'`);
 
-const firstLine = (output: string) => output.split(/\r?\n/).find((line) => line.trim() !== "")?.trim().slice(0, 300) ?? "nothing";
+export const firstLine = (output: string) => output.split(/\r?\n/).find((line) => line.trim() !== "")?.trim().slice(0, 300) ?? "nothing";
 
 const isHere = (program: Taker) => existsSync(program === "claude" ? claudeDir() : codexHome()) || harness() === program;
 
@@ -106,7 +106,7 @@ const problemFor = (asked: boolean) => (text: string) => {
 
 const tryAgain = (program: Taker) => `\n\nTo try again, run:\n  ${COMMAND} plugin install --only ${program}`;
 
-const noCopy = (folder: string, name: string) => `this machine has no copy of the ${FLAVOR.app} plugin for ${name}.\nThe installer of a newer Modelhum puts one in ${folder}.\n\nTo get it, run:\n  ${COMMAND} update`;
+const noCopy = (folder: string, name: string) => `this machine has no copy of the ${FLAVOR.app} plugin for ${name}.\nThe installer of a newer Modelhum puts one in ${folder}.\n\nTo get it, run:\n  ${clientCommand()} update`;
 
 async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   const problem = problemFor(asked);
@@ -137,7 +137,7 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
       problem(`Codex did not add the ${FLAVOR.app} marketplace in ${folder}.\n\nIt said: ${firstLine(added.output)}${tryAgain("codex")}`);
       return true;
     }
-  } else if (!sameFolder(registered, folder)) {
+  } else if (!samePath(registered, folder)) {
     // Codex takes one source for each marketplace name, as when the person added the repository.
     out(`Codex gets the ${FLAVOR.app} plugin from ${registered || "another marketplace"}, so ${folder} was not added.`);
     if (!asked) return true;
@@ -211,7 +211,7 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
       problem(`Claude Code did not add the ${FLAVOR.app} marketplace in ${folder}.\n\nIt said: ${firstLine(added.output)}${asFiles()}${tryAgain("claude")}`);
       return true;
     }
-  } else if (!sameFolder(registered, folder)) {
+  } else if (!samePath(registered, folder)) {
     // Claude Code takes one source for each marketplace name, as when the person added the repository.
     out(`Claude Code gets the ${FLAVOR.app} plugin from ${registered || "another marketplace"}, so ${folder} was not added.`);
     if (!asked) return true;

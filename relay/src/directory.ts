@@ -1,7 +1,7 @@
 import { createVerifier, TokenError, type Person } from "./clerk.ts";
 import {
   answerWithin, AT, agentHashOf, agentsView, agentView, base64urlBytes, bearerOf, CALL_DEADLINE_MS, checkProtocol, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, FIRST_AGENT, fullAddress,
-  HttpError, internalError, json, keysOf, LIMITS, NoAnswer, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, olderRelayLeft, sha256Hex, signsIn,
+  HOW_TO_UPDATE, HttpError, internalError, json, KEY_BYTES, keysOf, LIMITS, NoAnswer, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, SEALED_BYTES, signatureHolds, olderRelayLeft, sha256Hex, signsIn,
   updateRequired, type AccountFacts, type AccountId, type Agent, type Directory, type FormerAgent, type Copy, type Mailboxes, type OwnAgent, type PublicAgent,
   type PublicKeys, type RelayOptions, type RoomDirectory, type Sql, type SqlValue, type Statement,
 } from "./core.ts";
@@ -170,23 +170,6 @@ function base64url(bytes: Uint8Array): string {
   return btoa(s).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
-function fromBase64url(text: string): Uint8Array<ArrayBuffer> {
-  const plain = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
-  const bytes = new Uint8Array(plain.length);
-  for (let i = 0; i < plain.length; i++) bytes[i] = plain.charCodeAt(i);
-  return bytes;
-}
-
-/** Whether `signature` is the Ed25519 signature of the text by the holder of the sign key `key`, each in base64url. */
-async function ed25519Holds(key: string, text: string, signature: string): Promise<boolean> {
-  try {
-    const verifier = await crypto.subtle.importKey("raw", fromBase64url(key), { name: "Ed25519" }, false, ["verify"]);
-    return await crypto.subtle.verify({ name: "Ed25519" }, verifier, fromBase64url(signature), new TextEncoder().encode(text));
-  } catch {
-    return false;
-  }
-}
-
 /** An invite's id: the SHA-256 of the secret that its maker's client made, in lower-case hex (rule A-13). */
 const INVITE_ID = /^[0-9a-f]{64}$/;
 
@@ -237,16 +220,16 @@ function deviceIn(body: Record<string, unknown>): string {
 
 function parseKeys(raw: unknown): PublicKeys {
   const keys = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
-  if (base64urlBytes(keys.sign) !== 32 || base64urlBytes(keys.box) !== 32) {
-    throw new HttpError(400, "bad_keys", "keys are { sign, box }, each a public key of 32 bytes in base64url");
+  if (base64urlBytes(keys.sign) !== KEY_BYTES.sign || base64urlBytes(keys.box) !== KEY_BYTES.box) {
+    throw new HttpError(400, "bad_keys", "keys are { sign, box }, an ML-DSA-65 public key and an ML-KEM-768 public key, each in base64url");
   }
   return { sign: keys.sign as string, box: keys.box as string };
 }
 
 function statementIn(raw: unknown): Statement {
   const s = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
-  if (typeof s.at !== "string" || !AT.test(s.at) || base64urlBytes(s.signature) !== 64) {
-    throw new HttpError(400, "bad_statement", "statement is { at, signature }: the time it was signed, and an Ed25519 signature of 64 bytes in base64url");
+  if (typeof s.at !== "string" || !AT.test(s.at) || base64urlBytes(s.signature) !== SEALED_BYTES.signature) {
+    throw new HttpError(400, "bad_statement", "statement is { at, signature }: the time it was signed, and an ML-DSA-65 signature in base64url");
   }
   return { at: s.at, signature: s.signature as string };
 }
@@ -313,6 +296,10 @@ export function prepareDirectory(sql: Sql, steps = Infinity): boolean {
   for (const column of ["sign_key", "box_key", "machine"]) {
     if (!has(`SELECT ${column} FROM agents LIMIT 1`)) sql.run(`ALTER TABLE agents ADD COLUMN ${column} TEXT`);
   }
+  // Keys from before ML-DSA-65 and ML-KEM-768 have other sizes, and no client can use them. An
+  // agent whose keys are gone gives its new ones when its machine is up to date.
+  const chars = (bytes: number) => Math.ceil((bytes * 4) / 3);
+  sql.run("UPDATE agents SET sign_key = NULL, box_key = NULL, statement = NULL WHERE length(sign_key) <> ? OR length(box_key) <> ?", chars(KEY_BYTES.sign), chars(KEY_BYTES.box));
   for (const [column, type] of [["verified_at", "INTEGER"], ["clerk_sub", "TEXT"], ["terms_at", "INTEGER"]] as const) {
     if (!has(`SELECT ${column} FROM accounts LIMIT 1`)) sql.run(`ALTER TABLE accounts ADD COLUMN ${column} ${type}`);
   }
@@ -629,9 +616,9 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     // An approval of a join is checked against the calling agent's key as it is now. The handler
     // checks that the key is still the agent's when it decides.
     const { statement, signature } = call.body;
-    if (call.url.pathname === "/v1/joins/approve" && agentHash !== null && typeof statement === "string" && statement.length <= LIMITS.approvalChars && typeof signature === "string" && base64urlBytes(signature) === 64) {
+    if (call.url.pathname === "/v1/joins/approve" && agentHash !== null && typeof statement === "string" && statement.length <= LIMITS.approvalChars && typeof signature === "string") {
       const key = sql.all<{ sign_key: string | null }>("SELECT sign_key FROM agents WHERE token_hash = ?", agentHash)[0]?.sign_key ?? null;
-      if (key !== null && (await ed25519Holds(key, statement, signature))) call.signedBy = key;
+      if (key !== null && (await signatureHolds(key, new TextEncoder().encode(statement), signature))) call.signedBy = key;
     }
     return call;
   }
@@ -779,7 +766,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (typeof id !== "string" || !INVITE_ID.test(id)) throw new HttpError(400, "bad_id", "id is the invite's id: the SHA-256 of the secret that the client made, in lower-case hex");
     const device = body.device === undefined || body.device === null ? null : parseDevice(body.device);
     const minutes = inviteMinutesIn(body);
-    if (!keysOf(me.agent)) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet, and its keys sign the approval of the computer that joins. Run: modelhum update");
+    if (!keysOf(me.agent)) throw new HttpError(409, "keys_not_set", `this agent has given the relay no keys yet, and its keys sign the approval of the computer that joins. ${HOW_TO_UPDATE}`);
     if (device !== null && deviceExists(me.id, device)) {
       throw new HttpError(409, "device_taken", `this identity has a device named ${device} already, and a device is one machine. Name the new machine something else: modelhum agents invite <name>`);
     }
@@ -970,8 +957,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       throw new HttpError(403, "not_maker", `the invite was made by ${maker ? fullAddress(me.email, maker) : "another agent"}, whose keys sign its approval. Approve it on that agent's machine.`);
     }
     const keys = keysOf(me.agent);
-    if (!keys) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet. Run: modelhum update");
-    if (call.signedBy !== keys.sign) throw new HttpError(403, "bad_signature", "signature is not this agent's Ed25519 signature of statement, by the keys that the relay holds for it");
+    if (!keys) throw new HttpError(409, "keys_not_set", `this agent has given the relay no keys yet. ${HOW_TO_UPDATE}`);
+    if (call.signedBy !== keys.sign) throw new HttpError(403, "bad_signature", "signature is not this agent's signature of statement, by the keys that the relay holds for it");
     const statement = approvalIn(body.statement, join, me.email);
     admit(me, join.device, [join.agent], join.machine);
     keysTaken(join.sign);
@@ -1418,7 +1405,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //             client gave no word for, so that a client that wrote it as plain messages
   //             keeps it so.
   //   KEYS    = { sign, box }
-  //             an agent's two public keys, each 32 bytes in base64url.
+  //             an agent's two public keys, each in base64url.
   //   STATEMENT = { at, signature }
   //             Statement in client/src/seal.ts: the agent's signature, made on its machine at
   //             the time at, that its keys are at its full address.
@@ -1429,8 +1416,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //   ENVELOPE = { id, thread, from, to, toBox, re, at }
   //             Envelope in client/src/seal.ts, stored and given back as it came: the ids the
   //             sender made, the full addresses of the day the message was sent, which a
-  //             rename does not change, so the signature can be checked, and the box key it was
-  //             encrypted for. id, thread, and re of the MESSAGE are the envelope's.
+  //             rename does not change, so the signature can be checked, and the SHA-256 of the box
+  //             key it was encrypted for. id, thread, and re of the MESSAGE are the envelope's.
   //   CONTENT = { sealed: SEALED, envelope: ENVELOPE, fromAnswer: ANSWER | null }
   //             fromAnswer is what GET /v1/keys answers for the sender now. It is null when that
   //             agent is gone or has no keys, when the caller may not write to it (rule P-2),
@@ -1439,7 +1426,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //             a message from before encryption, which stays in the clear until it is deleted.
   //
   // Every request under /v1/ but /v1/config, except one with the person's sign-in, carries the
-  // header modelhum-protocol: 4, and every answer carries it back. A request without it is from an
+  // header modelhum-protocol: 5, and every answer carries it back. A request without it is from an
   // older client, and is answered 426 update_required before
   // anything is read or changed for it. So is a body from the app that names no device, and a
   // send with its text in the clear.
@@ -1511,9 +1498,9 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //                              reader. When there is none, 409 channel_expired.
   //                              from is the calling agent's full address, or 409
   //                              address_changed. to is a full address exactly as GET /v1/keys
-  //                              answered it, or 400 full_address_required, and its agent's box
-  //                              key is toBox, or 409 keys_changed. 409 duplicate for an id that
-  //                              was used. re names a message that the caller sent or received,
+  //                              answered it, or 400 full_address_required, and toBox is the
+  //                              SHA-256 of its agent's box key, or 409 keys_changed. 409
+  //                              duplicate for an id that was used. re names a message that the caller sent or received,
   //                              or 400 bad_re, in the same thread, or 400 bad_thread. 409 no_keys when the
   //                              agent it is for has no keys, 409 keys_not_set when the caller
   //                              has none, 400 bad_envelope and bad_sealed for a wrong shape,
@@ -1593,7 +1580,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //   POST /v1/joins/approve     agent   { id: JOIN, statement, signature } -> { state: "approved", address }
   //                              statement is the JSON text that the caller signed, { kind:
   //                              "join-approval", v: 1, join, invite, email, device, agent, keys,
-  //                              approvedAt, agents }, and signature its Ed25519 signature by the
+  //                              approvedAt, agents }, and signature its ML-DSA-65 signature by the
   //                              caller's sign key. The caller is the invite's maker, or 403
   //                              not_maker. 403 bad_signature, 400 bad_statement. The agent is made
   //                              then, with exactly the keys asked for, and the invite is used.

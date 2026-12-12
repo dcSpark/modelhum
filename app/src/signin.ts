@@ -32,6 +32,13 @@ export class ClerkProblem extends Error {
   }
 }
 
+/** Clerk no longer has the person's session: it ended there, or it was removed. */
+export class SignInEnded extends Error {
+  constructor() {
+    super("Your sign-in ended.\n\nSign in again.");
+  }
+}
+
 /** The second step of signing in by email: the code that was sent, for a sign-in or for a new account. */
 export type CodeStep = { kind: "sign-in" | "sign-up"; id: string };
 
@@ -204,12 +211,12 @@ export class ClerkSignIn {
       // An answer without JSON is told by its status below.
     }
     if (answer.status < 200 || answer.status >= 300) {
-      const first = (body.errors as { code?: string; message?: string; long_message?: string }[] | undefined)?.[0];
-      // A session that Clerk no longer knows: the person is signed out.
       if (answer.status === 401 && this.session) {
         this.end();
         this.tell();
+        throw new SignInEnded();
       }
+      const first = (body.errors as { code?: string; message?: string; long_message?: string }[] | undefined)?.[0];
       throw new ClerkProblem(first?.code ?? `status_${answer.status}`, first?.long_message ?? first?.message ?? "The sign-in service did not accept that.");
     }
     const client = (path === "/client" ? body.response : body.client) as { sessions?: Session[]; last_active_session_id?: string | null } | null | undefined;

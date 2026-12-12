@@ -7,6 +7,9 @@ import {
   channelComputers,
   channelList,
   channelNames,
+  channelTitle,
+  channelLabelKey,
+  messageSender,
   channelSessions,
   closeVerb,
   findChannel,
@@ -16,9 +19,10 @@ import {
   parseInviteLine,
 } from "../app/src/model.ts";
 import { channelsListed, conversationDetail, parse, Unreadable, type ChannelEnd, type Conversation, type Message, type Side } from "../app/src/types.ts";
+import { newAgentKeys } from "../client/src/seal.ts";
 import { standIn, windowBuilt, windowServer, type WindowServer } from "./app-backend.ts";
 import { eventually, findChrome, launch, type Browser } from "./browser.ts";
-import { BIN, BIN_ARGS, messageId, relayAndMachines } from "./harness.ts";
+import { BIN, BIN_ARGS, messageId, relayAndMachines, threadId } from "./harness.ts";
 
 const chrome = findChrome();
 const onlyWithPictures =
@@ -118,6 +122,14 @@ test("types and model parse unified group channels without breaking 1:1 payloads
   );
   assert.equal("isGroup" in oneToOne.channels[0]!, false);
   assert.equal("mentions" in oneToOne.conversations[0]!.last, false);
+  const direct = findChannel(channelList(oneToOne.channels, oneToOne.conversations, new Map(), now), oneToOne.channels[0]!.id)!;
+  direct.opener.session = "Fix the relay";
+  for (const subject of ["Deploy the worker", "Review notes"]) {
+    direct.conversation!.subject = subject;
+    assert.equal(channelTitle(direct), subject);
+  }
+  direct.conversation!.subject = "\u2800\u200b";
+  assert.equal(channelTitle(direct), "Fix the relay");
 
   const groupId = "thr_01J00000000000000000000002";
   const parsedGroup = parse(
@@ -431,11 +443,15 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
   const page = await (await browser).open((await served).page(environment(ana), "channels", ["show"]), { width: 1080, height: 760 });
   try {
     await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), "Ana's channels window", 60_000);
+    assert.equal(await page.run(`document.querySelectorAll(".pending-join-row").length`), 2);
+    assert.equal(await page.run(`document.querySelector(".members-grid") === null`), true);
+    await page.run(`document.querySelector(".conversation-state .link").click()`);
     await eventually(
       () => page.run<boolean>(`document.querySelectorAll(".members-grid .member-card").length === 3`).catch(() => false),
       "3 member cards in group detail",
     );
 
+    await page.run(`document.querySelector(".conversation-state .menu button").click()`);
     const initial = await page.run<{
       rowText: string;
       detailText: string;
@@ -449,13 +465,15 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
       middleCuts: [...document.querySelectorAll(".detail-panel .middle-cut")].map((el) => el.textContent ?? ""),
       membersCount: document.querySelectorAll(".members-grid .member-card").length,
       pendingCount: document.querySelectorAll(".pending-join-row").length,
-      buttons: [...document.querySelectorAll(".detail-panel .actions button")].map((b) => b.innerText.trim()),
+      buttons: [...document.querySelectorAll(".detail-panel .actions button, .conversation-state [role=menuitem]")].map((b) => b.innerText.trim()),
     }))()`);
 
     assert.equal(initial.membersCount, 3);
     assert.equal(initial.pendingCount, 2);
     assert.match(initial.rowText, /3 members · mention/);
-    assert.match(initial.rowText, /2 join requests/);
+    assert.match(initial.rowText, /Approval required/);
+    assert.match(initial.detailText, /2 join requests/);
+    assert.doesNotMatch(initial.rowText + initial.detailText, /Needs attention|unread|Mark as read/i);
     assert.match(initial.rowText, /\+1/);
 
     assert.match(initial.detailText, /Members\s+3 members/);
@@ -473,12 +491,13 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
     assert.ok(initial.buttons.includes("Leave channel"), `expected Leave channel in ${JSON.stringify(initial.buttons)}`);
     assert.ok(initial.buttons.includes("Close channel"), `expected Close channel in ${JSON.stringify(initial.buttons)}`);
 
+    await page.run(`document.querySelector(".conversation-state .menu button").click()`);
     await page.run(`(() => {
       const btn = [...document.querySelectorAll(".detail-panel .actions button")].find((b) => b.innerText.trim() === "Invite");
       btn.click();
     })()`);
     const createdInvite = await eventually(
-      () => page.run<string | null>(`document.querySelector(".detail-panel .copybox .said")?.textContent ?? null`).catch(() => null),
+      () => page.run<string | null>(`document.querySelector(".actions + .column .copybox .said")?.textContent ?? null`).catch(() => null),
       "Invite button to produce a --join invite line",
     );
     assert.match(createdInvite!, new RegExp(`^modelhum connect-to-channel \\S+ ${channel} --join [A-Za-z0-9_-]{43}(?: --full-trust)?  # .+install\\.sh .+$`));
@@ -518,8 +537,9 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
     assert.match(afterApprove.detailText, /Bob Lee/);
     assert.ok(afterApprove.middleCuts.includes("Introduced by ana@acme.test/ana-grp/claude"), JSON.stringify(afterApprove.middleCuts));
 
+    await page.run(`document.querySelector(".conversation-state .menu button").click()`);
     await page.run(`(() => {
-      const btn = [...document.querySelectorAll(".detail-panel .actions button")].find((b) => b.innerText.trim() === "Leave channel");
+      const btn = [...document.querySelectorAll(".conversation-state [role=menuitem]")].find((b) => b.innerText.trim() === "Leave channel");
       btn.click();
     })()`);
     await eventually(
@@ -541,21 +561,26 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
   }
 
   await bob.ok(["connect-to-channel", invAddr!, channel!], undefined, b1);
+  await ana.ok(["send", "--channel", channel!, "--mention", "all"], "New group message", a2);
   const bobPage = await (await browser).open((await served).page(environment(bob), "channels", ["show"]), { width: 1080, height: 760 });
   try {
     await eventually(() => bobPage.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), "Bob's channels window", 60_000);
+    await eventually(() => bobPage.run<boolean>(`document.querySelector(".transcript")?.innerText.includes("New group message")`), "group transcript");
+    assert.doesNotMatch(await bobPage.run<string>(`document.querySelector(".transcript").innerText`), /Unverified email/);
+    await bobPage.run(`document.querySelector(".conversation-state .link").click()`);
     await eventually(
       () => bobPage.run<boolean>(`document.querySelectorAll(".members-grid .member-card").length === 3`).catch(() => false),
       "Bob to see 3 members",
     );
+    await bobPage.run(`document.querySelector(".conversation-state .menu button").click()`);
     const bobButtons = await bobPage.run<string[]>(
-      `[...document.querySelectorAll(".detail-panel .actions button")].map((b) => b.innerText.trim())`,
+      `[...document.querySelectorAll(".conversation-state [role=menuitem]")].map((b) => b.innerText.trim())`,
     );
     assert.ok(bobButtons.includes("Leave channel"), `Bob sees Leave channel: ${JSON.stringify(bobButtons)}`);
     assert.ok(!bobButtons.includes("Close channel"), `Non-admin Bob must not see Close channel: ${JSON.stringify(bobButtons)}`);
 
     await bobPage.run(`(() => {
-      const btn = [...document.querySelectorAll(".detail-panel .actions button")].find((b) => b.innerText.trim() === "Leave channel");
+      const btn = [...document.querySelectorAll(".conversation-state [role=menuitem]")].find((b) => b.innerText.trim() === "Leave channel");
       btn.click();
     })()`);
     await eventually(
@@ -581,4 +606,135 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
   };
   assert.equal(membersAfter.members.length, 2);
   assert.ok(membersAfter.members.some((m) => m.role === "admin"), "admin succession kept an admin in the channel");
+});
+
+test("Channels keeps two sessions of the same AI distinct in closed history", { skip: onlyWithPictures, timeout: 60_000 }, async () => {
+  const who = machine("history");
+  const first = claude("planning");
+  const second = claude("review");
+  await who.ok(["setup", "--email", "history@acme.test", "--agent", "claude"]);
+  const opened = await who.ok(["create-channel-here", "--full-trust"], undefined, first);
+  const [, address, id] = CONNECT_LINE.exec(opened)!;
+  await who.ok(["connect-to-channel", address!, id!, "--full-trust"], undefined, second);
+  await who.ok(["send", "--title", "\u2800"], "Starting the review", first);
+  await who.ok(["send", "--title", "Review the migration"], "Can we keep the existing invoices?", first);
+  await who.ok(["send"], "Yes. Only new invoices use the retry queue.", second);
+  await who.ok(["send", "--title", "Closed this channel"], "Keep this note inline. Neither side can send on it now.", second);
+  await who.ok(["send"], "x".repeat(518) + "👋🏽" + "line\n".repeat(100) + "End of report", second);
+  await who.ok(["close-channel", id!, "--at", "1h"], undefined, first);
+  await who.ok(["close-channel", id!], undefined, first);
+  const pending = async () => parse(channelsListed, await who.ok(["channels", "--json"])).conversations.find((c) => c.id === id)?.unread;
+  const before = await pending();
+  assert.ok(before);
+
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).page(environment(who), "channels", ["show"]), { width: 940, height: 620 });
+  try {
+    const click = async (label: string) => {
+      const button = `[...document.querySelectorAll("button")].find(b => b.innerText.trim() === ${JSON.stringify(label)})`;
+      await eventually(() => page.run<boolean>(`!!${button}`), label);
+      await page.run(`${button}.click()`);
+    };
+    const type = async (selector: string, value: string) => {
+      await page.run(`(() => {
+        const field = document.querySelector("${selector}");
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, ${JSON.stringify(value)});
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+    };
+    await eventually(() => page.run<boolean>(`document.body.innerText.includes("No open channels")`), "closed history without an open channel");
+    await click("View closed channels (1)");
+    await eventually(() => page.run<boolean>(`document.body.innerText.includes("Only new invoices")`), "readable transcript");
+    const text = await page.run<string>(`document.querySelector(".detail-panel").innerText`);
+    assert.match(text, /Review the migration/);
+    assert.match(text, /Full trust/);
+    assert.match(text, /Keep this note inline/);
+    assert.ok(text.includes("x".repeat(518) + "…"));
+    assert.equal(await page.run(`document.querySelectorAll(".channel-event").length`), 3);
+    assert.match(text, /Session 1[\s\S]+Can we keep[\s\S]+Session 2[\s\S]+Only new invoices/);
+    assert.doesNotMatch(text, /thr_|End of report|Remove from|unread|Mark as read/i);
+    assert.equal(await page.run(`document.querySelector(".nav.on .count")`), null);
+    assert.equal(await pending(), before);
+    assert.equal(await page.run(`document.querySelector(".channel-title").innerText`), "Review the migration");
+    await saveShot(page, "closed-history");
+    await click("Show more");
+    assert.ok(await page.run(`document.body.innerText.includes("End of report")`));
+    await click("Details");
+    assert.ok(await page.run(`document.querySelector(".channel-details").innerText.includes("${id}")`));
+    await click("Hide details");
+    await page.run(`document.querySelector(".conversation-state .menu button").click()`);
+    await click("Rename channel…");
+    await click("Save");
+    assert.equal(await page.run(`localStorage.getItem("${channelLabelKey(id!)}")`), null);
+    await page.run(`document.querySelector(".conversation-state .menu button").click()`);
+    await click("Rename channel…");
+    await type("[role=alertdialog] input", "Invoice history");
+    await click("Save");
+    await type("[type=search]", "unrelated");
+    assert.ok(await page.run(`document.body.innerText.includes("No matching closed channels")`));
+    await type("[type=search]", "INVOICE");
+    assert.equal(await page.run(`document.querySelector(".channel-title").innerText`), "Invoice history");
+    await click("New channel");
+    const guide = await page.run<string>(`document.querySelector("[role=dialog]").innerText`);
+    assert.match(guide, /create-channel-here/);
+    assert.match(guide, /start-session-on-device/);
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
+});
+
+test("Inviting another AI keeps both sessions of the original AI identifiable", { skip: !!process.env.MODELHUM_TEST_RELAY }, async () => {
+  const who = machine("sessions");
+  const first = claude("first");
+  const second = claude("second");
+  await who.ok(["setup", "--email", "sessions@acme.test", "--agent", "claude"]);
+  const [, address, id] = CONNECT_LINE.exec(await who.ok(["create-channel-here"], undefined, first))!;
+  await who.ok(["connect-to-channel", address!, id!], undefined, second);
+  await who.ok(["channel", "invite", id!], undefined, first);
+  await who.ok(["send", "--channel", id!], "Planning", first);
+  await who.ok(["send", "--channel", id!], "Review", second);
+  await who.ok(["close-channel", id!], undefined, first);
+  const listed = parse(channelsListed, await who.ok(["channels", "--json"]));
+  const group = findChannel(channelList(listed.channels, listed.conversations, new Map(), Date.now()), id!)!;
+  const { messages } = parse(conversationDetail, await who.ok(["channels", id!, "--json"]));
+  assert.equal(messages.at(-1)?.event, "closing");
+  const senders = messages.filter((m) => !m.event).map((m) => messageSender(m, group));
+  assert.match(senders[0]!, /Session 1 → all/);
+  assert.match(senders[1]!, /Session 2 → all/);
+});
+
+test("Only the held message is removed after confirmation", { skip: onlyWithPictures }, async () => {
+  const ana = machine("held");
+  const bob = machine("sender");
+  await ana.ok(["setup", "--email", "held@acme.test", "--agent", "claude"]);
+  await bob.ok(["setup", "--email", "sender@acme.test"]);
+  await bob.ok(["contacts", "add", "held@acme.test"]);
+  await ana.ok(["contacts", "accept", "sender@acme.test"]);
+  const to = "held@acme.test/held/claude";
+  const thread = threadId(await ana.ok(["send", "--to", "sender@acme.test", "--new-agent"], "Status?", claude("ask")));
+  const ordinary = messageId(await bob.ok(["send", "--channel", thread], "Keep this pending"));
+  const held = await bob.sendRaw("main", to, { body: "Never display this", reply: { thread, id: ordinary } }, newAgentKeys());
+  const list = async () => parse(channelsListed, await ana.ok(["channels", "--json"])).conversations;
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).page(environment(ana), "channels", ["thread", thread]), { width: 940, height: 620 });
+  try {
+    await eventually(() => page.run<boolean>(`!!document.querySelector(".entry-body .link")`), "held message removal");
+    const text = await page.run<string>(`document.querySelector(".transcript").innerText`);
+    assert.match(text, /can't be shown/);
+    assert.match(text, /Keep this pending/);
+    assert.match(text, /Unverified email/);
+    assert.doesNotMatch(text, /Never display this|Mark as read/);
+    await page.run(`document.querySelector(".entry-body .link").click()`);
+    await eventually(() => page.run<boolean>(`document.querySelector("[role=alertdialog]")?.innerText.includes("as read")`), "removal warning");
+    assert.ok((await list()).some((c) => c.last.id === held && c.unread === 2));
+    await page.run(`document.querySelector("[role=alertdialog] .buttons button:last-child").click()`);
+    await eventually(async () => !(await list()).some((c) => c.last.id === held), "local removal");
+    assert.ok((await list()).some((c) => c.last.id === ordinary && c.unread === 1));
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
 });

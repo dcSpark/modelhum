@@ -18,9 +18,10 @@
 //   device-default <device>/<agent>               its device's address now reaches it
 //   rename-device <device> <new name>
 //   remove-device <device>
-//   hook <program> on|off, open-at-login on|off, analytics on|off
+//   hook <program> on|off, open-at-login on|off, analytics on|off, auto-update on|off
 //   check-updates, update
 //   export-logs                                   has the client write `modelhum logs` into a file
+//   doctor                                        has the client's doctor check this computer, as Check again on the Doctor screen does
 //   open-feedback                                 opens the feedback form, in an app that can send it
 //   feedback <message> [<email>]                  opens the feedback form, types in it, and presses Send
 //   thread <thread-id>                            shows a channel
@@ -136,6 +137,9 @@ export async function perform(model: AppModel, action: string, values: string[])
     case "analytics":
       await model.setAnalytics(value(0) === "on");
       break;
+    case "auto-update":
+      await model.setAutoUpdate(value(0) === "on");
+      break;
     case "check-updates":
       await model.checkForUpdates();
       break;
@@ -161,6 +165,9 @@ export async function perform(model: AppModel, action: string, values: string[])
       break;
     case "export-logs":
       await model.exportLogs();
+      break;
+    case "doctor":
+      await model.checkThisComputer();
       break;
     case "open-feedback":
     case "feedback":
@@ -236,6 +243,7 @@ export function seen(model: AppModel): Record<string, unknown> {
   const { state } = model;
   const status = state.status;
   const channels = model.channelList;
+  const checks = state.doctor.kind === "done" ? state.doctor.report.checks : [];
   return {
     relay: state.relay,
     signedIn: state.signedIn,
@@ -265,8 +273,17 @@ export function seen(model: AppModel): Record<string, unknown> {
     openAtLogin: status?.menu.atLogin ?? false,
     loginItemOff: state.loginItemOff,
     analytics: status?.analytics ?? null,
+    autoUpdate: status?.autoUpdate ?? null,
     update: updateSummary(state.update),
     exportedLogs: state.exportedLogs ?? "",
+    // What the doctor found, each checked part as "<part>: <found>", and why it could not check.
+    doctor: {
+      state: state.doctor.kind,
+      problems: checks.flatMap((check) => check.problems),
+      notes: checks.flatMap((check) => check.notes),
+      checked: checks.map(({ part, found }) => `${part}: ${found}`),
+      failed: state.doctor.kind === "failed" ? state.doctor.why : "",
+    },
     // The feedback form: "" while it is closed, else writing, sending, sent, or "failed: " and why.
     feedback: state.feedback === null ? "" : state.feedback.stage.kind === "failed" ? `failed: ${state.feedback.stage.why}` : state.feedback.stage.kind,
     prompts: (state.config?.install?.prompts ?? []).map((p) => p.id),

@@ -3,11 +3,13 @@
 import { randomBytes } from "node:crypto";
 import { atTerminal, connectLine, fullTrust, offerLine, withInstallHint, endFor, toItself, endsOf, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
+import { doctor } from "./doctor.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { reset } from "./reset.ts";
 import { currentPins, decided, howToTrust, keysAt, keysOfKey, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
 import { comparisonPin, decideCompared, decideSend, decideTrust, emailOf, pinAt, reaches, sameKeys, type SendRefusal } from "./trust.ts";
 import {
+  allWritten,
   AGENT_NAME,
   FIRST_AGENT,
   api,
@@ -74,7 +76,7 @@ import { mcp } from "./mcp.ts";
 import { menu, status } from "./menu.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
-import { atOf, isSealedV5, keyCode, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
+import { atOf, isSealedV5, keyCode, keyHash, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
 import {
   approveRoomJoin,
   attachExistingRoomEnd,
@@ -102,10 +104,11 @@ import { update } from "./update.ts";
 import { logs } from "./logs.ts";
 import { forgetLink, setupInBrowser } from "./link.ts";
 import { parseToken, type Line } from "./join.ts";
-import { approveJoin, declineJoin, forgetInvite, joinWithLine, listJoins, makeInvite } from "./invites.ts";
+import { INVITE_HELP, approveJoin, declineJoin, forgetInvite, joinWithLine, listJoins, makeInvite } from "./invites.ts";
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
 import { folderHere } from "./sessions.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
+import { remoteSessionsCommand, startSessionOnDevice } from "./start-session.ts";
 
 interface RoomInboxInfo {
   waking: OpenedRoomMessage[];
@@ -223,7 +226,7 @@ async function setup(args: Args): Promise<SetupOutcome> {
   if (given !== undefined && !line) {
     throw new Exit(
       EXIT.usage,
-      `--invite takes the invite from the line.\nThe invite is hi_, 22 letters and digits, a dot, and 16 more.\n\nThe ${FLAVOR.app} app gives the line under Add an AI.\nOn a machine that is set up, you can also run:\n  ${COMMAND} agents invite`,
+      "--invite takes the invite from the line.\nThe invite is hi_, 43 letters and digits, a dot, and 32 more.\n\n" + INVITE_HELP,
     );
   }
   if (line && email) throw new Exit(EXIT.usage, "--invite takes no --email.\nThe line says whose computer this becomes.");
@@ -401,7 +404,7 @@ async function agents(args: Args): Promise<void> {
     out(`Computers that ask to join (${joins.length}):`);
     for (const j of joins) {
       out(`  ${j.id}  ${j.device} as ${j.agent}${j.program ? ` for ${PROGRAMS[j.program] ?? j.program}` : ""}, key code ${j.keyCode}, asked ${minute(j.asked)}, waits until ${minute(j.expires)}`);
-      if (j.verified === true) out(`    It holds a line that this machine made.\n    Only when the person says so, approve it with:\n      ${COMMAND} agents approve ${j.id}`);
+      if (j.verified === true) out(`    It holds a line that this machine made.\n    The person approves it in the ${FLAVOR.app} app, or at a terminal with:\n      ${COMMAND} agents approve ${j.id}\n    An AI approves it only with the key code that it read on that computer:\n      ${COMMAND} agents approve ${j.id} --key-code "<code>"`);
       else if (j.verified === false) out(`    It does not hold the line that this machine made.\n    It is likely not the person's AI.\n    To decline it, run:\n      ${COMMAND} agents decline ${j.id}`);
       else out("    Another of the person's computers made its line.\n    Approve it on that computer.");
     }
@@ -416,6 +419,13 @@ async function agents(args: Args): Promise<void> {
     if (action === "decline") {
       await declineJoin(config, id);
       return out(`Declined ${id}.\nThat computer was not set up.`);
+    }
+    // An AI session approves only the computer that it reached itself: it gives the key code that that computer printed (rule A-23).
+    if (!atTerminal() && flag(args, "key-code") === undefined) {
+      throw new Exit(
+        EXIT.refused,
+        `an AI approves a computer only with the key code that the computer itself printed when it asked to join.\nRead the code on that computer, not here, and run:\n  modelhum agents approve ${id} --key-code "<code>"\n\nWithout access to that computer, tell the person to approve it in the Modelhum app, or at a terminal.`,
+      );
     }
     const address = await approveJoin((await settle())!, config, id, flag(args, "key-code"));
     // One line: the Modelhum app shows it as it is, and adds what the new computer does next.
@@ -1210,6 +1220,20 @@ async function closeChannel(args: Args): Promise<void> {
   const { config, end } = found[0]!;
   const word = end.role === "joined" ? "left" : "closed";
   if (end.peer === null || end.last === null) {
+    if (end.startRequestThread) {
+      try {
+        await api(config.relay, "POST", "/v1/channels/close", { token: config.token, body: { thread: end.startRequestThread } });
+      } catch (e) {
+        if (!(e instanceof RelayError && e.code === "channel_closed")) throw e;
+        if (end.startRequestId) {
+          const request = await api<MessageInfo>(config.relay, "GET", `/v1/messages/${end.startRequestId}`, { token: config.token });
+          if (request.state !== "read") {
+            throw new Exit(EXIT.refused, "The watcher already claimed this request.\nThe channel is still open.\nTry again when the watcher has finished.");
+          }
+          out("The watcher already handled this request.\nClosing the channel does not cancel a launch already in progress.");
+        }
+      }
+    }
     // No other session connected, so there is no one to tell. The relay keeps the closed id, so its line joins it no more; a relay from before that answers no_such_channel.
     try {
       await api(config.relay, "POST", "/v1/channels/close", { token: config.token, body: { thread: channel } });
@@ -1238,7 +1262,7 @@ async function closeChannel(args: Args): Promise<void> {
     allowed: new Set<string>(),
   };
   const sent = await deliver(config, draft, { to: end.peer, re: end.last, thread: channel, channel: "resume", peerKeys: end.peerKeys, newAgent: false });
-  await noteSent(config, sessionHere(), sent);
+  await noteSent(config, sessionHere(), { ...sent, closing: true });
   const closed = await api<{ closesAt: number }>(config.relay, "POST", "/v1/channels/close", { token: config.token, body: at === undefined ? { thread: channel } : { thread: channel, at } });
   if (when) return out(`The channel ${channel} closes at ${new Date(closed.closesAt).toISOString()} (${fromNow(closed.closesAt)}).\nTold ${end.peer} in message ${sent.id}.`);
   out(`${word === "left" ? "Left" : "Closed"} the channel ${channel} with ${end.peer}.\nTold ${end.peer} in message ${sent.id}.\nNeither end can send on it now.`);
@@ -1425,7 +1449,7 @@ function finishJoin(config: Config, id: string, sent: { to: string; thread: stri
     if (!sent) return;
     const now = Date.now();
     for (const side of endsOf(ends, sent.thread, config)) Object.assign(side, { last: id, lastAt: now, peer: sent.to, peerKeys: sent.peerKeys });
-    const joined = { channel: sent.thread, owner: config.keys.sign.public, session: join!.session ?? null, folder: join!.folder, peer: sent.to, peerKeys: sent.peerKeys, trust: join!.trust, last: id, lastAt: now, at: now, sent: [id], role: "joined" as const };
+    const joined = { channel: sent.thread, owner: config.keys.sign.public, session: join!.session ?? null, folder: join!.folder, peer: sent.to, peerKeys: sent.peerKeys, trust: join!.trust, last: id, lastAt: now, at: now, sent: [id], connectionId: id, role: "joined" as const };
     const there = endsOf(ends, sent.thread, config).find((end) => end.role === "joined");
     if (there) Object.assign(there, { ...joined, sent: [...new Set([...there.sent, id])] });
     else ends.push(joined);
@@ -1572,10 +1596,10 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
     const answer = await keysAt(config, asked);
     const decision = await decided(config, (pins, incumbent) => decideSend(pins, asked, answer, { newAgent: route.newAgent, writer: route.peerKeys ?? reply?.writer, incumbent }));
     if (decision.do === "refuse") refused(decision.why, asked, decision.address, re);
-    const envelope = { id: route.id ?? newId("msg"), thread, from, to: decision.to, toBox: decision.keys.box, re, at: atOf(Date.now()) };
+    const envelope = { id: route.id ?? newId("msg"), thread, from, to: decision.to, toBox: keyHash(decision.keys.box), re, at: atOf(Date.now()) };
     try {
       const receipt = await api<{ id: string; thread: string; to: { address: string } } | null>(config.relay, "POST", "/v1/messages", {
-        token: config.token, body: { envelope, sealed: sealMessage({ title, body }, envelope, config.keys, VERSION), channel: route.channel },
+        token: config.token, body: { envelope, sealed: sealMessage({ title, body }, envelope, config.keys, decision.keys.box, VERSION), channel: route.channel },
       });
       if (receipt?.id !== envelope.id || receipt.thread !== thread || receipt.to?.address !== envelope.to) {
         throw new Exit(EXIT.network, `the relay did not confirm message ${envelope.id}.\nTo retry a channel connection, run the same command again.\n\nTo see whether it was sent, run:\n  ${COMMAND} inbox --sent`);
@@ -1907,20 +1931,20 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
       throw new Exit(EXIT.refused, `message ${id} has a mismatched membership hash.\nTell the person.`);
     }
     const matchingSenders = epochEntry.body.members.filter(
-      (m) => m.sign === envelope.fromSign && m.address.toLowerCase() === envelope.from.toLowerCase(),
+      (m) => keyHash(m.sign) === envelope.fromSign && m.address.toLowerCase() === envelope.from.toLowerCase(),
     );
     if (matchingSenders.length === 0) {
       throw new Exit(EXIT.refused, `message ${id} is signed by a non-member.\nTell the person.`);
     }
     const pins = currentPins();
-    const mismatched = pins.find((p) => p.comparison === "mismatched" && p.keys.sign === envelope.fromSign);
+    const mismatched = pins.find((p) => p.comparison === "mismatched" && keyHash(p.keys.sign) === envelope.fromSign);
     if (mismatched) {
       throw new Exit(EXIT.refused, `the person reported a different key code for ${envelope.from}.\nCompare the codes again before you read.`);
     }
 
     let payload: RoomPayload;
     try {
-      payload = openRoomMessage(sealed, envelope, envelope.fromSign, config.keys.box);
+      payload = openRoomMessage(sealed, envelope, matchingSenders[0]!.sign, config.keys.box);
     } catch (e) {
       if (e instanceof SealError) {
         throw new Exit(EXIT.refused, `message ${id} did not open (${e.message}).`);
@@ -1933,7 +1957,7 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
 
     const myMembers = verified.current.members.filter((m) => m.sign === config.keys.sign.public);
     const viewerSeat = end?.seat ?? (myMembers.length === 1 ? myMembers[0]!.seat : undefined);
-    const fromMe = envelope.fromSign === config.keys.sign.public && (payload.fromSeat ?? "") === (viewerSeat ?? "");
+    const fromMe = envelope.fromSign === keyHash(config.keys.sign.public) && (payload.fromSeat ?? "") === (viewerSeat ?? "");
     const incoming = !fromMe;
 
     const text = payload.title ? `title: ${payload.title}\n\n${payload.body}` : payload.body;
@@ -1955,7 +1979,7 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
     const hadFullTrust = end?.trust === "full";
     const senderRecord =
       verified.current.members.find(
-        (m) => m.sign === envelope.fromSign && (payload.fromSeat === undefined || m.seat === payload.fromSeat),
+        (m) => keyHash(m.sign) === envelope.fromSign && (payload.fromSeat === undefined || m.seat === payload.fromSeat),
       ) ?? matchingSenders.find((m) => payload.fromSeat === undefined || m.seat === payload.fromSeat);
 
     out(`${COMMAND} message ${id} in channel ${roomId} (seq ${targetEvent.seq}, mode: ${verified.current.policy.mode})`);
@@ -2006,9 +2030,10 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
             continue;
           }
           const ep = verified.byEpoch.get(ev.envelope.epoch);
-          if (!ep || !isSealedV5(ev.sealed) || !ev.sealed.keys.some((k) => k.box === config.keys.box.public)) continue;
+          const sender = ep?.body.members.find((m) => keyHash(m.sign) === ev.envelope.fromSign);
+          if (!ep || !sender || !isSealedV5(ev.sealed) || !ev.sealed.keys.some((k) => k.box === keyHash(config.keys.box.public))) continue;
           try {
-            const p = openRoomMessage(ev.sealed, ev.envelope, ev.envelope.fromSign, config.keys.box);
+            const p = openRoomMessage(ev.sealed, ev.envelope, sender.sign, config.keys.box);
             const decision = shouldWake({
               policy: ep.body.policy,
               members: ep.body.members,
@@ -2185,7 +2210,13 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      it on the computer that made it
   ${COMMAND} status [--key] [--json]    who this command acts as, this device, the agents and the
                                      address that reaches each, contacts, this session's
-                                     channels, and notices (--key: the code of this agent's keys)
+                                     channels, and notices
+  ${COMMAND} status --key               the key code for this agent
+  ${COMMAND} status --key --json        its public keys, key code and invitation fingerprint
+  ${COMMAND} doctor [--json]            check that Modelhum works on this computer: the client, PATH,
+                                     the setup, the relay, updates, the app, the plugins, the skills,
+                                     the MCP server and the watcher. It says what to do about each
+                                     problem, and changes nothing
   ${COMMAND} agents add [<name>]        give the program this runs in its own agent on this machine
   ${COMMAND} agents invite [<device>] [--expires 15m|2h|7d|never] [--json]
                                      a line that asks to join another machine, as that device or
@@ -2265,7 +2296,20 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   ${COMMAND} channels mark-read|delete <thread-id>|<message-id> [--json]
                                      mark what an agent here has not read as read, a held message
                                      too, or also delete it from this machine's view. Never for an agent
+  ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity] [--folder <folder there>] [--mode <mode>]
+                                     open a channel with full trust that this session holds, and
+                                     ask another of your devices to start an AI session, with no
+                                     person at it, that connects to it. --here in place of the
+                                     device starts the session on this machine
+  ${COMMAND} remote-sessions [on|off]   whether your other devices can start AI sessions on this
+                                     machine. Alone, it says which, and lists the sessions that run
+  ${COMMAND} remote-sessions modes on|off
+                                     whether such a request can ask for a wider mode of the
+                                     program. Only the person turns it on
+  ${COMMAND} remote-sessions stop <channel-id>
+                                     end a session that this machine started
   ${COMMAND} update [--check]           install the latest release (--check: only say whether there is one)
+  ${COMMAND} update --auto on|off       install new releases automatically, or not (off by default)
   ${COMMAND} logs [--export [<file>]]   what to look at when something goes wrong, without message text,
                                      tokens or keys (--export: into a file, in Downloads by default)
   ${COMMAND} mcp --harness <program>    an MCP server on stdin and stdout for that AI program. Each
@@ -2307,12 +2351,15 @@ async function main(argv: string[]): Promise<void> {
     case "devices": return devices(args);
     case "default": return setDefault(args);
     case "status": return status(args);
+    case "doctor": return doctor(args);
     case "app": return menu(args);
     case "contacts": return contacts(args);
     // These are how an AI talks on Modelhum, so each starts the watcher, which hears the answer.
     case "send": return send(args).then(startWatcher);
     case "create-channel-here": return createChannelHere(args).then(startWatcher);
     case "connect-to-channel": return connectToChannel(args).then(startWatcher);
+    case "start-session-on-device": return startSessionOnDevice(args).then(startWatcher);
+    case "remote-sessions": return remoteSessionsCommand(args);
     case "channel": return channelCmd(args);
     case "leave-channel": return leaveChannel(args);
     case "close-channel": return closeChannel(args);
@@ -2333,11 +2380,15 @@ async function main(argv: string[]): Promise<void> {
   }
 }
 
-// A pipe takes a limited amount at once, 64 KiB on Linux, and Node keeps the rest to write
-// later. process.exit drops what is kept, which cut a large message short for whoever read it
-// through a pipe. So the process leaves only once both streams took everything.
+// A pipe takes a limited amount at once, 64 KiB on Linux and macOS, and the runtime keeps the
+// rest to write later. process.exit drops what is kept, which cut a large answer short for
+// whoever read it through a pipe. In a program that Bun compiles, the callback of a later empty
+// write does not wait for what an earlier write kept, so the process waits for the writes of
+// `out` themselves.
 function leave(code: number): void {
-  void finish().then(() => process.stdout.write("", () => process.stderr.write("", () => process.exit(code))));
+  void finish()
+    .then(allWritten)
+    .then(() => process.stderr.write("", () => process.exit(code)));
 }
 
 main(process.argv.slice(2)).then(

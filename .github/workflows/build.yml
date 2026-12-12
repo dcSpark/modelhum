@@ -2,7 +2,7 @@ name: Build
 
 # Builds the modelhum client and the Modelhum app for one system or several, tests on each runner
 # what that runner can run, and keeps the client and the packed app as files of the run. CI
-# calls it for every push and pull request that touches the app, and Release calls it for a tag.
+# calls it for a run that is started by hand, and Release calls it for a tag.
 #
 # A target is a system and a processor: darwin-arm64, darwin-x64, linux-x64, linux-arm64,
 # windows-x64, windows-arm64. The caller says which runner builds each, and whether that runner
@@ -11,12 +11,12 @@ name: Build
 #   darwin-*    on GitHub's hosted Mac (macos-latest, Apple silicon), with the Rust of
 #               .github/actions/rust. darwin-x64 is built on Apple silicon, so it is not native.
 #               The steps for a self-hosted Mac stay, so that a caller can name one again.
-#   linux-*     on a Linux runner of the same processor, in the build container of
-#               app/build/Dockerfile, so that nothing the build needs is installed on a machine
-#               that a person also works on. The app's tests start the built app there too, on
-#               a display that nobody looks at.
-#   windows-*   on a Linux runner, in the same container, with cargo-xwin. Nothing runs what was
-#               built: dcSpark has no Windows machine.
+#   linux-*     on GitHub's hosted Linux runner of the same processor (ubuntu-latest for x64,
+#               ubuntu-24.04-arm for arm64), in the build container of app/build/Dockerfile, so
+#               that every Linux and Windows build has the same Ubuntu 22.04, whatever the runner.
+#               The app's tests start the built app there too, on a display that nobody looks at.
+#   windows-*   on GitHub's hosted Linux runner (ubuntu-latest), in the same container, with
+#               cargo-xwin. Linux cannot run what was built, so these targets are not native.
 #
 # Each target is built for each flavor of flavors.json that the caller names: production, as CI
 # and every release build it, and experimental, which a release also builds. A job takes the
@@ -28,9 +28,10 @@ name: Build
 #   - on a self-hosted Mac, the Rust toolchain, cargo's downloads, what cargo built, and npm's
 #     cache, in the runner's own tool folder (.github/actions/rust). A hosted Mac starts each
 #     build from nothing.
-#   - for the container, its image, and in the Docker volume modelhum-build-cache the same for
-#     each target, with Tauri's tools and Microsoft's files for Windows. Docker keeps both,
-#     also for a runner that is itself a container and uses the Docker of the machine it is on
+#   - on a self-hosted Linux runner, the container's image, and in the Docker volume
+#     modelhum-build-cache the same for each target, with Tauri's tools and Microsoft's files for
+#     Windows. Docker keeps both, also for a runner that is itself a container and uses the Docker
+#     of the machine it is on. A hosted Linux runner starts each build from nothing.
 #   - the client's Bun, which setup-bun keeps in GitHub's cache
 #
 # With the Apple secrets set (APPLE_CERTIFICATE and the others that docs/reference.md names) and `sign`
@@ -86,11 +87,11 @@ on:
         type: number
         default: 7
 
-# id-token lets the job sign in to Google Cloud, which holds the Windows signing key. Each caller
-# grants it to the job that calls this workflow.
-permissions:
-  contents: read
-  id-token: write
+# This workflow names no permissions, so its job gets those of the job that calls it. A caller
+# that signs grants id-token: write, for the sign-in to Google Cloud. GitHub refuses to start a
+# run when a called workflow asks for more than its caller is allowed, and a pull request from a
+# fork is allowed read access only:
+# https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations
 
 env:
   MODELHUM_SENTRY_DSN: "off"
@@ -149,22 +150,22 @@ jobs:
           fi
           if [ -n "${DEVELOPER_DIR:-}" ]; then echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"; fi
           xcodebuild -version
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
-      # dcSpark's Linux runners are several on one machine that a person also works on: see the
-      # note in ci.yml. The Mac keeps its home, for its keychains, and the steps below that write
-      # into a home get one of their own instead. As .github/actions/own-home does, written out
-      # here because a tag from before that action does not have it.
+      # A self-hosted Linux runner can share its machine, and its home directory, with a person
+      # and with other jobs. The Mac keeps its home, for its keychains, and the steps below that
+      # write into a home get one of their own instead. As .github/actions/own-home does, written
+      # out here because a tag from before that action does not have it.
       - name: Use a home directory of this job's own
         if: "!startsWith(matrix.target, 'darwin-')"
         run: mkdir -p "$RUNNER_TEMP/home" && echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
       # setup-bun installs into ~/.bun. On a self-hosted Mac that would be the bun of the person
       # who uses it, so this step alone gets a home of its own.
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
         env:
@@ -260,14 +261,14 @@ jobs:
       - name: Sign in to Google Cloud, which holds the Windows signing key
         id: google
         if: env.WINDOWS_SIGNING == 'yes'
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
           workload_identity_provider: projects/511721742630/locations/global/workloadIdentityPools/github/providers/shinkai-apps
           service_account: github-ksm-ev-code-signing@shinkai-412316.iam.gserviceaccount.com
           token_format: access_token
           create_credentials_file: false
           export_environment_variables: false
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         if: env.WINDOWS_SIGNING == 'yes'
         with:
           distribution: temurin
@@ -350,7 +351,7 @@ jobs:
             windows-*) MODELHUM_BUILD_CACHE=modelhum-build-cache sh app/build/container.sh --run sh -c "cd dist && zip -q -X \"$APP_FILE\" \"$FLAVOR_APP_FILE.exe\"" ;;
           esac
       # Release takes every artifact whose name starts with modelhum-.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.FLAVOR_COMMAND }}-${{ matrix.target }}
           # The client, and the app as its system's installer takes it.

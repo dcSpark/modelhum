@@ -9,7 +9,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
-import { BIN, BIN_ARGS, fakeShell, messageId, relayAndMachines } from "./harness.ts";
+import { BIN, BIN_ARGS, commandOn, fakeShell, messageId, relayAndMachines } from "./harness.ts";
 
 const REPO = join(import.meta.dirname, "..");
 const PLUGIN = join(REPO, "plugins", "claude-code");
@@ -19,6 +19,7 @@ const SKILLS: Record<string, string> = {
   "create-channel-here": "skill/create-channel-here.SKILL.md",
   "connect-to-channel": "skill/connect-to-channel.SKILL.md",
   "disconnect-from-channel-here": "skill/disconnect-from-channel-here.SKILL.md",
+  "start-session-on-device": "skill/start-session-on-device.SKILL.md",
 };
 const onWindows = process.platform === "win32" && "these tests run sh scripts";
 
@@ -104,7 +105,7 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
 
 // The version that a release of the plugin has, and a hash of all of its files then. Claude Code takes
 // a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
-const RELEASED = { version: "0.21.7", files: "8bd76e7df3e212f0951591a5f8772dd841c0a2bf3c3c86fa7efef1801e2b9e31" };
+const RELEASED = { version: "0.21.13", files: "7791316f78f87b80be008e0ad237845a126e27b4358032de977d83dd71e76557" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -370,7 +371,8 @@ test("modelhum plugin: install and update add the plugin to Claude Code with its
   assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: claude.path }), "");
   const none = await eve.run(["plugin", "install"], undefined, { PATH: claude.path });
   assert.equal(none.code, 3);
-  assert.match(none.stderr, /^modelhum: this machine has no copy of the Modelhum plugin for Claude Code\.\nThe installer of a newer Modelhum puts one in \S+plugin\.\n\nTo get it, run:\n {2}modelhum update\n$/);
+  assert.match(none.stderr, /^modelhum: this machine has no copy of the Modelhum plugin for Claude Code\.\nThe installer of a newer Modelhum puts one in \S+plugin\.\n\nTo get it, run:\n/);
+  assert.ok(none.stderr.endsWith(`\n\nTo get it, run:\n  ${commandOn(eve)} update\n`), none.stderr);
 
   placePlugin(eve);
   const folder = join(eve.home, "plugin");
@@ -518,7 +520,7 @@ test("notices with the plugin on: Claude Code gets its hooks from the plugin, an
   assert.deepEqual(json(settings).enabledPlugins, { "modelhum@modelhum": true });
   for (const name of Object.keys(SKILLS)) assert.equal(existsSync(claudeSkill(gus, name)), false);
   assert.equal(await gus.ok(["notices", "status", "--only", "claude"]), "Claude Code: on, through the plugin modelhum@modelhum, and an idle session is woken.\nWatcher: not running.\n");
-  assert.deepEqual(await claudeState(), { program: "claude", name: "Claude Code", present: true, on: true, wake: true, plugin: "modelhum@modelhum" });
+  assert.deepEqual(await claudeState(), { program: "claude", name: "Claude Code", present: true, on: true, wake: true, plugin: "modelhum@modelhum", twice: false });
   assert.match(await gus.ok(["status"]), /\nNotices in sessions: Claude Code on \(plugin modelhum@modelhum\)\.\n/);
 
   const off = await gus.run(["notices", "off", "--only", "claude"]);
@@ -615,7 +617,7 @@ test("the installer leaves the skills out of ~/.claude/skills where Claude Code'
   mkdirSync(join(without, ".claude"));
   const plain = await install(without, from, PATH_WITHOUT_CLAUDE);
   assert.equal(plain.code, 0, plain.out);
-  assert.match(plain.out, /\nInstalled the skills modelhum create-channel-here connect-to-channel disconnect-from-channel-here in: ~\/\.claude\/skills\n/);
+  assert.match(plain.out, /\nInstalled the skills modelhum create-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device in: ~\/\.claude\/skills\n/);
   assert.doesNotMatch(plain.out, /from the Modelhum plugin/);
   for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(without, ".claude", "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
 });

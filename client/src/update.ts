@@ -1,10 +1,10 @@
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
-import { alive, api, appProgram, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, loadStored, logFailure, logsFolder, only, out, unmarked, VERSION, withLock, writeAtomic, type Args } from "./lib.ts";
+import { alive, api, appProgram, BUILT_IN_RELAY, checkRelayUrl, clientCommand, Exit, EXIT, flag, home, installedClient, loadStored, logFailure, logsFolder, only, out, unmarked, VERSION, withLock, writeAtomic, type Args } from "./lib.ts";
 import { selfCommand, watcherState } from "./notices.ts";
-import { findPrograms } from "./plugin.ts";
+import { findPrograms, firstLine } from "./plugin.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
 const TAG = /^v(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.]+)?$/;
@@ -37,7 +37,7 @@ async function text(url: string, what: string): Promise<string> {
 }
 
 /** Written by the installer before publishing any component, cleared after the client is in place. */
-function interrupted(): { tag: string; app: boolean } | null {
+export function interrupted(): { tag: string; app: boolean } | null {
   const file = join(home(), "update-pending");
   let note: string;
   try {
@@ -58,12 +58,16 @@ interface Found {
   available: boolean;
 }
 
+export class NoReleases extends Exit {
+  constructor(relay: string) {
+    super(EXIT.refused, `the relay at ${relay} does not hold Modelhum's releases.\n\nTo update, run the install command again.`);
+  }
+}
+
 async function look(pending: ReturnType<typeof interrupted>, current: string): Promise<Found> {
   const relay = loadStored()?.relay ?? checkRelayUrl(process.env.MODELHUM_RELAY ?? BUILT_IN_RELAY);
   const config = await api<{ downloads?: string | null }>(relay, "GET", "/v1/config");
-  if (typeof config.downloads !== "string" || config.downloads === "") {
-    throw new Exit(EXIT.refused, `the relay at ${relay} does not hold Modelhum's releases.\n\nTo update, run the install command again.`);
-  }
+  if (typeof config.downloads !== "string" || config.downloads === "") throw new NoReleases(relay);
   let tag = (await text(`${relay}/download/latest`, "the latest release")).trim();
   if (!TAG.test(tag)) throw new Exit(EXIT.network, `the relay at ${relay} named a latest release that does not look like one`);
   if (pending && isNewer(pending.tag, tag)) tag = pending.tag;
@@ -71,12 +75,23 @@ async function look(pending: ReturnType<typeof interrupted>, current: string): P
   return { relay, current, latest, available: isNewer(tag, current) || (pending?.tag === tag && latest === current) };
 }
 
-function installedVersion(): string | null {
-  const bin = join(home(), "bin", platform() === "win32" ? `${COMMAND}.exe` : COMMAND);
-  const ran = spawnSync(bin, ["version"], { encoding: "utf8", timeout: 5000 });
-  if ((ran.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
-  if (ran.status !== 0 || !ran.stdout.trim()) throw new Exit(EXIT.refused, `could not read the installed client version at ${bin}`);
-  return ran.stdout.trim();
+export type ClientVersion = { state: "missing" } | { state: "runs"; version: string } | { state: "fails"; said: string };
+
+/** What the modelhum client at this path says its version is. `said` is the first line it printed when it gave none. */
+export function clientVersion(bin: string): Promise<ClientVersion> {
+  return new Promise((resolve) => {
+    execFile(bin, ["version"], { encoding: "utf8", timeout: 5000, windowsHide: true }, (error, stdout, stderr) => {
+      if (error?.code === "ENOENT") return resolve({ state: "missing" });
+      if (!error && stdout.trim() !== "") return resolve({ state: "runs", version: stdout.trim() });
+      resolve({ state: "fails", said: error?.killed ? "nothing in 5 seconds" : firstLine(`${stderr}\n${stdout}\n${error?.message ?? ""}`) });
+    });
+  });
+}
+
+async function installedVersion(): Promise<string | null> {
+  const asked = await clientVersion(installedClient());
+  if (asked.state === "fails") throw new Exit(EXIT.refused, `could not read the version of the installed client at ${installedClient()}.\nIt said: ${asked.said}`);
+  return asked.state === "runs" ? asked.version : null;
 }
 
 export async function update(args: Args): Promise<void> {
@@ -85,21 +100,21 @@ export async function update(args: Args): Promise<void> {
   const auto = flag(args, "auto");
   if (auto !== undefined) return turnAuto(auto);
   if (flag(args, "background") === "true") return updateInBackground();
-  const { found, pending, start } = await lookNow();
+  const { found, pending, start } = await lookNow(await installedVersion());
   const { current, latest, available } = found;
 
   if (flag(args, "check") === "true" || !available) {
     if (flag(args, "json") === "true") return out(JSON.stringify({ current, latest, available }));
-    if (available && latest === current) return out(`The Modelhum ${latest} update did not finish.\n\nTo finish it, run:\n  ${COMMAND} update`);
-    if (available) return out(`Modelhum ${latest} is available, and this machine has ${current}.\n\nTo update, run:\n  ${COMMAND} update`);
+    if (available && latest === current) return out(`The Modelhum ${latest} update did not finish.\n\nTo finish it, run:\n  ${clientCommand()} update`);
+    if (available) return out(`Modelhum ${latest} is available, and this machine has ${current}.\n\nTo update, run:\n  ${clientCommand()} update`);
     return out(current === latest ? `This machine has Modelhum ${current}, which is the latest release.` : `This machine has Modelhum ${current}.\nThe latest release is ${latest}, so there is nothing to update.`);
   }
   out(await install(found, pending, start));
 }
 
-async function lookNow(): Promise<{ found: Found; pending: ReturnType<typeof interrupted>; start: string | null }> {
+/** `start` is the version of the installed client, or null without one. */
+export async function lookNow(start: string | null): Promise<{ found: Found; pending: ReturnType<typeof interrupted>; start: string | null }> {
   const pending = interrupted();
-  const start = installedVersion();
   const active = start && isNewer(start.startsWith("v") ? start : `v${start}`, VERSION) ? start : VERSION;
   return { found: await look(pending, active), pending, start };
 }
@@ -129,14 +144,14 @@ async function install(found: Found, pending: ReturnType<typeof interrupted>, st
     const ran = spawnSync(command!, args as string[], { env, encoding: "utf8", timeout: INSTALL_MINUTES * 60_000, windowsHide: true });
     if (ran.status !== 0) {
       const said = `${ran.stderr ?? ""}${ran.stdout ?? ""}`.trim();
-      throw new Exit(EXIT.network, `the installer did not finish.${said ? `\n${said}` : ""}\n\nTo finish installing ${latest}, run:\n  ${COMMAND} update`);
+      throw new Exit(EXIT.network, `the installer did not finish.${said ? `\n${said}` : ""}\n\nTo finish installing ${latest}, run:\n  ${clientCommand()} update`);
     }
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
   await placed();
 
-  const installed = join(home(), "bin", windows ? `${COMMAND}.exe` : COMMAND);
+  const installed = installedClient();
   let plugin = "";
   if (existsSync(installed) && existsSync(join(home(), "plugin", ".agents", "plugins", "marketplace.json"))) {
     const said = spawnSync(installed, ["plugin", "update"], { encoding: "utf8", timeout: 5 * 60_000 }).stdout?.trim() ?? "";
@@ -152,8 +167,8 @@ async function install(found: Found, pending: ReturnType<typeof interrupted>, st
 
 /** What this computer keeps in auto-update.json about updating itself. */
 interface AutoUpdate {
-  /** The person turned automatic updates off with modelhum update --auto off. */
-  off: boolean;
+  /** The person turned automatic updates on. A file from before has `off` and no `on`, and means off. */
+  on: boolean;
   /** When the last look for a new release started, in milliseconds. */
   lookedAt: number;
   /** The process of modelhum update --background, while it runs. */
@@ -169,11 +184,11 @@ function readAuto(): AutoUpdate {
   try {
     raw = JSON.parse(readFileSync(autoFile(), "utf8")) as Record<string, unknown>;
   } catch {
-    // No file yet, or one that cannot be read: automatic updates are on, and no look ran.
+    // No file yet, or one that cannot be read: automatic updates are off, and no look ran.
   }
   const updated = raw.updated as { from?: unknown; to?: unknown } | null | undefined;
   return {
-    off: raw.off === true,
+    on: raw.on === true,
     lookedAt: typeof raw.lookedAt === "number" ? raw.lookedAt : 0,
     running: typeof raw.running === "number" && Number.isInteger(raw.running) ? raw.running : null,
     updated: typeof updated?.from === "string" && typeof updated.to === "string" ? { from: updated.from, to: updated.to } : null,
@@ -194,7 +209,7 @@ function changeAuto<T>(change: (state: AutoUpdate) => T): Promise<T> {
 }
 
 /** A build from source, or one for a test, never replaces the installed release by itself. */
-const isRelease = /^\d+\.\d+\.\d+$/.test(VERSION);
+export const isRelease = /^\d+\.\d+\.\d+$/.test(VERSION);
 const autoOff = () => !isRelease || process.env.MODELHUM_AUTO_UPDATE === "off";
 const updating = (state: AutoUpdate) => state.running !== null && Date.now() - state.lookedAt < INSTALL_MINUTES * 60_000 && alive(state.running);
 
@@ -210,11 +225,11 @@ export async function updateItself(why: "due" | "refused"): Promise<boolean> {
   const due = (state: AutoUpdate) => Date.now() - state.lookedAt >= wait;
   try {
     const seen = readAuto();
-    if (seen.off) return false;
+    if (!seen.on) return false;
     if (!due(seen)) return updating(seen);
     return await changeAuto((state) => {
       if (updating(state)) return true;
-      if (state.off || !due(state)) return false;
+      if (!state.on || !due(state)) return false;
       state.lookedAt = Date.now();
       state.running = startInBackground();
       return state.running !== null;
@@ -248,7 +263,7 @@ function startInBackground(): number | null {
 async function updateInBackground(): Promise<void> {
   out(`${new Date().toISOString()} Modelhum ${VERSION} looks for a new release.`);
   try {
-    const { found, pending, start } = await lookNow();
+    const { found, pending, start } = await lookNow(await installedVersion());
     if (!found.available) return out(`This computer has Modelhum ${found.current}, and the latest release is ${found.latest}.`);
     const told = async () => {
       await changeAuto((state) => {
@@ -266,11 +281,11 @@ async function updateInBackground(): Promise<void> {
 async function turnAuto(value: string): Promise<void> {
   if (value !== "on" && value !== "off") throw new Exit(EXIT.usage, USAGE);
   await changeAuto((state) => {
-    state.off = value === "off";
+    state.on = value === "on";
   });
   out(
     value === "off"
-      ? `Automatic updates are off on this computer.\n\nTo update, run:\n  ${COMMAND} update`
+      ? `Automatic updates are off on this computer.\n\nTo update, run:\n  ${clientCommand()} update`
       : "Automatic updates are on.\nThis computer looks for a new release when an AI session starts, at most every 6 hours, and at once when the relay refuses it.",
   );
 }
@@ -285,11 +300,13 @@ export async function updateNews(): Promise<string | null> {
   });
 }
 
+export const automaticUpdates = (): boolean => readAuto().on;
+
 /** How this computer updates, for modelhum logs. */
 export function updatesSaid(): string {
   if (!isRelease) return "not by itself, because this client is not a release";
   if (process.env.MODELHUM_AUTO_UPDATE === "off") return "off, because MODELHUM_AUTO_UPDATE is off";
   const state = readAuto();
-  if (state.off) return "off";
+  if (!state.on) return "off";
   return state.lookedAt === 0 ? "automatic, no look yet" : `automatic, last look at ${new Date(state.lookedAt).toISOString()}`;
 }

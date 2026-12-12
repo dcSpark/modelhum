@@ -10,10 +10,12 @@
 // Nothing here draws, and nothing here knows the program around the window: that is Backend. So
 // the tests run this file as it is, in Node, with a stand-in for that program.
 
+import { displayName } from "../../client/src/display-name.ts";
 import { CODEX_HOOK_REVIEW } from "../../client/src/codex-hook-review.ts";
 import type { AppEvent, Backend, Launch, Output, Platform, Tray, TrayDot, TrayRow } from "./backend.ts";
 import { ClerkSignIn } from "./signin.ts";
 import {
+  agentPublicKeys,
   channelInvite,
   clientStatus,
   contactList,
@@ -28,6 +30,7 @@ import {
   resetDone,
   Unreadable,
   updateFound,
+  doctorReport,
   waitingCodes,
   type AgentAddress,
   type ClientStatus,
@@ -35,6 +38,7 @@ import {
   type ChannelEnd,
   type ClientVersion,
   type Conversation,
+  type DoctorReport,
   type Hook,
   type InviteCode,
   type JoinRequest,
@@ -115,7 +119,7 @@ export function versionSaid(version: string | null, mine: string | null, platfor
   const label = `Modelhum ${version}`;
   const older = mine !== null && isOlder(version, mine);
   if (!older) return { label, words: label, older, help: `The newest message from this computer came from Modelhum ${version}.` };
-  return { label, words: `${label}, older`, older, help: `${here(platform, true)} has Modelhum ${mine}. To update that computer, run ${COMMAND} update there.` };
+  return { label, words: `${label}, older`, older, help: `${here(platform, true)} has Modelhum ${mine}. To update that computer, run ${CLIENT} update there (on Windows: ~\\${FLAVOR.home}\\bin\\${COMMAND}.exe update).` };
 }
 
 // ---- what the client says when it gives no answer --------------------------------------------
@@ -152,9 +156,22 @@ export function complaint(result: Output, platform: Platform): string {
 
 // ---- what the window shows --------------------------------------------------------------------
 
-/** What the window shows. The sidebar lists each of them but the FAQ, which Welcome opens. */
-export type Section = "welcome" | "how" | "faq" | "channels" | "devices" | "people" | "settings";
-export const SECTIONS: { id: Exclude<Section, "faq">; title: string }[] = [
+/** What the window shows. */
+export type Section = "welcome" | "how" | "faq" | "channels" | "devices" | "people" | "settings" | "doctor";
+
+/**
+ * The screens that another screen opens, as a view pushed on a navigation stack, each with the
+ * screen that its Back control goes to. The sidebar does not list them, and marks the screen that
+ * they go back to.
+ */
+const BACK_TO = { faq: "welcome", doctor: "settings" } as const satisfies Partial<Record<Section, Section>>;
+const pushed = (section: Section): section is keyof typeof BACK_TO => Object.hasOwn(BACK_TO, section);
+/** A screen that the sidebar lists. */
+export type Listed = Exclude<Section, keyof typeof BACK_TO>;
+/** The screen that a pushed screen goes back to, and null for a screen that the sidebar lists. */
+export const backTo = (section: Section): Listed | null => (pushed(section) ? BACK_TO[section] : null);
+
+export const SECTIONS: { id: Listed; title: string }[] = [
   { id: "welcome", title: "Welcome" },
   { id: "how", title: "How To Use It" },
   { id: "channels", title: "Channels" },
@@ -252,6 +269,28 @@ export type UpdateState =
   /** The app was updated, and reopens. */
   | { kind: "installed"; latest: string }
   | { kind: "failed"; why: string };
+
+/** What the doctor of the modelhum client found on this computer, as the Doctor screen shows it. */
+export type DoctorState = { kind: "unknown" } | { kind: "checking" } | { kind: "done"; report: DoctorReport } | { kind: "failed"; why: string };
+
+/** A line of a block that the doctor prints: text, a choice, or a command to type, which can belong to the choice above it. */
+export type DoctorLine = { kind: "text" | "choice"; text: string } | { kind: "command"; text: string; underChoice: boolean };
+
+/**
+ * A block that the doctor prints, as its paragraphs. In the client's terminal format, a line that
+ * starts with two spaces is a command to type, and one that starts with "- " is a choice.
+ */
+export function doctorParagraphs(block: string): DoctorLine[][] {
+  return block.split(/\n{2,}/).map((paragraph) => {
+    let underChoice = false;
+    return paragraph.split("\n").map((line): DoctorLine => {
+      if (line.startsWith("  ")) return { kind: "command", text: line.trim(), underChoice };
+      if (!line.startsWith("- ")) return { kind: "text", text: line };
+      underChoice = true;
+      return { kind: "choice", text: line.slice(2) };
+    });
+  });
+}
 
 /** The feedback form while it is open: what the person typed, and where its send stands. */
 export interface FeedbackForm {
@@ -355,7 +394,7 @@ export interface MenuList {
 const MENU_ROWS = 3;
 
 export function menuList(channels: ChannelList, waiting: Person[], asking: JoinRequest[], update: UpdateState, now: number): MenuList {
-  const open = channels.groups.flatMap((group) => group.items).filter((channel): channel is ChannelItem & { state: TrayDot } => channel.state !== "closed");
+  const open = openChannels(channels);
   return {
     channels: open.slice(0, MENU_ROWS).map((channel) => menuChannel(channel, now)),
     moreChannels: Math.max(0, open.length - MENU_ROWS),
@@ -403,7 +442,7 @@ function menuChannel(channel: ChannelItem & { state: TrayDot }, now: number): Me
     ? channel.members.some((m) => m.side.device !== opener.device || !m.side.own || !opener.own)
     : joiner !== null && (joiner.device !== opener.device || !joiner.own || !opener.own);
   const last = channel.conversation?.last ?? null;
-  const pending = channel.pendingJoins.length;
+  const pending = approvalsHere(channel);
   const detail =
     pending > 0
       ? `${pending} join request${pending === 1 ? "" : "s"} waiting · Approve in Modelhum…`
@@ -430,8 +469,6 @@ function menuChannel(channel: ChannelItem & { state: TrayDot }, now: number): Me
 }
 
 function groupActivity(channel: ChannelItem, last: Message): string {
-  const unread = channel.conversation?.unread ?? 0;
-  if (unread > 0) return `${unread} unread`;
   if (last.kind === "fyi") return "FYI";
   if (last.mentions && last.mentions.length > 0) {
     return last.mentions.includes("all") ? "To all" : `Waits for ${formatMentions(last.mentions, channel)}`;
@@ -521,6 +558,7 @@ export interface ChannelMember {
 
 /** A channel as Channels shows it: this computer's ends of it as one, with its conversation. */
 export interface ChannelItem {
+  fullTrust: boolean;
   id: string;
   /** The end that opened the channel, and the one that joined it, which is null while it waits. */
   opener: ChannelSide;
@@ -636,6 +674,7 @@ function channelItem(ends: ChannelEnd[], conversation: Conversation | null, prog
   const held = holder !== null;
   return {
     id: mine.id,
+    fullTrust: ends.some((end) => end.fullTrust),
     opener,
     joiner,
     openedHere,
@@ -687,7 +726,9 @@ export const channelComputers = (channel: ChannelItem): string => {
   return channel.joiner ? `${sideComputer(channel.opener)} ↔ ${sideComputer(channel.joiner)}` : sideComputer(channel.opener);
 };
 /** A session as Channels names it: its name, else the last part of its folder. */
-export const sideSession = (side: ChannelSide): string | null => side.session ?? (side.folder === null ? null : (side.folder.split(/[\\/]/).filter(Boolean).pop() ?? side.folder));
+export function sideSession(side: ChannelSide): string | null {
+  return displayName(side.session) ?? displayName(side.folder?.split(/[\\/]/).filter(Boolean).pop() ?? side.folder);
+}
 /**
  * ["Fix the relay", "Review notes"]: the sessions that hold a channel whose ends are all on this
  * computer, opener first, or the one that waits. Null when an end is on another computer, for a
@@ -722,10 +763,43 @@ export const channelsIn = (list: ChannelList, state: ChannelState): ChannelItem[
 export const channelListEmpty = (list: ChannelList): boolean => list.groups.every((group) => group.items.length === 0);
 export const findChannel = (list: ChannelList, id: string | null): ChannelItem | null => list.groups.flatMap((group) => group.items).find((item) => item.id === id) ?? null;
 
-/** What is on show before the person picks: the first channel that is not closed, else the newest closed channel. */
-export function firstShown(list: ChannelList): string | null {
-  return list.groups.filter((group) => group.state !== "closed").flatMap((group) => group.items)[0]?.id ?? channelsIn(list, "closed")[0]?.id ?? null;
+export function channelTitle(channel: ChannelItem): string {
+  return displayName(channel.conversation?.subject) ?? displayName(channel.opener.session) ?? displayName(channel.joiner?.session) ??
+    sideSession(channel.opener) ?? (channel.joiner && sideSession(channel.joiner)) ?? channelNames(channel);
 }
+
+export function approvalsHere(channel: ChannelItem): number {
+  return channel.state !== "closed" && channel.members.some((member) => member.side.here && member.role === "admin")
+    ? channel.pendingJoins.length : 0;
+}
+
+export function openChannels(list: ChannelList) {
+  return list.groups.flatMap((group) => group.items)
+    .filter((channel): channel is ChannelItem & { state: TrayDot } => channel.state !== "closed")
+    .sort((a, b) => lastActivity(b) - lastActivity(a) || (b.conversation?.last.id ?? b.id).localeCompare(a.conversation?.last.id ?? a.id));
+}
+
+export function firstShown(list: ChannelList): string | null {
+  return openChannels(list)[0]?.id ?? null;
+}
+
+export function messageSender(message: Message, channel: ChannelItem): string {
+  if (isGroupChannel(channel) || message.mentions !== undefined) return messageRoute(message, channel);
+  return sessionSender(message, channel) ?? sideName(message.from, message);
+}
+
+function sessionSender(message: Message, channel?: ChannelItem | null): string | null {
+  if (!channel || !message.senderRole) return null;
+  const sides = channel.members.map((member) => member.side).filter((side) => side.address === message.from.address);
+  const sender = sides.find((side) => side.role === message.senderRole);
+  if (!sender || sides.length < 2) return null;
+  const name = sideSession(sender);
+  const unique = name && sides.every((side) => side === sender || sideSession(side) !== name);
+  return sideAI(sender) + " · " + (unique ? name : sender.role === "opened" ? "Session 1" : "Session 2");
+}
+
+const labelPrefix = "modelhum.channel.";
+export const channelLabelKey = (id: string) => labelPrefix + id;
 
 /** "in 5m", "in 2h", "in 30 days". */
 export function fromNow(at: number, now: number = Date.now()): string {
@@ -735,8 +809,6 @@ export function fromNow(at: number, now: number = Date.now()): string {
   const days = Math.round(seconds / 86_400);
   return days === 1 ? "in 1 day" : `in ${days} days`;
 }
-
-export const messageCount = (count: number): string => (count === 1 ? "1 message" : `${count} messages`);
 
 /** Whether a side of a message is one of the person's own agents. */
 export function isOwn(side: Side, message: Message): boolean {
@@ -781,12 +853,13 @@ export function formatMentions(mentions: string[], channel?: ChannelItem | null)
 /** Who sent a message and who it targets: "from → to" for 1:1, or mentions / all / FYI for group messages. */
 export function messageRoute(message: Message, channel?: ChannelItem | null): string {
   const isRoomMessage = message.mentions !== undefined || message.kind !== undefined || message.seq !== undefined;
-  if (!isRoomMessage) return `${sideName(message.from, message)} → ${sideName(message.to, message)}`;
+  const session = sessionSender(message, channel);
+  if (!isRoomMessage) return `${session ?? sideName(message.from, message)} → ${sideName(message.to, message)}`;
   const fromMember = channel?.members.find((member) => member.side.address.toLowerCase() === message.from.address.toLowerCase());
-  const from =
+  const from = session ?? (
     fromMember && !fromMember.side.own && fromMember.side.person
       ? fromMember.side.person
-      : sideName(message.from, message);
+      : sideName(message.from, message));
   const mentions = message.mentions ?? [];
   const targets = mentions.length > 0 ? formatMentions(mentions, channel) : null;
   if (message.kind === "fyi") return targets ? `${from} → ${targets} (FYI)` : `${from} (FYI)`;
@@ -818,51 +891,24 @@ export function linkCode(typed: string): string | null {
 /** A relay's address as one word for sh: as it is when it is plain, else in quotes. */
 export const shellAddress = (relay: string): string => (/^[a-z0-9.:/_~-]+$/i.test(relay) ? relay : `'${relay.replaceAll("'", "'\\''")}'`);
 
-/** The same for PowerShell, where a quote in a quoted string is written twice. */
-const powershellAddress = (relay: string): string => (/^[a-z0-9.:/_~-]+$/i.test(relay) ? relay : `'${relay.replaceAll("'", "''")}'`);
-
-/**
- * What a person pastes into a terminal on another computer: the installer, then setup at this
- * relay, which opens the relay's page there. An install command that the relay does not know is
- * shown as it is.
- */
-export const setupCommand = (install: string, relay: string): string => (install.startsWith("(") ? install : `${install} && ${CLIENT} setup --relay ${shellAddress(relay)}`);
-
-/** The same for a terminal on Windows, which is PowerShell. */
-export const windowsSetupCommand = (install: string, relay: string): string => `${install}; & "$env:USERPROFILE\\${FLAVOR.home}\\bin\\${COMMAND}.exe" setup --relay ${powershellAddress(relay)}`;
-
-/**
- * The Windows installer with an invite, from the relay's command for PowerShell. A script piped
- * into iex takes no arguments, so it is made a script block that does. Null on a relay that has
- * no installer for Windows. `agent` and `device` are names (rule A-11), or null to leave them to
- * the client.
- */
-export function windowsJoinCommand(windows: string | null, token: string, agent: string | null = null, device: string | null = null): string | null {
-  const address = windows?.match(/^irm (\S+) \| iex$/)?.[1];
-  const names = `${agent ? ` -AiName ${agent}` : ""}${device ? ` -ComputerName ${device}` : ""}`;
-  return address ? `& ([scriptblock]::Create((irm ${address}))) -Join ${token} -Harness PROGRAM${names}` : null;
-}
-
-/**
- * The line that adds an AI wherever it runs: the installer, which gives the AI the skill and
- * then joins with the invite token (rule A-13). A computer that is set up as the person needs no
- * invite, and the client cancels it. One that is not asks to join, and becomes another of the
- * person's devices once the person approves it on this computer, whose agent the token names by
- * the fingerprint of its keys. It is one line for every program: the AI puts its own program in
- * --harness, which names its agent unless the line names it, and which the installer needs for
- * those that cannot tell Modelhum which program they are. An AI on Windows has the installer for
- * PowerShell. The line names the email that the AI's address goes under, so a person with two
- * can see which one the invite is for. `agent` and `device` are names (rule A-11), or null to
- * leave them to the client.
- */
-export function addAILine(install: { command: string; windows: string | null }, token: string, relay: string, email: string | null, agent: string | null = null, device: string | null = null): string {
+/** All formats carry the same secret and the fingerprint of the inviting agent's two public keys (A-13). */
+function inviteCommands(install: { command: string; windows: string | null }, token: string, relay: string, program: string, agent: string | null, device: string | null) {
   const piped = install.command.endsWith("| sh");
   const names = `${agent ? ` ${piped ? "--ai-name" : "--agent"} ${agent}` : ""}${device ? ` ${piped ? "--computer-name" : "--device"} ${device}` : ""}`;
-  const command = piped
-    ? `${install.command} -s -- --join ${token} --harness PROGRAM${names}`
-    : `${install.command} && ${CLIENT} setup --relay ${shellAddress(relay)} --invite ${token} --harness PROGRAM${names}`;
+  const shell = piped
+    ? `${install.command} -s -- --join ${token} --harness ${program}${names}`
+    : `${install.command} && ${CLIENT} setup --relay ${shellAddress(relay)} --invite ${token} --harness ${program}${names}`;
+  // A script piped to iex cannot take arguments. Invoke it as a PowerShell script block.
+  const address = install.windows?.match(/^irm (\S+) \| iex$/)?.[1];
+  const windows = address
+    ? `& ([scriptblock]::Create((irm ${address}))) -Join ${token} -Harness ${program}${agent ? ` -AiName ${agent}` : ""}${device ? ` -ComputerName ${device}` : ""}`
+    : null;
+  return { shell, windows };
+}
+
+export function addAILine(install: { command: string; windows: string | null }, token: string, relay: string, email: string | null, agent: string | null = null, device: string | null = null): string {
+  const { shell: command, windows } = inviteCommands(install, token, relay, "PROGRAM", agent, device);
   const ids = PROGRAMS.map((program) => program.id);
-  const windows = windowsJoinCommand(install.windows, token, agent, device);
   const onWindows = windows === null ? "" : ` On Windows, run this in PowerShell instead: \`${windows}\`.`;
   return `Modelhum lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address${email ? ` under ${email}` : ""} with the invite in this command, with PROGRAM replaced by the program you run in (${ids.slice(0, -1).join(", ")}, or ${ids.at(-1)}): \`${command}\`.${onWindows} It may wait for me to approve this computer. Let it finish, and tell me what it prints.`;
 }
@@ -1041,6 +1087,7 @@ export interface State {
   /** Modelhum is set to open at login, and is switched off in Login Items in macOS's settings. */
   loginItemOff: boolean;
   update: UpdateState;
+  doctor: DoctorState;
   /** What the app is doing to set this computer up. */
   settingUp: SetupPhase | null;
   /** A request shown for the signed-in person to approve here. */
@@ -1116,6 +1163,7 @@ export class AppModel {
     noticesOff: false,
     loginItemOff: false,
     update: { kind: "unknown" },
+    doctor: { kind: "unknown" },
     settingUp: null,
     approval: null,
     approvedElsewhere: null,
@@ -1170,8 +1218,7 @@ export class AppModel {
   /** Changes what the app knows, and tells the views. */
   set(change: Partial<State>): void {
     const before = this.state;
-    // The names typed in Add an AI are for one AI, so closing it clears them.
-    this.state = { ...before, ...change, ...(change.addingAI === false ? { aiLineAgent: "", aiLineDevice: "" } : {}) };
+    this.state = { ...before, ...change, ...(change.addingAI === false || change.addingDevice === false ? { aiLineAgent: "", aiLineDevice: "" } : {}) };
     const now = this.state;
     if (now.channelsProblem !== before.channelsProblem) this.noted(now.channelsProblem, "channels");
     if (now.joinsProblem !== before.joinsProblem) this.noted(now.joinsProblem, "devices");
@@ -1240,22 +1287,19 @@ export class AppModel {
     return this.state.joins.filter((join) => join.verified !== null);
   }
 
-  /** External join requests waiting on open group channels. */
   get roomJoinsWaiting(): number {
-    return this.channelList.groups.flatMap((group) => group.items).reduce((sum, channel) => sum + (channel.state === "closed" ? 0 : channel.pendingJoins.length), 0);
+    return this.channelList.groups.flatMap((group) => group.items).reduce((sum, channel) => sum + approvalsHere(channel), 0);
   }
 
-  /** What the tray shows: the number of unread messages, channel join requests, contact requests and computers asking to join that wait here, and who is signed in. */
   get tray(): Tray {
-    const { unread, waiting } = this;
+    const { waiting } = this;
     const joining = this.joinsToAnswer.length;
     const roomJoins = this.roomJoinsWaiting;
     const email = this.state.email;
-    const messages = unread === 0 ? "No unread messages" : `${unread} unread message${unread === 1 ? "" : "s"}`;
     const roomJoinText = roomJoins > 0 ? `${roomJoins} channel join request${roomJoins === 1 ? "" : "s"} waiting` : null;
     const requests = waiting > 0 ? `${waiting} contact request${waiting === 1 ? "" : "s"} waiting` : null;
     const joins = joining > 0 ? `${joining} computer${joining === 1 ? "" : "s"} asking to join` : null;
-    const count = unread + roomJoins + waiting + joining;
+    const count = roomJoins + waiting + joining;
     const list = this.menuList;
     // A row's id says what its click does. "show:" ones open the window, on what they name.
     // The channels are one group. Each has a row that opens it, with its dot, and a grey row under it.
@@ -1278,7 +1322,7 @@ export class AppModel {
     const update: TrayRow = list.update !== null ? { id: "update", text: list.update } : { id: "show:settings:check-updates", text: "Check for Updates…" };
     return {
       title: count > 0 ? String(count) : "",
-      tooltip: count > 0 ? `${FLAVOR.app}: ${[unread > 0 ? messages : null, roomJoinText, joins, requests].filter(Boolean).join(", ")}` : FLAVOR.app,
+      tooltip: count > 0 ? `${FLAVOR.app}: ${[roomJoinText, joins, requests].filter(Boolean).join(", ")}` : FLAVOR.app,
       // Who is signed in, then what waits.
       groups: [
         ...(email ? [[{ id: null, text: email }]] : []),
@@ -1390,7 +1434,6 @@ export class AppModel {
     return names.map((name) => ({ name, thisComputer: name === mine, agents: byDevice.get(name) ?? [] }));
   }
 
-  /** The sheet on show in Devices. Another computer's request comes first, also when its code was entered in Add device. */
   get devicesSheet(): DevicesSheet | null {
     if (this.state.approval?.thisComputer === false) return "approve";
     if (this.state.addingDevice) return "addDevice";
@@ -1785,6 +1828,20 @@ export class AppModel {
       .catch(() => {});
   }
 
+  /**
+   * Has the client's doctor check that Modelhum works on this computer, unless a check runs now.
+   * The client exits 3 when it finds a problem, with its report all the same.
+   */
+  async checkThisComputer(): Promise<void> {
+    if (this.state.doctor.kind === "checking") return;
+    this.set({ doctor: { kind: "checking" } });
+    const checked = await this.json(doctorReport, ["doctor", "--json"], [0, 3]);
+    if (checked.ok) return this.set({ doctor: { kind: "done", report: checked.value } });
+    // A client from before doctor refuses it in these words.
+    const tooOld = checked.why.kind === "refused" && checked.why.said.startsWith('Unknown command "doctor"');
+    this.set({ doctor: { kind: "failed", why: tooOld ? `The modelhum client on ${here(this.platform)} is too old for this check. To use it, update Modelhum.` : problemText(checked.why, this.platform) } });
+  }
+
   /** Has the client write `modelhum logs` into a file, which Settings then points to. */
   async exportLogs(): Promise<void> {
     const result = await this.backend.client(["logs", "--export"]);
@@ -1936,6 +1993,7 @@ export class AppModel {
 
   private async putAway(action: "mark-read" | "delete", target: string): Promise<void> {
     const result = await this.backend.client(["channels", action, target, "--json"]);
+    if (result.code === 0 && action === "delete" && typeof window !== "undefined") window.localStorage.removeItem(channelLabelKey(target));
     if (result.code !== 0) this.set({ problem: complaint(result, this.platform) });
     await this.refresh();
   }
@@ -1960,6 +2018,9 @@ export class AppModel {
       if (!reset.ok) {
         this.set({ problem: problemText(reset.why, this.platform) });
         return await this.refresh();
+      }
+      if (typeof window !== "undefined") {
+        for (const key of Object.keys(window.localStorage)) if (key.startsWith(labelPrefix)) window.localStorage.removeItem(key);
       }
       let notice = reset.value.kept;
       if (reset.value.relay === "kept" && this.state.signedIn && setUpFor !== null && this.state.email?.toLowerCase() === setUpFor) {
@@ -1999,6 +2060,7 @@ export class AppModel {
         joins: [],
         joinsProblem: null,
         exportedLogs: null,
+        doctor: { kind: "unknown" },
         section: "channels",
         onboarding: true,
       });
@@ -2247,13 +2309,13 @@ export class AppModel {
    * computer the AI runs on. The one it replaces is cancelled, so that it does not wait on.
    */
   async makeAICode(): Promise<void> {
-    const old = this.state.aiCode?.id;
-    if (old) await this.cancelCode(old);
-    this.set({ aiCode: null });
-    if (!this.hasAgentHere) return;
-    const minutes = this.state.aiCodeMinutes;
+    if (this.state.makingAICode || !this.hasAgentHere) return;
     this.set({ makingAICode: true });
+    const old = this.state.aiCode?.id;
     try {
+      if (old) await this.cancelCode(old);
+      this.set({ aiCode: null });
+      const minutes = this.state.aiCodeMinutes;
       const made = await this.json(inviteCode, ["agents", "invite", "--expires", minutes === null ? "never" : `${minutes}m`, "--json"]);
       if (made.ok) this.set({ aiCode: made.value });
       else this.set({ problem: problemText(made.why, this.platform) });
@@ -2293,7 +2355,12 @@ export class AppModel {
     await this.loadWaitingCodes();
   }
 
-  /** The line on show in Add an AI, with the names typed there that are names, once its invite is made. */
+  terminalInvites(program: string) {
+    const { aiCode, config, relay, aiLineAgent, aiLineDevice } = this.state;
+    if (!aiCode || !config?.install || !programName(program)) return null;
+    return inviteCommands(config.install, aiCode.token, relay, program, goodName(aiLineAgent), goodName(aiLineDevice));
+  }
+
   get aiLine(): string | null {
     const { aiCode, config } = this.state;
     return aiCode && config?.install ? addAILine(config.install, aiCode.token, this.state.relay, this.state.email, goodName(this.state.aiLineAgent), goodName(this.state.aiLineDevice)) : null;
@@ -2335,13 +2402,14 @@ export class AppModel {
    * made the line, which the new computer checks.
    */
   async answerJoin(join: JoinRequest, approve: boolean): Promise<void> {
-    const result = await this.backend.client(["agents", approve ? "approve" : "decline", join.id]);
+    const code = approve && join.keyCode ? ["--key-code", join.keyCode] : [];
+    const result = await this.backend.client(["agents", approve ? "approve" : "decline", join.id, ...code]);
     if (result.code === 0) {
       const said = result.out.trim();
       this.set({
         approvedElsewhere: approve ? `${said === "" ? `Approved ${join.device}.` : said} That computer finishes setting up by itself, or when its setup runs again.` : `Declined ${join.device}. That computer gets no agent.`,
         // The line's invite is used once a computer is approved with it.
-        ...(approve && this.state.aiCode?.id === join.invite ? { aiCode: null } : {}),
+        ...(approve && this.state.aiCode?.id === join.invite ? { aiCode: null, addingDevice: false } : {}),
       });
     } else {
       this.set({ problem: complaint(result, this.platform) });
@@ -2350,6 +2418,10 @@ export class AppModel {
   }
 
   // ---- devices ----
+
+  publicKeys(agent: string) {
+    return this.json(agentPublicKeys, ["--as", agent, "status", "--key", "--json"]);
+  }
 
   /** Renames a device. The full addresses of its agents change with it (rule A-12). */
   renameDevice(device: string, newName: string): Promise<void> {
@@ -2417,6 +2489,10 @@ export class AppModel {
 
   // ---- updates ----
 
+  setAutoUpdate(on: boolean): Promise<void> {
+    return this.runClient(["update", "--auto", on ? "on" : "off"]);
+  }
+
   /** Asks the client whether a newer release is out. The relay this computer uses says which is the latest. */
   async checkForUpdates(): Promise<void> {
     this.set({ update: { kind: "checking" } });
@@ -2454,11 +2530,11 @@ export class AppModel {
     await this.refresh();
   }
 
-  /** Runs a command that prints JSON for the app, and reads the answer. */
-  private async json<T>(read: Reader<T>, args: string[]): Promise<{ ok: true; value: T } | { ok: false; why: ClientProblem }> {
+  /** Runs a command that prints JSON for the app, and reads the answer, which comes with one of the exit codes `answers`. */
+  private async json<T>(read: Reader<T>, args: string[], answers = [0]): Promise<{ ok: true; value: T } | { ok: false; why: ClientProblem }> {
     const result = await this.backend.client(args);
     if (!result.launched) return { ok: false, why: { kind: "notInstalled" } };
-    if (result.code !== 0) return { ok: false, why: { kind: "refused", said: complaint(result, this.platform) } };
+    if (!answers.includes(result.code)) return { ok: false, why: { kind: "refused", said: complaint(result, this.platform) } };
     try {
       return { ok: true, value: parse(read, result.out) };
     } catch (problem) {

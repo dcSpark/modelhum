@@ -5,7 +5,7 @@
 // checkApproval and pinsOf. That says something about the client only while the client decides
 // the same. So this test has Quint make random histories of the model, with a relay that lies in
 // every way the model knows, and at each step gives the client's functions the same inputs, with
-// real Ed25519 and X25519 keys, real secrets, real HMAC proofs and real signatures. What the model
+// real ML-DSA and ML-KEM keys, real secrets, real HMAC proofs and real signatures. What the model
 // decides for those inputs, Quint works out from the model's own definitions. The client has to
 // decide the same: whether a proof checks, whether a request is shown and can be approved, what
 // the statement says and which agents it lists, whether an approval is taken and, when not, for
@@ -320,7 +320,7 @@ function once<T>(made: Map<number, T>, n: number, make: () => T): T {
   return made.get(n)!;
 }
 // Each number that is a key in the model is a pair of real keys, made once. The model's keys
-// { sign: s, box: b } are the Ed25519 key of s with the X25519 key of b, so that the relay can
+// { sign: s, box: b } are the sign key of s with the box key of b, so that the relay can
 // name one agent's signing key with its own box key, as in the model.
 const pairs = new Map<number, AgentKeys>();
 const pairOf = (n: number) => once(pairs, n, newAgentKeys);
@@ -332,7 +332,7 @@ function modelKeys(k: PublicKeys): Keys {
 // Each secret is 16 random bytes, made once. The model's 0, a value made without the secret, is
 // a key that the relay makes and that no line has.
 const secrets = new Map<number, string>();
-const secretOf = (n: number) => once(secrets, n, () => randomBytes(16).toString("base64url"));
+const secretOf = (n: number) => once(secrets, n, () => randomBytes(32).toString("base64url"));
 const joinId = (n: number) => `join_${String(n).padStart(26, "0")}`;
 const joinNumber = (id: string) => Number(id.slice("join_".length));
 
@@ -407,7 +407,8 @@ const kindOf = (m: Checked) => {
 /**
  * Replays one history on the client. `checkedWaits` holds the waits whose every approval was
  * checked in an earlier history: the client's inputs for them are the same, as each model value
- * is the same real one, and statements, proofs and Ed25519 signatures are made the same each time.
+ * is the same real one, statements and proofs are made the same each time, and a signature that
+ * is made again holds as the first one did.
  */
 function replay(states: State[], d: Model, w: World, checkedWaits: Set<string>, tally: Tally): void {
   const first = states[0]!;

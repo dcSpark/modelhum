@@ -13,6 +13,7 @@ import { syncRoomEvents, type ChannelsResponse } from "./room-client.ts";
 import { watcherAtLogin } from "./startup.ts";
 import { updateItself, updateNews } from "./update.ts";
 import { COMMAND, commandWord, FLAVOR } from "./flavor.ts";
+import { answerStartRequests, mayAskToStart } from "./start-session.ts";
 
 const POLL_SECONDS = 25;
 const STALE_MS = 90_000;
@@ -52,6 +53,7 @@ interface Snapshot {
 }
 
 interface AgentWatch extends Snapshot {
+  retry?: string[];
   heartbeat: number;
 }
 
@@ -288,11 +290,11 @@ async function runWatcher(once: boolean): Promise<void> {
   const running = previous !== null && alive(previous.pid) && Date.now() - previous.heartbeat < STALE_MS;
   if (!once && running && previous.pid !== process.pid) return out(`A watcher is already running (process ${previous.pid}).`);
   const state: WatchState = { pid: once && running ? previous.pid : process.pid, version: once && running ? previous.version : VERSION, heartbeat: previous?.heartbeat ?? 0, relay: stored.relay, email: stored.email, agents: {} };
-  const known = new Map<string, Snapshot>();
+  const known = new Map<string, AgentWatch>();
   const notifying: Promise<void>[] = [];
   if (previous && previous.email === stored.email && previous.relay === stored.relay) {
     for (const [agent, last] of Object.entries(previous.agents)) {
-      known.set(agent, cleanSnapshot(last));
+      known.set(agent, { ...cleanSnapshot(last), heartbeat: last.heartbeat, retry: Array.isArray(last.retry) ? last.retry : undefined });
       if (once) state.agents[agent] = last;
     }
   }
@@ -312,18 +314,36 @@ async function runWatcher(once: boolean): Promise<void> {
   function record(agent: string, now: Snapshot): void {
     const seen = [...known.values()];
     const seenIds = new Set(seen.flatMap((snap) => snap.unread.map((i) => i.id)));
-    const fresh = now.unread.filter((i) => !seenIds.has(i.id));
+    const retry = new Set(known.get(agent)?.retry);
+    const fresh = now.unread.filter((i) => !seenIds.has(i.id) || retry.has(i.id));
     const freshRequests = Math.max(0, now.requests - Math.max(0, ...seen.map((snap) => snap.requests)));
-    known.set(agent, now);
-    state.agents[agent] = { heartbeat: Date.now(), ...now };
-    state.heartbeat = Date.now();
+    const current = { ...now, heartbeat: Date.now(), retry: undefined };
+    known.set(agent, current);
+    state.agents[agent] = current;
+    state.heartbeat = current.heartbeat;
     writeAtomic(watchFile(), JSON.stringify(state));
+    const told = tell(agent, fresh, freshRequests).catch((e) => logFailure("watch", 0, e));
+    if (once) notifying.push(told);
+  }
+
+  /** Tells the person of what is new, after the requests to start a session that other devices of theirs sent are answered: those are no news. */
+  async function tell(agent: string, arrived: Item[], freshRequests: number): Promise<void> {
+    let fresh = arrived;
+    if (mayAskToStart(arrived)) {
+      const result = await answerStartRequests(agent, arrived);
+      fresh = arrived.filter((i) => !result.requests.has(i.id) && !result.retry.has(i.id));
+      const current = state.agents[agent];
+      if (current && result.retry.size > 0) {
+        const retry = new Set([...(current.retry ?? []), ...result.retry]);
+        current.retry = current.unread.filter((i) => retry.has(i.id)).map((i) => i.id);
+        writeAtomic(watchFile(), JSON.stringify(state));
+      }
+    }
     if (fresh.length > 0 || freshRequests > 0) {
       const owner = stored.agents[agent]?.keys?.sign.public;
       const ends = loadEnds().filter((end) => end.owner === owner);
       const offered = fresh.filter((i) => !ends.some((end) => end.channel === i.thread)).length;
-      const shown = desktopNotify(`${describe(fresh, freshRequests)}${offered > 0 ? `. Connect an AI session to ${offered === 1 ? "it" : "them"} in Modelhum` : ""}`);
-      if (once) notifying.push(shown);
+      await desktopNotify(`${describe(fresh, freshRequests)}${offered > 0 ? `. Connect an AI session to ${offered === 1 ? "it" : "them"} in Modelhum` : ""}`);
     }
   }
 
@@ -471,12 +491,13 @@ export function serviceInstalled(): boolean {
 }
 
 
-export function watcherState(): { running: boolean; service: boolean; unread: Record<string, string[]> } {
+/** `version` is that of the client that runs the watcher, null when none runs or when it is a client that wrote none. */
+export function watcherState(): { running: boolean; service: boolean; version: string | null; unread: Record<string, string[]> } {
   const installed = serviceInstalled();
   const state = readWatch();
   const running = state !== null && alive(state.pid) && Date.now() - state.heartbeat < STALE_MS;
   const unread = running ? Object.fromEntries(Object.entries(state.agents).map(([agent, last]) => [agent, cleanSnapshot(last).unread.map((i) => i.id)])) : {};
-  return { running, service: installed, unread };
+  return { running, service: installed, version: running ? (state.version ?? null) : null, unread };
 }
 
 /**
@@ -904,7 +925,8 @@ export function dropHooksOf(program: "claude" | "codex"): string | null {
   return dropHooks(target) ? target.file : null;
 }
 
-export function hooksState(): { program: string; name: string; present: boolean; on: boolean; wake: boolean; plugin: string | null }[] {
+/** `twice` says that the settings file has the Modelhum hooks while the plugin is on, so that each hook runs twice. */
+export function hooksState(): { program: string; name: string; present: boolean; on: boolean; wake: boolean; plugin: string | null; twice: boolean }[] {
   return targets().map((target) => {
     let ours: Handler[] = [];
     try {
@@ -913,7 +935,8 @@ export function hooksState(): { program: string; name: string; present: boolean;
     }
     const plugin = target.plugin();
     // Claude Code's plugin has the waiter too, so an idle session wakes.
-    return { program: target.harness, name: target.name, present: existsSync(target.dir), on: ours.length > 0 || plugin !== null, wake: ours.some((h) => h.asyncRewake === true) || (plugin !== null && target.canWake), plugin };
+    const wake = ours.some((h) => h.asyncRewake === true) || (plugin !== null && target.canWake);
+    return { program: target.harness, name: target.name, present: existsSync(target.dir), on: ours.length > 0 || plugin !== null, wake, plugin, twice: plugin !== null && ours.length > 0 };
   });
 }
 

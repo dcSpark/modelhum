@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
-import { idTime, isKey, isPublicKeys, type PublicKeys } from "./seal.ts";
+import { idTime, isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./seal.ts";
 import { FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
 import type { RoomMode } from "./rooms.ts";
 import { emailOf, sameKeys } from "./trust.ts";
@@ -19,6 +19,8 @@ export interface RoomState {
 
 export interface ChannelEnd {
   channel: string;
+  startRequestThread?: string;
+  startRequestId?: string;
   /** The signing key of this machine's agent that this end acts as, which a rename keeps. */
   owner: string;
   /** Whether this end opened the channel (create-channel-here or send --to) or joined it (connect-to-channel). */
@@ -35,6 +37,8 @@ export interface ChannelEnd {
   lastAt: number;
   at: number;
   sent: string[];
+  connectionId?: string;
+  closingIds?: string[];
   seat?: string;
   room?: RoomState;
 }
@@ -60,7 +64,7 @@ const isRoomState = (value: unknown): value is RoomState => {
   const r = value as Partial<RoomState>;
   return (
     typeof r.epoch === "number" && Number.isInteger(r.epoch) && r.epoch >= 1 &&
-    (r.epochHash === undefined || isKey(r.epochHash)) &&
+    (r.epochHash === undefined || isDigest(r.epochHash)) &&
     typeof r.mode === "string" && ROOM_MODES.has(r.mode) &&
     typeof r.membersCount === "number" && Number.isInteger(r.membersCount) && r.membersCount >= 0 &&
     typeof r.lastSeq === "number" && Number.isInteger(r.lastSeq) && r.lastSeq >= 0 &&
@@ -76,7 +80,9 @@ const isEnd = (value: unknown): value is ChannelEnd => {
   const end = value as Partial<ChannelEnd> | null;
   return (
     typeof end?.channel === "string" && THREAD_ID.test(end.channel) &&
-    typeof end.owner === "string" && isKey(end.owner) &&
+    (end.startRequestId === undefined || MESSAGE_ID.test(end.startRequestId)) &&
+    (end.startRequestThread === undefined || THREAD_ID.test(end.startRequestThread)) &&
+    typeof end.owner === "string" && isSignKey(end.owner) &&
     // An end that an earlier client wrote while it sent a channel's join message: a line takes the end again (rule A-21).
     (end as { joining?: unknown }).joining === undefined &&
     (end.role === undefined || end.role === "opened" || end.role === "joined") &&
@@ -128,7 +134,13 @@ export const pendingJoins = (config: Config, channel: string): string[] =>
   rawEnds().filter(isPendingJoin).filter((join) => join.channel === channel && join.owner === config.keys.sign.public).map((join) => join.last);
 
 export function loadEnds(): ChannelEnd[] {
-  return rawEnds().filter(isEnd).map((end) => ({ ...end, peerKeys: isPublicKeys(end.peerKeys) ? end.peerKeys : undefined, sent: Array.isArray(end.sent) ? end.sent.filter((id) => typeof id === "string" && MESSAGE_ID.test(id)) : [] }));
+  const ids = (value: unknown) => Array.isArray(value) ? value.filter((id): id is string => typeof id === "string" && MESSAGE_ID.test(id)) : [];
+  return rawEnds().filter(isEnd).map((end) => ({
+    ...end,
+    peerKeys: isPublicKeys(end.peerKeys) ? end.peerKeys : undefined,
+    sent: ids(end.sent),
+    closingIds: end.closingIds ? ids(end.closingIds) : undefined,
+  }));
 }
 
 /**
@@ -178,7 +190,11 @@ export function updateEnds<T>(change: (ends: ChannelEnd[], pending: PendingJoin[
     const joins = rawEnds().filter(isPendingJoin);
     const result = change(ends, joins);
     const oldest = Date.now() - SENT_KEPT_MS;
-    for (const end of ends) end.sent = end.sent.filter((id) => idTime(id) > oldest);
+    for (const end of ends) {
+      end.sent = end.sent.filter((id) => idTime(id) > oldest);
+      if (end.connectionId && !end.sent.includes(end.connectionId)) delete end.connectionId;
+      if (end.closingIds) end.closingIds = end.closingIds.filter((id) => idTime(id) > oldest);
+    }
     // A pending join stays until its agent takes the joined end of its channel. On a channel to itself, the end that opened it is the agent's too.
     const pending = joins.filter((join) => !ends.some((end) => end.channel === join.channel && end.owner === join.owner && end.role === "joined"));
     writeAtomic(endsFile(), `${JSON.stringify([...ends, ...pending], null, 2)}\n`);
@@ -285,12 +301,15 @@ export async function learn(config: Config, messages: Heard[]): Promise<void> {
   if (apply(loadEnds())) await updateEnds(apply);
 }
 
-export async function noteSent(config: Config, session: string | null, message: { id: string; thread: string; to: string; peerKeys: PublicKeys }): Promise<void> {
+export async function noteSent(config: Config, session: string | null, message: { id: string; thread: string; to: string; peerKeys: PublicKeys; closing?: boolean }): Promise<void> {
   if (endsOf(loadEnds(), message.thread, config).length === 0) return;
   const at = Date.now();
   await updateEnds((ends) => {
     const here = endFor(ends, message.thread, config, session);
-    if (here) here.sent.push(message.id);
+    if (here) {
+      here.sent.push(message.id);
+      if (message.closing) (here.closingIds ??= []).push(message.id);
+    }
     for (const end of endsOf(ends, message.thread, config)) {
       if (!end.peerKeys || sameKeys(end.peerKeys, message.peerKeys)) {
         end.peer = message.to;

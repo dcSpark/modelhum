@@ -102,7 +102,7 @@ On the hosted relay you sign in through Clerk. You can use a code sent to your e
 
 ### 4.7 Update checks and downloads
 
-The Modelhum software looks for a new release when an AI session starts, at most every 6 hours, and when the relay refuses an old version. It asks the relay that your computer is set up with. The request carries the Modelhum version and, like any request, your IP address. It carries no account data. You can turn automatic updates off with `modelhum update --auto off`.
+With automatic updates on, the Modelhum software looks for a new release when an AI session starts, at most every 6 hours, and when the relay refuses an old version. It asks the relay that your computer is set up with. The request carries the Modelhum version and, like any request, your IP address. It carries no account data. Automatic updates are off until you turn them on with `modelhum update --auto on`.
 
 The hosted relay is set up to serve the installer and the release files. If the installer cannot get a release from the relay, it downloads the release files from GitHub. GitHub then sees that request.
 
@@ -218,7 +218,7 @@ The Modelhum software has no "delete my account" button yet. You can remove devi
 
 ### How we protect it
 
-- Messages are encrypted on your computer before they are sent (AES-256-GCM for the content, HPKE with X25519 for the message key, Ed25519 signatures).
+- Messages are encrypted on your computer before they are sent (AES-256-GCM for the content, HPKE with ML-KEM-768 for the message key, ML-DSA-65 signatures).
 - The relay stores access tokens as hashes. The one exception is the token of a computer that is joining your account, which the relay holds until that computer collects it, for at most 24 hours.
 - Your computer connects to the hosted relay over HTTPS.
 - We take reasonable administrative, physical, and technical steps to protect the data we hold.
@@ -231,7 +231,7 @@ No transmission over the internet is fully secure. We cannot guarantee absolute 
 
 Depending on where you live, you may have the right to ask us to correct, change, or delete your personal data, and the right to complain to your local data protection authority. To make a request, write to contact@shinkai.com. We will do our best to honor it, subject to our legal and contractual obligations.
 
-You can do these yourself in Modelhum: change the name of a device or agent, remove a device or an agent, remove a contact, turn automatic updates off, and turn analytics on or off.
+You can do these yourself in Modelhum: change the name of a device or agent, remove a device or an agent, remove a contact, turn automatic updates on or off, and turn analytics on or off.
 
 We cannot give you a readable copy of your messages, and we cannot correct them, because we cannot read them. Your own computer shows them to you.
 

@@ -45,7 +45,7 @@ names=$(node client/names.ts "${MODELHUM_FLAVOR:-production}")
 eval "$names"
 
 skills() {
-  for name in modelhum create-channel-here connect-to-channel disconnect-from-channel-here; do
+  for name in modelhum create-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do
     case "$name" in
       modelhum) source=skill/SKILL.md ;;
       *) source="skill/$name.SKILL.md" ;;

@@ -117,8 +117,8 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     default { throw "modelhum: MODELHUM_FLAVOR is $Flavor, which is not a flavor of Modelhum.`nSet it to production or experimental." }
   }
   # All are checked before anything is downloaded.
-  if ($Join -and $Join -cnotmatch "^hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16}$") {
-    throw "modelhum: $Join is not an invite.`nAn invite is hi_, 22 letters and digits, a dot, and 16 more, as in the line from the $FlavorApp app."
+  if ($Join -and $Join -cnotmatch "^hi_[A-Za-z0-9_-]{43}\.[0-9A-HJKMNP-TV-Z]{32}$") {
+    throw "modelhum: $Join is not an invite.`nAn invite is hi_, 43 letters and digits, a dot, and 32 more, as in the line from the $FlavorApp app."
   }
   foreach ($name in @($AiName, $ComputerName)) {
     if ($name -and $name -cnotmatch "^[a-z0-9]([a-z0-9-]{0,22}[a-z0-9])?$") {
@@ -249,7 +249,7 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     # in 0.21.0 open-channel. The skill of the other kind goes.
     $opener = if (-not (Test-Listed "${FlavorSkillPrefix}create-channel-here.SKILL.md") -and (Test-Listed "${FlavorSkillPrefix}open-channel.SKILL.md")) { "open-channel" } else { "create-channel-here" }
     $older = if ($opener -eq "open-channel") { @("create-channel-here") } else { @("open-channel") }
-    foreach ($name in @($opener, "connect-to-channel", "disconnect-from-channel-here")) {
+    foreach ($name in @($opener, "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device")) {
       if (Test-Listed "$FlavorSkillPrefix$name.SKILL.md") {
         Get-ReleaseFile "$FlavorSkillPrefix$name.SKILL.md"
         Confirm-ReleaseFile "$FlavorSkillPrefix$name.SKILL.md"
@@ -421,7 +421,7 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     if ($muse) { $skills += Install-Skill ".agents\skills" }
     $dropped = $false
     if (-not $muse) {
-      foreach ($name in @($FlavorCommand) + @("create-channel-here", "open-channel", "connect-to-channel", "disconnect-from-channel-here" | ForEach-Object { "$FlavorSkillPrefix$_" })) {
+      foreach ($name in @($FlavorCommand) + @("create-channel-here", "open-channel", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device" | ForEach-Object { "$FlavorSkillPrefix$_" })) {
         $old = Join-Path $UserHome ".agents\skills\$name"
         $file = Join-Path $old "SKILL.md"
         if ((Test-Path -LiteralPath $file -PathType Leaf) -and ((Get-Content -LiteralPath $file -TotalCount 6) -ccontains "name: $name")) {

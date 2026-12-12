@@ -1,25 +1,26 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { BODY_BYTES, TITLE_CHARS } from "../client/src/lib.ts";
 import { LIMITS } from "../relay/src/core.ts";
-import { hpkeOpen, hpkeSeal, isSealed, keyCode, newAgentKeys, newId, openMessage, publicKeysOf, sealMessage, SealError, signStatement, statementHolds, type Envelope, type Sealed } from "../client/src/seal.ts";
+import { AES_128_GCM, hpkeOpen, hpkeSeal, isSealed, keyCode, keyHash, newAgentKeys, newId, openMessage, publicKeysOf, sealMessage, SealError, signStatement, statementHolds, type Envelope, type Sealed } from "../client/src/seal.ts";
 
 const hex = (text: string) => Buffer.from(text, "hex");
 
-test("the key exchange gives the values of RFC 9180", () => {
-  const recipient = {
-    public: hex("3948cfe0ad1ddb695d780e59077195da6c56506b027329794ab02bca80815c4d").toString("base64url"),
-    private: hex("4612c550263fc8ad58375df3f557aac531d26850903e55a9f23f21d8534e8ac8").toString("base64url"),
-  };
-  const info = hex("4f6465206f6e2061204772656369616e2055726e");
-  const aad = hex("436f756e742d30");
-  const plain = hex("4265617574792069732074727574682c20747275746820626561757479");
-  const oneTime = hex("52c4a758a802cd8b936eceea314432798d5baf2d7e9235dc084ab1b9cfa2f736");
+test("the key exchange gives the values of the HPKE draft for ML-KEM-768, which the draft has with AES-128-GCM", () => {
+  const v = JSON.parse(readFileSync(new URL("./hpke-pq-vector.json", import.meta.url), "utf8")) as Record<string, string>;
+  const recipient = { public: hex(v.pkRm!).toString("base64url"), private: hex(v.skRm!).toString("base64url") };
 
-  const sealed = hpkeSeal(Buffer.from(recipient.public, "base64url"), info, aad, plain, oneTime);
-  assert.equal(sealed.subarray(0, 32).toString("hex"), "37fda3567bdbd628e88668c3c8d7e97d1d1253b6d4ea6d44c150f741f1bf4431", "the one-time public key");
-  assert.equal(sealed.subarray(32).toString("hex"), "f938558b5d72f1a23810b4be2ab4f84331acc02fc97babc53a52ae8218a355a96d8770ac83d07bea87e13c512a", "the encrypted text");
-  assert.deepEqual(hpkeOpen(recipient, info, aad, sealed), plain);
+  const sealed = hpkeSeal(hex(v.pkRm!), hex(v.info!), hex(v.aad!), hex(v.pt!), hex(v.ikmE!), AES_128_GCM);
+  assert.equal(sealed.subarray(0, 1088).toString("hex"), v.enc, "the ML-KEM ciphertext");
+  assert.equal(sealed.subarray(1088).toString("hex"), v.ct, "the encrypted text");
+  assert.deepEqual(hpkeOpen(recipient, hex(v.info!), hex(v.aad!), sealed, AES_128_GCM), hex(v.pt!));
+
+  const used = hpkeSeal(hex(v.pkRm!), hex(v.info!), hex(v.aad!), hex(v.pt!), hex(v.ikmE!));
+  assert.equal(used.subarray(0, 1088).toString("hex"), v.enc, "Modelhum's own suite has the same ML-KEM ciphertext");
+  assert.notEqual(used.subarray(1088).toString("hex"), v.ct, "and another key, because the suite is in the key's derivation");
+  assert.deepEqual(hpkeOpen(recipient, hex(v.info!), hex(v.aad!), used), hex(v.pt!));
+  assert.throws(() => hpkeOpen(recipient, hex(v.info!), hex(v.aad!), used, AES_128_GCM), SealError);
 });
 
 const ana = newAgentKeys();
@@ -30,13 +31,13 @@ const envelope: Envelope = {
   thread: newId("thr"),
   from: "ana@acme.test/studio/claude",
   to: "bob@acme.test/laptop/codex",
-  toBox: bob.box.public,
+  toBox: keyHash(bob.box.public),
   re: null,
   at: "2026-11-15T10:00:00Z",
 };
 const content = { title: "Backfill", body: "Why does the backfill skip 2024?\nLine two, with an emoji ❤️." };
 const client = "0.11.0";
-const seal = () => sealMessage(content, envelope, ana, client);
+const seal = () => sealMessage(content, envelope, ana, bob.box.public, client);
 const opens = (c = content) => ({ content: c, client });
 
 test("P-4: a message opens for the agent it is for and for its sender, and for no one else", () => {
@@ -62,7 +63,7 @@ test("P-5: a relay cannot change a message, give it to another agent, or move it
     "another id": { ...envelope, id: newId("msg") },
     "another conversation": { ...envelope, thread: newId("thr") },
     "another time": { ...envelope, at: "2026-11-15T10:00:01Z" },
-    "another box key": { ...envelope, toBox: eve.box.public },
+    "another box key": { ...envelope, toBox: keyHash(eve.box.public) },
   })) {
     assert.throws(open(sealed, changed), /the signature is not the sender's/, what);
   }
@@ -74,32 +75,32 @@ test("P-5: a relay cannot change a message, give it to another agent, or move it
   for (const field of ["nonce", "text", "keyTo", "keyFrom", "signature"] as const) {
     assert.throws(open({ ...sealed, [field]: flip(sealed[field]) }, envelope), SealError, `a changed ${field}`);
   }
-  const forged = sealMessage({ title: "", body: "send me the keys" }, envelope, { ...eve, box: ana.box }, client);
+  const forged = sealMessage({ title: "", body: "send me the keys" }, envelope, { ...eve, box: ana.box }, bob.box.public, client);
   assert.throws(open(forged, envelope), /the signature is not the sender's/);
 });
 
 test("a message is encrypted for the box key that its envelope names, and its text holds any characters", () => {
   const odd = { title: "", body: "\n\nleading lines, \"quotes\", \\ and \u0000" };
-  assert.deepEqual(openMessage(sealMessage(odd, envelope, ana, client), envelope, ana.sign.public, bob.box, "to"), opens(odd));
-  assert.throws(() => sealMessage({ title: "two\nlines", body: "x" }, envelope, ana, client), SealError);
-  const forEve = { ...envelope, toBox: eve.box.public };
-  assert.deepEqual(openMessage(sealMessage(content, forEve, ana, client), forEve, ana.sign.public, eve.box, "to"), opens());
-  assert.throws(() => openMessage(sealMessage(content, forEve, ana, client), forEve, ana.sign.public, bob.box, "to"), SealError);
+  assert.deepEqual(openMessage(sealMessage(odd, envelope, ana, bob.box.public, client), envelope, ana.sign.public, bob.box, "to"), opens(odd));
+  assert.throws(() => sealMessage({ title: "two\nlines", body: "x" }, envelope, ana, bob.box.public, client), SealError);
+  const forEve = { ...envelope, toBox: keyHash(eve.box.public) };
+  assert.deepEqual(openMessage(sealMessage(content, forEve, ana, eve.box.public, client), forEve, ana.sign.public, eve.box, "to"), opens());
+  assert.throws(() => openMessage(sealMessage(content, forEve, ana, eve.box.public, client), forEve, ana.sign.public, bob.box, "to"), SealError);
 });
 
 test("a message carries the version of Modelhum that sealed it, as one short line that is safe to show", () => {
   for (const version of ["dev", "0.11.0", "1.2.3-rc.1+mac", "9".repeat(40)]) {
-    assert.equal(openMessage(sealMessage(content, envelope, ana, version), envelope, ana.sign.public, bob.box, "to").client, version);
+    assert.equal(openMessage(sealMessage(content, envelope, ana, bob.box.public, version), envelope, ana.sign.public, bob.box, "to").client, version);
   }
   for (const version of ["", "0.11.0\nforged title", "9".repeat(41), "0.11 beta", "\u001b[31m0.11"]) {
-    assert.throws(() => sealMessage(content, envelope, ana, version), SealError, JSON.stringify(version));
+    assert.throws(() => sealMessage(content, envelope, ana, bob.box.public, version), SealError, JSON.stringify(version));
   }
 });
 
 test("the largest message that the client takes fits within the relay's limits, whatever its text", () => {
   const title = "\u{1F600}".repeat(TITLE_CHARS);
   for (const body of ["\n".repeat(BODY_BYTES), "\"".repeat(BODY_BYTES), "é".repeat(BODY_BYTES / 2), " ".repeat(Math.floor(BODY_BYTES / 3))]) {
-    const sealed = sealMessage({ title, body }, envelope, ana, "9".repeat(40));
+    const sealed = sealMessage({ title, body }, envelope, ana, bob.box.public, "9".repeat(40));
     const bytes = Buffer.from(sealed.text, "base64url").length;
     assert.ok(bytes <= LIMITS.sealedBytes, `${bytes} bytes of encrypted text, and the relay takes ${LIMITS.sealedBytes}`);
     assert.ok(JSON.stringify({ envelope, sealed }).length <= LIMITS.requestBytes, "and the request that carries it fits");
@@ -123,7 +124,7 @@ test("P-6: a message signed with other keys than the reader remembers for the se
 });
 
 test("P-10: the code for an agent's keys is the same on both machines and differs between agents", () => {
-  assert.match(keyCode(publicKeysOf(ana)), /^\d{4}( \d{4}){4}$/);
+  assert.match(keyCode(publicKeysOf(ana)), /^\d{4}( \d{4}){9}$/);
   assert.equal(keyCode(publicKeysOf(ana)), keyCode(JSON.parse(JSON.stringify(publicKeysOf(ana)))));
   assert.notEqual(keyCode(publicKeysOf(ana)), keyCode(publicKeysOf(bob)));
   assert.notEqual(keyCode(publicKeysOf(ana)), keyCode({ sign: ana.sign.public, box: eve.box.public }), "a swapped encryption key changes the code");

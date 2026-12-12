@@ -1,18 +1,19 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { after, before } from "node:test";
 import assert from "node:assert/strict";
 import type { RelayOptions } from "../relay/src/core.ts";
 import type { FileStore } from "../relay/src/downloads.ts";
 import { flavorNamed } from "../client/src/flavor.ts";
-import { atOf, newId, sealMessage, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
+import { clientCommand } from "../client/src/lib.ts";
+import { atOf, keyHash, newId, sealMessage, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import { serve, sqliteSql } from "../relay/src/node.ts";
 
-export const PROTOCOL_HEADER = { "modelhum-protocol": "4" };
+export const PROTOCOL_HEADER = { "modelhum-protocol": "5" };
 
 const SOURCE = join(import.meta.dirname, "../client/src/modelhum.ts");
 export const [BIN, BIN_ARGS]: [string, string[]] = process.env.MODELHUM_BIN ? [process.env.MODELHUM_BIN, []] : [process.execPath, [SOURCE]];
@@ -58,12 +59,33 @@ export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(r
  * A stand-in for the person's shell, for SHELL. The client starts it as `<shell> -ilc <command>`.
  * It runs `startup`, as a shell runs its startup file, then the command with `path` as PATH, and
  * adds a line to `<shell>.calls` at each start. A machine has no SHELL, so no test starts a real shell.
+ * `name` is the shell's file name, which the client reads to know which shell it is.
  */
-export function fakeShell(folder: string, path: string, startup = "echo 'Welcome back.'"): string {
-  const shell = join(mkdtempSync(join(folder, "shell-")), "sh");
+export function fakeShell(folder: string, path: string, startup = "echo 'Welcome back.'", name = "sh"): string {
+  const shell = join(mkdtempSync(join(folder, "shell-")), name);
   writeFileSync(shell, `#!/bin/sh\nprintf '%s\\n' "$1" >> "$0.calls"\n${startup}\nPATH='${path.replaceAll("'", `'\\''`)}' exec /bin/sh -c "$2"\n`, { mode: 0o755 });
   return shell;
 }
+
+/** This run's PATH without the folders that have a modelhum command, such as the person's own installed client. */
+export const PATH_WITHOUT_MODELHUM = (process.env.PATH ?? "")
+  .split(delimiter)
+  .filter((folder) => folder !== "" && !existsSync(join(folder, "modelhum")))
+  .join(delimiter);
+
+/**
+ * Puts a machine's installed client in place, as a sh script in MODELHUM_HOME/bin that says
+ * `version` and runs this repository's client for the rest. Gives the PATH that has it.
+ */
+export function installClient(who: { home: string }, version: string): string {
+  const quoted = [BIN, ...BIN_ARGS].map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
+  mkdirSync(join(who.home, "bin"), { recursive: true });
+  writeFileSync(join(who.home, "bin", "modelhum"), `#!/bin/sh\nif [ "$1" = version ]; then echo ${version}; exit 0; fi\nexec ${quoted} "$@"\n`, { mode: 0o755 });
+  return `${join(who.home, "bin")}${delimiter}${PATH_WITHOUT_MODELHUM}`;
+}
+
+/** The installed client of a machine, as the machine's messages give it for a terminal. */
+export const commandOn = (who: { home: string; userHome: string }): string => clientCommand(join(who.home, "bin", process.platform === "win32" ? "modelhum.exe" : "modelhum"), who.userHome);
 
 export async function until<T>(check: () => T | null | undefined | false, what: string, timeoutMs = 8000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
@@ -197,7 +219,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     };
     const config = () => JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as StoredConfig;
 
-    const sendRaw = async (agent: string, to: string, content: { title?: string; body: string }, signer?: AgentKeys, client = "dev"): Promise<string> => {
+    const sendRaw = async (agent: string, to: string, content: { title?: string; body: string; reply?: { thread: string; id: string } }, signer?: AgentKeys, client = "dev"): Promise<string> => {
       const { token, keys } = config().agents[agent]!;
       const ask = async (method: string, path: string, body?: object) => {
         const response = await fetch(`${relay.url}${path}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...PROTOCOL_HEADER }, body: body ? JSON.stringify(body) : undefined });
@@ -206,8 +228,8 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       };
       const from = (await ask("GET", "/v1/me")).address as string;
       const found = (await ask("GET", `/v1/keys?address=${encodeURIComponent(to)}`)) as { address: string; keys: PublicKeys };
-      const envelope = { id: newId("msg"), thread: newId("thr"), from, to: found.address, toBox: found.keys.box, re: null, at: atOf(Date.now()) };
-      const sealed = sealMessage({ title: content.title ?? "", body: content.body }, envelope, signer ?? keys, client);
+      const envelope = { id: newId("msg"), thread: content.reply?.thread ?? newId("thr"), from, to: found.address, toBox: keyHash(found.keys.box), re: content.reply?.id ?? null, at: atOf(Date.now()) };
+      const sealed = sealMessage({ title: content.title ?? "", body: content.body }, envelope, signer ?? keys, found.keys.box, client);
       return (await ask("POST", "/v1/messages", { envelope, sealed })).id as string;
     };
     return { home, userHome, notifications: join(root, `${name}-notifications.log`), env: environment, run, ok, start, tty, config, sendRaw };

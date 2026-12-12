@@ -4,16 +4,19 @@ import { analyticsState } from "./telemetry.ts";
 import { connectLine, fullTrust, heldBy, loadEnds, sessionHere, withInstallHint } from "./channels.ts";
 import { listChannelsAndRooms, tryFetchVerifiedRoom, type ChannelsResponse } from "./room-client.ts";
 import { roomFullTrust, type RoomMode } from "./rooms.ts";
+import { fingerprint } from "./join.ts";
 import { keyCode, publicKeysOf } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
 import { hooksState, watcherState } from "./notices.ts";
 import { pluginReview } from "./plugin.ts";
+import { automaticUpdates } from "./update.ts";
+import { remoteSessions, runningSessions } from "./start-session.ts";
 import { finishApproved, type Waiting } from "./link.ts";
 import { appAtLogin, openApp } from "./startup.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
 /** Whether the Modelhum app opens at login. A system without a way to say so has no such thing. */
-function opensAtLogin(): boolean {
+export function opensAtLogin(): boolean {
   try {
     return appAtLogin(appProgram() ?? "").installed();
   } catch {
@@ -63,6 +66,10 @@ interface Status {
    * sends: on, and this build of Modelhum has an address for Sentry, so it sends them.
    */
   analytics: { on: boolean; sends: boolean };
+  /** The person turned automatic updates on for this computer. */
+  autoUpdate: boolean;
+  /** on: the person's other devices can start AI sessions on this computer. modes: they can ask for a wider mode. */
+  remoteSessions: { on: boolean; modes: boolean; running: number };
   rooms?: { id: string; mode: RoomMode; membersCount: number; fullTrust: boolean; closesAt: number | null }[];
 }
 
@@ -93,6 +100,8 @@ async function gather(): Promise<Status> {
     watcher: { running: watcher.running, service: watcher.service },
     menu: { available: appProgram() !== null, atLogin: opensAtLogin() },
     analytics: { on: analytics !== "off", sends: analytics === "sends" },
+    autoUpdate: automaticUpdates(),
+    remoteSessions: { ...remoteSessions(), running: runningSessions().length },
   };
   if (!before) return status;
   const ids = new Map<string, string[]>(Object.entries(watcher.unread));
@@ -184,7 +193,9 @@ export async function status(args: Args): Promise<void> {
   if (flag(args, "key") === "true") {
     const config = await ready();
     const address = fullAddress(config);
-    out(`The key code of ${address} is ${keyCode(publicKeysOf(config.keys))}.\n`);
+    const keys = publicKeysOf(config.keys);
+    if (flag(args, "json") === "true") return out(JSON.stringify({ address, keyCode: keyCode(keys), fingerprint: fingerprint(keys), ...keys }));
+    out(`The key code of ${address} is ${keyCode(keys)}.\n`);
     out(`To see the code that a contact's machine has for this agent, run this there:\n  ${COMMAND} contacts verify ${address}`);
     out("If the two codes are the same, the relay gave out the right keys.");
     return;
@@ -249,6 +260,7 @@ export async function status(args: Args): Promise<void> {
   out(`\nNotices in sessions: ${s.hooks.filter((h) => h.present).map((h) => `${h.name} ${h.on ? `on${h.plugin ? ` (plugin ${h.plugin})` : ""}` : "off"}`).join(", ") || "neither Claude Code nor Codex is on this machine"}.`);
   out(`Watcher: ${s.watcher.running ? "running" : "not running"}${s.watcher.service ? ", starts at login" : ""}.`);
   out(`Analytics: ${!s.analytics.on ? "off" : s.analytics.sends ? "on" : "on, but this build of Modelhum sends nothing"}.`);
+  out(`Sessions that your other devices start here: ${!s.remoteSessions.on ? "off" : `on${s.remoteSessions.modes ? ", also in wider modes" : ""}`}${s.remoteSessions.running > 0 ? `, ${s.remoteSessions.running} running` : ""}.`);
   if (s.setUp && reached) out(`\nTo change which agent an address reaches, run:\n  ${COMMAND} default <address> <agent>`);
   if (stored) hintOwnAgent(stored, s.you && s.agents.some((a) => a.here && a.name === s.you) ? s.you : null);
 }

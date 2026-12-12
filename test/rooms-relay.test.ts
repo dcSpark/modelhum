@@ -26,6 +26,7 @@ import {
   newInviteKey,
   openRoomMessage,
   registration,
+  keyHash,
   sealMessage,
   sealRoomMessage,
   type AgentKeys,
@@ -36,7 +37,7 @@ import {
 import { DAY, FIRST_AGENT, LIMITS, type RoomEventWire, type RoomJoinView, type RoomRef } from "../relay/src/core.ts";
 import { serve, sqliteSql } from "../relay/src/node.ts";
 
-const PROTOCOL = { "modelhum-protocol": "4" };
+const PROTOCOL = { "modelhum-protocol": "5" };
 const NodeWebSocket = WebSocket as unknown as typeof UndiciWebSocket;
 
 let clockOffset = 0;
@@ -157,7 +158,7 @@ function buildMessage(sender: TestAgent, room: string, epoch: number, members: r
     epoch,
     membersHash: membersHash(members),
     from: sender.address,
-    fromSign: sender.keys.sign.public,
+    fromSign: keyHash(sender.keys.sign.public),
     re,
     at: atOf(now()),
   };
@@ -224,11 +225,11 @@ test("promote 1:1 channel blocks v4 messages with 409 channel_promoted, lists ro
     thread,
     from: ana.address,
     to: bob.address,
-    toBox: bob.keys.box.public,
+    toBox: keyHash(bob.keys.box.public),
     re: null,
     at: atOf(now()),
   };
-  const firstSealed = sealMessage({ title: "Hi", body: "1:1 message" }, firstEnv, ana.keys, "0.30.0");
+  const firstSealed = sealMessage({ title: "Hi", body: "1:1 message" }, firstEnv, ana.keys, bob.keys.box.public, "0.30.0");
   await ok("POST", "/v1/messages", ana.token, { envelope: firstEnv, sealed: firstSealed, channel: "join" });
   await ok("POST", `/v1/messages/${firstEnv.id}/read`, bob.token, {});
 
@@ -273,11 +274,11 @@ test("promote 1:1 channel blocks v4 messages with 409 channel_promoted, lists ro
       thread,
       from: sender.address,
       to: peer.address,
-      toBox: peer.keys.box.public,
+      toBox: keyHash(peer.keys.box.public),
       re: firstEnv.id,
       at: atOf(now()),
     };
-    const v4Sealed = sealMessage({ title: "Stale", body: "still v4" }, v4Env, sender.keys, "0.30.0");
+    const v4Sealed = sealMessage({ title: "Stale", body: "still v4" }, v4Env, sender.keys, peer.keys.box.public, "0.30.0");
     const blocked = await req("POST", "/v1/messages", sender.token, { envelope: v4Env, sealed: v4Sealed });
     assert.deepEqual([blocked.status, blocked.body.error], [409, "channel_promoted"]);
   }
@@ -336,11 +337,13 @@ test("own-account self-join with ephemeral invite key auto-upgrades 2->3 to ment
     invites: SignedInviteGrant[];
     pendingJoins: unknown[];
     readSeq: number;
-  }>("GET", `/v1/rooms/${room}?invite=${encodeURIComponent(inv.public)}`, anaLaptop.token);
+  }>("GET", `/v1/rooms/${room}?invite=${keyHash(inv.public)}`, anaLaptop.token);
   assert.equal(peeked.epoch, 2);
   assert.deepEqual(peeked.pendingJoins, []);
   assert.equal(peeked.readSeq, 0);
   assert.equal(verifyMembershipChain(peeked.chain, peeked.invites).ok, true);
+  const withKey = await req("GET", `/v1/rooms/${room}?invite=${encodeURIComponent(inv.public)}`, anaLaptop.token);
+  assert.deepEqual([withKey.status, withKey.body.error], [403, "bad_invite"], "the address names the invite key by SHA-256");
 
   const badDirect: MembershipBody = {
     kind: "room-membership",
@@ -686,7 +689,7 @@ test("max-size 20-member v5 message passes Node HTTP server room request limit",
     epoch: finalBody.epoch,
     membersHash: membersHash(members),
     from: ana.address,
-    fromSign: ana.keys.sign.public,
+    fromSign: keyHash(ana.keys.sign.public),
     re: null,
     at: atOf(now()),
   };
@@ -694,7 +697,7 @@ test("max-size 20-member v5 message passes Node HTTP server room request limit",
     client: "0.30.0",
     kind: "message",
     title: "Big room payload",
-    body: "a".repeat(64 * 1024),
+    body: "a".repeat(256 * 1024),
     mentions: [],
   };
   const sealed = sealRoomMessage(payload, envelope, ana.keys, members.map((m) => m.box));

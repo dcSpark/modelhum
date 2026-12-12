@@ -1,7 +1,7 @@
 import {
-  agentHashOf, base64urlBytes, bearerOf, checkProtocol, HttpError, json, LIMITS, noToken, notAWebSocket, pathOf, readJson, replyOf, ROOM_ROUTES,
+  agentHashOf, bearerOf, checkProtocol, HttpError, json, LIMITS, noToken, notAWebSocket, pathOf, readJson, replyOf, ROOM_ROUTES,
   sendIn, signedRoomMembershipIn, SOCKET_PATH, THREAD_ID, unknownToken,
-  type AccountId, type Directory, type Mailbox, type Reply, type RoomCaller, type Rooms,
+  type AccountId, type Directory, type Mailbox, type Outgoing, type Reply, type RoomCaller, type Rooms,
 } from "./core.ts";
 
 export interface Edge {
@@ -82,15 +82,14 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes, room
 
   async function send(request: Request, tokenHash: string): Promise<Reply> {
     const named = namedAccount(request);
-    let parsed: ReturnType<typeof sendIn>;
+    let parsed: Outgoing;
     try {
       parsed = sendIn(await readJson(request));
     } catch (e) {
       if (!(e instanceof HttpError)) throw e;
       return badSendReply(tokenHash, named, e);
     }
-    const outgoing = { ...parsed, bytes: base64urlBytes(parsed.sealed.text) };
-    return inMailbox(tokenHash, named, (mailbox) => mailbox.send(tokenHash, outgoing), tokenRefused, unknownTokenReply);
+    return inMailbox(tokenHash, named, (mailbox) => mailbox.send(tokenHash, parsed), tokenRefused, unknownTokenReply);
   }
 
   function toMailbox(request: Request, tokenHash: string, call: (mailbox: Pick<Mailbox, "handle" | "watch">, request: Request) => Promise<Response>): Promise<Response> {

@@ -35,7 +35,7 @@ use_flavor() {
 add_release() {
   mkdir -p "$1"
   cp "$2" "$1/$FLAVOR_COMMAND-$os-$arch"
-  for name in modelhum create-channel-here connect-to-channel disconnect-from-channel-here; do
+  for name in modelhum create-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do
     file="$name.SKILL.md" folder="$FLAVOR_SKILL_PREFIX$name"
     if [ "$name" = modelhum ]; then file=SKILL.md folder="$FLAVOR_COMMAND"; fi
     sed "1,6s/^name: $name\$/name: $folder/" "skill/$file" > "$1/$FLAVOR_SKILL_PREFIX$file"
@@ -241,8 +241,8 @@ if [ "$os" = linux ]; then
 fi
 
 cmp -s "$skill" "$work/home/.claude/skills/$FLAVOR_COMMAND/SKILL.md"
-for name in create-channel-here connect-to-channel disconnect-from-channel-here; do cmp -s "$work/release/$FLAVOR_SKILL_PREFIX$name.SKILL.md" "$work/home/.claude/skills/$FLAVOR_SKILL_PREFIX$name/SKILL.md"; done
-for file in SKILL.md create-channel-here.SKILL.md connect-to-channel.SKILL.md disconnect-from-channel-here.SKILL.md; do cmp -s "$work/release/$FLAVOR_SKILL_PREFIX$file" "$work/home/$dir/$file"; done
+for name in create-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do cmp -s "$work/release/$FLAVOR_SKILL_PREFIX$name.SKILL.md" "$work/home/.claude/skills/$FLAVOR_SKILL_PREFIX$name/SKILL.md"; done
+for file in SKILL.md create-channel-here.SKILL.md connect-to-channel.SKILL.md disconnect-from-channel-here.SKILL.md start-session-on-device.SKILL.md; do cmp -s "$work/release/$FLAVOR_SKILL_PREFIX$file" "$work/home/$dir/$file"; done
 if [ -e "$work/home/.hermes" ] || [ -e "$work/home/.agents" ]; then
   echo "FAILED: a skill folder was made for a program that is not on the machine, or in ~/.agents for Codex" >&2
   exit 1
@@ -269,7 +269,7 @@ if [ ! -e "$work/home9/.grok/skills/$FLAVOR_COMMAND/SKILL.md" ] || [ -e "$work/h
 fi
 echo "$said" | grep -q "^  $work/home9/$client setup"
 echo "ok: --harness installs the skill of the program that runs the installer"
-token="hi_AAAAAAAAAAAAAAAAAAAAAA.0123456789ABCDEF"
+token="hi_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.0123456789ABCDEF0123456789ABCDEF"
 reject_arguments() {
   if HOME="$work/home10" MODELHUM_DOWNLOAD_BASE="file://$work/release" sh install.sh "$@" 2>/dev/null || [ -e "$work/home10/$dir" ]; then
     echo "FAILED: the installer took $*" >&2
@@ -277,9 +277,9 @@ reject_arguments() {
   fi
 }
 reject_arguments --join letmein
-reject_arguments --join hi_AAAAAAAAAAAAAAAAAAAAAA
-reject_arguments --join hi_AAAAAAAAAAAAAAAAAAAAAA.0123456789abcdef
-reject_arguments --join hi_AAAAAAAAAAAAAAAAAAAAAA.0123456789ABCDEI
+reject_arguments --join hi_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+reject_arguments --join hi_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.0123456789abcdef0123456789abcdef
+reject_arguments --join hi_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.0123456789ABCDEF0123456789ABCDEI
 reject_arguments --harness clippy
 reject_arguments --yes
 reject_arguments --join "$token" --ai-name Grok

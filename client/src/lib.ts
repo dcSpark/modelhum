@@ -3,8 +3,8 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname, platform, userInfo } from "node:os";
-import { dirname, join } from "node:path";
-import { newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type KeyPair, type PublicKeys, type Statement } from "./seal.ts";
+import { dirname, join, sep } from "node:path";
+import { isBoxKey, isBoxSeed, isSignKey, isSignSeed, newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type PublicKeys, type Statement } from "./seal.ts";
 import { claudePluginOn, claudeSkills } from "./claude.ts";
 import { codexPluginOn } from "./codex.ts";
 import { report, timed, type Failure } from "./telemetry.ts";
@@ -17,7 +17,7 @@ export const VERSION = typeof MODELHUM_VERSION === "string" ? MODELHUM_VERSION :
 export const BUILT_IN_RELAY = typeof MODELHUM_DEFAULT_RELAY === "string" && MODELHUM_DEFAULT_RELAY !== "" ? MODELHUM_DEFAULT_RELAY : "http://localhost:8787";
 
 export const EXIT = { ok: 0, usage: 1, network: 2, refused: 3 } as const;
-export const BODY_BYTES = 64 * 1024;
+export const BODY_BYTES = 256 * 1024;
 export const TITLE_CHARS = 120;
 
 export class Exit extends Error {
@@ -35,16 +35,21 @@ export class Unreachable extends Exit {
   }
 }
 
+let lastWrite: Promise<void> = Promise.resolve();
+
 export function out(line = ""): void {
-  process.stdout.write(`${line}\n`);
+  lastWrite = new Promise((taken) => process.stdout.write(`${line}\n`, () => taken()));
 }
+
+/** Resolves once standard output took all that `out` wrote. */
+export const allWritten = (): Promise<void> => lastWrite;
 
 export interface Args {
   positional: string[];
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["export", "release", "help", "once", "sent", "listen", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes", "full-trust", "fyi", "all"]);
+const BOOLEAN_FLAGS = new Set(["export", "release", "help", "once", "sent", "listen", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes", "full-trust", "fyi", "all", "here"]);
 export const GLOBAL_FLAGS = { as: "MODELHUM_AGENT", harness: "MODELHUM_HARNESS" } as const;
 
 export function parseArgs(argv: string[]): Args {
@@ -122,6 +127,25 @@ export const newMachineId = () => randomBytes(16).toString("base64url");
 
 export const home = () => process.env.MODELHUM_HOME || join(homedir(), FLAVOR.home);
 
+/** The client that the installer puts in place. The plugins' hooks, the MCP server and the Modelhum app run it from here. */
+export const installedClient = () => join(home(), "bin", platform() === "win32" ? "modelhum.exe" : "modelhum");
+
+/** A path under the person's home folder as ~/..., the way the person knows it. */
+export function shown(path: string, own: string = homedir()): string {
+  return path === own || path.startsWith(own + sep) ? `~${path.slice(own.length)}` : path;
+}
+
+/**
+ * The installed client as a terminal of this computer runs it. The installer puts no `modelhum`
+ * on PATH, so a message that a person can act on gives this, and not the name alone. A path that
+ * a shell would split is quoted whole, for sh, or for PowerShell on Windows.
+ */
+export function clientCommand(client: string = installedClient(), own: string = homedir(), system: string = platform()): string {
+  const short = shown(client, own);
+  if (system === "win32") return /^[A-Za-z0-9_.~:\\/-]+$/.test(short) ? short : `& '${client.replaceAll("'", "''")}'`;
+  return /^[A-Za-z0-9_.~/-]+$/.test(short) ? short : `'${client.replaceAll("'", `'\\''`)}'`;
+}
+
 export function appProgram(): string | null {
   const inside = (app: string) => (app.endsWith(".app") ? join(app, "Contents", "MacOS", FLAVOR.appFile) : app);
   if (process.env.MODELHUM_APP) return existsSync(inside(process.env.MODELHUM_APP)) ? inside(process.env.MODELHUM_APP) : null;
@@ -135,7 +159,9 @@ export function appProgram(): string | null {
 }
 export const configPath = () => join(home(), "config.json");
 
-const isPair = (pair: Partial<KeyPair> | undefined): pair is KeyPair => typeof pair?.public === "string" && typeof pair.private === "string";
+/** Keys of another form, such as those from before ML-KEM and ML-DSA, are no keys: settle() then makes new ones and gives them to the relay. */
+const isAgentKeys = (keys: Partial<AgentKeys> | undefined): keys is AgentKeys =>
+  isSignKey(keys?.sign?.public) && isSignSeed(keys.sign.private) && isBoxKey(keys.box?.public) && isBoxSeed(keys.box.private);
 
 export function loadStored(): Stored | null {
   if (!existsSync(configPath())) return null;
@@ -147,7 +173,7 @@ export function loadStored(): Stored | null {
       const agents: Record<string, LocalAgent> = {};
       for (const [name, value] of Object.entries((raw.agents ?? {}) as Record<string, Partial<LocalAgent> | null>)) {
         if (AGENT_NAME.test(name) && value && typeof value.token === "string") {
-          const keys = isPair(value.keys?.sign) && isPair(value.keys.box) ? { sign: value.keys.sign, box: value.keys.box } : undefined;
+          const keys = isAgentKeys(value.keys) ? { sign: value.keys.sign, box: value.keys.box } : undefined;
           agents[name] = { token: value.token, ...(typeof value.for === "string" ? { for: value.for } : {}), ...(keys ? { keys, registered: value.registered === true } : {}) };
         }
       }
@@ -236,6 +262,11 @@ export function actingAgent(stored: Stored): string | null {
   }
   const program = harness();
   if (!program) return names.length === 1 ? names[0]! : null;
+  return agentForProgram(stored, program);
+}
+
+export function agentForProgram(stored: Stored, program: string): string | null {
+  const names = Object.keys(stored.agents);
   const bound = (name: string) => stored.agents[name]!.for;
   return (
     names.find((name) => bound(name) === program) ??
@@ -305,20 +336,25 @@ export function giveSkill(programs: string[]): { given: string[]; missing: strin
   return { given, missing, plugin };
 }
 
+const skillsFolderOf = (program: string): string | null => (program === "claude" ? claudeSkills() : SKILL_FOLDERS[program] ? join(homedir(), SKILL_FOLDERS[program]) : null);
+
+/** The skills that the installer kept a copy of, and that this program's skills folder lacks or has in another version. */
+export function skillsToPut(program: string): { name: string; copy: string; file: string }[] {
+  const folder = skillsFolderOf(program);
+  if (!folder) return [];
+  return SKILLS.map(({ name, kept }) => ({ name, copy: join(home(), kept), file: join(folder, name, "SKILL.md") })).filter(
+    ({ copy, file }) => existsSync(copy) && !(existsSync(file) && readFileSync(file).equals(readFileSync(copy))),
+  );
+}
+
 /** Writes the installer's kept copies of the skills where this program reads skills. Returns the folder when a file changed. */
 export function putSkills(program: string): string | null {
-  const folder = program === "claude" ? claudeSkills() : SKILL_FOLDERS[program] ? join(homedir(), SKILL_FOLDERS[program]) : null;
-  if (!folder) return null;
-  let changed = false;
-  for (const { name, kept } of SKILLS) {
-    const copy = join(home(), kept);
-    const file = join(folder, name, "SKILL.md");
-    if (!existsSync(copy) || (existsSync(file) && readFileSync(file).equals(readFileSync(copy)))) continue;
+  const stale = skillsToPut(program);
+  for (const { copy, file } of stale) {
     mkdirSync(dirname(file), { recursive: true });
     copyFileSync(copy, file);
-    changed = true;
   }
-  return changed ? folder : null;
+  return stale.length > 0 ? skillsFolderOf(program) : null;
 }
 
 export const programList = (programs: string[]): string => {
@@ -675,7 +711,7 @@ export function relayProblem(e: RelayError): string {
  * carries it in a header of this name, and so does each answer of a relay that speaks it. A
  * relay answers a request without it as one from a client from before devices and encryption.
  */
-const PROTOCOL = { header: "modelhum-protocol", version: "4" } as const;
+const PROTOCOL = { header: "modelhum-protocol", version: "5" } as const;
 
 export const relayHeaders = (token?: string, accountId?: string): Record<string, string> => ({
   ...(token ? { authorization: `Bearer ${token}` } : {}),
@@ -750,7 +786,7 @@ async function ask<T>(relay: string, method: string, path: string, opts: Asking,
       const said = "this computer's Modelhum is out of date, and the relay no longer accepts it.";
       throw new Exit(
         EXIT.network,
-        (await updateItself("refused")) ? `${said}\nIt is updating now, in the background.\n\nTry again in a minute.\nTo see how the update goes, run:\n  ${COMMAND} logs` : `${said}\n\nTo update it, run:\n  ${COMMAND} update`,
+        (await updateItself("refused")) ? `${said}\nIt is updating now, in the background.\n\nTry again in a minute.\nTo see how the update goes, run:\n  ${clientCommand()} logs` : `${said}\n\nTo update it, run:\n  ${clientCommand()} update`,
       );
     }
     throw new Exit(EXIT.network, `the relay at ${relay} is older than this version of ${COMMAND}.\nTry again when the relay is updated.`);

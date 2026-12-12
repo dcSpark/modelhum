@@ -52,7 +52,7 @@ after(() => ingest.close());
 const withAddress = () => ({ MODELHUM_SENTRY_DSN: ingest.dsn });
 
 const NOTICE = "\nModelhum sends error reports, timings and log lines to its makers.\nTo turn this off, run:\n  modelhum analytics off\n";
-const tokenIn = (printed: string) => /--invite (hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16})/.exec(printed)![1]!;
+const tokenIn = (printed: string) => /--invite (hi_[A-Za-z0-9_-]{43}\.[0-9A-HJKMNP-TV-Z]{32})/.exec(printed)![1]!;
 
 test("modelhum analytics says the state, and on and off change it, the same way each time", async () => {
   const ana = machine("ana");

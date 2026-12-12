@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { newAgentKeys, newId, publicKeysOf, sealMessage, signStatement, type AgentKeys, type Envelope } from "../client/src/seal.ts";
+import { keyHash, newAgentKeys, newId, publicKeysOf, sealMessage, signStatement, type AgentKeys, type Envelope } from "../client/src/seal.ts";
 import { decideCompared, decideOpen, decideSend, decideTrust, type KeyAnswer, type Pin, type Pins, type Received, type Reader } from "../client/src/trust.ts";
 
 const BOB = "bob@acme.test/studio/claude";
@@ -128,9 +128,11 @@ test("A-14: a reply goes only to the keys of the agent on the other side", () =>
   assert.equal(send(known, HELPER, answer(helper, HELPER, T1), { writer: helper }).do, "send");
 });
 
+/** `change.toBox` is the box key to encrypt for, and the envelope gets its hash. */
 function message(signer: AgentKeys, from: string, change: Partial<Envelope> = {}, says: Partial<Received["relaySays"]> = {}, fromAnswer: KeyAnswer | null = null): Received {
-  const envelope: Envelope = { id: newId("msg"), thread: newId("thr"), from, to: ANA, toBox: me.keys.box.public, re: null, at: T1, ...change };
-  const sealed = sealMessage({ title: "", body: "hello" }, envelope, signer, "dev");
+  const { toBox = me.keys.box.public, ...changed } = change;
+  const envelope: Envelope = { id: newId("msg"), thread: newId("thr"), from, to: ANA, toBox: keyHash(toBox), re: null, at: T1, ...changed };
+  const sealed = sealMessage({ title: "", body: "hello" }, envelope, signer, toBox, "dev");
   return { form: "sealed", sealed, envelope, fromAnswer, relaySays: { id: envelope.id, thread: envelope.thread, re: envelope.re, from, to: ANA, ...says } };
 }
 

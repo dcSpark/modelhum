@@ -17,10 +17,10 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { approvable, checkApproval, fingerprint, inviteId, listedAgents, pinsOf, proofOf, requestOf, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type KnownAgent, type Line, type WaitingJoin } from "./join.ts";
+import { approvable, checkApproval, fingerprint, inviteId, listedAgents, pinsOf, proofOf, requestOf, SECRET_BYTES, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type KnownAgent, type Line, type WaitingJoin } from "./join.ts";
 import { updatePins } from "./keys.ts";
 import { AGENT_NAME, api, enroll, Exit, EXIT, home, identities, identity, locked, newMachineId, NEXT, out, RelayError, throughOutages, who, whoAmI, writeAtomic, type Config, type Machine } from "./lib.ts";
-import { atOf, isKey, isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type AgentKeys } from "./seal.ts";
+import { atOf, isBoxKey, isSignKey, isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type AgentKeys } from "./seal.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
 // ---- invites.json, on the machine that makes invites ---------------------------------------
@@ -91,7 +91,7 @@ const noteAnswered = (id: string): Promise<void> =>
     writeAtomic(answeredPath(), `${JSON.stringify(kept, null, 2)}\n`, 0o600);
   });
 
-/** What `modelhum agents invite --json` prints, and the app puts in the line under Add an AI. */
+/** What `modelhum agents invite --json` prints, and the app puts in the line under Add a device. */
 export interface MadeInvite {
   token: string;
   id: string;
@@ -106,7 +106,7 @@ export interface MadeInvite {
  * sign the approval. `minutes` is undefined for the relay's 15, and null for until it is used.
  */
 export async function makeInvite(config: Config, device: string | undefined, minutes: number | null | undefined): Promise<MadeInvite & { device: string | null }> {
-  const secret = randomBytes(16).toString("base64url");
+  const secret = randomBytes(SECRET_BYTES).toString("base64url");
   const id = inviteId(secret);
   const made = await api<{ email: string; device: string | null; id: string; expires: number | null }>(config.relay, "POST", "/v1/agents/invites", {
     token: config.token,
@@ -215,6 +215,8 @@ export async function approveJoin(machine: Machine, asking: Config, id: string, 
   await forgetInvite(join.invite);
   await noteAnswered(id);
   const answer = await api<{ address: string }>(maker.relay, "POST", "/v1/joins/approve", { token: maker.token, body: { id, statement, signature } });
+  // The computer proved that it holds the line that this machine made, so its keys are the person's (rule A-23).
+  await updatePins((pins) => pinsOf(pins, machine.email, [{ address: answer.address, sign: join.keys.sign, box: join.keys.box }]));
   return answer.address;
 }
 
@@ -246,8 +248,8 @@ function pending(): Pending | null {
   try {
     const p = JSON.parse(readFileSync(pendingPath(), "utf8")) as Partial<Pending>;
     const text = (v: unknown): v is string => typeof v === "string" && v !== "";
-    const pair = (v: unknown) => isKey((v as { public?: unknown } | null)?.public) && typeof (v as { private?: unknown }).private === "string";
-    if (text(p.relay) && text(p.invite) && text(p.fingerprint) && text(p.machine) && text(p.device) && text(p.agent) && (p.program === null || text(p.program)) && pair(p.keys?.sign) && pair(p.keys?.box) && (p.join === null || text(p.join)) && (p.email === null || text(p.email))) {
+    const pair = (v: unknown, isPublic: (key: unknown) => boolean) => isPublic((v as { public?: unknown } | null)?.public) && typeof (v as { private?: unknown }).private === "string";
+    if (text(p.relay) && text(p.invite) && text(p.fingerprint) && text(p.machine) && text(p.device) && text(p.agent) && (p.program === null || text(p.program)) && pair(p.keys?.sign, isSignKey) && pair(p.keys?.box, isBoxKey) && (p.join === null || text(p.join)) && (p.email === null || text(p.email))) {
       return p as Pending;
     }
   } catch {
@@ -277,7 +279,8 @@ const numbered = (name: string, n: number) => (n === 1 ? name : `${name.slice(0,
 /** The request that this computer makes, as join.json holds it. */
 const requestFor = (p: Pending): JoinRequest => requestOf({ secret: "", fingerprint: p.fingerprint, invite: p.invite }, p, publicKeysOf(p.keys));
 
-const NEW_LINE = `Ask the person for a new line.\nThey make one in the ${FLAVOR.app} app under Add an AI, or on a machine that is set up with:\n  ${COMMAND} agents invite`;
+export const INVITE_HELP = `In the ${FLAVOR.app} app, open My Devices, choose Add a device, then Copy invitation.\nOn a machine that is set up, you can also run:\n  ${COMMAND} agents invite`;
+const NEW_LINE = "Ask the person for a new line.\n" + INVITE_HELP;
 
 /** Asks the relay to join with the line, as the device asked for, or, for a name that the computer gave and another machine has, that name with -2, -3 and so on (rule A-15). */
 async function ask(p: Pending, line: Line, chosen: boolean): Promise<Pending> {
@@ -361,7 +364,7 @@ export async function joinWithLine(relay: string, line: Line, asked: Asked, wait
     first = null;
     p = await ask(p, line, asked.chosen);
   }
-  out(`Asked ${p.email} to approve this computer, ${p.device}, as ${p.agent}.\nThey approve it in the ${FLAVOR.app} app on the computer that made the line.\n\nWaiting for the person to approve...`);
+  out(`Asked ${p.email} to approve this computer, ${p.device}, as ${p.agent}.\nThey approve it in the ${FLAVOR.app} app on the computer that made the line.\nThe key code of this computer is ${keyCode(publicKeysOf(p.keys))}.\nAn AI that approves it gives that code.\n\nWaiting for the person to approve...`);
   const until = Date.now() + wait * 1000;
   const joining = p;
   const keepWaiting = throughOutages<Poll>({ state: "waiting" });

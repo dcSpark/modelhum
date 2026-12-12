@@ -22,7 +22,7 @@ function Fail([string]$why) { throw "FAILED: $why" }
 function New-Release([string]$name, [string]$client, [string]$app) {
   $release = New-Folder (Join-Path $work $name)
   Copy-Item -LiteralPath $client -Destination (Join-Path $release $asset)
-  foreach ($skill in @("SKILL.md", "create-channel-here.SKILL.md", "connect-to-channel.SKILL.md", "disconnect-from-channel-here.SKILL.md")) { Copy-Item -LiteralPath (Join-Path $root "skill\$skill") -Destination $release }
+  foreach ($skill in @("SKILL.md", "create-channel-here.SKILL.md", "connect-to-channel.SKILL.md", "disconnect-from-channel-here.SKILL.md", "start-session-on-device.SKILL.md")) { Copy-Item -LiteralPath (Join-Path $root "skill\$skill") -Destination $release }
   if ($app) { Compress-Archive -Path $app -DestinationPath (Join-Path $release $packed) }
   $lines = Get-ChildItem -LiteralPath $release -File | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
   Set-Content -LiteralPath (Join-Path $release "checksums.txt") -Value $lines -Encoding ascii
@@ -60,7 +60,7 @@ try {
   $installed = Join-Path $home1 ".modelhum\bin\modelhum.exe"
   & $installed version | Out-Null
   if ($LASTEXITCODE -ne 0) { Fail "the installed client does not run" }
-  foreach ($skill in @("modelhum", "create-channel-here", "connect-to-channel", "disconnect-from-channel-here")) {
+  foreach ($skill in @("modelhum", "create-channel-here", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device")) {
     if (-not (Test-Path -LiteralPath (Join-Path $home1 ".claude\skills\$skill\SKILL.md"))) { Fail "the skill $skill is missing in .claude\skills" }
   }
   if ((Test-Path -LiteralPath (Join-Path $home1 ".hermes")) -or (Test-Path -LiteralPath (Join-Path $home1 ".agents"))) { Fail "a skill folder was made for a program that is not on the machine, or in .agents for Codex" }
@@ -117,7 +117,7 @@ try {
   # An invite that is not one (an old code too), a program or a name that is not one, and a name
   # without -Join are refused before anything is downloaded.
   $home10 = Join-Path $work "home10"
-  foreach ($wrong in @(@("-Join", "letmein"), @("-Join", "hi_AAAAAAAAAAAAAAAAAAAAAA"), @("-Harness", "clippy"), @("-AiName", "my ai"), @("-ComputerName", "vm"))) {
+  foreach ($wrong in @(@("-Join", "letmein"), @("-Join", "hi_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), @("-Harness", "clippy"), @("-AiName", "my ai"), @("-ComputerName", "vm"))) {
     $refusedArgument = Install $home10 $release @{} $wrong
     if ($refusedArgument.ok -or (Test-Path -LiteralPath (Join-Path $home10 ".modelhum"))) { Fail "the installer took $($wrong -join " ")" }
   }

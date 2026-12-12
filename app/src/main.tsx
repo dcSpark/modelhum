@@ -10,6 +10,7 @@
 // picture is taken of a window that is ready.
 
 import { createRoot } from "react-dom/client";
+import { followAppearance } from "./appearance.ts";
 import type { Backend } from "./backend.ts";
 import { bridgeBackend } from "./bridge.ts";
 import { AppModel } from "./model.ts";
@@ -37,6 +38,7 @@ function backend(): Backend {
 
 /** Starts the window. A function of its own, because an older web view does not wait at the top of a file. */
 async function start(): Promise<void> {
+  followAppearance();
   const around = backend();
   watchForProblems(around);
   // Known before the first drawing, because only macOS draws the window's buttons over the content.

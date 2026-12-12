@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fitDeviceName } from "../client/src/lib.ts";
 import { canonical, fingerprint, parseToken, proofOf, signApproval } from "../client/src/join.ts";
-import { keyCode, newAgentKeys, publicKeysOf, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
+import { isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import type { Mailboxes } from "../relay/src/core.ts";
 import { sqliteSql } from "../relay/src/node.ts";
 import { joinWith, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, threadId, until, waitingJoin, wrapped } from "./harness.ts";
@@ -19,7 +19,7 @@ const withoutSocket = relayAndMachines({ beforeSocket: true });
 const ana = machine("ana");
 const bob = machine("bob");
 
-const CODE = /\d{4}(?: \d{4}){4}/;
+const CODE = /\d{4}(?: \d{4}){9}/;
 const asked = async (token: string, path: string) => (await fetch(`${relay.url}${path}`, { headers: { authorization: `Bearer ${token}`, ...PROTOCOL_HEADER } })).text();
 
 test("setup creates an identity on this machine's device, keeps the token and keys private, and can run twice", async () => {
@@ -145,10 +145,10 @@ test("the client holds a message to the limits that the relay can no longer chec
   assert.equal(long.code, 1);
   assert.match(long.stderr, /a title is one line of at most 120 characters/);
   assert.equal((await ana.run(["send", "--to", "bob@acme.test", "--title", "two\nlines"], "x")).code, 1);
-  const large = await ana.run(["send", "--to", "bob@acme.test"], "x".repeat(64 * 1024 + 1));
+  const large = await ana.run(["send", "--to", "bob@acme.test"], "x".repeat(256 * 1024 + 1));
   assert.equal(large.code, 3);
-  assert.match(large.stderr, /larger than 64 KiB/);
-  for (const text of ["sixteen letters ".repeat(4 * 1024), `${"\n".repeat(64 * 1024 - 1)}x`, `${JSON.stringify(Array.from({ length: 1400 }, (_, i) => ({ id: `item-${i}`, on: true })), null, 2)}`.slice(0, 64 * 1024)]) {
+  assert.match(large.stderr, /larger than 256 KiB/);
+  for (const text of ["sixteen letters ".repeat(16 * 1024), `${"\n".repeat(256 * 1024 - 1)}x`, `${JSON.stringify(Array.from({ length: 5600 }, (_, i) => ({ id: `item-${i}`, on: true })), null, 2)}`.slice(0, 256 * 1024)]) {
     const id = messageId(await ana.ok(["send", "--to", "bob@acme.test", "--title", "é".repeat(120)], text));
     assert.equal(wrapped(await bob.ok(["read", id])), `title: ${"é".repeat(120)}\n\n${text}`);
   }
@@ -331,7 +331,10 @@ test("P-10: contacts verify and status --key print the same code for an agent's 
   const own = await gus.ok(["status", "--key"]);
   assert.match(own, new RegExp(`^The key code of ${GUS} is ${CODE.source}\\.\n\nTo see the code that a contact's machine has for this agent, run this there:\n  modelhum contacts verify ${GUS}\nIf the two codes are the same, the relay gave out the right keys\\.\n$`));
   const code = CODE.exec(own)![0];
-  assert.equal(code, keyCode(publicKeysOf(gus.config().agents.main!.keys)));
+  const keys = publicKeysOf(gus.config().agents.main!.keys);
+  assert.equal(code, keyCode(keys));
+  const publicInfo = JSON.parse(await gus.ok(["--as", "main", "status", "--key", "--json"]));
+  assert.deepEqual(publicInfo, { address: GUS, keyCode: code, fingerprint: fingerprint(keys), ...keys });
   for (const address of [GUS, "gus@acme.test"]) {
     assert.match(await fay.ok(["contacts", "verify", address]), new RegExp(`^The key code that this machine has for ${GUS} is ${code}\\.\n\nTo check it, run this on that agent's machine:\n  modelhum status --key\n[\\s\\S]*\n  modelhum contacts verify ${GUS} --same\n  modelhum contacts verify ${GUS} --differ\n$`));
   }
@@ -472,7 +475,7 @@ test("agents: one person has an agent in Claude Code and one in Codex on one mac
 });
 
 /** The token in a line that modelhum agents invite printed. */
-const tokenIn = (printed: string) => /--invite (hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16})/.exec(printed)![1]!;
+const tokenIn = (printed: string) => /--invite (hi_[A-Za-z0-9_-]{43}\.[0-9A-HJKMNP-TV-Z]{32})/.exec(printed)![1]!;
 
 /** Everything that the relay keeps on disk, to look for what it should never have seen. */
 const relayFiles = () => ["relay.db", "relay.db-wal", "relay.db-shm"].map((f) => join(relay.root, f)).filter(existsSync).map((f) => readFileSync(f).toString("latin1")).join("");
@@ -512,14 +515,14 @@ test("A-13: a computer joins only when the person approves it on the machine tha
     assert.deepEqual(Object.keys(joins[0]!), ["id", "device", "agent", "program", "keyCode", "invite", "asked", "expires", "verified"]);
     const j = joins[0]!;
     assert.deepEqual([j.id, j.device, j.agent, j.program, j.keyCode, j.invite, j.verified], [waiting.id, "hal-cloud", "grok", "grok", keyCode(publicKeysOf(pending.keys)), made.id, true]);
-    assert.match(await hal.ok(["agents", "joins"]), /^Computers that ask to join \(1\):\n {2}join_[0-9A-Z]{26} {2}hal-cloud as grok for Grok, key code \d{4}(?: \d{4}){4}, asked .* UTC, waits until .* UTC\n {4}It holds a line that this machine made\.\n {4}Only when the person says so, approve it with:\n {6}modelhum agents approve join_[0-9A-Z]{26}\n$/);
+    assert.match(await hal.ok(["agents", "joins"]), /^Computers that ask to join \(1\):\n {2}join_[0-9A-Z]{26} {2}hal-cloud as grok for Grok, key code \d{4}(?: \d{4}){9}, asked .* UTC, waits until .* UTC\n {4}It holds a line that this machine made\.\n {4}The person approves it in the Modelhum app, or at a terminal with:\n {6}modelhum agents approve join_[0-9A-Z]{26}\n {4}An AI approves it only with the key code that it read on that computer:\n {6}modelhum agents approve join_[0-9A-Z]{26} --key-code "<code>"\n$/);
 
     assert.equal(await hal.ok(["agents", "approve", waiting.id]), "Approved hal@acme.test/hal-cloud/grok.\n");
     const done = await asking.done;
     assert.equal(done.code, 0, done.stderr);
     assert.match(
       done.stdout,
-      /^Asked hal@acme\.test to approve this computer, hal-cloud, as grok\.\nThey approve it in the Modelhum app on the computer that made the line\.\n\nWaiting for the person to approve\.\.\.\nReady\. You are hal@acme\.test\/hal-cloud\/grok \("Hal"\) on http\S+\.\n\nTo give another AI on this machine its own agent, run:\n {2}modelhum agents add\n\nTo add a contact, run:\n {2}modelhum contacts add <colleague's email>\n$/,
+      /^Asked hal@acme\.test to approve this computer, hal-cloud, as grok\.\nThey approve it in the Modelhum app on the computer that made the line\.\nThe key code of this computer is \d{4}(?: \d{4}){9}\.\nAn AI that approves it gives that code\.\n\nWaiting for the person to approve\.\.\.\nReady\. You are hal@acme\.test\/hal-cloud\/grok \("Hal"\) on http\S+\.\n\nTo give another AI on this machine its own agent, run:\n {2}modelhum agents add\n\nTo add a contact, run:\n {2}modelhum contacts add <colleague's email>\n$/,
     );
     // The agent has the keys that the computer made and asked with, and the computer remembers the
     // approving agent's keys, which the line's fingerprint vouched for.
@@ -558,7 +561,7 @@ test("A-13: a computer joins only when the person approves it on the machine tha
     assert.equal(existsSync(join(ana.home, "invites.json")), false, "a cancelled invite's secret is forgotten");
 
     assert.equal((await hal.run(["agents", "invite", "--expires", "soon"])).code, 1);
-    assert.equal((await machine("hal-x").run(["setup", "--invite", `hi_${"A".repeat(22)}`])).code, 1, "a code without a fingerprint is no line");
+    assert.equal((await machine("hal-x").run(["setup", "--invite", `hi_${"A".repeat(43)}`])).code, 1, "a code without a fingerprint is no line");
     assert.equal((await machine("hal-y").run(["setup", "--invite", made.token, "--email", "hal@acme.test"])).code, 1, "a line needs no email");
   } finally {
     front.stop();
@@ -767,7 +770,7 @@ const laptop = machine("bob-laptop");
 test("A-13: one invite joins a machine as a device once the person approves it, and each program on it then adds its own agent with no approval", async () => {
   const invite = await bob.ok(["agents", "invite", "Laptop"]);
   const token = tokenIn(invite);
-  assert.match(invite, /modelhum setup --relay \S+ --invite hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16} --device laptop\n/);
+  assert.match(invite, /modelhum setup --relay \S+ --invite hi_[A-Za-z0-9_-]{43}\.[0-9A-HJKMNP-TV-Z]{32} --device laptop\n/);
   assert.match(invite, /The line works once, until \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
   assert.match(invite, /That machine becomes the device laptop\./);
   const own = await bob.run(["agents", "invite", "bob"]);
@@ -785,7 +788,7 @@ test("A-13: one invite joins a machine as a device once the person approves it, 
   assert.equal((await bob.run(["agents", "invite", "laptop"])).code, 3, "nor one that another machine joined as");
   const again = await machine("thief").run(["setup", "--invite", token, "--device", "laptop"]);
   assert.equal(again.code, 3);
-  assert.match(again.stderr, /^modelhum: the invite in this line no longer works\.\nIt was used or cancelled, or it expired\.\n\nAsk the person for a new line\.\nThey make one in the Modelhum app under Add an AI, or on a machine that is set up with:\n {2}modelhum agents invite\n$/);
+  assert.match(again.stderr, /^modelhum: the invite in this line no longer works\.\nIt was used or cancelled, or it expired\.\n\nAsk the person for a new line\.\nIn the Modelhum app, open My Devices, choose Add a device, then Copy invitation\.\nOn a machine that is set up, you can also run:\n {2}modelhum agents invite\n$/);
   const taken = await machine("stranger").run(["setup", "--email", "bob@acme.test"]);
   assert.match(taken.stderr, /already has an account on \S+\.\n\nIf it is yours, run this on a machine that is set up:\n {2}modelhum agents invite </);
 
@@ -998,6 +1001,18 @@ test("P-13: a person at a terminal reads this machine's conversations as plain t
   await ana.ok(["--as", "main", "read", id, "--release"]);
 });
 
+test("the app gets a conversation of more than 64 KiB whole through a pipe", async () => {
+  // Each quote is two bytes in JSON, so the answer is larger than what a pipe takes at once.
+  const body = '"'.repeat(40_000);
+  const id = await bob.sendRaw("desk", "ana@acme.test", { title: "A long one", body });
+  const thread = (JSON.parse(await ana.ok(["channels", "--json"])) as { conversations: { id: string; last: { id: string } }[] }).conversations.find((c) => c.last.id === id)!.id;
+  const printed = await ana.ok(["channels", thread, "--json"]);
+  assert.ok(Buffer.byteLength(printed) > 64 * 1024, `the answer has ${Buffer.byteLength(printed)} bytes`);
+  const one = JSON.parse(printed) as { messages: { id: string; body: string | null }[] };
+  assert.equal(one.messages.find((m) => m.id === id)?.body, body);
+  await ana.ok(["--as", "main", "read", id, "--release"]);
+});
+
 test("an agent named main takes the name of the program it is used from", async () => {
   const eli = machine("eli");
   const inClaude = { CLAUDECODE: "1" };
@@ -1184,4 +1199,22 @@ test("S-4: a change that the account's mailbox does not have yet is no refusal, 
     if (Date.now() > deadline) assert.fail("the change did not take effect once the mailbox could be reached");
     await sleep(50);
   }
+});
+
+test("keys of the form from before ML-KEM and ML-DSA are no keys: the machine makes new ones and gives them to the relay", async () => {
+  const quill = machine("quill");
+  await quill.ok(["setup", "--email", "quill@acme.test"]);
+  const file = join(quill.home, "config.json");
+  const stored = JSON.parse(readFileSync(file, "utf8")) as { agents: Record<string, { token: string; keys: AgentKeys; registered: boolean }> };
+  const first = publicKeysOf(stored.agents.main!.keys);
+  const pair = () => ({ public: randomBytes(32).toString("base64url"), private: randomBytes(32).toString("base64url") });
+  stored.agents.main!.keys = { sign: pair(), box: pair() };
+  writeFileSync(file, JSON.stringify(stored));
+
+  await quill.ok(["status"]);
+  const now = quill.config().agents.main!;
+  assert.ok(isPublicKeys(publicKeysOf(now.keys)), "the machine has keys of the form that is used now");
+  assert.notDeepEqual(publicKeysOf(now.keys), first);
+  assert.equal(now.registered, true);
+  assert.deepEqual((JSON.parse(await asked(now.token, "/v1/me")) as { keys: PublicKeys }).keys, publicKeysOf(now.keys), "and the relay has them");
 });

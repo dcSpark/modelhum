@@ -1,11 +1,21 @@
 # For agents working in this repository
 
+## The relay stores no personal information
+
+This rule comes first. It applies to each change, without a reminder from the person.
+
+- **Never make the relay store personal information.** That is anything about a person or their machines, their other accounts or services, and what they write.
+- **Never make the relay store a secret that it can read or use.** For example a key, a token or an address of another service. The relay keeps a hash of what it only checks, and encrypted text that it cannot open.
+- **Keep such data on the person's own machine.** The client, the watcher or the app holds it and acts with it. The relay carries only a signal.
+- **Do not add to what the relay stores today.** `spec/privacy.md` lists it under "What this does not protect". That list can get shorter. It must not get longer.
+- **If a feature seems to need storage on the relay, stop before you write code.** Tell the person what the relay would store, and give a design that stores nothing there. Build only after the person agrees. Do not build first and name the storage in the report.
+
 ## Nothing may appear on the person's screen
 
 The person works on this computer while you do. Do not open a window, an item in the tray or the menu bar, or a browser on it.
 
-- **Never start the Modelhum app here.** Not Modelhum and not Modelhum Experimental, not by running it, in any of its modes, and not through a test. With `MODELHUM_APP_TESTS=1`, `test/app.test.ts` starts the built app. Do not set it on a person's machine. CI sets it where nobody looks at the screen: see the jobs that build the app in `.github/workflows/build.yml`. CI builds the macOS app on GitHub's hosted Mac, where the app's tests run. On a self-hosted Mac, which may be a person's, they run only when the repository variable `MODELHUM_APP_TESTS_ON_OWN_MAC` is `yes`. To check a change to `app/src-tauri`, push and read those jobs.
-- **The app's window is checked without the app.** `test/app.test.ts` runs the app's own code in Node, and draws the window in headless Chrome, with a stand-in for the program around it (`test/app-backend.ts`). `node test/app-fixture.ts --pictures <folder>` saves pictures of the window to look at. Neither opens anything.
+- **Never start the Modelhum app here.** Not Modelhum and not Modelhum Experimental, not by running it, in any of its modes, and not through a test. With `MODELHUM_APP_TESTS=1`, `test/app.test.ts` starts the built app. Do not set it on a person's machine. CI sets it where nobody looks at the screen: see the jobs that build the app in `.github/workflows/build.yml`. CI builds the macOS app on GitHub's hosted Mac, where the app's tests run. On a self-hosted Mac, which may be a person's, they run only when the repository variable `MODELHUM_APP_TESTS_ON_OWN_MAC` is `yes`. A push builds no app. To check a change to `app/src-tauri`, push its branch, start CI by hand for it with `gh workflow run CI --ref <branch>`, and read those jobs.
+- **The app's window is checked without the app.** `test/app.test.ts` runs the app's own code in Node, and draws the window in headless Chrome, with a stand-in for the program around it (`test/app-backend.ts`). `node test/app-fixture.ts --pictures <folder>` saves pictures of the window to look at, and `--theme light` or `--theme dark` after it sets their theme. Neither opens anything.
 - **A browser is headless Chrome, always.** For example `chrome --headless=new --remote-debugging-port=<port>`, driven over the DevTools protocol. Do not use a browser with a window, a browser pane, or a preview.
 - Building the app (`sh build-app.sh`) opens nothing and is fine. Starting what it built is not. On a Mac, a built `Modelhum.app` or `Modelhum Experimental.app` has the identifier of the installed one, and macOS can open it in the installed one's place. So build into a folder outside the repository when you only check that it builds, and delete the bundle afterwards, also the copy under `app/src-tauri/target`.
 - When you run the tests, a plain `node --test 'test/**/*.test.ts'` is safe: it starts no app.

@@ -8,9 +8,12 @@ import { serve, sqliteSql } from "../relay/src/node.ts";
 import { fakeClerk, windowBuilt, windowServer } from "./app-backend.ts";
 import { eventually, findChrome, launch } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
-import { BIN, BIN_ARGS, messageId, PROTOCOL_HEADER, threadId } from "./harness.ts";
+import { BIN, BIN_ARGS, messageId, PATH_WITHOUT_MODELHUM, PROTOCOL_HEADER, threadId } from "./harness.ts";
+import { startIngest } from "./ingest.ts";
 
 const root = mkdtempSync(join(tmpdir(), "modelhum-app-"));
+// A released app has a Sentry address built in, and so offers the feedback form. A local ingest stands in for Sentry.
+const sentry = await startIngest();
 const sql = sqliteSql(join(root, "relay.db"));
 
 const before = serve({ sql });
@@ -48,7 +51,7 @@ function machine(device: string) {
     // that their real watcher has, so the fixture only writes its definition, as test/harness.ts does.
     MODELHUM_SERVICE_DRY_RUN: "1",
     MODELHUM_AUTO_UPDATE: "off",
-    MODELHUM_SENTRY_DSN: "off",
+    MODELHUM_SENTRY_DSN: sentry.dsn,
     NODE_NO_WARNINGS: "1",
   };
   const run = (agent: string | null, args: string[], stdin = "", extra: Record<string, string> = {}, cwd?: string): Promise<string> =>
@@ -160,6 +163,14 @@ if (folder === undefined) {
   const served = await windowServer();
   const size = { width: 1040, height: 680 };
   const asAna = { ...studio.env, MODELHUM_APP_PERSON_TOKEN: ana.token, MODELHUM_BIN: bin };
+  const theme = process.argv.indexOf("--theme") > 0 ? process.argv[process.argv.indexOf("--theme") + 1] : undefined;
+  if (theme === "light" || theme === "dark") {
+    // The window keeps the person's pick of a theme in the page's storage, which every page of this server shares.
+    // Without a pick, the pictures have the theme of the computer that takes them.
+    const picks = await browser.open(served.page(asAna, "welcome", ["show"]), size);
+    await picks.run(`localStorage.setItem("modelhum.appearance", "${theme}")`);
+    await picks.close();
+  }
   const ready = (page: Awaited<ReturnType<typeof browser.open>>) => eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), "the window", 60_000);
   const save = async (page: Awaited<ReturnType<typeof browser.open>>, name: string) => {
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -183,6 +194,18 @@ if (folder === undefined) {
   await ready(addAI);
   await eventually(() => addAI.run<boolean>(`document.body.textContent.includes("--join hi_")`), "the line with its code");
   await save(addAI, "add-an-ai");
+  // Doctor in Settings, and the screen that its Check opens, with what the doctor found on Ana's
+  // computer, which has no installed client, and AI programs without Modelhum.
+  const doctorRow = `[...document.querySelectorAll(".card")].find((card) => card.querySelector(".label")?.textContent === "Doctor")`;
+  const settings = await browser.open(served.page(asAna, "settings", ["show"]), size);
+  await ready(settings);
+  await settings.run(`${doctorRow}.scrollIntoView({ block: "start" })`);
+  await save(settings, "settings-doctor");
+  const doctor = await browser.open(served.page({ ...asAna, PATH: PATH_WITHOUT_MODELHUM }, "settings", ["show"]), size);
+  await ready(doctor);
+  await doctor.run(`[...${doctorRow}.querySelectorAll("button")].find((button) => button.textContent === "Check").click()`);
+  await eventually(() => doctor.run<boolean>(`document.querySelector(".page").innerText.includes("Check again")`), "the doctor's report");
+  await save(doctor, "doctor");
   // A computer that is not set up, signed in, with its request on show to approve.
   const setup = await browser.open(served.page({ ...fresh.env, MODELHUM_APP_PERSON_TOKEN: person("ana@example.com", "Ana Pérez"), MODELHUM_BIN: bin }, null, ["set-up-here"]), size);
   await ready(setup);
@@ -197,5 +220,6 @@ if (folder === undefined) {
   server.closeAllConnections();
   server.close();
   sql.close();
+  await sentry.close();
   rmSync(root, { recursive: true, force: true });
 }
