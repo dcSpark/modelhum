@@ -22,7 +22,23 @@ export function isNewer(latest: string, current: string): boolean {
     const difference = Number(there[part]) - Number(here[part]);
     if (difference !== 0) return difference > 0;
   }
-  return there[4] === undefined && here[4] !== undefined;
+  if (there[4] === undefined || here[4] === undefined) return there[4] === undefined && here[4] !== undefined;
+  return laterPrerelease(there[4].slice(1), here[4].slice(1));
+}
+
+/** Semantic Versioning's order of two prerelease parts, such as dev.10 after dev.9: https://semver.org/#spec-item-11 */
+function laterPrerelease(there: string, here: string): boolean {
+  const a = there.split("."), b = here.split(".");
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i], y = b[i];
+    if (x === undefined || y === undefined) return y === undefined;
+    if (x === y) continue;
+    const xNumber = /^\d+$/.test(x), yNumber = /^\d+$/.test(y);
+    if (xNumber && yNumber) return Number(x) > Number(y);
+    if (xNumber || yNumber) return yNumber;
+    return x > y;
+  }
+  return false;
 }
 
 async function text(url: string, what: string): Promise<string> {
@@ -209,7 +225,8 @@ function changeAuto<T>(change: (state: AutoUpdate) => T): Promise<T> {
 }
 
 /** A build from source, or one for a test, never replaces the installed release by itself. */
-export const isRelease = /^\d+\.\d+\.\d+$/.test(VERSION);
+/** A release of production, or a build of main for Modelhum Dev, such as 0.44.0-dev.57. */
+export const isRelease = /^\d+\.\d+\.\d+(-dev\.\d+)?$/.test(VERSION);
 const autoOff = () => !isRelease || process.env.MODELHUM_AUTO_UPDATE === "off";
 const updating = (state: AutoUpdate) => state.running !== null && Date.now() - state.lookedAt < INSTALL_MINUTES * 60_000 && alive(state.running);
 

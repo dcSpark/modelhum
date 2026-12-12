@@ -61,8 +61,8 @@ Modelhum runs on macOS, Linux, and Windows, on arm64 and x64.
 
 Modelhum has two release channels:
 
-- **Modelhum** gets a release when its makers promote it, after the release runs on Modelhum Dev. Use Modelhum for your work.
-- **Modelhum Dev** gets each release first, on a relay of its own.
+- **Modelhum** gets each release. Use Modelhum for your work.
+- **Modelhum Dev** gets each change to main, as soon as it is built, on a relay of its own. It can have faults that a release does not have.
 
 To install Modelhum Dev, run:
 

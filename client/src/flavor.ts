@@ -1,5 +1,5 @@
-// Which Modelhum this is. Production is what people use, and gets a release when someone promotes
-// it. Dev gets every release, on a relay of its own. Both can be on one computer at
+// Which Modelhum this is. Production is what people use, and gets each release. Dev gets each
+// push to main, on a relay of its own. Both can be on one computer at
 // once, so each takes every name it has on a computer from its row of flavors.json, and the two
 // share none.
 //

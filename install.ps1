@@ -206,7 +206,8 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
           if (Get-FromAddress $base "checksums.txt") { $source = "address" }
         }
       }
-      if (-not $source) {
+      # Only production's releases are on GitHub. A build of main for Modelhum Dev is only on R2.
+      if (-not $source -and $Flavor -eq "production") {
         $base = if ($Version -eq "latest") { "https://github.com/$Repo/releases/latest/download" } else { "https://github.com/$Repo/releases/download/$Version" }
         if (Get-FromAddress $base "checksums.txt") {
           $source = "address"
@@ -217,7 +218,7 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     }
     if (-not $source) {
       $looked = if ($env:MODELHUM_DOWNLOAD_BASE) { "Looked at $($env:MODELHUM_DOWNLOAD_BASE)" } else {
-        $(if ($Downloads) { "Looked at $Downloads`n" } else { "" }) + "Looked at the GitHub repository $Repo.`n`nIf it is not public, install the GitHub CLI, then run:`n  gh auth login"
+        $(if ($Downloads) { "Looked at $Downloads`n" } else { "" }) + $(if ($Flavor -eq "production") { "Looked at the GitHub repository $Repo.`n`nIf it is not public, install the GitHub CLI, then run:`n  gh auth login" } else { "" })
       }
       throw "modelhum: could not find the release's files.`n$looked"
     }

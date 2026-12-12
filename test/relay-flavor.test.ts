@@ -88,8 +88,8 @@ const arch = process.arch === "arm64" ? "arm64" : "x64";
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const root = mkdtempSync(join(tmpdir(), "modelhum-relay-flavor-"));
 
-// One tag holds the files of both flavors. Production's newest release is an older tag, which a
-// promotion has not moved yet.
+// Both flavors' files are in one bucket, and each flavor's key names its own newest tag. Here one
+// tag holds the files of both, and production's key names an older tag.
 function publish(tag: string) {
   const lines: string[] = [];
   for (const name of FLAVOR_NAMES) {

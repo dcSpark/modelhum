@@ -30,8 +30,9 @@ Never contact Sentry from a test or a repro. A test that needs an ingest starts 
 
 [RELEASING.md](RELEASING.md) tells a person how to release.
 
-- **A merge to main deploys no relay.** A `v*` tag starts Release. It builds Modelhum and Modelhum Dev, publishes them as one prerelease, deploys the dev relay, and points `dev/latest` on R2 at the tag. Production gets a release only when a person starts Promote for its tag.
-- **Never start a release or a deploy.** Do not push a tag. Do not run Release, Promote, Relay deploy, Downloads, or E2E. Ask the person.
+- **A merge to main gives Modelhum Dev a build.** The Dev workflow builds Modelhum Dev, deploys the dev relay, and points `dev/latest` on R2 at the build. Production does not change.
+- **A `v*` tag gives production a release.** Release builds Modelhum, publishes it, deploys production's relay, and points `latest` on R2 at the tag.
+- **Never start a release or a deploy.** Do not push a tag. Do not run Release, Dev, Relay deploy, Downloads, or E2E. Ask the person.
 - **Production's names stay as they are.** Installed clients update by production's file names, paths, and labels. Take each flavor's names from `client/src/flavor.ts`, or in sh from `client/names.ts`, and never from a table of your own.
 
 ## How to write

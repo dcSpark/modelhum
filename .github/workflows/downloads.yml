@@ -1,9 +1,10 @@
 name: Downloads
 
-# Puts every file of a release on R2 under its tag, and points "dev/latest" at the tag
-# when the tag is not older than the one it names now. It never moves "latest", which names
-# production's release: Promote moves it. Release calls this workflow, and a person can run it
-# again for a tag.
+# Puts every file of a release on R2 under its tag, and points the flavor's key at the tag when
+# the tag is not older than the one it names now: "latest" for production, "dev/latest" for
+# Modelhum Dev. Release calls it for a production tag, whose files are on its GitHub release.
+# Dev calls it for a build of main, whose files are the artifact "release-files" of the run,
+# because a build of main has no GitHub release. A person can run it again for a production tag.
 #
 # It needs the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. The token needs
 # the permission "Workers R2 Storage: Edit", and R2 has to be switched on for the account, which
@@ -15,17 +16,29 @@ on:
       tag:
         required: true
         type: string
+      flavor:
+        required: true
+        type: string
+      from-run:
+        description: Take the files from the artifact release-files of this run, not from the GitHub release
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       tag:
         description: A published release's tag, such as v0.4.0
         required: true
+      flavor:
+        description: The flavor whose key on R2 names the tag
+        type: choice
+        options: [production]
+        default: production
 
 permissions:
   contents: read
 
 concurrency:
-  group: downloads
+  group: downloads-${{ inputs.flavor }}
   cancel-in-progress: false
 
 jobs:
@@ -36,6 +49,7 @@ jobs:
       WRANGLER_VERSION: 4.160.0
       BUCKET: modelhum-downloads
       TAG: ${{ inputs.tag }}
+      FLAVOR: ${{ inputs.flavor }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       GH_TOKEN: ${{ github.token }}
@@ -68,14 +82,21 @@ jobs:
           echo "$sha  $RUNNER_TEMP/$archive.tar.gz" | sha256sum --check --quiet
           tar -xzf "$RUNNER_TEMP/$archive.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/$archive/bin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.from-run
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/files
       - name: Download the release's files and check them
         working-directory: ${{ runner.temp }}
+        env:
+          FROM_RUN: ${{ inputs.from-run }}
         run: |
           case "$TAG" in
             v[0-9]*) ;;
             *) echo "::error::$TAG is not a release tag. Release tags start with v."; exit 1 ;;
           esac
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir files
+          if [ "$FROM_RUN" != true ]; then gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir files; fi
           cd files
           sha256sum --check checksums.txt
       - name: Make the bucket if it is not there
@@ -88,8 +109,8 @@ jobs:
           if ! npx --yes "wrangler@$WRANGLER_VERSION" r2 bucket info "$BUCKET" > /dev/null 2>&1; then
             npx --yes "wrangler@$WRANGLER_VERSION" r2 bucket create "$BUCKET"
           fi
-      # checksums.txt last: Promote takes the tag's checksums.txt on R2 as the sign that every
-      # file that it names is there.
+      # checksums.txt last, so that a tag's checksums.txt on R2 is the sign that every file that it
+      # names is there.
       - name: Upload the files
         working-directory: ${{ runner.temp }}
         run: |
@@ -98,13 +119,14 @@ jobs:
             npx --yes "wrangler@$WRANGLER_VERSION" r2 object put "$BUCKET/$TAG/$(basename "$file")" --file "$file" --remote
           done
           npx --yes "wrangler@$WRANGLER_VERSION" r2 object put "$BUCKET/$TAG/checksums.txt" --file files/checksums.txt --remote
-      # A run for an older tag, such as a run again, leaves dev on the newer release.
-      - name: Point "dev/latest" at this release when it is not older
+      # A run for an older tag, such as a run again, leaves the flavor on the newer release. sort -V
+      # orders v0.44.0-dev.9 before v0.44.0-dev.10.
+      - name: Point the flavor's key at this release when it is not older
         run: |
-          names=$(node client/names.ts dev)
+          names=$(node client/names.ts "$FLAVOR")
           eval "$names"
           if ! npx --yes "wrangler@$WRANGLER_VERSION" r2 object get "$BUCKET/$FLAVOR_LATEST" --file "$RUNNER_TEMP/current" --remote > "$RUNNER_TEMP/get.log" 2>&1; then
-            echo "::notice::wrangler did not read \"$FLAVOR_LATEST\", which is not there before the first release of dev:"
+            echo "::notice::wrangler did not read \"$FLAVOR_LATEST\", which is not there before the first release of $FLAVOR_APP:"
             cat "$RUNNER_TEMP/get.log"
             : > "$RUNNER_TEMP/current"
           fi

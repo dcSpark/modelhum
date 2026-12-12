@@ -2,69 +2,63 @@
 
 Modelhum has two flavors. `flavors.json` gives all the names of each flavor.
 
-| Flavor | App | Command | Relay | Key on R2 |
-| --- | --- | --- | --- | --- |
-| production | Modelhum | `modelhum` | `https://relay.modelhum.com` | `latest` |
-| dev | Modelhum Dev | `modelhum-dev` | `https://relay-dev.modelhum.com` | `dev/latest` |
-
-Each release tag has the files of both flavors. Dev gets each release. Production gets a release only when a person promotes it.
+| Flavor | App | Command | Relay | Key on R2 | Gets |
+| --- | --- | --- | --- | --- | --- |
+| production | Modelhum | `modelhum` | `https://relay.modelhum.com` | `latest` | each `v*` tag |
+| dev | Modelhum Dev | `modelhum-dev` | `https://relay-dev.modelhum.com` | `dev/latest` | each push to main |
 
 Each flavor's relay answers `/download/latest` with the tag that its key on R2 names. An installed client updates to that tag with the relay's `install.sh`. So the key on R2 and the relay decide what each flavor has.
 
-A merge to main deploys no relay.
+## Modelhum Dev: each push to main
 
-## Make a release
+The Dev workflow starts for each push to main. It does these steps in this sequence:
 
-1. Merge the changes into main.
+1. It names the build `<next>-dev.<run number>`. `<next>` is the newest release tag with its minor number one higher. After `v0.43.0`, a build is `v0.44.0-dev.57`.
+2. It builds the client and the app of Modelhum Dev for each system, signs them, and tests them.
+3. It deploys the dev relay at the commit.
+4. It puts the files on R2 under the build's tag, and points `dev/latest` at it.
+
+A build of main has no git tag and no GitHub release. Its files are on R2, and for 14 days in the run. A newer push stops a run that has not finished. `dev/latest` moves last, so Modelhum Dev stays on the build before it.
+
+To build main again without a push:
+
+```bash
+gh workflow run Dev
+```
+
+## Modelhum: make a release
+
+1. Merge the changes into main, and use them on Modelhum Dev.
 2. Put an annotated tag on the merge commit, and push the tag:
 
    ```bash
-   git tag -a v0.40.0 -m "Modelhum v0.40.0" <merge commit>
-   git push origin v0.40.0
+   git tag -a v0.44.0 -m "Modelhum v0.44.0" <merge commit>
+   git push origin v0.44.0
    ```
 
 The Release workflow starts for the tag. It does these steps in this sequence:
 
-1. It builds the client and the app of each flavor for each system, signs them, and tests them.
-2. It publishes one GitHub release with the files of both flavors. The release is a prerelease.
+1. It builds the client and the app of Modelhum for each system, signs them, and tests them.
+2. It publishes the GitHub release.
 3. It runs the end-to-end tests on the release.
-4. It deploys the dev relay at the tag.
-5. It puts the files on R2 under the tag, and points `dev/latest` at the tag.
+4. It deploys production's relay at the tag.
+5. It puts the files on R2 under the tag, and points `latest` at the tag.
 
-Production does not change.
+A step starts only when the step before it passed. So when a step fails, production stays on the release that it has. If a job fails because of a runner or a service, run the failed jobs of the run again. If the code has the fault, fix it on main and make a new tag.
 
-If a job fails because of a runner or a service, run the failed jobs of the run again. If the code has the fault, fix it on main and make a new tag.
-
-## Give a release to production
-
-Use the release on Modelhum Dev first. Then start the Promote workflow for its tag:
+To go back to an earlier release, deploy its relay, then point `latest` at its tag. Downloads does not move `latest` to an older tag, so write the key yourself:
 
 ```bash
-gh workflow run Promote -f tag=v0.40.0
+gh workflow run "Relay deploy" -f flavor=production -f ref=v0.43.0
+printf 'v0.43.0\n' > latest
+npx wrangler r2 object put modelhum-downloads/latest --file latest --remote
 ```
 
-Promote does these steps in this sequence:
+Before you go back, make sure that the earlier relay can read the data that the later relay stored. For an example of a relay that cannot, see stage 3 in [spec/scale.md](spec/scale.md).
 
-1. It makes sure that the release is published, and that R2 has its files.
-2. It deploys production's relay at the tag.
-3. It points `latest` on R2 at the tag.
-4. It marks the GitHub release as the latest release, and not as a prerelease. `install.sh` uses the latest GitHub release when R2 does not answer.
+## Deploy a fix of production's relay alone
 
-A step starts only when the step before it passed. So when a step fails, production stays on the release that it has. Fix the cause, then run Promote again. Each step gives the same result when it runs again.
-
-To go back to an earlier release, promote its tag. Promote shows the tag that `latest` named before it changed. Promote also deploys the relay of that tag. Before you go back, make sure that the earlier relay can read the data that the later relay stored. For an example of a relay that cannot, see stage 3 in [spec/scale.md](spec/scale.md).
-
-Promote works for tags that Release published with these workflows. A tag from before them has no `.github/scripts/relay-tests.sh`, so the relay deploy stops.
-
-## Deploy a fix of the relay alone
-
-Use the Relay deploy workflow. Deploy the fix to the dev relay first:
-
-```bash
-gh workflow run "Relay deploy" -f flavor=dev -f ref=<commit>
-```
-
-When the dev relay works, deploy the fix to production's relay:
+Use the Relay deploy workflow:
 
 ```bash
 gh workflow run "Relay deploy" -f flavor=production -f ref=<commit>
@@ -72,20 +66,22 @@ gh workflow run "Relay deploy" -f flavor=production -f ref=<commit>
 
 Relay deploy runs the relay's tests at the commit, then deploys. Before you deploy, know these facts:
 
-- The relay serves `install.sh` and `install.ps1` of the commit. Installed clients run that installer when they update. So the installer of the commit must install the release that the flavor's key on R2 names.
-- The next Release or Promote deploys the relay of its tag again. A tag that does not have the fix removes it.
+- The relay serves `install.sh` and `install.ps1` of the commit. Installed clients run that installer when they update. So the installer of the commit must install the release that `latest` names.
+- The next Release deploys the relay of its tag again. A tag that does not have the fix removes it.
+
+The dev relay gets each push to main, so a fix on main reaches it with the next Dev run.
 
 ## Things a person does once
 
-Do these steps before the first release of Modelhum Dev.
+Do these steps before the first build of Modelhum Dev, which the first push to main after this change starts.
 
 ### Cloudflare
 
 - Do not make a DNS record for `relay-dev.modelhum.com`. The deploy makes the Worker `modelhum-relay-dev` and the custom domain `relay-dev.modelhum.com`, in the zone `modelhum.com`, as it does for production's relay. A record with that name can stop the deploy.
 - The deploy uses the API token in `CLOUDFLARE_API_TOKEN`, with the permissions that the deploy of production's relay uses.
-- After the first deploy, make sure that `https://relay-dev.modelhum.com/healthz` answers. Cloudflare's Universal SSL covers only one level of names under `modelhum.com`. If the address has no certificate, look at the certificate of the custom domain in the Cloudflare dashboard.
+- After the first deploy, make sure that `https://relay-dev.modelhum.com/healthz` answers. `relay-dev.modelhum.com` is one level under `modelhum.com`, so Cloudflare's Universal SSL covers it.
 
-The new Worker gets its own Durable Objects, so its accounts and messages are not production's. Both Workers use the bucket `modelhum-downloads`. The first Release makes `dev/latest`.
+The new Worker gets its own Durable Objects, so its accounts and messages are not production's. Both Workers use the bucket `modelhum-downloads`. The first Dev run makes `dev/latest`.
 
 ### Clerk
 
@@ -93,7 +89,7 @@ The dev relay uses the same Clerk application as production's relay, through the
 
 ### GitHub
 
-Nothing is new. Both flavors use the secrets and variables that production uses: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `MODELHUM_JOIN_CODE`, `SENTRY_AUTH_TOKEN`, `MODELHUM_RELAY_URL`, `MODELHUM_CLERK_PUBLISHABLE_KEY`, `MODELHUM_RELAY_SENTRY_DSN`, and the signing secrets. The checks of pull requests keep their names. Only a person with write access can start Promote and Relay deploy.
+Nothing is new. Both flavors use the secrets and variables that production uses: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `MODELHUM_JOIN_CODE`, `SENTRY_AUTH_TOKEN`, `MODELHUM_RELAY_URL`, `MODELHUM_CLERK_PUBLISHABLE_KEY`, `MODELHUM_RELAY_SENTRY_DSN`, and the signing secrets. The checks of pull requests keep their names. Only a person with write access can start Release, Dev, and Relay deploy. A build of main signs and notarizes Modelhum Dev, as a release does, so each push to main uses the macOS runner and Apple's notary service.
 
 ### Sentry
 

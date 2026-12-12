@@ -1,9 +1,9 @@
 name: Release
 
-# For a tag: builds Modelhum and Modelhum Dev, publishes both on one GitHub release, as a
-# prerelease, and runs the end-to-end tests on it. Then it deploys the dev relay at the
-# tag, puts the files on R2, and points "dev/latest" at the tag. Production does not get
-# the release here: Promote gives it to production. See RELEASING.md.
+# For a tag: builds Modelhum, the production flavor, publishes it as a GitHub release, and runs
+# the end-to-end tests on it. Then it deploys production's relay at the tag, puts the files on
+# R2, and points "latest" at the tag. Modelhum Dev gets each push to main instead: see dev.yml
+# and RELEASING.md.
 
 on:
   push:
@@ -62,7 +62,6 @@ jobs:
       sign: true
       client-tests: true
       keep-days: 30
-      flavors: '["production","dev"]'
       targets: >-
         [{"target":"darwin-arm64","runner":"macos-latest","native":true},
          {"target":"darwin-x64","runner":"macos-latest","native":false},
@@ -81,7 +80,7 @@ jobs:
           ref: ${{ env.TAG }}
       - name: Use a home directory of this job's own
         run: mkdir -p "$RUNNER_TEMP/home" && echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
       - name: Fetch gh where the machine has none
@@ -106,10 +105,10 @@ jobs:
           pattern: modelhum-*
           merge-multiple: true
       # The installers refuse a checksums.txt that names a file twice.
-      - name: Add each flavor's skills and plugin, the installers, and checksums
+      - name: Add the skills, the plugin, the installers, and checksums
         run: |
           cp install.sh install.ps1 dist/
-          for flavor in production dev; do MODELHUM_FLAVOR="$flavor" sh build-plugin.sh --release dist; done
+          MODELHUM_FLAVOR=production sh build-plugin.sh --release dist
           cd dist
           sha256sum -- * > checksums.txt
           cat checksums.txt
@@ -119,7 +118,7 @@ jobs:
             v*) ;;
             *) echo "::error::$TAG is not a release tag. Release tags start with v."; exit 1 ;;
           esac
-          gh release create "$TAG" dist/* --title "Modelhum $TAG" --generate-notes --verify-tag --prerelease
+          gh release create "$TAG" dist/* --title "Modelhum $TAG" --generate-notes --verify-tag
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -133,17 +132,17 @@ jobs:
     with:
       tag: ${{ inputs.tag || github.ref_name }}
 
-  # The relay before "dev/latest", as Promote does for production: a relay serves the
-  # clients of the release before it, so a failure here leaves dev as it was.
+  # The relay before "latest": a relay serves the clients of the release before it too, so a
+  # failure here leaves production on the release that it has.
   relay:
-    name: Deploy the dev relay
+    name: Deploy production's relay
     needs: [release, e2e]
     uses: ./.github/workflows/relay-deploy.yml
     secrets: inherit
     permissions:
       contents: read
     with:
-      flavor: dev
+      flavor: production
       ref: ${{ inputs.tag || github.ref_name }}
 
   downloads:
@@ -152,4 +151,5 @@ jobs:
     uses: ./.github/workflows/downloads.yml
     with:
       tag: ${{ inputs.tag || github.ref_name }}
+      flavor: production
     secrets: inherit

@@ -1,8 +1,8 @@
 name: Relay deploy
 
 # Deploys the relay of one flavor of flavors.json at a tag or a commit, after the relay's tests
-# pass there. Release calls it for the dev relay, and Promote for production's. For a fix
-# of the relay alone, start it by hand: see RELEASING.md.
+# pass there. Release calls it for production's relay at a tag, and Dev for the dev relay at each
+# push to main. For a fix of production's relay alone, start it by hand: see RELEASING.md.
 #
 # Each flavor's relay is a Worker of its own, named in flavors.json, so it has Durable Objects of
 # its own, at the address of the flavor's relay. Both Workers use the downloads bucket, and each
@@ -38,7 +38,7 @@ permissions:
 jobs:
   deploy:
     name: Test and deploy the ${{ inputs.flavor }} relay
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     concurrency:
       group: relay-deploy-${{ inputs.flavor }}
       cancel-in-progress: false
@@ -47,11 +47,11 @@ jobs:
       WRANGLER_SEND_METRICS: "false"
       FLAVOR: ${{ inputs.flavor }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
       - uses: ./.github/actions/own-home
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
       - name: Install the npm packages

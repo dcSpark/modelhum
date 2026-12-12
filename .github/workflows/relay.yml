@@ -1,7 +1,8 @@
 name: Relay
 
 # Tests the relay on the Workers runtime, and checks its container image. It deploys no relay:
-# relay-deploy.yml does that, for a release, a promotion, or a fix of the relay alone. See
+# relay-deploy.yml does that: for a release, for each push to main on the dev relay, or for a fix
+# of the relay alone. See
 # RELEASING.md.
 
 on:

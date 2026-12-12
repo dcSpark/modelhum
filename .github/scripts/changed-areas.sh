@@ -27,7 +27,7 @@ else
       # not CI.
       *.md | deprecated/* | .claude/* | .gitignore | spec/flows/*) ;;
       .github/workflows/relay.yml | .github/workflows/relay-deploy.yml | .github/scripts/relay-tests.sh) ;;
-      .github/workflows/release.yml | .github/workflows/downloads.yml | .github/workflows/promote.yml) ;;
+      .github/workflows/release.yml | .github/workflows/dev.yml | .github/workflows/downloads.yml) ;;
       # The models. Their histories also run against the code.
       spec/*.qnt) models=true ;;
       # The app's window and its model, which the tests run in Node, and what they are built with.

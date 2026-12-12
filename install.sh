@@ -203,7 +203,8 @@ else
         ;;
     esac
   fi
-  if [ -z "$source" ]; then
+  # Only production's releases are on GitHub. A build of main for Modelhum Dev is only on R2.
+  if [ -z "$source" ] && [ "$FLAVOR" = production ]; then
     if [ "$VERSION" = latest ]; then
       base="https://github.com/$REPO/releases/latest/download"
     else
@@ -222,8 +223,10 @@ if [ -z "$source" ]; then
     echo "Looked at $MODELHUM_DOWNLOAD_BASE" >&2
   else
     if [ -n "$DOWNLOADS" ]; then echo "Looked at $DOWNLOADS" >&2; fi
-    echo "Looked at the GitHub repository $REPO." >&2
-    printf '\nIf it is not public, install the GitHub CLI, then run:\n  gh auth login\n' >&2
+    if [ "$FLAVOR" = production ]; then
+      echo "Looked at the GitHub repository $REPO." >&2
+      printf '\nIf it is not public, install the GitHub CLI, then run:\n  gh auth login\n' >&2
+    fi
   fi
   exit 1
 fi
