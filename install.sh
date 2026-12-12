@@ -100,7 +100,7 @@
 #                          client meanwhile, and leaves update-pending until the client is in place
 #   MODELHUM_PLUGIN_LATER   1, set by modelhum update, which then runs modelhum plugin update itself and
 #                          shows what it says. The install then leaves that step out
-#   MODELHUM_FLAVOR         production (the default), or experimental for Modelhum Experimental,
+#   MODELHUM_FLAVOR         production (the default), or dev for Modelhum Dev,
 #                          which has its own command, folder, skills, plugin, and app, so that both
 #                          can be on one computer. The names in these notes are production's. A
 #                          relay that serves this script writes its own flavor in as the default
@@ -110,8 +110,8 @@ set -eu
 FLAVOR="${MODELHUM_FLAVOR:-production}"
 case "$FLAVOR" in
   production) FLAVOR_APP="Modelhum" FLAVOR_APP_FILE="Modelhum" FLAVOR_IDENTIFIER="io.dcspark.modelhum" FLAVOR_COMMAND="modelhum" FLAVOR_HOME=".modelhum" FLAVOR_SKILL_PREFIX="" ;;
-  experimental) FLAVOR_APP="Modelhum Experimental" FLAVOR_APP_FILE="Modelhum-Experimental" FLAVOR_IDENTIFIER="io.dcspark.modelhum.experimental" FLAVOR_COMMAND="modelhum-experimental" FLAVOR_HOME=".modelhum-experimental" FLAVOR_SKILL_PREFIX="modelhum-experimental-" ;;
-  *) printf 'modelhum: MODELHUM_FLAVOR is %s, which is not a flavor of Modelhum.\nSet it to production or experimental.\n' "$FLAVOR" >&2; exit 1 ;;
+  dev) FLAVOR_APP="Modelhum Dev" FLAVOR_APP_FILE="Modelhum-Dev" FLAVOR_IDENTIFIER="io.dcspark.modelhum.dev" FLAVOR_COMMAND="modelhum-dev" FLAVOR_HOME=".modelhum-dev" FLAVOR_SKILL_PREFIX="modelhum-dev-" ;;
+  *) printf 'modelhum: MODELHUM_FLAVOR is %s, which is not a flavor of Modelhum.\nSet it to production or dev.\n' "$FLAVOR" >&2; exit 1 ;;
 esac
 
 JOIN=""

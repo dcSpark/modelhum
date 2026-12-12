@@ -1,7 +1,7 @@
 name: Promote
 
 # Gives a release to production, the Modelhum that people use. Release gives each tag to
-# experimental only. A person starts this workflow for a tag that Release published:
+# dev only. A person starts this workflow for a tag that Release published:
 #
 #   gh workflow run Promote -f tag=v0.40.0
 #

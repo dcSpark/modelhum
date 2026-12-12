@@ -1,5 +1,5 @@
 // The two flavors of Modelhum (client/src/flavor.ts): production keeps every name that it had
-// before there were flavors, experimental shares none of them, and no text of the client or of the
+// before there were flavors, dev shares none of them, and no text of the client or of the
 // app's window names production's command or folder in place of the flavor's.
 
 import assert from "node:assert/strict";
@@ -45,23 +45,23 @@ test("production's names are the ones that installed clients, services and plugi
   );
 });
 
-test("experimental has a name of its own for everything that production names on a computer", () => {
-  const experimental = flavorNamed("experimental");
-  assert.equal(experimental.command, "modelhum-experimental");
-  assert.equal(experimental.app, "Modelhum Experimental");
-  assert.equal(experimental.watchLabel, "io.dcspark.modelhum.experimental.watch");
-  assert.equal(experimental.watchUnit, "modelhum-experimental-watch.service");
-  assert.equal(experimental.watchRunValue, "ModelhumExperimentalWatch");
-  assert.equal(experimental.installFrom, "https://experimental.relay.modelhum.com");
+test("dev has a name of its own for everything that production names on a computer", () => {
+  const dev = flavorNamed("dev");
+  assert.equal(dev.command, "modelhum-dev");
+  assert.equal(dev.app, "Modelhum Dev");
+  assert.equal(dev.watchLabel, "io.dcspark.modelhum.dev.watch");
+  assert.equal(dev.watchUnit, "modelhum-dev-watch.service");
+  assert.equal(dev.watchRunValue, "ModelhumDevWatch");
+  assert.equal(dev.installFrom, "https://relay-dev.modelhum.com");
   const production = flavorNamed("production");
   for (const key of Object.keys(production) as (keyof typeof production)[]) {
-    assert.notEqual(experimental[key], production[key], `both flavors have the ${key} ${String(production[key])}`);
+    assert.notEqual(dev[key], production[key], `both flavors have the ${key} ${String(production[key])}`);
   }
   for (const { name, file } of SKILLS) {
-    assert.notEqual(skillFolder(experimental, name), skillFolder(production, name));
-    assert.notEqual(skillReleaseFile(experimental, file), skillReleaseFile(production, file));
+    assert.notEqual(skillFolder(dev, name), skillFolder(production, name));
+    assert.notEqual(skillReleaseFile(dev, file), skillReleaseFile(production, file));
   }
-  assert.throws(() => flavorNamed("nightly"), /production and experimental/);
+  assert.throws(() => flavorNamed("nightly"), /production and dev/);
 });
 
 test("each flavor other than production runs from the source as a file named after its command, which its hooks and services name", () => {

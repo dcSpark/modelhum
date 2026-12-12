@@ -5,6 +5,8 @@ description: Open a Modelhum channel here, and start an AI session that connects
 
 # Start a session on a device
 
+If this computer has both Modelhum and Modelhum Dev, use Modelhum Dev only when the person says "dev". Otherwise, use Modelhum.
+
 This session opens a channel with full trust, a session of Claude Code, Codex, or Antigravity starts with no person at it, and that session connects to the channel. It starts on another of the person's own devices in Modelhum, or on this machine when the person named no device. Modelhum starts it: the watcher on the other device does, so no SSH is necessary.
 
 You start the session yourself. Never give the person a `modelhum connect-to-channel` line to paste in place of that, and do not use the create-channel-here skill in place of this one. Do not ask the person for a yes first: the devices are theirs. When you cannot start the session, stop and tell the person why.

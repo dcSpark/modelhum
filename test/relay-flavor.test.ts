@@ -28,8 +28,8 @@ test("MODELHUM_FLAVOR names a flavor of flavors.json, and each flavor has its ow
     assert.equal(latestKey(name), flavorNamed(name).latest);
   }
   assert.equal(latestKey(), "latest");
-  assert.equal(latestKey("experimental"), "experimental/latest");
-  assert.throws(() => parseFlavor("nightly"), /MODELHUM_FLAVOR is nightly, and Modelhum has only the flavors production and experimental\./);
+  assert.equal(latestKey("dev"), "dev/latest");
+  assert.throws(() => parseFlavor("nightly"), /MODELHUM_FLAVOR is nightly, and Modelhum has only the flavors production and dev\./);
 });
 
 test("each installer has the flavor line that a relay rewrites, once", () => {
@@ -54,32 +54,32 @@ test("a production relay serves the repository's installers, with only its addre
   }
 });
 
-test("an experimental relay serves installers whose flavor is experimental, also where it writes in no address", async () => {
-  const shLine = 'FLAVOR="${MODELHUM_FLAVOR:-experimental}"';
-  const ps1Line = '$Flavor = if ($env:MODELHUM_FLAVOR) { $env:MODELHUM_FLAVOR } else { "experimental" }';
-  const { sh, ps1 } = await served({ flavor: "experimental", publicUrl: "https://experimental.relay.example.com" });
-  assert.equal(sh, withRelay(INSTALLER, "https://experimental.relay.example.com").replace(INSTALLER_FLAVOR_LINE, shLine));
-  assert.equal(ps1, withWindowsRelay(WINDOWS_INSTALLER, "https://experimental.relay.example.com").replace(WINDOWS_INSTALLER_FLAVOR_LINE, ps1Line));
+test("an dev relay serves installers whose flavor is dev, also where it writes in no address", async () => {
+  const shLine = 'FLAVOR="${MODELHUM_FLAVOR:-dev}"';
+  const ps1Line = '$Flavor = if ($env:MODELHUM_FLAVOR) { $env:MODELHUM_FLAVOR } else { "dev" }';
+  const { sh, ps1 } = await served({ flavor: "dev", publicUrl: "https://dev.relay.example.com" });
+  assert.equal(sh, withRelay(INSTALLER, "https://dev.relay.example.com").replace(INSTALLER_FLAVOR_LINE, shLine));
+  assert.equal(ps1, withWindowsRelay(WINDOWS_INSTALLER, "https://dev.relay.example.com").replace(WINDOWS_INSTALLER_FLAVOR_LINE, ps1Line));
   assert.ok(sh.includes(`\n${shLine}\n`));
   assert.ok(ps1.includes(`\n  ${ps1Line}\n`));
 
   // An address that could run something in a script is not written in. The flavor still is.
-  const unsafe = await served({ flavor: "experimental", publicUrl: "https://relay.example.com/$(id)" });
+  const unsafe = await served({ flavor: "dev", publicUrl: "https://relay.example.com/$(id)" });
   assert.equal(unsafe.sh, INSTALLER.replace(INSTALLER_FLAVOR_LINE, shLine));
   assert.equal(unsafe.ps1, WINDOWS_INSTALLER.replace(WINDOWS_INSTALLER_FLAVOR_LINE, ps1Line));
 });
 
-test("an experimental relay's pages give the steps with its own client, and never production's", async () => {
+test("an dev relay's pages give the steps with its own client, and never production's", async () => {
   for (const options of [{}, { clerk, downloads: true }] as Partial<RelayOptions>[]) {
-    const relay = localRelay({ sql: sqliteSql(":memory:"), installScript: INSTALLER, windowsInstallScript: WINDOWS_INSTALLER, flavor: "experimental", publicUrl: "https://experimental.relay.example.com", ...options });
+    const relay = localRelay({ sql: sqliteSql(":memory:"), installScript: INSTALLER, windowsInstallScript: WINDOWS_INSTALLER, flavor: "dev", publicUrl: "https://dev.relay.example.com", ...options });
     const get = async (path: string, accept: string) => (await relay.handle(new Request(`https://relay.test${path}`, { headers: { accept } }))).text();
     const pages = [await get("/", "text/plain"), await get("/", "text/html"), await get("/v1/config", "application/json")];
     if (options.clerk) pages.push(await get("/link", "text/html"));
     for (const page of pages) {
       assert.doesNotMatch(page, /\/\.modelhum\/|\.modelhum\\|[^-]modelhum (setup|agents|contacts)|bin\/modelhum |modelhum\.exe/);
-      assert.match(page, /modelhum-experimental setup/);
+      assert.match(page, /modelhum-dev setup/);
     }
-    assert.match(pages[0]!, /^ {5}~\/\.modelhum-experimental\/bin\/modelhum-experimental contacts add <colleague's email>$/m);
+    assert.match(pages[0]!, /^ {5}~\/\.modelhum-dev\/bin\/modelhum-dev contacts add <colleague's email>$/m);
   }
 });
 
@@ -114,8 +114,8 @@ before(async () => {
   publish("v9.9.8");
   publish("v9.9.9");
   writeFileSync(join(root, "files", "latest"), "v9.9.8\n");
-  mkdirSync(join(root, "files", "experimental"), { recursive: true });
-  writeFileSync(join(root, "files", "experimental", "latest"), "v9.9.9\n");
+  mkdirSync(join(root, "files", "dev"), { recursive: true });
+  writeFileSync(join(root, "files", "dev", "latest"), "v9.9.9\n");
   for (const relay of relays) {
     await new Promise<void>((resolve) => relay.server.listen(0, "127.0.0.1", resolve));
     relay.url = `http://127.0.0.1:${(relay.server.address() as AddressInfo).port}`;
@@ -132,7 +132,7 @@ after(async () => {
 });
 
 test("each relay serves its own flavor's newest release at /download/latest, and the files of that tag", async () => {
-  for (const [flavor, tag] of [["production", "v9.9.8"], ["experimental", "v9.9.9"]] as const) {
+  for (const [flavor, tag] of [["production", "v9.9.8"], ["dev", "v9.9.9"]] as const) {
     const { url } = relayOf(flavor);
     assert.equal(await (await fetch(`${url}/download/latest`)).text(), `${tag}\n`, flavor);
     const sums = await fetch(`${url}/download/latest/checksums.txt`);
@@ -143,8 +143,8 @@ test("each relay serves its own flavor's newest release at /download/latest, and
   }
 });
 
-test("an experimental relay does not fall back to production's latest", async () => {
-  const relay = serve({ sql: sqliteSql(":memory:"), flavor: "experimental" }, memoryStore({ latest: "v9.9.8\n", "v9.9.8/checksums.txt": "sums\n" }));
+test("an dev relay does not fall back to production's latest", async () => {
+  const relay = serve({ sql: sqliteSql(":memory:"), flavor: "dev" }, memoryStore({ latest: "v9.9.8\n", "v9.9.8/checksums.txt": "sums\n" }));
   await new Promise<void>((resolve) => relay.server.listen(0, "127.0.0.1", resolve));
   try {
     const url = `http://127.0.0.1:${(relay.server.address() as AddressInfo).port}`;
@@ -169,7 +169,7 @@ function install(flavor: string, home: string): Promise<{ code: number; out: str
 }
 
 test("each relay's one line installs its own flavor's newest release, from the relay itself", async () => {
-  for (const [flavor, tag] of [["production", "v9.9.8"], ["experimental", "v9.9.9"]] as const) {
+  for (const [flavor, tag] of [["production", "v9.9.8"], ["dev", "v9.9.9"]] as const) {
     const names = flavorNamed(flavor);
     const home = `home-${flavor}`;
     const done = await install(flavor, home);
@@ -178,7 +178,7 @@ test("each relay's one line installs its own flavor's newest release, from the r
     assert.equal(readFileSync(client, "utf8"), `#!/bin/sh\necho ${tag.slice(1)}-${flavor}\n`);
     assert.match(readFileSync(join(root, home, ".claude", "skills", skillFolder(names, "modelhum"), "SKILL.md"), "utf8"), new RegExp(`The skill of ${tag} for ${flavor}`));
     assert.ok(done.out.includes(`\nTo set up this machine, run:\n  ${client} setup --email <your email> --relay ${relayOf(flavor).url}\n`), done.out);
-    const other = flavorNamed(flavor === "production" ? "experimental" : "production");
+    const other = flavorNamed(flavor === "production" ? "dev" : "production");
     assert.equal(existsSync(join(root, home, other.home)), false, `the ${flavor} relay's installer made ${other.home}`);
   }
 });

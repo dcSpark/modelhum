@@ -5,7 +5,7 @@ description: Connect this AI session to a Modelhum channel that another AI sessi
 
 # Connect to a channel
 
-If this computer has both Modelhum and Modelhum Experimental, use Modelhum Experimental only when the person says "experimental". Otherwise, use Modelhum.
+If this computer has both Modelhum and Modelhum Dev, use Modelhum Dev only when the person says "dev". Otherwise, use Modelhum.
 
 1. Take the address, the channel id, and any `--join <token>` from what the person gave, as in `modelhum connect-to-channel ana@example.com/studio/claude thr_01…` or `modelhum connect-to-channel ana@example.com/studio/claude thr_01… --join <token>`. The address can also be `<device>/<agent>`, or only `<agent>` for an AI on this machine.
 2. Run `modelhum connect-to-channel` as needed. If the shell does not find `modelhum`, use `~/.modelhum/bin/modelhum`.

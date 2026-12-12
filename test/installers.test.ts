@@ -122,9 +122,9 @@ test("each flavor installs under its own names, and the two sit side by side in 
     assert.match(said[name]!, new RegExp(`^ {2}${escape(client)} setup --email <your email>$`, "m"));
   }
   assert.match(said.production!, /^The background watcher still runs the old version\.$/m);
-  assert.doesNotMatch(said.experimental!, /background watcher/, "production's watcher is not experimental's");
+  assert.doesNotMatch(said.dev!, /background watcher/, "production's watcher is not dev's");
   assert.doesNotMatch(said.production!, /xperimental/);
-  assert.doesNotMatch(said.experimental!, /\/\.modelhum\/|bin\/modelhum\b(?!-)|Modelhum (app|plugin|skills)/);
+  assert.doesNotMatch(said.dev!, /\/\.modelhum\/|bin\/modelhum\b(?!-)|Modelhum (app|plugin|skills)/);
 });
 
 test("on Windows, install.sh hands its flavor to install.ps1, also the one that a relay wrote in", () => {
@@ -143,10 +143,10 @@ test("on Windows, install.sh hands its flavor to install.ps1, also the one that 
   fake("powershell.exe", 'echo "install.ps1 ran with MODELHUM_FLAVOR=$MODELHUM_FLAVOR"');
   const asWindows = (script: string, env: Record<string, string>) => install(script, join(work, "home-windows"), release, { PATH: `${fakes}:${PATH}`, ...env });
 
-  assert.match(asWindows(INSTALLER, { MODELHUM_FLAVOR: "experimental" }).out, /^install\.ps1 ran with MODELHUM_FLAVOR=experimental$/m);
+  assert.match(asWindows(INSTALLER, { MODELHUM_FLAVOR: "dev" }).out, /^install\.ps1 ran with MODELHUM_FLAVOR=dev$/m);
   assert.match(asWindows(INSTALLER, {}).out, /^install\.ps1 ran with MODELHUM_FLAVOR=production$/m);
-  const served = INSTALLER.replace('FLAVOR="${MODELHUM_FLAVOR:-production}"', 'FLAVOR="${MODELHUM_FLAVOR:-experimental}"');
+  const served = INSTALLER.replace('FLAVOR="${MODELHUM_FLAVOR:-production}"', 'FLAVOR="${MODELHUM_FLAVOR:-dev}"');
   assert.notEqual(served, INSTALLER);
-  assert.match(asWindows(served, {}).out, /^install\.ps1 ran with MODELHUM_FLAVOR=experimental$/m);
+  assert.match(asWindows(served, {}).out, /^install\.ps1 ran with MODELHUM_FLAVOR=dev$/m);
   assert.equal(existsSync(join(work, "home-windows", ".modelhum")), false);
 });

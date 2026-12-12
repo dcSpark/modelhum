@@ -1,9 +1,9 @@
 // Prints the names of a flavor (client/src/flavor.ts) as sh assignments, for the build scripts and
 // the workflows:
 //
-//   eval "$(node client/names.ts experimental)"
+//   eval "$(node client/names.ts dev)"
 //
-// sets FLAVOR_COMMAND=modelhum-experimental, FLAVOR_APP_FILE=Modelhum-Experimental, and the others.
+// sets FLAVOR_COMMAND=modelhum-dev, FLAVOR_APP_FILE=Modelhum-Dev, and the others.
 
 import { flavorNamed, type Flavor } from "./src/flavor.ts";
 

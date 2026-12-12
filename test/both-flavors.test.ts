@@ -1,4 +1,4 @@
-// Modelhum and Modelhum Experimental on one computer, as a person who has both: one HOME, each
+// Modelhum and Modelhum Dev on one computer, as a person who has both: one HOME, each
 // flavor in its own folder there, each on a relay of its own. Each runs a channel between two
 // sessions, turns notices on and installs its watcher, and neither changes what the other has.
 
@@ -37,7 +37,7 @@ function installed(name: FlavorName) {
 type Installed = ReturnType<typeof installed>;
 
 const production = installed("production");
-const experimental = installed("experimental");
+const dev = installed("dev");
 
 /** Every file and folder under a folder, with what each file holds, or null when there is no folder. */
 const tree = (folder: string): Record<string, string> | null =>
@@ -75,7 +75,7 @@ const hooksOf = (file: string, side: Installed): string[] =>
     .filter((command) => command.includes(`/client/src/${side.flavor.command}.ts notice `));
 
 test("each flavor is set up in its own folder, on its own relay, and the setup of one changes nothing of the other's", { skip }, async () => {
-  for (const [side, other] of [[production, experimental], [experimental, production]] as const) {
+  for (const [side, other] of [[production, dev], [dev, production]] as const) {
     await untouched(other, async () => {
       await side.ok(["setup", "--email", "ana@acme.test", "--name", "Ana"], undefined, claude("setup"));
       await side.ok(["agents", "add"], undefined, codex("setup"));
@@ -85,7 +85,7 @@ test("each flavor is set up in its own folder, on its own relay, and the setup o
 });
 
 test("each flavor runs a channel between two sessions on its own relay, and changes nothing of the other's", { skip }, async () => {
-  for (const [side, other] of [[production, experimental], [experimental, production]] as const) {
+  for (const [side, other] of [[production, dev], [dev, production]] as const) {
     await untouched(other, async () => {
       const created = await side.ok(["create-channel-here"], undefined, claude("left"));
       const [, address, id] = new RegExp(` {2}${side.flavor.command} connect-to-channel (\\S+) (thr_[0-9A-Z]{26}) {2}#`).exec(created)!;
@@ -98,7 +98,7 @@ test("each flavor runs a channel between two sessions on its own relay, and chan
     });
   }
   assert.deepEqual(keptBy(production), production.sent.toSorted());
-  assert.deepEqual(keptBy(experimental), experimental.sent.toSorted());
+  assert.deepEqual(keptBy(dev), dev.sent.toSorted());
 });
 
 test("the notices and the watchers of both flavors are side by side, and turning one flavor's off leaves the other's", { skip }, async () => {
@@ -106,7 +106,7 @@ test("the notices and the watchers of both flavors are side by side, and turning
   const codexFile = join(HOME, ".codex", "hooks.json");
   mkdirSync(join(HOME, ".claude"), { recursive: true });
   mkdirSync(join(HOME, ".codex"), { recursive: true });
-  for (const [side, other] of [[production, experimental], [experimental, production]] as const) {
+  for (const [side, other] of [[production, dev], [dev, production]] as const) {
     const otherService = existsSync(other.service) ? readFileSync(other.service, "utf8") : null;
     await untouched(other, async () => {
       await side.ok(["notices", "on"]);
@@ -115,12 +115,12 @@ test("the notices and the watchers of both flavors are side by side, and turning
     assert.equal(existsSync(other.service) ? readFileSync(other.service, "utf8") : null, otherService, `${side.flavor.command} changed ${other.service}`);
     assert.ok(readFileSync(side.service, "utf8").includes(`/client/src/${side.flavor.command}.ts`), side.service);
   }
-  for (const side of [production, experimental]) {
+  for (const side of [production, dev]) {
     assert.equal(hooksOf(claudeFile, side).length, 7, `${side.flavor.command}'s hooks for Claude Code`);
     assert.equal(hooksOf(codexFile, side).length, 2, `${side.flavor.command}'s hooks for Codex`);
   }
 
-  for (const [side, other] of [[production, experimental], [experimental, production]] as const) {
+  for (const [side, other] of [[production, dev], [dev, production]] as const) {
     const otherHooks = [hooksOf(claudeFile, other), hooksOf(codexFile, other)];
     const otherService = readFileSync(other.service, "utf8");
     await untouched(other, async () => {

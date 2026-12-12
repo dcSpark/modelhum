@@ -9,14 +9,14 @@
     "worker": "modelhum-relay",
     "latest": "latest"
   },
-  "experimental": {
-    "app": "Modelhum Experimental",
-    "identifier": "io.dcspark.modelhum.experimental",
-    "command": "modelhum-experimental",
-    "home": ".modelhum-experimental",
-    "relay": "https://experimental.relay.modelhum.com",
+  "dev": {
+    "app": "Modelhum Dev",
+    "identifier": "io.dcspark.modelhum.dev",
+    "command": "modelhum-dev",
+    "home": ".modelhum-dev",
+    "relay": "https://relay-dev.modelhum.com",
     "site": null,
-    "worker": "modelhum-relay-experimental",
-    "latest": "experimental/latest"
+    "worker": "modelhum-relay-dev",
+    "latest": "dev/latest"
   }
 }

@@ -5,7 +5,7 @@
 # or empty for this machine. A program for Windows is named with .exe at its end.
 # MODELHUM_VERSION, MODELHUM_DEFAULT_RELAY and MODELHUM_CLIENT_SENTRY_DSN are built into the binary when set.
 # MODELHUM_FLAVOR is the flavor of flavors.json that it is built as: production (the default) or
-# experimental. It names the program, its folder and everything else it puts on a computer.
+# dev. It names the program, its folder and everything else it puts on a computer.
 set -eu
 cd "$(dirname "$0")"
 if [ ! -d node_modules/@sentry/core ]; then npm ci --ignore-scripts --no-audit --no-fund; fi

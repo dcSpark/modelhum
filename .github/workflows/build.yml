@@ -19,7 +19,7 @@ name: Build
 #               cargo-xwin. Linux cannot run what was built, so these targets are not native.
 #
 # Each target is built for each flavor of flavors.json that the caller names: production, as CI
-# and every release build it, and experimental, which a release also builds. A job takes the
+# and every release build it, and dev, which a release also builds. A job takes the
 # names of its files from client/names.ts. The flavors differ only in their names, so the app's
 # own tests run for production only.
 #
@@ -299,7 +299,7 @@ jobs:
         run: |
           case "$MODELHUM_FLAVOR" in
             production) node --test --test-reporter=spec test/client.test.ts test/notices.test.ts test/signin.test.ts test/update.test.ts test/telemetry.test.ts ;;
-            *) node --test --test-reporter=spec test/experimental.test.ts ;;
+            *) node --test --test-reporter=spec test/dev.test.ts ;;
           esac
         env:
           MODELHUM_BIN: ${{ github.workspace }}/dist/${{ env.CLIENT }}

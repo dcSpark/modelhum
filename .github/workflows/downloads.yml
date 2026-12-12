@@ -1,6 +1,6 @@
 name: Downloads
 
-# Puts every file of a release on R2 under its tag, and points "experimental/latest" at the tag
+# Puts every file of a release on R2 under its tag, and points "dev/latest" at the tag
 # when the tag is not older than the one it names now. It never moves "latest", which names
 # production's release: Promote moves it. Release calls this workflow, and a person can run it
 # again for a tag.
@@ -98,13 +98,13 @@ jobs:
             npx --yes "wrangler@$WRANGLER_VERSION" r2 object put "$BUCKET/$TAG/$(basename "$file")" --file "$file" --remote
           done
           npx --yes "wrangler@$WRANGLER_VERSION" r2 object put "$BUCKET/$TAG/checksums.txt" --file files/checksums.txt --remote
-      # A run for an older tag, such as a run again, leaves experimental on the newer release.
-      - name: Point "experimental/latest" at this release when it is not older
+      # A run for an older tag, such as a run again, leaves dev on the newer release.
+      - name: Point "dev/latest" at this release when it is not older
         run: |
-          names=$(node client/names.ts experimental)
+          names=$(node client/names.ts dev)
           eval "$names"
           if ! npx --yes "wrangler@$WRANGLER_VERSION" r2 object get "$BUCKET/$FLAVOR_LATEST" --file "$RUNNER_TEMP/current" --remote > "$RUNNER_TEMP/get.log" 2>&1; then
-            echo "::notice::wrangler did not read \"$FLAVOR_LATEST\", which is not there before the first release of experimental:"
+            echo "::notice::wrangler did not read \"$FLAVOR_LATEST\", which is not there before the first release of dev:"
             cat "$RUNNER_TEMP/get.log"
             : > "$RUNNER_TEMP/current"
           fi

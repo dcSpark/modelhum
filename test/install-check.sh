@@ -2,15 +2,15 @@
 # Checks install.sh against release folders built from local clients, with throwaway homes.
 #
 #   sh test/install-check.sh <built client> [<built app>]
-#   MODELHUM_FLAVOR=experimental sh test/install-check.sh <built modelhum-experimental client> [<built app>]
-#   sh test/install-check.sh --both <built modelhum client> <built modelhum-experimental client>
+#   MODELHUM_FLAVOR=dev sh test/install-check.sh <built modelhum-dev client> [<built app>]
+#   sh test/install-check.sh --both <built modelhum client> <built modelhum-dev client>
 #
-# The first two check one flavor. --both installs production, then experimental, then production
+# The first two check one flavor. --both installs production, then dev, then production
 # again into one home, and checks that neither touches the other's things.
 set -eu
 cd "$(dirname "$0")/.."
 usage="usage: install-check.sh <path to a built client binary> [<path to the built app>]
-   or: install-check.sh --both <built production client> <built experimental client>"
+   or: install-check.sh --both <built production client> <built dev client>"
 
 case "$(uname -s)" in Darwin) os=darwin ;; *) os=linux ;; esac
 case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; *) arch=x64 ;; esac
@@ -71,19 +71,19 @@ if [ "$os" = linux ]; then DISPLAY="${DISPLAY:-:99}" && export DISPLAY; fi
 
 if [ "${1:-}" = --both ]; then
   production_binary="${2:?$usage}"
-  experimental_binary="${3:?$usage}"
+  dev_binary="${3:?$usage}"
   # One release holds the files of both flavors.
   release="$work/release"
   use_flavor production
   add_release "$release" "$production_binary"
   add_stand_in_app "$release"
-  use_flavor experimental
-  add_release "$release" "$experimental_binary"
+  use_flavor dev
+  add_release "$release" "$dev_binary"
   add_stand_in_app "$release"
   (cd "$release" && sha256 * > checksums.txt)
   home="$work/home"
   mkdir -p "$home/.claude" "$home/.grok" "$home/.hermes" "$home/Library/LaunchAgents" "$home/.config/systemd/user"
-  # Production's watcher runs, and experimental's does not.
+  # Production's watcher runs, and dev's does not.
   use_flavor production
   touch "$home/Library/LaunchAgents/$FLAVOR_WATCH_LABEL.plist" "$home/.config/systemd/user/$FLAVOR_WATCH_UNIT"
 
@@ -105,19 +105,19 @@ if [ "${1:-}" = --both ]; then
   echo "$said_production"
   use_flavor production
   production_things=$(things)
-  said_experimental=$(install_flavor experimental)
-  echo "$said_experimental"
-  use_flavor experimental
-  experimental_things=$(things)
+  said_dev=$(install_flavor dev)
+  echo "$said_dev"
+  use_flavor dev
+  dev_things=$(things)
   use_flavor production
   if [ "$(things)" != "$production_things" ]; then
-    echo "FAILED: installing experimental changed production's files" >&2
+    echo "FAILED: installing dev changed production's files" >&2
     exit 1
   fi
   said_production=$(install_flavor production)
-  use_flavor experimental
-  if [ "$(things)" != "$experimental_things" ]; then
-    echo "FAILED: installing production again changed experimental's files" >&2
+  use_flavor dev
+  if [ "$(things)" != "$dev_things" ]; then
+    echo "FAILED: installing production again changed dev's files" >&2
     exit 1
   fi
   use_flavor production
@@ -126,10 +126,10 @@ if [ "${1:-}" = --both ]; then
     exit 1
   fi
 
-  for flavor in production experimental; do
+  for flavor in production dev; do
     use_flavor "$flavor"
     app_names
-    if [ "$flavor" = production ]; then binary="$production_binary"; else binary="$experimental_binary"; fi
+    if [ "$flavor" = production ]; then binary="$production_binary"; else binary="$dev_binary"; fi
     cmp -s "$binary" "$home/$FLAVOR_HOME/bin/$FLAVOR_COMMAND"
     "$home/$FLAVOR_HOME/bin/$FLAVOR_COMMAND" version >/dev/null
     printf '#!/bin/sh\n# %s\n' "$flavor" | cmp -s - "$home/$where/$program"
@@ -146,15 +146,15 @@ if [ "${1:-}" = --both ]; then
   echo "ok: both flavors are installed in one home, each with its own client, skills and app, and an install of one leaves the other's files as they were"
 
   echo "$said_production" | grep -qx "The background watcher still runs the old version."
-  if echo "$said_production" | grep -qi experimental; then
-    echo "FAILED: the production install named experimental's things" >&2
+  if echo "$said_production" | grep -qi dev; then
+    echo "FAILED: the production install named dev's things" >&2
     exit 1
   fi
-  if echo "$said_experimental" | grep -E "/\.modelhum/|bin/modelhum([^-]|$)|Modelhum (app|plugin|skills)|background watcher" >/dev/null; then
-    echo "FAILED: the experimental install named production's things" >&2
+  if echo "$said_dev" | grep -E "/\.modelhum/|bin/modelhum([^-]|$)|Modelhum (app|plugin|skills)|background watcher" >/dev/null; then
+    echo "FAILED: the dev install named production's things" >&2
     exit 1
   fi
-  echo "$said_experimental" | grep -Fqx "  $home/.modelhum-experimental/bin/modelhum-experimental setup --email <your email>"
+  echo "$said_dev" | grep -Fqx "  $home/.modelhum-dev/bin/modelhum-dev setup --email <your email>"
   echo "ok: each flavor's install prints only its own names, and sees only its own watcher"
   exit 0
 fi

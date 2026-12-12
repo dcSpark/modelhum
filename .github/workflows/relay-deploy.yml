@@ -1,7 +1,7 @@
 name: Relay deploy
 
 # Deploys the relay of one flavor of flavors.json at a tag or a commit, after the relay's tests
-# pass there. Release calls it for the experimental relay, and Promote for production's. For a fix
+# pass there. Release calls it for the dev relay, and Promote for production's. For a fix
 # of the relay alone, start it by hand: see RELEASING.md.
 #
 # Each flavor's relay is a Worker of its own, named in flavors.json, so it has Durable Objects of
@@ -27,7 +27,7 @@ on:
         description: The flavor whose relay to deploy
         required: true
         type: choice
-        options: [production, experimental]
+        options: [production, dev]
       ref:
         description: The tag or commit to deploy, such as v0.40.0
         required: true

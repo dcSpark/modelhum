@@ -1,5 +1,5 @@
 // Which Modelhum this is. Production is what people use, and gets a release when someone promotes
-// it. Experimental gets every release, on a relay of its own. Both can be on one computer at
+// it. Dev gets every release, on a relay of its own. Both can be on one computer at
 // once, so each takes every name it has on a computer from its row of flavors.json, and the two
 // share none.
 //
@@ -102,7 +102,7 @@ export const skillReleaseFile = (flavor: Flavor, file: string): string => `${fla
 /**
  * A pattern for the word of a command line that runs this flavor's client: a word with its command
  * in it, such as ~/.modelhum/bin/modelhum or modelhum.exe, and without the longer command of
- * another flavor, so that production's pattern does not take modelhum-experimental.
+ * another flavor, so that production's pattern does not take modelhum-dev.
  */
 export function commandWord(flavor: Flavor): string {
   const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

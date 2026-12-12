@@ -407,7 +407,7 @@ async function runWatcher(once: boolean): Promise<void> {
   }
 }
 
-/** What runs this client again. From the source, another flavor than production runs from its own file, such as modelhum-experimental.ts. */
+/** What runs this client again. From the source, another flavor than production runs from its own file, such as modelhum-dev.ts. */
 export function selfCommand(): string[] {
   const script = process.argv[1] ?? "";
   if (!/\.(?:ts|js|mjs)$/.test(script)) return [process.execPath];

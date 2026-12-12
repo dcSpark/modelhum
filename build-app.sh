@@ -6,15 +6,15 @@
 # cargo-xwin (https://github.com/rust-cross/cargo-xwin), as app/build/container.sh does.
 #
 # MODELHUM_FLAVOR is the flavor of flavors.json that it builds: production (the default) or
-# experimental. The app lands in outdir (default dist) under the flavor's names, as the installer
+# dev. The app lands in outdir (default dist) under the flavor's names, as the installer
 # for each system takes it. Production's are:
 #
 #   macOS    Modelhum.app
 #   Linux    Modelhum.AppImage, and next to it Modelhum, the program itself, which the tests run
 #   Windows  Modelhum.exe
 #
-# and experimental's are Modelhum Experimental.app, Modelhum-Experimental.AppImage and
-# Modelhum-Experimental, and Modelhum-Experimental.exe.
+# and dev's are Modelhum Dev.app, Modelhum-Dev.AppImage and
+# Modelhum-Dev, and Modelhum-Dev.exe.
 #
 # For Sentry, and not in the app: outdir/symbols holds the program's debug information, and
 # outdir/sourcemaps the window's scripts with their source maps.

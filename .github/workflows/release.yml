@@ -1,8 +1,8 @@
 name: Release
 
-# For a tag: builds Modelhum and Modelhum Experimental, publishes both on one GitHub release, as a
-# prerelease, and runs the end-to-end tests on it. Then it deploys the experimental relay at the
-# tag, puts the files on R2, and points "experimental/latest" at the tag. Production does not get
+# For a tag: builds Modelhum and Modelhum Dev, publishes both on one GitHub release, as a
+# prerelease, and runs the end-to-end tests on it. Then it deploys the dev relay at the
+# tag, puts the files on R2, and points "dev/latest" at the tag. Production does not get
 # the release here: Promote gives it to production. See RELEASING.md.
 
 on:
@@ -62,7 +62,7 @@ jobs:
       sign: true
       client-tests: true
       keep-days: 30
-      flavors: '["production","experimental"]'
+      flavors: '["production","dev"]'
       targets: >-
         [{"target":"darwin-arm64","runner":"macos-latest","native":true},
          {"target":"darwin-x64","runner":"macos-latest","native":false},
@@ -109,7 +109,7 @@ jobs:
       - name: Add each flavor's skills and plugin, the installers, and checksums
         run: |
           cp install.sh install.ps1 dist/
-          for flavor in production experimental; do MODELHUM_FLAVOR="$flavor" sh build-plugin.sh --release dist; done
+          for flavor in production dev; do MODELHUM_FLAVOR="$flavor" sh build-plugin.sh --release dist; done
           cd dist
           sha256sum -- * > checksums.txt
           cat checksums.txt
@@ -133,17 +133,17 @@ jobs:
     with:
       tag: ${{ inputs.tag || github.ref_name }}
 
-  # The relay before "experimental/latest", as Promote does for production: a relay serves the
-  # clients of the release before it, so a failure here leaves experimental as it was.
+  # The relay before "dev/latest", as Promote does for production: a relay serves the
+  # clients of the release before it, so a failure here leaves dev as it was.
   relay:
-    name: Deploy the experimental relay
+    name: Deploy the dev relay
     needs: [release, e2e]
     uses: ./.github/workflows/relay-deploy.yml
     secrets: inherit
     permissions:
       contents: read
     with:
-      flavor: experimental
+      flavor: dev
       ref: ${{ inputs.tag || github.ref_name }}
 
   downloads:

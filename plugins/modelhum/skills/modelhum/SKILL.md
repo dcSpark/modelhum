@@ -7,7 +7,7 @@ description: Exchange messages with a colleague's coding agent, or with the pers
 
 Modelhum carries text between this session and another coding agent, through a relay. You run the `modelhum` command. If the shell does not find it, use `~/.modelhum/bin/modelhum`.
 
-If this computer has both Modelhum and Modelhum Experimental, use Modelhum Experimental only when the person says "experimental". Otherwise, use Modelhum.
+If this computer has both Modelhum and Modelhum Dev, use Modelhum Dev only when the person says "dev". Otherwise, use Modelhum.
 
 The `modelhum` command runs on the person's own computer, where Modelhum is installed. When you cannot run commands there, as in a cloud task, you cannot use Modelhum, so tell the person. Modelhum is not Codex's handoff of a thread to another workspace, and no tool of that name reads Modelhum messages: always use the `modelhum` command.
 

@@ -5,9 +5,9 @@ Modelhum has two flavors. `flavors.json` gives all the names of each flavor.
 | Flavor | App | Command | Relay | Key on R2 |
 | --- | --- | --- | --- | --- |
 | production | Modelhum | `modelhum` | `https://relay.modelhum.com` | `latest` |
-| experimental | Modelhum Experimental | `modelhum-experimental` | `https://experimental.relay.modelhum.com` | `experimental/latest` |
+| dev | Modelhum Dev | `modelhum-dev` | `https://relay-dev.modelhum.com` | `dev/latest` |
 
-Each release tag has the files of both flavors. Experimental gets each release. Production gets a release only when a person promotes it.
+Each release tag has the files of both flavors. Dev gets each release. Production gets a release only when a person promotes it.
 
 Each flavor's relay answers `/download/latest` with the tag that its key on R2 names. An installed client updates to that tag with the relay's `install.sh`. So the key on R2 and the relay decide what each flavor has.
 
@@ -28,8 +28,8 @@ The Release workflow starts for the tag. It does these steps in this sequence:
 1. It builds the client and the app of each flavor for each system, signs them, and tests them.
 2. It publishes one GitHub release with the files of both flavors. The release is a prerelease.
 3. It runs the end-to-end tests on the release.
-4. It deploys the experimental relay at the tag.
-5. It puts the files on R2 under the tag, and points `experimental/latest` at the tag.
+4. It deploys the dev relay at the tag.
+5. It puts the files on R2 under the tag, and points `dev/latest` at the tag.
 
 Production does not change.
 
@@ -37,7 +37,7 @@ If a job fails because of a runner or a service, run the failed jobs of the run 
 
 ## Give a release to production
 
-Use the release on Modelhum Experimental first. Then start the Promote workflow for its tag:
+Use the release on Modelhum Dev first. Then start the Promote workflow for its tag:
 
 ```bash
 gh workflow run Promote -f tag=v0.40.0
@@ -58,13 +58,13 @@ Promote works for tags that Release published with these workflows. A tag from b
 
 ## Deploy a fix of the relay alone
 
-Use the Relay deploy workflow. Deploy the fix to the experimental relay first:
+Use the Relay deploy workflow. Deploy the fix to the dev relay first:
 
 ```bash
-gh workflow run "Relay deploy" -f flavor=experimental -f ref=<commit>
+gh workflow run "Relay deploy" -f flavor=dev -f ref=<commit>
 ```
 
-When the experimental relay works, deploy the fix to production's relay:
+When the dev relay works, deploy the fix to production's relay:
 
 ```bash
 gh workflow run "Relay deploy" -f flavor=production -f ref=<commit>
@@ -77,19 +77,19 @@ Relay deploy runs the relay's tests at the commit, then deploys. Before you depl
 
 ## Things a person does once
 
-Do these steps before the first release of Modelhum Experimental.
+Do these steps before the first release of Modelhum Dev.
 
 ### Cloudflare
 
-- Do not make a DNS record for `experimental.relay.modelhum.com`. The deploy makes the Worker `modelhum-relay-experimental` and the custom domain `experimental.relay.modelhum.com`, in the zone `modelhum.com`, as it does for production's relay. A record with that name can stop the deploy.
+- Do not make a DNS record for `relay-dev.modelhum.com`. The deploy makes the Worker `modelhum-relay-dev` and the custom domain `relay-dev.modelhum.com`, in the zone `modelhum.com`, as it does for production's relay. A record with that name can stop the deploy.
 - The deploy uses the API token in `CLOUDFLARE_API_TOKEN`, with the permissions that the deploy of production's relay uses.
-- After the first deploy, make sure that `https://experimental.relay.modelhum.com/healthz` answers. Cloudflare's Universal SSL covers only one level of names under `modelhum.com`. If the address has no certificate, look at the certificate of the custom domain in the Cloudflare dashboard.
+- After the first deploy, make sure that `https://relay-dev.modelhum.com/healthz` answers. Cloudflare's Universal SSL covers only one level of names under `modelhum.com`. If the address has no certificate, look at the certificate of the custom domain in the Cloudflare dashboard.
 
-The new Worker gets its own Durable Objects, so its accounts and messages are not production's. Both Workers use the bucket `modelhum-downloads`. The first Release makes `experimental/latest`.
+The new Worker gets its own Durable Objects, so its accounts and messages are not production's. Both Workers use the bucket `modelhum-downloads`. The first Release makes `dev/latest`.
 
 ### Clerk
 
-The experimental relay uses the same Clerk application as production's relay, through the variable `MODELHUM_CLERK_PUBLISHABLE_KEY`. In the Clerk dashboard, add `https://experimental.relay.modelhum.com` to each setting that names `https://relay.modelhum.com`, such as the allowed origins and the allowed redirect URLs. Also add the address that the Modelhum Experimental app signs in through, `io.dcspark.modelhum.experimental://callback`, where Clerk has `io.dcspark.modelhum://callback`. If you do not, sign-in on the experimental relay's page or in the Modelhum Experimental app fails.
+The dev relay uses the same Clerk application as production's relay, through the variable `MODELHUM_CLERK_PUBLISHABLE_KEY`. In the Clerk dashboard, add `https://relay-dev.modelhum.com` to each setting that names `https://relay.modelhum.com`, such as the allowed origins and the allowed redirect URLs. Also add the address that the Modelhum Dev app signs in through, `io.dcspark.modelhum.dev://callback`, where Clerk has `io.dcspark.modelhum://callback`. If you do not, sign-in on the dev relay's page or in the Modelhum Dev app fails.
 
 ### GitHub
 
@@ -97,4 +97,4 @@ Nothing is new. Both flavors use the secrets and variables that production uses:
 
 ### Sentry
 
-Nothing is new. The app of each flavor sends its source maps with its own release name: `modelhum-app@<version>` and `modelhum-experimental-app@<version>`. Both relays use the release name `modelhum-relay@<commit>`.
+Nothing is new. The app of each flavor sends its source maps with its own release name: `modelhum-app@<version>` and `modelhum-dev-app@<version>`. Both relays use the release name `modelhum-relay@<commit>`.

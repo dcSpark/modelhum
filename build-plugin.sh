@@ -11,7 +11,7 @@
 #       and the skills under their release names. The release does this.
 #
 # MODELHUM_FLAVOR names the flavor of flavors.json that it builds: production (the default) or
-# experimental. client/plugin-names.ts gives the archive and the skills the flavor's names.
+# dev. client/plugin-names.ts gives the archive and the skills the flavor's names.
 #
 # Codex asks the person to trust the plugin's hooks again after any change to the plugin's files,
 # a new version too, and takes every file in plugins/modelhum into that. So Claude Code's plugin

@@ -1,5 +1,5 @@
 ---
-name: modelhum-dev
+name: debug-modelhum
 description: Debug the person's own Modelhum on this computer, the client, the app, hooks and the watcher, from a Claude Code session in the Modelhum repository. Use when the person says Modelhum, the Modelhum app, or a modelhum command shows an error or misbehaves on their machine, or asks why.
 ---
 

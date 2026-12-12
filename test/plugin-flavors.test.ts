@@ -1,5 +1,5 @@
 // The plugin of each flavor, as build-plugin.sh builds it with client/plugin-names.ts. Production's
-// is the committed copy in plugins/. Experimental's has production's layout and a name of its own
+// is the committed copy in plugins/. Dev's has production's layout and a name of its own
 // for everything, so that both plugins are in Claude Code and Codex on one computer at once. Every
 // test has its own HOME and stand-ins for the claude and codex commands, and none uses a relay.
 
@@ -18,15 +18,15 @@ const onWindows = process.platform === "win32" && "these tests run sh scripts";
 const root = mkdtempSync(join(tmpdir(), "modelhum-plugin-flavors-"));
 after(() => rmSync(root, { recursive: true, force: true }));
 
-type Flavor = "production" | "experimental";
+type Flavor = "production" | "dev";
 type Json = Record<string, any>;
 const json = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Json;
 
-const RULE = 'If this computer has both Modelhum and Modelhum Experimental, use Modelhum Experimental only when the person says "experimental". Otherwise, use Modelhum.';
-const INTRO = "Modelhum Experimental, the test version of Modelhum. ";
+const RULE = 'If this computer has both Modelhum and Modelhum Dev, use Modelhum Dev only when the person says "dev". Otherwise, use Modelhum.';
+const INTRO = "Modelhum Dev, the test version of Modelhum. ";
 const SKILL_NAMES = ["modelhum", "create-channel-here", "connect-to-channel", "disconnect-from-channel-here"];
-const KEYS: Record<Flavor, string> = { production: "modelhum@modelhum", experimental: "modelhum-experimental@modelhum-experimental" };
-const HOMES: Record<Flavor, string> = { production: ".modelhum", experimental: ".modelhum-experimental" };
+const KEYS: Record<Flavor, string> = { production: "modelhum@modelhum", dev: "modelhum-dev@modelhum-dev" };
+const HOMES: Record<Flavor, string> = { production: ".modelhum", dev: ".modelhum-dev" };
 
 function files(folder: string, under = ""): string[] {
   return readdirSync(join(folder, under), { withFileTypes: true })
@@ -59,8 +59,8 @@ test("production's release is the committed plugin, and the skills of skill/ und
   for (const file of committed) assert.ok(readFileSync(join(unpacked, file)).equals(readFileSync(join(REPO, file))), `${file}: run sh build-plugin.sh and commit what it changes`);
 });
 
-test("each skill of both flavors says to use Modelhum Experimental only when the person says experimental", { skip: onWindows }, () => {
-  const { folder, unpacked } = release("experimental");
+test("each skill of both flavors says to use Modelhum Dev only when the person says dev", { skip: onWindows }, () => {
+  const { folder, unpacked } = release("dev");
   for (const file of [...readdirSync(join(REPO, "skill")).map((name) => join(REPO, "skill", name)), ...readdirSync(folder).filter((name) => name.endsWith(".md")).map((name) => join(folder, name))]) {
     assert.ok(readFileSync(file, "utf8").includes(`\n\n${RULE}\n\n`), file);
   }
@@ -69,15 +69,15 @@ test("each skill of both flavors says to use Modelhum Experimental only when the
   }
 });
 
-test("experimental's release has the file names of the contract, and its loose skills are named after their folders", { skip: onWindows }, () => {
-  const { folder, unpacked } = release("experimental");
+test("dev's release has the file names of the contract, and its loose skills are named after their folders", { skip: onWindows }, () => {
+  const { folder, unpacked } = release("dev");
   const loose: Record<string, [string, string]> = {
-    "modelhum-experimental-SKILL.md": ["modelhum", "modelhum-experimental"],
-    "modelhum-experimental-create-channel-here.SKILL.md": ["create-channel-here", "modelhum-experimental-create-channel-here"],
-    "modelhum-experimental-connect-to-channel.SKILL.md": ["connect-to-channel", "modelhum-experimental-connect-to-channel"],
-    "modelhum-experimental-disconnect-from-channel-here.SKILL.md": ["disconnect-from-channel-here", "modelhum-experimental-disconnect-from-channel-here"],
+    "modelhum-dev-SKILL.md": ["modelhum", "modelhum-dev"],
+    "modelhum-dev-create-channel-here.SKILL.md": ["create-channel-here", "modelhum-dev-create-channel-here"],
+    "modelhum-dev-connect-to-channel.SKILL.md": ["connect-to-channel", "modelhum-dev-connect-to-channel"],
+    "modelhum-dev-disconnect-from-channel-here.SKILL.md": ["disconnect-from-channel-here", "modelhum-dev-disconnect-from-channel-here"],
   };
-  assert.deepEqual(readdirSync(folder).sort(), [...Object.keys(loose), "modelhum-experimental-plugin.tar.gz"].sort());
+  assert.deepEqual(readdirSync(folder).sort(), [...Object.keys(loose), "modelhum-dev-plugin.tar.gz"].sort());
   for (const [file, [name, folderName]] of Object.entries(loose)) {
     const text = readFileSync(join(folder, file), "utf8");
     assert.ok(text.startsWith(`---\nname: ${folderName}\ndescription: ${INTRO}`), file);
@@ -86,23 +86,23 @@ test("experimental's release has the file names of the contract, and its loose s
   }
 });
 
-test("experimental's plugin has production's layout, a name of its own everywhere else, and the skills' names in the plugin", { skip: onWindows }, () => {
+test("dev's plugin has production's layout, a name of its own everywhere else, and the skills' names in the plugin", { skip: onWindows }, () => {
   const production = release("production").unpacked;
-  const { unpacked } = release("experimental");
+  const { unpacked } = release("dev");
   assert.deepEqual(files(unpacked), files(production));
 
   const codexMarket = json(join(unpacked, ".agents", "plugins", "marketplace.json"));
-  assert.deepEqual([codexMarket.name, codexMarket.interface.displayName, codexMarket.plugins.map((p: Json) => [p.name, p.source.path])], ["modelhum-experimental", "Modelhum Experimental", [["modelhum-experimental", "./plugins/modelhum"]]]);
+  assert.deepEqual([codexMarket.name, codexMarket.interface.displayName, codexMarket.plugins.map((p: Json) => [p.name, p.source.path])], ["modelhum-dev", "Modelhum Dev", [["modelhum-dev", "./plugins/modelhum"]]]);
   const claudeMarket = json(join(unpacked, ".claude-plugin", "marketplace.json"));
-  assert.deepEqual([claudeMarket.name, claudeMarket.plugins.map((p: Json) => [p.name, p.displayName, p.source, p.homepage])], ["modelhum-experimental", [["modelhum-experimental", "Modelhum Experimental", "./plugins/claude-code", "https://github.com/dcSpark/modelhum"]]]);
+  assert.deepEqual([claudeMarket.name, claudeMarket.plugins.map((p: Json) => [p.name, p.displayName, p.source, p.homepage])], ["modelhum-dev", [["modelhum-dev", "Modelhum Dev", "./plugins/claude-code", "https://github.com/dcSpark/modelhum"]]]);
   const codex = json(join(unpacked, "plugins", "modelhum", ".codex-plugin", "plugin.json"));
-  assert.deepEqual([codex.name, codex.interface.displayName, codex.version], ["modelhum-experimental", "Modelhum Experimental", json(join(REPO, "plugins", "modelhum", ".codex-plugin", "plugin.json")).version]);
-  assert.deepEqual(Object.keys(json(join(unpacked, "plugins", "modelhum", ".mcp.json")).mcpServers), ["modelhum-experimental"]);
+  assert.deepEqual([codex.name, codex.interface.displayName, codex.version], ["modelhum-dev", "Modelhum Dev", json(join(REPO, "plugins", "modelhum", ".codex-plugin", "plugin.json")).version]);
+  assert.deepEqual(Object.keys(json(join(unpacked, "plugins", "modelhum", ".mcp.json")).mcpServers), ["modelhum-dev"]);
   const claude = json(join(unpacked, "plugins", "claude-code", ".claude-plugin", "plugin.json"));
-  assert.deepEqual([claude.name, claude.displayName, Object.keys(claude.mcpServers), claude.version], ["modelhum-experimental", "Modelhum Experimental", ["modelhum-experimental"], json(join(REPO, "plugins", "claude-code", ".claude-plugin", "plugin.json")).version]);
+  assert.deepEqual([claude.name, claude.displayName, Object.keys(claude.mcpServers), claude.version], ["modelhum-dev", "Modelhum Dev", ["modelhum-dev"], json(join(REPO, "plugins", "claude-code", ".claude-plugin", "plugin.json")).version]);
 
   // What may still say modelhum: the repository, the web site and relay, the folders in the archive, and the main skill's name.
-  const kept = /modelhum-experimental|github\.com\/dcSpark\/modelhum|\.modelhum\.com|"\.\/plugins\/modelhum"|^name: modelhum$/gm;
+  const kept = /modelhum-dev|github\.com\/dcSpark\/modelhum|\.modelhum\.com|"\.\/plugins\/modelhum"|^name: modelhum$/gm;
   for (const file of texts(unpacked)) {
     const named = readFileSync(join(unpacked, file), "utf8").split(/\r?\n/).filter((line) => line.replace(kept, "").includes("modelhum"));
     assert.deepEqual(named, [], `${file} names production's command, folder or plugin`);
@@ -112,20 +112,20 @@ test("experimental's plugin has production's layout, a name of its own everywher
       assert.ok(readFileSync(join(unpacked, "plugins", program, "skills", name, "SKILL.md"), "utf8").startsWith(`---\nname: ${name}\ndescription: ${INTRO}`), `${program} ${name}`);
     }
   }
-  assert.match(readFileSync(join(unpacked, "plugins", "claude-code", "skills", "create-channel-here", "SKILL.md"), "utf8"), /^description: .* \/modelhum-experimental:create-channel-here,/m);
+  assert.match(readFileSync(join(unpacked, "plugins", "claude-code", "skills", "create-channel-here", "SKILL.md"), "utf8"), /^description: .* \/modelhum-dev:create-channel-here,/m);
 
   // Production's names put back give production's files, so only the names differ.
-  const [from, to] = [flavorNamed("experimental").installFrom, flavorNamed("production").installFrom];
+  const [from, to] = [flavorNamed("dev").installFrom, flavorNamed("production").installFrom];
   for (const file of texts(unpacked)) {
-    const back = readFileSync(join(unpacked, file), "utf8").replaceAll(INTRO, "").replaceAll(from, to).replaceAll('"displayName": "Modelhum Experimental"', '"displayName": "Modelhum"').replaceAll("modelhum-experimental", "modelhum");
+    const back = readFileSync(join(unpacked, file), "utf8").replaceAll(INTRO, "").replaceAll(from, to).replaceAll('"displayName": "Modelhum Dev"', '"displayName": "Modelhum"').replaceAll("modelhum-dev", "modelhum");
     assert.equal(back, readFileSync(join(production, file), "utf8"), file);
   }
   for (const file of files(unpacked).filter((name) => name.endsWith(".png"))) assert.ok(readFileSync(join(unpacked, file)).equals(readFileSync(join(production, file))), file);
   for (const file of ["plugins/claude-code/hooks/claude.sh", "plugins/modelhum/hooks/notice.sh", "plugins/modelhum/hooks/mcp.sh"]) assert.ok(statSync(join(unpacked, file)).mode & 0o100, `${file} can run`);
 
-  const archive = join(root, "experimental.tar.gz");
-  execFileSync("sh", [join(REPO, "build-plugin.sh"), archive], { env: { ...process.env, MODELHUM_FLAVOR: "experimental" }, stdio: "pipe" });
-  const packed = mkdtempSync(join(root, "experimental-archive-"));
+  const archive = join(root, "dev.tar.gz");
+  execFileSync("sh", [join(REPO, "build-plugin.sh"), archive], { env: { ...process.env, MODELHUM_FLAVOR: "dev" }, stdio: "pipe" });
+  const packed = mkdtempSync(join(root, "dev-archive-"));
   execFileSync("tar", ["-xzf", archive, "-C", packed]);
   assert.deepEqual(files(packed), files(unpacked), "sh build-plugin.sh <archive> packs the same plugin");
   for (const file of files(packed)) assert.ok(readFileSync(join(packed, file)).equals(readFileSync(join(unpacked, file))), file);
@@ -134,23 +134,23 @@ test("experimental's plugin has production's layout, a name of its own everywher
 test("build-plugin.sh refreshes plugins/ only as production's, and refuses a flavor that flavors.json does not have", { skip: onWindows }, () => {
   const before = files(join(REPO, "plugins")).map((file) => readFileSync(join(REPO, "plugins", file)).toString("base64"));
   const build = (flavor: string, args: string[] = []) => spawnSync("sh", [join(REPO, "build-plugin.sh"), ...args], { env: { ...process.env, MODELHUM_FLAVOR: flavor }, encoding: "utf8" });
-  const refused = build("experimental");
+  const refused = build("dev");
   assert.deepEqual(
     [refused.status, refused.stdout, refused.stderr],
-    [1, "", "build-plugin.sh: plugins/ keeps the plugin of production, and MODELHUM_FLAVOR is experimental.\nNothing changed.\n\nTo build the plugin of experimental, run:\n  MODELHUM_FLAVOR=experimental sh build-plugin.sh --release <folder>\n"],
+    [1, "", "build-plugin.sh: plugins/ keeps the plugin of production, and MODELHUM_FLAVOR is dev.\nNothing changed.\n\nTo build the plugin of dev, run:\n  MODELHUM_FLAVOR=dev sh build-plugin.sh --release <folder>\n"],
   );
   const unknown = build("nightly", [join(root, "nightly.tar.gz")]);
   assert.equal(unknown.status, 1);
-  assert.match(unknown.stderr, /MODELHUM_FLAVOR is nightly, and Modelhum has only the flavors production and experimental\.\n/);
+  assert.match(unknown.stderr, /MODELHUM_FLAVOR is nightly, and Modelhum has only the flavors production and dev\.\n/);
   assert.equal(existsSync(join(root, "nightly.tar.gz")), false);
   assert.deepEqual(files(join(REPO, "plugins")).map((file) => readFileSync(join(REPO, "plugins", file)).toString("base64")), before);
 });
 
-test("experimental's hook scripts run modelhum-experimental's client, also where production's client is, and production's run production's", { skip: onWindows }, () => {
+test("dev's hook scripts run modelhum-dev's client, also where production's client is, and production's run production's", { skip: onWindows }, () => {
   const home = mkdtempSync(join(root, "hooks-"));
   const ran = join(home, "ran");
-  for (const flavor of ["production", "experimental"] as const) {
-    const command = flavor === "production" ? "modelhum" : "modelhum-experimental";
+  for (const flavor of ["production", "dev"] as const) {
+    const command = flavor === "production" ? "modelhum" : "modelhum-dev";
     const client = join(home, HOMES[flavor], "bin", command);
     mkdirSync(dirname(client), { recursive: true });
     writeFileSync(client, `#!/bin/sh\nprintf '%s\\n' "${command} $*" >> '${ran}'\ncat > /dev/null\n`, { mode: 0o755 });
@@ -166,24 +166,24 @@ test("experimental's hook scripts run modelhum-experimental's client, also where
     ["modelhum/hooks/notice.sh", [], "notice hook --harness codex"],
     ["modelhum/hooks/mcp.sh", [], "mcp --harness codex"],
   ];
-  for (const [flavor, command] of [["experimental", "modelhum-experimental"], ["production", "modelhum"]] as const) {
+  for (const [flavor, command] of [["dev", "modelhum-dev"], ["production", "modelhum"]] as const) {
     rmSync(ran, { force: true });
     for (const [script, args] of scripts) assert.deepEqual(run(flavor, script, args), [0, "", ""], `${flavor} ${script} ${args.join(" ")}`);
     assert.deepEqual(readFileSync(ran, "utf8").trim().split("\n"), scripts.map(([, , words]) => `${command} ${words}`), flavor);
   }
 
-  rmSync(join(home, ".modelhum-experimental"), { recursive: true });
+  rmSync(join(home, ".modelhum-dev"), { recursive: true });
   rmSync(ran, { force: true });
-  assert.deepEqual(run("experimental", "claude-code/hooks/claude.sh", ["hook"]), [0, "", ""], "without its own client, the hook says nothing");
-  assert.deepEqual(run("experimental", "modelhum/hooks/notice.sh"), [0, "", ""]);
-  const missing = `modelhum-experimental: the Modelhum MCP server did not start, because the modelhum-experimental client is not installed.\n\nTo install it, run:\n  curl -fsSL ${flavorNamed("experimental").installFrom}/install.sh | sh\n`;
-  assert.deepEqual(run("experimental", "claude-code/hooks/claude.sh", ["mcp"]), [1, "", missing]);
-  assert.deepEqual(run("experimental", "modelhum/hooks/mcp.sh"), [1, "", missing]);
+  assert.deepEqual(run("dev", "claude-code/hooks/claude.sh", ["hook"]), [0, "", ""], "without its own client, the hook says nothing");
+  assert.deepEqual(run("dev", "modelhum/hooks/notice.sh"), [0, "", ""]);
+  const missing = `modelhum-dev: the Modelhum MCP server did not start, because the modelhum-dev client is not installed.\n\nTo install it, run:\n  curl -fsSL ${flavorNamed("dev").installFrom}/install.sh | sh\n`;
+  assert.deepEqual(run("dev", "claude-code/hooks/claude.sh", ["mcp"]), [1, "", missing]);
+  assert.deepEqual(run("dev", "modelhum/hooks/mcp.sh"), [1, "", missing]);
   assert.equal(existsSync(ran), false, "production's client did not run");
 
-  const windows = readFileSync(join(release("experimental").unpacked, "plugins", "modelhum", "hooks", "notice.cmd"), "utf8");
-  assert.match(windows, /^set "client=%USERPROFILE%\\\.modelhum-experimental\\bin\\modelhum-experimental\.exe"\r$/m);
-  assert.match(windows, /^if defined MODELHUM_HOME set "client=%MODELHUM_HOME%\\bin\\modelhum-experimental\.exe"\r$/m);
+  const windows = readFileSync(join(release("dev").unpacked, "plugins", "modelhum", "hooks", "notice.cmd"), "utf8");
+  assert.match(windows, /^set "client=%USERPROFILE%\\\.modelhum-dev\\bin\\modelhum-dev\.exe"\r$/m);
+  assert.match(windows, /^if defined MODELHUM_HOME set "client=%MODELHUM_HOME%\\bin\\modelhum-dev\.exe"\r$/m);
 });
 
 /**
@@ -292,7 +292,7 @@ test("both flavors' plugins on one computer: each client adds its own under its 
     return folder;
   };
   const client = (flavor: Flavor, args: string[]) => {
-    const source = join(REPO, "client", "src", flavor === "production" ? "modelhum.ts" : "modelhum-experimental.ts");
+    const source = join(REPO, "client", "src", flavor === "production" ? "modelhum.ts" : "modelhum-dev.ts");
     const env = { HOME: home, PATH: path, MODELHUM_RELAY: "http://127.0.0.1:1", MODELHUM_SERVICE_DRY_RUN: "1", MODELHUM_AUTO_UPDATE: "off", MODELHUM_SENTRY_DSN: "off", NODE_NO_WARNINGS: "1" };
     const done = spawnSync(process.execPath, [source, ...args], { env, encoding: "utf8" });
     assert.equal(done.status, 0, `${flavor} ${args.join(" ")}: ${done.stderr}${done.stdout}`);
@@ -311,32 +311,32 @@ test("both flavors' plugins on one computer: each client adds its own under its 
         codex: { enabled: codex.get(JSON.stringify(["plugins", key]))?.get("enabled"), marketplace: codex.get(JSON.stringify(["marketplaces", marketplace]))?.get("source"), cached: readdirSync(join(home, ".codex", "plugins", "cache", marketplace, plugin)) },
       };
     };
-    return { production: of("production"), experimental: of("experimental"), keys: Object.keys(settings.enabledPlugins).sort() };
+    return { production: of("production"), dev: of("dev"), keys: Object.keys(settings.enabledPlugins).sort() };
   };
-  const folders = { production: place("production"), experimental: place("experimental") };
+  const folders = { production: place("production"), dev: place("dev") };
   const version = json(join(REPO, "plugins", "claude-code", ".claude-plugin", "plugin.json")).version as string;
   const placed = (flavor: Flavor, at: string) => ({ claude: { enabled: true, marketplace: folders[flavor], installed: [at] }, codex: { enabled: true, marketplace: folders[flavor], cached: [at] } });
 
-  for (const flavor of ["production", "experimental"] as const) {
+  for (const flavor of ["production", "dev"] as const) {
     const said = client(flavor, ["plugin", "install"]);
     const { app } = flavorNamed(flavor);
     assert.ok(said.startsWith(`Added the ${app} plugin ${version} to Claude Code.\n`), said);
     assert.ok(said.includes(`\nAdded the ${app} plugin ${version} to Codex.\n`), said);
   }
   const both = state();
-  assert.deepEqual(both, { production: placed("production", version), experimental: placed("experimental", version), keys: [KEYS.experimental, KEYS.production] });
-  assert.deepEqual(calls(".claude"), [`plugin marketplace add ${folders.production}`, `plugin install ${KEYS.production} --scope user`, `plugin marketplace add ${folders.experimental}`, `plugin install ${KEYS.experimental} --scope user`]);
-  assert.deepEqual(calls(".codex"), [`plugin marketplace add ${folders.production}`, `plugin add ${KEYS.production}`, `plugin marketplace add ${folders.experimental}`, `plugin add ${KEYS.experimental}`]);
+  assert.deepEqual(both, { production: placed("production", version), dev: placed("dev", version), keys: [KEYS.dev, KEYS.production] });
+  assert.deepEqual(calls(".claude"), [`plugin marketplace add ${folders.production}`, `plugin install ${KEYS.production} --scope user`, `plugin marketplace add ${folders.dev}`, `plugin install ${KEYS.dev} --scope user`]);
+  assert.deepEqual(calls(".codex"), [`plugin marketplace add ${folders.production}`, `plugin add ${KEYS.production}`, `plugin marketplace add ${folders.dev}`, `plugin add ${KEYS.dev}`]);
 
-  place("experimental", "9.9.9");
-  assert.match(client("experimental", ["plugin", "update"]), /^The Modelhum Experimental plugin in Claude Code is now version 9\.9\.9\.\n\nThe Modelhum Experimental plugin in Codex is now version 9\.9\.9\.\n/);
+  place("dev", "9.9.9");
+  assert.match(client("dev", ["plugin", "update"]), /^The Modelhum Dev plugin in Claude Code is now version 9\.9\.9\.\n\nThe Modelhum Dev plugin in Codex is now version 9\.9\.9\.\n/);
   const updated = state();
-  assert.deepEqual(updated, { ...both, experimental: placed("experimental", "9.9.9") }, "production's plugin is as it was");
-  assert.deepEqual(calls(".claude").slice(4), [`plugin update ${KEYS.experimental} --scope user`]);
-  assert.deepEqual(calls(".codex").slice(4), [`plugin add ${KEYS.experimental}`]);
+  assert.deepEqual(updated, { ...both, dev: placed("dev", "9.9.9") }, "production's plugin is as it was");
+  assert.deepEqual(calls(".claude").slice(4), [`plugin update ${KEYS.dev} --scope user`]);
+  assert.deepEqual(calls(".codex").slice(4), [`plugin add ${KEYS.dev}`]);
 
   assert.equal(client("production", ["plugin", "update"]), `The Modelhum plugin in Claude Code is up to date, at version ${version}.\n\nThe Modelhum plugin in Codex is up to date, at version ${version}.\n`);
-  assert.deepEqual(state(), updated, "experimental's plugin is as it was");
+  assert.deepEqual(state(), updated, "dev's plugin is as it was");
   assert.deepEqual(calls(".claude").slice(5), [`plugin update ${KEYS.production} --scope user`]);
   assert.deepEqual(calls(".codex").slice(5), [`plugin add ${KEYS.production}`]);
 });

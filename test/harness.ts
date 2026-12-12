@@ -21,14 +21,14 @@ const IN_A_TERMINAL = ["-I", "-c", "import os, pty, sys; sys.exit(os.waitstatus_
 
 /**
  * The tests are written against production's names. With MODELHUM_FLAVOR set, as
- * test/experimental.test.ts runs them, the machines run that flavor, and what one prints must name
+ * test/dev.test.ts runs them, the machines run that flavor, and what one prints must name
  * none of production's things. It is then given back with production's names, so that the
  * assertions of the tests hold for both flavors.
  */
 const TESTED = flavorNamed(process.env.MODELHUM_FLAVOR || "production");
 const PRODUCTION = flavorNamed("production");
 const AS_PRODUCTION = TESTED.name === PRODUCTION.name;
-export const PRODUCTION_NAMES = [/(?<![\w.-])modelhum(?= [\w-])/, /\.modelhum(?![\w-]|\.[a-z])/, /io\.dcspark\.modelhum(?!\.experimental)/, /modelhum-watch\.service/, /\/modelhum:/, /modelhum@modelhum/, /ModelhumWatch/];
+export const PRODUCTION_NAMES = [/(?<![\w.-])modelhum(?= [\w-])/, /\.modelhum(?![\w-]|\.[a-z])/, /io\.dcspark\.modelhum(?!\.dev)/, /modelhum-watch\.service/, /\/modelhum:/, /modelhum@modelhum/, /ModelhumWatch/];
 const NAMES_BACK = (["identifier", "relay", "watchRunValue", "app", "appFile", "command"] as const).map((key) => [TESTED[key], PRODUCTION[key]] as const);
 
 /** What a machine printed, as a test reads it. `printed` is the part that is complete: all of it once the machine's command ended, else its finished lines. */

@@ -333,9 +333,9 @@ jobs:
         run: |
           case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; *) arch=x64 ;; esac
           echo "CLIENT_BINARY=$PWD/dist/modelhum-linux-$arch" >> "$GITHUB_ENV"
-          echo "EXPERIMENTAL_BINARY=$PWD/dist/modelhum-experimental-linux-$arch" >> "$GITHUB_ENV"
+          echo "DEV_BINARY=$PWD/dist/modelhum-dev-linux-$arch" >> "$GITHUB_ENV"
           sh build-client.sh "" "dist/modelhum-linux-$arch"
-          MODELHUM_FLAVOR=experimental sh build-client.sh "" "dist/modelhum-experimental-linux-$arch"
+          MODELHUM_FLAVOR=dev sh build-client.sh "" "dist/modelhum-dev-linux-$arch"
       - uses: ./.github/actions/chrome
       - name: Run the end-to-end tests against the binary
         run: node --test --test-reporter=spec test/client.test.ts test/notices.test.ts test/signin.test.ts test/update.test.ts test/link-page.test.ts test/session-delivery.test.ts test/telemetry.test.ts
@@ -351,7 +351,7 @@ jobs:
       - name: Check the installer
         run: |
           sh test/install-check.sh "$CLIENT_BINARY"
-          sh test/install-check.sh --both "$CLIENT_BINARY" "$EXPERIMENTAL_BINARY"
+          sh test/install-check.sh --both "$CLIENT_BINARY" "$DEV_BINARY"
 
   # No pull request and no push builds the app, to save runner time. Release builds it for each
   # tag. A run that is started by hand builds it too, which is how to check a change to

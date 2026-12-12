@@ -93,7 +93,7 @@
 #                          every file is in place, so that modelhum update finishes it if it stops
 #   MODELHUM_PLUGIN_LATER   1, set by modelhum update, which then runs modelhum plugin update itself and
 #                          shows what it says. The install then leaves that step out
-#   MODELHUM_FLAVOR         production (the default), or experimental for Modelhum Experimental,
+#   MODELHUM_FLAVOR         production (the default), or dev for Modelhum Dev,
 #                          which has its own command, folder, skills, plugin, and app, so that both
 #                          can be on one computer. The names in these notes are production's. A
 #                          relay that serves this script writes its own flavor in as the default
@@ -113,8 +113,8 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
   $Flavor = if ($env:MODELHUM_FLAVOR) { $env:MODELHUM_FLAVOR } else { "production" }
   switch -CaseSensitive ($Flavor) {
     "production" { $FlavorApp = "Modelhum"; $FlavorAppFile = "Modelhum"; $FlavorCommand = "modelhum"; $FlavorHome = ".modelhum"; $FlavorSkillPrefix = ""; $FlavorWatchRunValue = "ModelhumWatch" }
-    "experimental" { $FlavorApp = "Modelhum Experimental"; $FlavorAppFile = "Modelhum-Experimental"; $FlavorCommand = "modelhum-experimental"; $FlavorHome = ".modelhum-experimental"; $FlavorSkillPrefix = "modelhum-experimental-"; $FlavorWatchRunValue = "ModelhumExperimentalWatch" }
-    default { throw "modelhum: MODELHUM_FLAVOR is $Flavor, which is not a flavor of Modelhum.`nSet it to production or experimental." }
+    "dev" { $FlavorApp = "Modelhum Dev"; $FlavorAppFile = "Modelhum-Dev"; $FlavorCommand = "modelhum-dev"; $FlavorHome = ".modelhum-dev"; $FlavorSkillPrefix = "modelhum-dev-"; $FlavorWatchRunValue = "ModelhumDevWatch" }
+    default { throw "modelhum: MODELHUM_FLAVOR is $Flavor, which is not a flavor of Modelhum.`nSet it to production or dev." }
   }
   # All are checked before anything is downloaded.
   if ($Join -and $Join -cnotmatch "^hi_[A-Za-z0-9_-]{43}\.[0-9A-HJKMNP-TV-Z]{32}$") {

@@ -14,15 +14,15 @@ This rule comes first. It applies to each change, without a reminder from the pe
 
 The person works on this computer while you do. Do not open a window, an item in the tray or the menu bar, or a browser on it.
 
-- **Never start the Modelhum app here.** Not Modelhum and not Modelhum Experimental, not by running it, in any of its modes, and not through a test. With `MODELHUM_APP_TESTS=1`, `test/app.test.ts` starts the built app. Do not set it on a person's machine. CI sets it where nobody looks at the screen: see the jobs that build the app in `.github/workflows/build.yml`. CI builds the macOS app on GitHub's hosted Mac, where the app's tests run. On a self-hosted Mac, which may be a person's, they run only when the repository variable `MODELHUM_APP_TESTS_ON_OWN_MAC` is `yes`. A push builds no app. To check a change to `app/src-tauri`, push its branch, start CI by hand for it with `gh workflow run CI --ref <branch>`, and read those jobs.
+- **Never start the Modelhum app here.** Not Modelhum and not Modelhum Dev, not by running it, in any of its modes, and not through a test. With `MODELHUM_APP_TESTS=1`, `test/app.test.ts` starts the built app. Do not set it on a person's machine. CI sets it where nobody looks at the screen: see the jobs that build the app in `.github/workflows/build.yml`. CI builds the macOS app on GitHub's hosted Mac, where the app's tests run. On a self-hosted Mac, which may be a person's, they run only when the repository variable `MODELHUM_APP_TESTS_ON_OWN_MAC` is `yes`. A push builds no app. To check a change to `app/src-tauri`, push its branch, start CI by hand for it with `gh workflow run CI --ref <branch>`, and read those jobs.
 - **The app's window is checked without the app.** `test/app.test.ts` runs the app's own code in Node, and draws the window in headless Chrome, with a stand-in for the program around it (`test/app-backend.ts`). `node test/app-fixture.ts --pictures <folder>` saves pictures of the window to look at, and `--theme light` or `--theme dark` after it sets their theme. Neither opens anything.
 - **A browser is headless Chrome, always.** For example `chrome --headless=new --remote-debugging-port=<port>`, driven over the DevTools protocol. Do not use a browser with a window, a browser pane, or a preview.
-- Building the app (`sh build-app.sh`) opens nothing and is fine. Starting what it built is not. On a Mac, a built `Modelhum.app` or `Modelhum Experimental.app` has the identifier of the installed one, and macOS can open it in the installed one's place. So build into a folder outside the repository when you only check that it builds, and delete the bundle afterwards, also the copy under `app/src-tauri/target`.
+- Building the app (`sh build-app.sh`) opens nothing and is fine. Starting what it built is not. On a Mac, a built `Modelhum.app` or `Modelhum Dev.app` has the identifier of the installed one, and macOS can open it in the installed one's place. So build into a folder outside the repository when you only check that it builds, and delete the bundle afterwards, also the copy under `app/src-tauri/target`.
 - When you run the tests, a plain `node --test 'test/**/*.test.ts'` is safe: it starts no app.
 
 ## Tests never touch the real setup
 
-Use a temp directory for `HOME` and `MODELHUM_HOME`. Never read or write the real `~/.modelhum` or `~/.modelhum-experimental`. Never contact a deployed relay from a test or a repro.
+Use a temp directory for `HOME` and `MODELHUM_HOME`. Never read or write the real `~/.modelhum` or `~/.modelhum-dev`. Never contact a deployed relay from a test or a repro.
 
 Never contact Sentry from a test or a repro. A test that needs an ingest starts a local one with `test/ingest.ts`, and gives its DSN in `MODELHUM_SENTRY_DSN`.
 
@@ -30,7 +30,7 @@ Never contact Sentry from a test or a repro. A test that needs an ingest starts 
 
 [RELEASING.md](RELEASING.md) tells a person how to release.
 
-- **A merge to main deploys no relay.** A `v*` tag starts Release. It builds Modelhum and Modelhum Experimental, publishes them as one prerelease, deploys the experimental relay, and points `experimental/latest` on R2 at the tag. Production gets a release only when a person starts Promote for its tag.
+- **A merge to main deploys no relay.** A `v*` tag starts Release. It builds Modelhum and Modelhum Dev, publishes them as one prerelease, deploys the dev relay, and points `dev/latest` on R2 at the tag. Production gets a release only when a person starts Promote for its tag.
 - **Never start a release or a deploy.** Do not push a tag. Do not run Release, Promote, Relay deploy, Downloads, or E2E. Ask the person.
 - **Production's names stay as they are.** Installed clients update by production's file names, paths, and labels. Take each flavor's names from `client/src/flavor.ts`, or in sh from `client/names.ts`, and never from a table of your own.
 
