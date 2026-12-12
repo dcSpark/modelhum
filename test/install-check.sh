@@ -134,7 +134,7 @@ if [ "${1:-}" = --both ]; then
     "$home/$FLAVOR_HOME/bin/$FLAVOR_COMMAND" version >/dev/null
     printf '#!/bin/sh\n# %s\n' "$flavor" | cmp -s - "$home/$where/$program"
     for programs in .claude .grok .hermes; do
-      for name in modelhum create-channel-here connect-to-channel disconnect-from-channel-here; do
+      for name in modelhum create-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do
         file="$name.SKILL.md" folder="$FLAVOR_SKILL_PREFIX$name"
         if [ "$name" = modelhum ]; then file=SKILL.md folder="$FLAVOR_COMMAND"; fi
         cmp -s "$release/$FLAVOR_SKILL_PREFIX$file" "$home/$programs/skills/$folder/SKILL.md"
@@ -146,7 +146,7 @@ if [ "${1:-}" = --both ]; then
   echo "ok: both flavors are installed in one home, each with its own client, skills and app, and an install of one leaves the other's files as they were"
 
   echo "$said_production" | grep -qx "The background watcher still runs the old version."
-  if echo "$said_production" | grep -qi dev; then
+  if echo "$said_production" | grep -E "modelhum-dev|Modelhum Dev|Modelhum-Dev" >/dev/null; then
     echo "FAILED: the production install named dev's things" >&2
     exit 1
   fi
