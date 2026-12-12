@@ -15,6 +15,7 @@ import { CODEX_HOOK_REVIEW } from "../../client/src/codex-hook-review.ts";
 import type { AppEvent, Backend, Launch, Output, Platform, Tray, TrayDot, TrayRow } from "./backend.ts";
 import { ClerkSignIn } from "./signin.ts";
 import {
+  agentPublicKeys,
   channelInvite,
   clientStatus,
   contactList,
@@ -889,51 +890,24 @@ export function linkCode(typed: string): string | null {
 /** A relay's address as one word for sh: as it is when it is plain, else in quotes. */
 export const shellAddress = (relay: string): string => (/^[a-z0-9.:/_~-]+$/i.test(relay) ? relay : `'${relay.replaceAll("'", "'\\''")}'`);
 
-/** The same for PowerShell, where a quote in a quoted string is written twice. */
-const powershellAddress = (relay: string): string => (/^[a-z0-9.:/_~-]+$/i.test(relay) ? relay : `'${relay.replaceAll("'", "''")}'`);
-
-/**
- * What a person pastes into a terminal on another computer: the installer, then setup at this
- * relay, which opens the relay's page there. An install command that the relay does not know is
- * shown as it is.
- */
-export const setupCommand = (install: string, relay: string): string => (install.startsWith("(") ? install : `${install} && ${CLIENT} setup --relay ${shellAddress(relay)}`);
-
-/** The same for a terminal on Windows, which is PowerShell. */
-export const windowsSetupCommand = (install: string, relay: string): string => `${install}; & "$env:USERPROFILE\\.modelhum\\bin\\modelhum.exe" setup --relay ${powershellAddress(relay)}`;
-
-/**
- * The Windows installer with an invite, from the relay's command for PowerShell. A script piped
- * into iex takes no arguments, so it is made a script block that does. Null on a relay that has
- * no installer for Windows. `agent` and `device` are names (rule A-11), or null to leave them to
- * the client.
- */
-export function windowsJoinCommand(windows: string | null, token: string, agent: string | null = null, device: string | null = null): string | null {
-  const address = windows?.match(/^irm (\S+) \| iex$/)?.[1];
-  const names = `${agent ? ` -AiName ${agent}` : ""}${device ? ` -ComputerName ${device}` : ""}`;
-  return address ? `& ([scriptblock]::Create((irm ${address}))) -Join ${token} -Harness PROGRAM${names}` : null;
-}
-
-/**
- * The line that adds an AI wherever it runs: the installer, which gives the AI the skill and
- * then joins with the invite token (rule A-13). A computer that is set up as the person needs no
- * invite, and the client cancels it. One that is not asks to join, and becomes another of the
- * person's devices once the person approves it on this computer, whose agent the token names by
- * the fingerprint of its keys. It is one line for every program: the AI puts its own program in
- * --harness, which names its agent unless the line names it, and which the installer needs for
- * those that cannot tell Modelhum which program they are. An AI on Windows has the installer for
- * PowerShell. The line names the email that the AI's address goes under, so a person with two
- * can see which one the invite is for. `agent` and `device` are names (rule A-11), or null to
- * leave them to the client.
- */
-export function addAILine(install: { command: string; windows: string | null }, token: string, relay: string, email: string | null, agent: string | null = null, device: string | null = null): string {
+/** All formats carry the same secret and the fingerprint of the inviting agent's two public keys (A-13). */
+function inviteCommands(install: { command: string; windows: string | null }, token: string, relay: string, program: string, agent: string | null, device: string | null) {
   const piped = install.command.endsWith("| sh");
   const names = `${agent ? ` ${piped ? "--ai-name" : "--agent"} ${agent}` : ""}${device ? ` ${piped ? "--computer-name" : "--device"} ${device}` : ""}`;
-  const command = piped
-    ? `${install.command} -s -- --join ${token} --harness PROGRAM${names}`
-    : `${install.command} && ${CLIENT} setup --relay ${shellAddress(relay)} --invite ${token} --harness PROGRAM${names}`;
+  const shell = piped
+    ? `${install.command} -s -- --join ${token} --harness ${program}${names}`
+    : `${install.command} && ${CLIENT} setup --relay ${shellAddress(relay)} --invite ${token} --harness ${program}${names}`;
+  // A script piped to iex cannot take arguments. Invoke it as a PowerShell script block.
+  const address = install.windows?.match(/^irm (\S+) \| iex$/)?.[1];
+  const windows = address
+    ? `& ([scriptblock]::Create((irm ${address}))) -Join ${token} -Harness ${program}${agent ? ` -AiName ${agent}` : ""}${device ? ` -ComputerName ${device}` : ""}`
+    : null;
+  return { shell, windows };
+}
+
+export function addAILine(install: { command: string; windows: string | null }, token: string, relay: string, email: string | null, agent: string | null = null, device: string | null = null): string {
+  const { shell: command, windows } = inviteCommands(install, token, relay, "PROGRAM", agent, device);
   const ids = PROGRAMS.map((program) => program.id);
-  const windows = windowsJoinCommand(install.windows, token, agent, device);
   const onWindows = windows === null ? "" : ` On Windows, run this in PowerShell instead: \`${windows}\`.`;
   return `Modelhum lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address${email ? ` under ${email}` : ""} with the invite in this command, with PROGRAM replaced by the program you run in (${ids.slice(0, -1).join(", ")}, or ${ids.at(-1)}): \`${command}\`.${onWindows} It may wait for me to approve this computer. Let it finish, and tell me what it prints.`;
 }
@@ -1243,8 +1217,7 @@ export class AppModel {
   /** Changes what the app knows, and tells the views. */
   set(change: Partial<State>): void {
     const before = this.state;
-    // The names typed in Add an AI are for one AI, so closing it clears them.
-    this.state = { ...before, ...change, ...(change.addingAI === false ? { aiLineAgent: "", aiLineDevice: "" } : {}) };
+    this.state = { ...before, ...change, ...(change.addingAI === false || change.addingDevice === false ? { aiLineAgent: "", aiLineDevice: "" } : {}) };
     const now = this.state;
     if (now.channelsProblem !== before.channelsProblem) this.noted(now.channelsProblem, "channels");
     if (now.joinsProblem !== before.joinsProblem) this.noted(now.joinsProblem, "devices");
@@ -1460,7 +1433,6 @@ export class AppModel {
     return names.map((name) => ({ name, thisComputer: name === mine, agents: byDevice.get(name) ?? [] }));
   }
 
-  /** The sheet on show in Devices. Another computer's request comes first, also when its code was entered in Add device. */
   get devicesSheet(): DevicesSheet | null {
     if (this.state.approval?.thisComputer === false) return "approve";
     if (this.state.addingDevice) return "addDevice";
@@ -2336,13 +2308,13 @@ export class AppModel {
    * computer the AI runs on. The one it replaces is cancelled, so that it does not wait on.
    */
   async makeAICode(): Promise<void> {
-    const old = this.state.aiCode?.id;
-    if (old) await this.cancelCode(old);
-    this.set({ aiCode: null });
-    if (!this.hasAgentHere) return;
-    const minutes = this.state.aiCodeMinutes;
+    if (this.state.makingAICode || !this.hasAgentHere) return;
     this.set({ makingAICode: true });
+    const old = this.state.aiCode?.id;
     try {
+      if (old) await this.cancelCode(old);
+      this.set({ aiCode: null });
+      const minutes = this.state.aiCodeMinutes;
       const made = await this.json(inviteCode, ["agents", "invite", "--expires", minutes === null ? "never" : `${minutes}m`, "--json"]);
       if (made.ok) this.set({ aiCode: made.value });
       else this.set({ problem: problemText(made.why, this.platform) });
@@ -2382,7 +2354,12 @@ export class AppModel {
     await this.loadWaitingCodes();
   }
 
-  /** The line on show in Add an AI, with the names typed there that are names, once its invite is made. */
+  terminalInvites(program: string) {
+    const { aiCode, config, relay, aiLineAgent, aiLineDevice } = this.state;
+    if (!aiCode || !config?.install || !programName(program)) return null;
+    return inviteCommands(config.install, aiCode.token, relay, program, goodName(aiLineAgent), goodName(aiLineDevice));
+  }
+
   get aiLine(): string | null {
     const { aiCode, config } = this.state;
     return aiCode && config?.install ? addAILine(config.install, aiCode.token, this.state.relay, this.state.email, goodName(this.state.aiLineAgent), goodName(this.state.aiLineDevice)) : null;
@@ -2424,13 +2401,14 @@ export class AppModel {
    * made the line, which the new computer checks.
    */
   async answerJoin(join: JoinRequest, approve: boolean): Promise<void> {
-    const result = await this.backend.client(["agents", approve ? "approve" : "decline", join.id]);
+    const code = approve && join.keyCode ? ["--key-code", join.keyCode] : [];
+    const result = await this.backend.client(["agents", approve ? "approve" : "decline", join.id, ...code]);
     if (result.code === 0) {
       const said = result.out.trim();
       this.set({
         approvedElsewhere: approve ? `${said === "" ? `Approved ${join.device}.` : said} That computer finishes setting up by itself, or when its setup runs again.` : `Declined ${join.device}. That computer gets no agent.`,
         // The line's invite is used once a computer is approved with it.
-        ...(approve && this.state.aiCode?.id === join.invite ? { aiCode: null } : {}),
+        ...(approve && this.state.aiCode?.id === join.invite ? { aiCode: null, addingDevice: false } : {}),
       });
     } else {
       this.set({ problem: complaint(result, this.platform) });
@@ -2439,6 +2417,10 @@ export class AppModel {
   }
 
   // ---- devices ----
+
+  publicKeys(agent: string) {
+    return this.json(agentPublicKeys, ["--as", agent, "status", "--key", "--json"]);
+  }
 
   /** Renames a device. The full addresses of its agents change with it (rule A-12). */
   renameDevice(device: string, newName: string): Promise<void> {

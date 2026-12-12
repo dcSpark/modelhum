@@ -278,7 +278,7 @@ const numbered = (name: string, n: number) => (n === 1 ? name : `${name.slice(0,
 /** The request that this computer makes, as join.json holds it. */
 const requestFor = (p: Pending): JoinRequest => requestOf({ secret: "", fingerprint: p.fingerprint, invite: p.invite }, p, publicKeysOf(p.keys));
 
-export const INVITE_HELP = "In the Modelhum app, open My Devices, choose Add a device, then Set up with an AI instead.\nOn a machine that is set up, you can also run:\n  modelhum agents invite";
+export const INVITE_HELP = "In the Modelhum app, open My Devices, choose Add a device, then Copy invitation.\nOn a machine that is set up, you can also run:\n  modelhum agents invite";
 const NEW_LINE = "Ask the person for a new line.\n" + INVITE_HELP;
 
 /** Asks the relay to join with the line, as the device asked for, or, for a name that the computer gave and another machine has, that name with -2, -3 and so on (rule A-15). */

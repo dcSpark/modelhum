@@ -10,7 +10,8 @@ import { doInNode, fakeClerk, standIn, windowBuilt, windowServer, type WindowSer
 import { eventually, findChrome, launch, type Browser, type Page } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { startIngest } from "./ingest.ts";
-import { newAgentKeys } from "../client/src/seal.ts";
+import { fingerprint, parseToken } from "../client/src/join.ts";
+import { keyCode, newAgentKeys, publicKeysOf } from "../client/src/seal.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
 import { runOnce } from "../app/src/perform.ts";
 import { BIN, BIN_ARGS, installClient, messageId, PATH_WITHOUT_MODELHUM, relayAndMachines, threadId, until, waitingJoin, wrapped } from "./harness.ts";
@@ -28,7 +29,7 @@ const chrome = findChrome();
 /** For what is checked in a picture of the window. */
 const onlyWithPictures = skip || (chrome === null ? "no Chrome on this machine" : !windowBuilt() ? "the window is not built: (cd app && npm ci && npm run build)" : false);
 
-const { relay, machine } = relayAndMachines({ clerk, installScript: "#!/bin/sh\n" });
+const { relay, machine } = relayAndMachines({ clerk, installScript: "#!/bin/sh\n", windowsInstallScript: "# test" });
 const plain = relayAndMachines();
 const updates = relayAndMachines(
   { installScript: '#!/bin/sh\nprintf \'%s\' "$MODELHUM_VERSION" > "$MODELHUM_HOME/installed-release"\n' },
@@ -1134,6 +1135,9 @@ test("How To Use It lists the guides, and shows one step at a time with what to 
   assert.ok(linked.text.includes("/create-channel-here"), "making two AIs talk starts with /create-channel-here");
   assert.ok(linked.text.includes("Your AI gives you a connection line."), "a step says what happens after it");
 
+  const invite = await drawn(ana, anaToken(), "how-invite", "how", ["show"], {}, ["Add your other computer", "Add a device"]);
+  assert.match(invite.text, /Making your invitation|AI chat/);
+  assert.doesNotMatch(invite.text, /install\.sh|ABCD-EFGH|browser opens/);
   const contact = await drawn(ana, anaToken(), "how-contact", "how", ["show"], {}, ["Add an external contact"]);
   assert.ok(contact.text.includes("Connect me on Modelhum with bob@example.com."), "adding a contact gives the sentence for the AI");
 
@@ -1800,6 +1804,8 @@ test("onboarding marks Your other computers and Contacts as Optional", { skip: o
   assert.equal(done.code, 0, done.err);
   assert.match(done.text, /Your other computers\s+Optional/);
   assert.match(done.text, /Contacts\s+Optional/);
+  assert.match(done.text, /Add a device/);
+  assert.doesNotMatch(done.text, /setup --relay|ABCD-EFGH/);
 });
 
 test("Appearance in Settings: the window follows the computer's theme until the person picks one, and keeps the pick", { skip: onlyWithPictures }, async () => {
@@ -1845,12 +1851,9 @@ test("My Devices groups connected AIs by computer and keeps available programs s
   mkdirSync(join(local.userHome, ".hermes"), { recursive: true });
   const single = await drawn(local, token, "device-map-single", "devices", ["show"]);
   assert.match(single.text, /4 AIs/);
-  assert.doesNotMatch(single.text, /Hermes/);
+  assert.doesNotMatch(single.text, /Hermes|Public keys/);
   const localSheet = await drawn(local, token, "device-add-local", "devices", ["show"], {}, ["Add an AI to work-macbook-pro"]);
   assert.match(localSheet.text, /Add an AI to work-macbook-pro[\s\S]*Available on[\s\S]*Hermes/);
-  const newDevice = await drawn(local, token, "device-add-computer", "devices", ["show"], {}, ["Add a device"]);
-  assert.match(newDevice.text, /Run this in a terminal on the other computer/);
-  assert.match(newDevice.text, /Set up with an AI instead/);
   assert.doesNotMatch(single.text, /map@acme.test\/work-macbook-pro|Remove all…/);
   assert.equal((await asPerson(token, "/v1/agents", { device: "studio", agent: "codex" })).status, 201);
   const page = await (await browser!).open((await served!).page(environment(local, token), "devices", ["show"]), { width: 940, height: 620 });
@@ -1870,6 +1873,25 @@ test("My Devices groups connected AIs by computer and keeps available programs s
     await page.run(`document.querySelector('[role=dialog] .buttons button').click()`);
     await page.run(`document.querySelector(".device-root .link").click()`);
     await eventually(() => page.run<boolean>(`document.querySelectorAll(".agent-address").length === 4`), "only this computer's addresses");
+    assert.equal(await page.run(`document.querySelectorAll(".agent-keys").length`), 4);
+    const codex = local.config().agents.codex!;
+    const keys = publicKeysOf(codex.keys);
+    await page.run(`[...document.querySelectorAll(".agent-keys")].find(b => b.getAttribute("aria-label") === "Public keys for Codex").click()`);
+    await eventually(() => page.run<boolean>(`document.querySelectorAll(".public-keys .copybox").length === 4`), "local key details");
+    const values = await page.run<string[]>(`[...document.querySelectorAll(".public-keys .copybox .said")].map(s => s.textContent)`);
+    assert.deepEqual(values, [keyCode(keys), fingerprint(keys), keys.box, keys.sign]);
+    const keySheet = await page.run<string>(`document.querySelector(".public-keys").textContent`);
+    for (const secret of [codex.token, codex.keys.sign.private, codex.keys.box.private]) assert.ok(!keySheet.includes(secret));
+    assert.ok(await page.run(`[...document.querySelectorAll(".public-keys .said")].every(s => s.scrollWidth <= s.clientWidth)`));
+    if (SHOTS) writeFileSync(join(SHOTS, "public-keys.png"), await page.shot());
+    await page.run(`Object.defineProperty(navigator, "clipboard", { value: { writeText: async text => { window.copied = text; } } })`);
+    for (const [index, value] of values.entries()) {
+      await page.run(`document.querySelectorAll(".public-keys .copy")[${index}].click()`);
+      assert.equal(await page.run("window.copied"), value);
+    }
+    await page.run(`document.querySelector(".public-keys .buttons button").click()`);
+    await page.run(`document.querySelectorAll(".device-root .link")[1].click()`);
+    assert.equal(await page.run(`document.querySelectorAll(".device-tree")[1].querySelector(".agent-keys")`), null);
     await page.run(`document.querySelector(".routing-options summary").click()`);
     assert.equal(await page.run(`document.querySelectorAll(".routes .route").length`), 3);
     await page.run(`document.querySelector(".route .menu button").click()`);
@@ -1896,30 +1918,61 @@ test("My Devices gives a working replacement invite for a new computer", { skip:
   served ??= windowServer();
   const page = await (await browser).open((await served).page(environment(studio, token), "devices", ["show"]), { width: 940, height: 620 });
   try {
-    const addDevice = "Add a device";
-    const withAI = "Set up with an AI instead";
-    assert.ok(refused.stderr.includes(`My Devices, choose ${addDevice}, then ${withAI}`));
+    assert.ok(refused.stderr.includes("My Devices, choose Add a device, then Copy invitation"));
     const click = async (label: string) => {
       const button = `[...document.querySelectorAll("button")].find(b => b.innerText.trim() === ${JSON.stringify(label)})`;
-      await eventually(() => page.run<boolean>(`!!${button}`), label, 60_000);
+      await eventually(() => page.run<boolean>(`!!${button}`), label);
       await page.run(`${button}.click()`);
     };
-    await click(addDevice);
-    await click(withAI);
-    const invite = await eventually(
-      () => page.run<string | null>(`document.querySelector("[role=dialog] .copybox .said")?.textContent.match(/--join (hi_\\S+)/)?.[1] ?? null`),
-      "a device invite in the setup line",
-    );
+    await page.run(`Object.defineProperty(navigator, "clipboard", { value: { writeText: async text => { window.copied = text; } } })`);
+    await click("Add a device");
+    const copy = async () => {
+      await page.run("window.copied = null");
+      await click("Copy invitation");
+      return eventually(() => page.run<string>("window.copied"), "copied invitation");
+    };
+    await eventually(() => page.run<boolean>(`!!document.querySelector(".copy-invitation")`), "signed invitation");
+    if (SHOTS) writeFileSync(join(SHOTS, "device-invitation.png"), await page.shot());
+    const prompt = await copy();
+    const invite = /--join (hi_\S+)/.exec(prompt)?.[1];
     assert.ok(invite);
+    assert.equal(parseToken(invite)?.fingerprint, fingerprint(publicKeysOf(studio.config().agents.claude!.keys)));
+    assert.ok(prompt.includes(`-Join ${invite} -Harness PROGRAM`));
+    assert.ok(prompt.includes(`--join ${invite} --harness PROGRAM`));
+    const dialog = await page.run<string>(`document.querySelector("[role=dialog]").innerText`);
+    assert.doesNotMatch(dialog, /hi_|browser|ABCD|manually|instead/i);
+    assert.match(dialog, /Single use/);
+    await click("macOS or Linux");
+    assert.ok((await copy()).includes(`--join ${invite} --harness claude`));
+    await click("Windows");
+    assert.ok((await copy()).includes(`-Join ${invite} -Harness claude`));
+
+    await page.run(`(() => {
+      const picker = document.querySelector("[role=dialog] .picker");
+      picker.value = "codex";
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    assert.ok((await copy()).includes(`-Join ${invite} -Harness codex`));
     const joining = fresh.start(["setup", "--invite", invite, "--harness", "codex"]);
     const request = await waitingJoin(studio);
     assert.equal(request.device, "new-laptop");
     assert.equal(request.verified, true);
-    await studio.ok(["agents", "approve", request.id]);
+    await eventually(() => page.run<boolean>(`document.querySelector("[role=dialog]")?.innerText.includes("new-laptop")`), "the new laptop inside Add a device", 30_000);
+    await page.run(`[...document.querySelectorAll("[role=dialog] button")].find(b => b.innerText === "Approve").click()`);
     const joined = await joining.done;
     assert.equal(joined.code, 0, joined.stderr);
     assert.equal(fresh.config().email, "invite@acme.test");
     assert.ok(fresh.config().agents.codex);
+    if (process.platform !== "win32") {
+      const session = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "inviter" };
+      const asked = await studio.ok(["start-session-on-device", "new-laptop", "--program", "codex", "--wait", "0"], undefined, session);
+      const bin = join(fresh.userHome, "bin");
+      mkdirSync(bin, { recursive: true });
+      const log = join(fresh.userHome, "prompt");
+      writeFileSync(join(bin, "codex"), '#!/bin/sh\ncat > "$PROMPT_LOG"\n', { mode: 0o755 });
+      await fresh.ok(["watch", "--once"], undefined, { PATH: `${bin}:/usr/bin:/bin`, PROMPT_LOG: log });
+      await until(() => existsSync(log) && readFileSync(log, "utf8").includes(threadId(asked)), "Codex to receive the trusted session request");
+    }
     assert.deepEqual(page.problems, []);
   } finally {
     await page.close();
