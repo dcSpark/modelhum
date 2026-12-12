@@ -85,7 +85,7 @@ The new Worker gets its own Durable Objects, so its accounts and messages are no
 
 ### Clerk
 
-The dev relay uses the same Clerk application as production's relay, through the variable `MODELHUM_CLERK_PUBLISHABLE_KEY`. In the Clerk dashboard, add `https://relay-dev.modelhum.com` to each setting that names `https://relay.modelhum.com`, such as the allowed origins and the allowed redirect URLs. Also add the address that the Modelhum Dev app signs in through, `io.dcspark.modelhum.dev://callback`, where Clerk has `io.dcspark.modelhum://callback`. If you do not, sign-in on the dev relay's page or in the Modelhum Dev app fails.
+The dev relay uses the same Clerk application as production's relay, through the variable `MODELHUM_CLERK_PUBLISHABLE_KEY`. In the Clerk dashboard, under Native applications, "Allowlist for mobile SSO redirect" has `io.dcspark.modelhum.dev://callback` next to `io.dcspark.modelhum://callback`. Without it, sign-in with Google, GitHub or Discord in the Modelhum Dev app fails. The dev relay's page needs no setting while Domains, "Allowed subdomains" is off. If you turn it on, add `relay.modelhum.com` and `relay-dev.modelhum.com`.
 
 ### GitHub
 
