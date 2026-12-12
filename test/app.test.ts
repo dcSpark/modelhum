@@ -1508,6 +1508,34 @@ test("sign-in: a person signs in on the app's own screen, by emailed code or thr
   }
 });
 
+test("sign-in: when the sign-in ends at the service, the app is signed out and says so in its own words, until the person signs in again", { skip }, async () => {
+  const noa = machine("noa");
+  mkdirSync(join(noa.userHome, ".claude"), { recursive: true });
+  const service = fakeClerk();
+  // Each request to the relay asks the service for a new token.
+  service.tokenSeconds = 15;
+  const model = new AppModel(standIn(environment(noa, ""), { mode: "window", section: null, action: null }, { clerk: service, builtInRelay: relay.url }));
+  const signIn = async () => assert.equal(await model.clerk!.verify(await model.clerk!.sendCode("noa@acme.test"), service.CODE), true);
+  try {
+    await model.start();
+    await signIn();
+    await until(() => model.state.approval !== null, "this computer's request, after sign-in");
+    await model.answerHere(true);
+    assert.deepEqual([model.state.signedIn, model.state.email, model.state.problem], [true, "noa@acme.test", null]);
+
+    service.endSession();
+    await model.refresh();
+    await until(() => !model.state.signedIn, "the app to be signed out");
+    assert.equal(model.state.problem, "Your sign-in ended.\n\nSign in again.");
+    assert.deepEqual(model.agentRows.map((agent) => agent.address), ["noa@acme.test/noa/claude"], "the agents stay, because they are the machine's");
+
+    await signIn();
+    await until(() => model.state.signedIn && model.state.problem === null, "the box to close after the person signed in again");
+  } finally {
+    model.stop();
+  }
+});
+
 test("on a relay without sign-in, the app works through the client, and shows this computer's conversations", { skip }, async () => {
   const dan = plain.machine("dan");
   await dan.ok(["setup", "--email", "dan@acme.test", "--name", "Dan"]);
