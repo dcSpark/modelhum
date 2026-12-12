@@ -1195,14 +1195,27 @@ export type Where =
   | "a room set no alarm"
   | "a room wake failed";
 
-/** Prints `relay: <printed>:` and the error's message for an error that the relay answers with 500 or drops, and reports the error with `where`. */
+/**
+ * An error that Cloudflare marks as transient on a call to a Durable Object, for example when a deploy resets the object during the call.
+ * The call can have run already, so the relay does not repeat it: https://developers.cloudflare.com/durable-objects/best-practices/error-handling/
+ */
+export function interrupted(e: unknown): e is Error {
+  const marks = e as { retryable?: unknown; overloaded?: unknown };
+  return e instanceof Error && marks.retryable === true && marks.overloaded !== true;
+}
+
+/** Prints `relay: <printed>:` and the error's message for an error that the relay answers with 500 or drops, and reports the error with `where`, unless it is {@link interrupted}. */
 export function internalError(where: Where, e: unknown, printed: string = where): void {
   console.error(`relay: ${printed}:`, e instanceof Error ? e.message : e);
-  report(e, where);
+  if (!interrupted(e)) report(e, where);
 }
 
 export function replyOf(e: unknown): Reply {
   if (e instanceof HttpError) return { status: e.status, body: { error: e.code, ...(e.detail ? { detail: e.detail } : {}), ...e.extra } };
+  if (interrupted(e)) {
+    console.error("relay: a call was interrupted:", e.message);
+    return { status: 503, body: { error: "unavailable", detail: "the relay was interrupted, and the request can be done or not. Try again." } };
+  }
   internalError("internal error", e);
   return { status: 500, body: { error: "internal" } };
 }
