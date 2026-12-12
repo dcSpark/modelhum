@@ -488,12 +488,12 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
   // which Claude Code holds. Her message to Codex opened one, which waits for a session of Codex. Bob's held message
   // came as an older client's, and it waits for a session of Claude Code. Nothing a held message's sender wrote shows.
   assert.deepEqual(seen.menu.slice(0, 6).map((line) => line.replace(/ · (now|just now|\d+[mhd]|\d+[mhd] ago)$/, " · <age>")), [
-    "[active] Claude Code ↔ main · ana ↔ bob · Bob Lee",
-    "Waits for Claude Code · They were migrated by hand. · <age>",
     "[waiting] main ↔ Claude Code · bob · Bob Lee ↔ ana",
     "Connect a Claude Code session to read it",
     "[waiting] Claude Code ↔ Codex",
     "Connect a Codex session to read it",
+    "[active] Claude Code ↔ main · ana ↔ bob · Bob Lee",
+    "Waits for Claude Code · They were migrated by hand. · <age>",
   ]);
   assert.ok(!seen.menu.includes("Unread"), "the menu has no group of conversations outside channels");
 
