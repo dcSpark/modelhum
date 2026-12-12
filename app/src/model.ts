@@ -955,10 +955,10 @@ export function codeSummary(code: WaitingCode): string {
 /**
  * The person's sign-in adds and removes their agents and contacts, and approves machines. An
  * agent can change the relay address this computer uses, and any program can start the app with
- * --do, so the sign-in goes only to the relay the app was built for and only in a run a person
- * is at. Returns why not, or null when it may be used.
+ * --do, so the sign-in goes only to the relays built into the app (namedRelays) and only in a run
+ * a person is at. Returns why not, or null when it may be used.
  */
-export function refusesSignIn(relay: string, launch: Launch): string | null {
+export function refusesSignIn(relay: string, launch: Launch, flavor: Flavor = FLAVOR): string | null {
   const place = (address: string) => {
     try {
       const url = new URL(address);
@@ -967,8 +967,11 @@ export function refusesSignIn(relay: string, launch: Launch): string | null {
       return { place: address, host: address };
     }
   };
-  const [uses, built] = [place(relay), place(launch.builtInRelay)];
-  if (uses.place !== built.place) return `This app signs people in only at ${built.host}. ${here(launch.platform, true)} uses ${uses.host}.`;
+  const uses = place(relay);
+  const built = namedRelays(flavor, launch.builtInRelay).map(({ address }) => place(address));
+  if (!built.some(({ place }) => place === uses.place)) {
+    return `This app signs people in only at ${built.map(({ host }) => host).join(" and ")}. ${here(launch.platform, true)} uses ${uses.host}.`;
+  }
   if (launch.mode === "do" || launch.mode === "picture") return "A run with --do or for a picture does not use the person's sign-in.";
   return null;
 }
