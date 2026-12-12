@@ -3,6 +3,7 @@
 
 import { APPEARANCES, appearance, setAppearance, type Appearance } from "./appearance.ts";
 import { useEffect, useState, type ReactNode } from "react";
+import { PROGRAM_ICONS } from "./program-icons.ts";
 import { Channels } from "./channels-view.tsx";
 import { Faq } from "./faq-view.tsx";
 import { FeedbackOffer, FeedbackSheet } from "./feedback-view.tsx";
@@ -49,7 +50,7 @@ import {
 } from "./model.ts";
 import { SignInSheet } from "./signin-view.tsx";
 import type { JoinRequest, Person } from "./types.ts";
-import { BrandMark, Card, ComputerMark, CopyBox, Drawn, Empty, Icon, Menu, MiddleCut, Page, Pill, Question, Sheet, Spinner, StepNumber, Switch, useModel, VerifiedMark, VersionLabel, WorksWith } from "./ui.tsx";
+import { BrandMark, Card, ComputerMark, CopyBox, Drawn, Empty, Icon, Menu, MiddleCut, Page, Pill, ProgramMark, Question, Sheet, Spinner, StepNumber, Switch, useModel, VerifiedMark, VersionLabel, WorksWith } from "./ui.tsx";
 import privacy from "../../legal/privacy-policy.md" with { type: "text" };
 import terms from "../../legal/terms-of-service.md" with { type: "text" };
 import { MarkdownSheet } from "./markdown-view.tsx";
@@ -258,17 +259,12 @@ function StepCard({ number, step, state }: { number: number; step: OnboardingSte
   );
 }
 
-// ---- devices ----------------------------------------------------------------------------------
-
-/**
- * Devices, on one page: who the person's shorter addresses reach, then each computer with its AIs,
- * which are renamed and removed from their menus. Adding an AI or a device, and approving another
- * computer, are sheets.
- */
 function Devices() {
   const { model, state } = useModel();
   const platform = model.platform;
   const [change, setChange] = useState<DeviceChange | null>(null);
+  const devices = model.devices;
+  const email = state.status?.email ?? state.email;
   // One sheet, whose content follows the model. A code entered in Add device turns it into
   // Approve in place, and closing one never clears the other.
   const sheet = model.devicesSheet;
@@ -309,11 +305,17 @@ function Devices() {
             </Card>
           </div>
         )}
-        {state.email !== null && model.devices.length > 0 && <RoutingCard email={state.email} />}
-        {model.devices.map((device) => (
-          <DeviceSection key={device.name} device={device} change={setChange} />
-        ))}
-        {state.status?.setUp === true && <StartFresh card />}
+        {devices.length > 0 && (
+          <div className="device-map">
+            {devices.map((device) => <DeviceSection key={device.name} device={device} change={setChange} />)}
+          </div>
+        )}
+        {email && devices.length > 0 && (
+          <details className="routing-options">
+            <summary>Default AIs and addresses</summary>
+            <RoutingCard email={email} />
+          </details>
+        )}
         {/* The client makes these changes as one of this computer's agents, and there is none yet. */}
         {!model.hasAgentHere && model.devices.length > 0 && <span className="tertiary">Once {here(platform)} is set up, you can rename your AIs here and choose which one each address reaches.</span>}
       </div>
@@ -365,11 +367,11 @@ function RoutingCard({ email }: { email: string }) {
   const { model } = useModel();
   return (
     <Card>
-      <span style={{ fontSize: 15, fontWeight: 600 }}>Who your addresses reach</span>
+      <span className="secondary">Choose which AI receives messages sent to your email or a device address.</span>
       <div className="routes">
         {routes(email, model.devices).map((route) => (
           <div className="route" key={route.address}>
-            <span className="mono select cut" style={{ fontSize: 12 }}>
+            <span className="mono select" style={{ fontSize: 12, overflowWrap: "anywhere" }}>
               {route.address}
             </span>
             <span className="tertiary">→</span>
@@ -411,59 +413,71 @@ function DeviceHeader({ name, here: isHere, address }: { name: string; here: boo
 /** A change to an agent or a device that the person is asked about before it is made. */
 type DeviceChange = { kind: "renameAgent" | "removeAgent"; agent: AgentRow } | { kind: "renameDevice" | "removeDevice"; device: string };
 
-/** A computer: its name, and its AIs, which are renamed and removed from their menus. On this computer, also the AIs found here that have no agent yet. */
 function DeviceSection({ device, change }: { device: DeviceGroup; change: (wanted: DeviceChange) => void }) {
   const { model, state } = useModel();
+  const [details, setDetails] = useState(false);
   const found = device.thisComputer ? model.unconnectedHere : [];
+  const email = state.status?.email ?? state.email ?? "";
+  const version = model.versionSaid(email, device.name);
   return (
-    <div className="column" style={{ gap: 10 }}>
-      <div className="row" style={{ gap: 10 }}>
-        <span className="secondary">
-          <ComputerMark here={device.thisComputer} size={18} />
+    <section className="device-tree" aria-label={device.name}>
+      <div className="row device-root">
+        <span className="machine-icon">
+          <ComputerMark here={device.thisComputer} size={20} />
         </span>
-        <span className="select" style={{ fontSize: 17, fontWeight: 600 }}>
-          {device.name}
-        </span>
-        {device.thisComputer && <Pill text={here(model.platform, true)} tone="good" />}
-        <VersionLabel email={state.status?.email ?? state.email ?? ""} device={device.name} />
-        <span className="spacer" />
-        {/* The client makes these changes as one of this computer's agents, and does not remove the device it is on. Another machine does that. */}
+        <div className="column fill">
+          <h2 className="display select">{device.name}</h2>
+          <span className="small secondary">{device.thisComputer && `${here(model.platform, true)} · `}{ais(device.agents.length)}</span>
+        </div>
+        <button className="link" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? "Hide details" : "Details"}</button>
         {model.hasAgentHere && (
-          <Menu
-            items={[
-              { title: "Rename…", run: () => change({ kind: "renameDevice", device: device.name }) },
-              ...(device.thisComputer ? [] : [{ title: "Remove…", danger: true, run: () => change({ kind: "removeDevice", device: device.name }) }]),
-            ]}
-          />
+          <Menu items={[
+            { title: "Rename…", run: () => change({ kind: "renameDevice", device: device.name }) },
+            ...(!device.thisComputer ? [{ title: "Remove…", danger: true, run: () => change({ kind: "removeDevice", device: device.name }) }] : []),
+          ]} />
         )}
       </div>
-      {/* A device is listed because it has an agent, so the card always has a row. */}
-      <Card rows>
+      {(details || version.older) && <div className="device-version"><VersionLabel email={email} device={device.name} /></div>}
+      <ul className="device-branches">
         {device.agents.map((agent) => (
-          <AgentLine key={agent.address} agent={agent} onThisComputer={device.thisComputer} change={change} />
+          <li key={agent.address}>
+            <AgentLine agent={agent} device={device} change={change} details={details} />
+          </li>
         ))}
-        {found.map((program) => (
-          <NotConnectedLine key={program} program={program} />
-        ))}
-      </Card>
-    </div>
+      </ul>
+      {found.length > 0 && (
+        <div className="device-available">
+          <span className="small secondary">Available to add</span>
+          {found.map((program) => <NotConnectedLine key={program} program={program} />)}
+        </div>
+      )}
+    </section>
   );
 }
 
-/** One AI on a computer: its program, its full address, and what can be done to it. Which addresses reach it is in "Who your addresses reach". */
-function AgentLine({ agent, onThisComputer, change }: { agent: AgentRow; onThisComputer: boolean; change: (wanted: DeviceChange) => void }) {
-  const { model, state } = useModel();
+function AgentIcon({ program }: { program: string }) {
   return (
-    <div className="row" style={{ gap: 12 }}>
-      <div className="column" style={{ gap: 3 }}>
-        <div className="row" style={{ gap: 6 }}>
-          <span style={{ fontSize: 14, fontWeight: 600 }}>{aiName(agent.program, agent.name)}</span>
-          {onThisComputer && !agent.here && <Pill text={`no key on ${here(model.platform)}`} tone="warn" />}
-          {agent.unread !== null && agent.unread > 0 && <Pill text={`${agent.unread} unread`} tone="brand" />}
+    <span className="agent-icon" data-program={program}>
+      {PROGRAM_ICONS[program] ? <ProgramMark program={program} /> : <Icon name="agent" size={17} />}
+    </span>
+  );
+}
+
+function AgentLine({ agent, device, change, details }: { agent: AgentRow; device: DeviceGroup; change: (wanted: DeviceChange) => void; details: boolean }) {
+  const { model, state } = useModel();
+  const name = aiName(agent.program, agent.name);
+  const duplicate = device.agents.some((other) => other.address !== agent.address && aiName(other.program, other.name) === name);
+  return (
+    <div className="row agent-node">
+      <AgentIcon program={agent.program ?? agent.name} />
+      <div className="column fill">
+        <div className="row agent-label">
+          <span className="select">{duplicate ? `${name} · ${agent.name}` : name}</span>
+          {agent.default && <Pill text="Default" tone="accent" title="Receives messages sent to your email" />}
+          {device.thisComputer && !agent.here && <Pill text={`no key on ${here(model.platform)}`} tone="warn" />}
         </div>
-        <MiddleCut className="mono tertiary select" style={{ fontSize: 11 }} text={agent.address} />
+        {details && <span className="mono secondary select agent-address">{agent.address}</span>}
       </div>
-      <span className="spacer" />
       {/* The client makes these changes as an agent of this computer. Without one, a signed-in person can still remove an agent. */}
       {(model.hasAgentHere || state.signedIn) && (
         <Menu items={[...(model.hasAgentHere ? [{ title: "Rename…", run: () => change({ kind: "renameAgent", agent }) }] : []), { title: "Remove…", danger: true, run: () => change({ kind: "removeAgent", agent }) }]} />
@@ -477,20 +491,16 @@ function NotConnectedLine({ program }: { program: string }) {
   const { model } = useModel();
   const [adding, setAdding] = useState(false);
   return (
-    <div className="row" style={{ gap: 12 }}>
-      <div className="column" style={{ gap: 3 }}>
-        <span style={{ fontSize: 14, fontWeight: 600 }}>{programName(program) ?? program}</span>
-        <span className="tertiary" style={{ fontSize: 12 }}>
-          Found on {here(model.platform)}, no agent yet
-        </span>
-      </div>
-      <span className="spacer" />
+    <div className="row">
+      <AgentIcon program={program} />
+      <span className="fill">{programName(program) ?? program}</span>
       {adding ? (
         <Spinner />
       ) : (
         <button
           type="button"
-          className="button quiet"
+          className="link"
+          aria-label={`Add ${programName(program) ?? program}`}
           onClick={() => {
             setAdding(true);
             void model.addAgent(program).finally(() => setAdding(false));
@@ -1607,6 +1617,7 @@ function Settings() {
         <FeedbackOffer lead="Write to the makers of Modelhum about a problem or an idea." />
       </Card>
 
+      {state.status?.setUp === true && <StartFresh card />}
       <Card>
         <div className="row" style={{ gap: 12 }}>
           <div className="column fill" style={{ gap: 2 }}>

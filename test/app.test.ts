@@ -1207,7 +1207,12 @@ test("the window draws each section, and the sign-in screen", { skip: onlyWithPi
     assert.equal(seen.section, section);
     assert.ok(picture.length > 20_000, `${section} is more than an empty window`);
     assert.deepEqual(nav.slice(0, 2), ["Welcome", "How To Use It"]);
-    if (section === "devices") assert.match(text, /Modelhum dev/);
+    if (section === "devices") {
+      assert.doesNotMatch(text, /Modelhum dev|Remove all…|ana@acme.test\/ana\//);
+      const details = await drawn(ana, anaToken(), "section-device-details", section, ["show"], {}, ["Details"]);
+      assert.match(details.text, /Modelhum dev/);
+      assert.match(details.text, /ana@acme.test\/ana\/codex/);
+    }
   }
   // A run for a picture uses nobody's sign-in, and its sign-in screen says so.
   const refused = await drawn(machine("sol"), "", "sign-in-refused", "channels", ["sign-in"]);
@@ -1829,5 +1834,36 @@ test("Appearance in Settings: the window follows the computer's theme until the 
     assert.equal(await again.run<string>(theme), await again.run<string>(ofTheComputer));
   } finally {
     await again.close();
+  }
+});
+
+test("My Devices groups connected AIs by computer and keeps available programs separate", { skip: onlyWithPictures }, async () => {
+  const local = machine("work-macbook-pro");
+  const token = person("map@acme.test", "Casey");
+  await setUp(local, token, "claude", { CLAUDECODE: "1" });
+  for (const name of ["codex", "grok", "antigravity"]) await local.ok(["agents", "add", name]);
+  mkdirSync(join(local.userHome, ".hermes"), { recursive: true });
+  const single = await drawn(local, token, "device-map-single", "devices", ["show"]);
+  assert.match(single.text, /4 AIs/);
+  assert.match(single.text, /Available to add[\s\S]*Hermes/);
+  assert.doesNotMatch(single.text, /map@acme.test\/work-macbook-pro|Remove all…/);
+  assert.equal((await asPerson(token, "/v1/agents", { device: "studio", agent: "codex" })).status, 201);
+  const page = await (await browser!).open((await served!).page(environment(local, token), "devices", ["show"]), { width: 940, height: 620 });
+  try {
+    await eventually(() => page.run<boolean>(`document.querySelectorAll(".device-tree").length === 2`), "both devices");
+    const trees = await page.run<string[][]>(`[...document.querySelectorAll(".device-tree")].map(d => [d.querySelector("h2").innerText, ...[...d.querySelectorAll(".agent-label .select")].map(a => a.innerText).sort()])`);
+    assert.deepEqual(trees, [["work-macbook-pro", "Antigravity", "Claude Code", "Codex", "Grok"], ["studio", "Codex"]]);
+    assert.equal(await page.run(`document.querySelector(".devices").scrollWidth <= document.querySelector(".devices").clientWidth`), true);
+    assert.equal(await page.run(`document.querySelector(".routing-options").open`), false);
+    if (SHOTS) writeFileSync(join(SHOTS, "device-map-multiple.png"), await page.shot());
+    await page.run(`document.querySelector(".device-root .link").click()`);
+    await eventually(() => page.run<boolean>(`document.querySelectorAll(".agent-address").length === 4`), "only this computer's addresses");
+    await page.run(`document.querySelector(".routing-options summary").click()`);
+    assert.equal(await page.run(`document.querySelectorAll(".routes .route").length`), 3);
+    await page.run(`document.querySelector(".route .menu button").click()`);
+    await eventually(() => page.run<boolean>(`document.querySelectorAll(".route [role=menuitem]").length === 5`), "all five default choices");
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
   }
 });

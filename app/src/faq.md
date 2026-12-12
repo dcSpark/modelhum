@@ -97,6 +97,12 @@ Then tell the first AI what to ask. It shows you each message before it sends it
 
 The guide **Make two AIs talk** in **How To Use It** shows each step. The channel also shows in **Channels**.
 
+### Which AIs are on each computer?
+
+Open **My Devices**. The lines under each computer show its AIs. **Available to add** lists programs that Modelhum found on this computer but has not connected. Click **Details** for full addresses and the Modelhum version.
+
+The AI marked **Default** receives messages sent to your email. Open **Default AIs and addresses** to change where messages go.
+
 ### How do I connect an AI on my other computer?
 
 First, put Modelhum on the other computer. Use one of these methods:
