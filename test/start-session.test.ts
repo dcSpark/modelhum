@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { atOf, keyHash, newId, sealMessage, type PublicKeys } from "../client/src/seal.ts";
@@ -7,7 +8,7 @@ import { joinWith, PROTOCOL_HEADER, relayAndMachines, sleep, threadId, until, wa
 
 const skip = process.platform === "win32" ? "Modelhum starts no session on Windows yet" : false;
 
-const { relay, machine } = relayAndMachines();
+const { relay, machine, server } = relayAndMachines();
 type Machine = ReturnType<typeof machine>;
 
 const claude = (session: string) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session });
@@ -70,6 +71,72 @@ test("A-23: a device starts a session on another device of the person, which con
   assert.equal(again.started.length, 1, "the same request starts one session");
 });
 
+test("A-23: a watcher retries a message it could not fetch, without notifying twice", { skip: skip || !!process.env.MODELHUM_TEST_RELAY }, async () => {
+  const { home, away, email } = await twoMachines("rose");
+  const programs = standIns(away);
+  await home.ok(["start-session-on-device", "rose-away", "--program", "codex", "--wait", "0"], undefined, claude("asks"));
+  const target = Object.keys(away.config().agents)[0]!;
+  const note = await home.sendRaw("claude", `${email}/rose-away/${target}`, { body: "hello" });
+  const drop = (request: IncomingMessage) => {
+    if (request.method === "GET" && request.url?.startsWith("/v1/messages/msg_") && !request.url.endsWith(note)) request.socket.destroy();
+  };
+  server.on("request", drop);
+  try {
+    await away.ok(["watch", "--once"], undefined, programs.env);
+  } finally {
+    server.off("request", drop);
+  }
+  assert.ok(!existsSync(programs.log));
+  const notice = readFileSync(away.notifications, "utf8");
+  assert.match(notice, /1 new message/);
+  await away.ok(["watch", "--once"], undefined, programs.env);
+  assert.match(await programs.started(), /^command: codex/m);
+  await away.ok(["watch", "--once"], undefined, programs.env);
+  assert.equal(readFileSync(away.notifications, "utf8"), notice);
+  assert.deepEqual((await away.ok(["inbox"])).match(/msg_[0-9A-Z]{26}/g), [note]);
+});
+
+test("A-23: --here does not count toward the remote limit of 3 running sessions", { skip }, async () => {
+  const { home, away } = await twoMachines("nova");
+  const bin = mkdtempSync(join(relay.root, "programs-"));
+  writeFileSync(join(bin, "codex"), "#!/bin/sh\nexec sleep 120\n", { mode: 0o755 });
+  const env = { PATH: `${bin}${delimiter}${SYSTEM_PATH}` };
+  const words = ["nova-away", "--program", "codex"];
+  const channels: string[] = [];
+  try {
+    channels.push(threadId(await away.ok(["start-session-on-device", "--here", "--program", "codex"], undefined, { ...claude("local"), ...env })));
+    for (let i = 0; i < 3; i++) {
+      channels.push(threadId(await home.ok(["start-session-on-device", ...words, "--wait", "0"], undefined, claude("asks"))));
+    }
+    await away.ok(["watch", "--once"], undefined, env);
+    const running = await away.ok(["remote-sessions"]);
+    for (const channel of channels) assert.ok(running.includes(channel), running);
+
+    const refused = await askAndAnswer(home, away, words, env);
+    assert.equal(refused.code, 3);
+    assert.match(refused.stderr, /already runs 3 sessions that other devices started/);
+  } finally {
+    for (const channel of channels) await away.run(["remote-sessions", "stop", channel]);
+  }
+});
+
+test("A-23: --here does not count toward the remote limit of 10 starts per hour", { skip }, async () => {
+  const { home, away } = await twoMachines("sirius");
+  const programs = standIns(away);
+  const words = ["sirius-away", "--program", "codex"];
+  await away.ok(["start-session-on-device", "--here", "--program", "codex"], undefined, { ...claude("local"), ...programs.env });
+  await programs.started();
+  for (let i = 0; i < 10; i++) {
+    rmSync(programs.log);
+    const asked = await home.ok(["start-session-on-device", ...words, "--wait", "0"], undefined, claude("asks"));
+    await away.ok(["watch", "--once"], undefined, programs.env);
+    assert.ok((await programs.started()).includes(threadId(asked)));
+  }
+  const refused = await askAndAnswer(home, away, words, programs.env);
+  assert.equal(refused.code, 3);
+  assert.match(refused.stderr, /started 10 sessions in the last hour/);
+});
+
 test("A-23: the setting says whether other devices start sessions here, and only the person allows wider modes", { skip }, async () => {
   const { home, away } = await twoMachines("luna");
   const programs = standIns(away);
@@ -97,7 +164,9 @@ test("A-23: the setting says whether other devices start sessions here, and only
   assert.ok(!existsSync(programs.log));
 
   await away.ok(["remote-sessions", "modes", "on"]);
-  await home.ok(["start-session-on-device", "luna-away", "--program", "claude", "--mode", "acceptEdits", "--wait", "0"], undefined, claude("asks"));
+  const allowed = await home.ok(["start-session-on-device", "luna-away", "--program", "claude", "--mode", "acceptEdits", "--wait", "0"], undefined, claude("asks"));
+  assert.match(allowed, /acceptEdits.*change files/);
+  assert.doesNotMatch(allowed, /refuses the rest/);
   await away.ok(["watch", "--once"], undefined, programs.env);
   assert.match(await programs.started(), /^command: claude\nwords: -p --permission-mode acceptEdits --allowedTools Bash\(modelhum \*\)\n/);
 });
@@ -153,9 +222,42 @@ test("A-23: a contact's agent starts nothing, whatever its message says", { skip
   assert.match(await away.ok(["inbox"]), /msg_/, "it stays a message as any other");
 });
 
+test("A-23: --here refuses a program without an agent before it starts", { skip }, async () => {
+  const here = machine("orion");
+  await here.ok(["setup", "--email", "orion@acme.test", "--agent", "claude"]);
+  const programs = standIns(here);
+  const result = await here.run(["start-session-on-device", "--here", "--program", "codex"], undefined, { ...claude("asks"), ...programs.env });
+  assert.equal(result.code, 3);
+  assert.match(result.stderr, /Codex has no agent of its own.*\nTo add one, run:\n  modelhum agents add codex/);
+  assert.ok(!existsSync(programs.log));
+  assert.ok(!existsSync(join(here.home, "channels.json")));
+});
+
+test("A-23: --here refuses two sessions of one agent without session ids", { skip }, async () => {
+  const here = machine("crux");
+  await here.ok(["setup", "--email", "crux@acme.test", "--agent", "antigravity"]);
+  const programs = standIns(here);
+  const result = await here.run(["start-session-on-device", "--here"], undefined, { MODELHUM_HARNESS: "antigravity", ...programs.env });
+  assert.equal(result.code, 3);
+  assert.match(result.stderr, /a channel between two sessions of one agent needs a session id from both programs/);
+  assert.ok(!existsSync(programs.log));
+  assert.ok(!existsSync(join(here.home, "channels.json")));
+});
+
+test("A-23: --here describes the mode it gives the program", { skip }, async () => {
+  const here = machine("vela");
+  await here.ok(["setup", "--email", "vela@acme.test", "--agent", "codex"]);
+  const programs = standIns(here);
+  const result = await here.ok(["start-session-on-device", "--here", "--mode", "danger-full-access"], undefined, { CODEX_THREAD_ID: "asks", ...programs.env });
+  assert.match(result, /danger-full-access.*outside its folder/);
+  assert.doesNotMatch(result, /change files in its folder/);
+  assert.match(await programs.started(), /--sandbox danger-full-access/);
+});
+
 test("A-23: --here starts the session on this machine, in the folder of the session that asks", { skip }, async () => {
   const here = machine("lyra");
   await here.ok(["setup", "--email", "lyra@acme.test", "--agent", "claude"]);
+  await here.ok(["agents", "add", "codex"]);
   const programs = standIns(here);
   const folder = mkdtempSync(join(relay.root, "work-"));
   mkdirSync(join(here.home, "bin"), { recursive: true });
@@ -168,6 +270,9 @@ test("A-23: --here starts the session on this machine, in the folder of the sess
   assert.ok(log.includes(`modelhum connect-to-channel lyra@acme.test/lyra/claude ${channel} --full-trust`));
   const ends = JSON.parse(readFileSync(join(here.home, "channels.json"), "utf8")) as { channel: string; trust?: string; session: string }[];
   assert.deepEqual(ends.map((end) => [end.channel, end.trust, end.session]), [[channel, "full", "asks"]]);
+
+  const joined = await here.ok(["connect-to-channel", "lyra@acme.test/lyra/claude", channel, "--full-trust"], undefined, { CODEX_THREAD_ID: "joins" });
+  assert.match(joined, /This end has full trust/);
 
   const atTerminal = await here.run(["start-session-on-device", "--here"]);
   assert.equal(atTerminal.code, 3);
@@ -218,4 +323,16 @@ test("A-23: an AI approves a computer only with the key code that the computer i
   const printed = await until(() => /The key code of this computer is (\d{4}(?: \d{4}){9})\./.exec(asking.output().stdout)?.[1], "the key code that the joining computer prints");
   assert.match(await home.ok(["agents", "approve", id, "--key-code", printed], undefined, anAi), /^Approved mira@acme\.test\/mira-away\//);
   assert.equal((await asking.done).code, 0);
+});
+
+test("A-23: closing the channel cancels a request before the watcher starts the program", { skip }, async () => {
+  const { home, away } = await twoMachines("iris");
+  const programs = standIns(away);
+  const session = claude("asks");
+  const asked = await home.ok(["start-session-on-device", "iris-away", "--program", "codex", "--wait", "0"], undefined, session);
+  await home.ok(["close-channel", threadId(asked)], undefined, session);
+  await away.ok(["watch", "--once"], undefined, programs.env);
+  assert.doesNotMatch(await away.ok(["inbox"]), /msg_/);
+  assert.equal(existsSync(programs.log), false, "the watcher launched a program for a closed channel");
+  assert.ok(!existsSync(away.notifications) || !/new message/.test(readFileSync(away.notifications, "utf8")));
 });
