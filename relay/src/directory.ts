@@ -559,10 +559,16 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     return who;
   }
 
-  function personFor(call: Call): Caller {
+  /**
+   * The account of the person who signed in. Only `signUp` makes one for an email that has none.
+   * Any other request answers no_account, so an app that is still signed in elsewhere does not
+   * bring back an account that the person deleted.
+   */
+  function personFor(call: Call, signUp = false): Caller {
     const who = signedIn(call);
     const email = parseEmail(who.email);
     const existing = accountByEmail(email);
+    if (!existing && !signUp) throw new HttpError(404, "no_account", "this email has no account on this relay. To make one, sign out of the Modelhum app and sign in again");
     if (existing) {
       const first = (existing.verified_at ?? null) === null;
       sql.tx(() => {
@@ -1235,8 +1241,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
    * The person deletes their account. In one transaction, its copy and those of the others who
    * see it are queued, and then each row that the directory keeps for it goes, with the contact
    * requests to its email. Its copy call then finds no copy, so its mailbox forgets what it holds,
-   * and the answer waits for that as for any copy (rule S-4). A request for an account that is gone
-   * answers the same, and makes none. A sign-in with the same email makes a new account.
+   * and the answer waits for that as for any copy (rule S-4). Another request for an account that
+   * is gone answers no_account and makes none. A new sign-in with the same email makes a new account.
    */
   function deleteAccount(call: Call): Response {
     personOnly(call);
@@ -1317,6 +1323,13 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
   function personProfile(call: Call): Response {
     return json(200, personView(copyOf(authenticatePerson(call))));
+  }
+
+  /** The person signed in: their account, which this makes when their email has none. */
+  function signUp(call: Call): Response {
+    personOnly(call);
+    bodyOf(call);
+    return json(200, personView(copyOf(personFor(call, true))));
   }
 
   function facts(url: URL): PageFacts {
@@ -1648,6 +1661,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (method === "GET" && (path === "/terms" || path === "/privacy")) return legalText(path === "/terms" ? opts.legal?.terms : opts.legal?.privacy);
     if (path.startsWith("/v1/")) checkProtocol(request, call.bearer);
     if (method === "GET" && path === "/v1/person") return personProfile(call);
+    if (method === "POST" && path === "/v1/person") return signUp(call);
     if (method === "POST" && path === "/v1/accounts") return createAccount(call);
     if (method === "GET" && path === "/v1/agents") return listAgents(call);
     if (method === "POST" && path === "/v1/agents") return createAgent(call);

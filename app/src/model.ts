@@ -1540,6 +1540,8 @@ export class AppModel {
     await this.loadSignIn();
     this.set({ loaded: true, ...(this.willAutoSetUp() ? { settingUp: "preparing" as const } : {}) });
     try {
+      // A token given from outside is a sign-in that starts with this run.
+      if (launch.personToken !== null) await this.signUp();
       await this.refreshState();
     } finally {
       if (this.state.settingUp === "preparing") this.set({ settingUp: null });
@@ -1728,9 +1730,23 @@ export class AppModel {
     this.syncSession();
     if (this.willAutoSetUp()) this.set({ settingUp: "preparing" });
     try {
+      if (this.state.signedIn) await this.signUp();
       await this.refresh();
     } finally {
       if (this.state.settingUp === "preparing") this.set({ settingUp: null });
+    }
+  }
+
+  /**
+   * Makes the person's account on the relay when their email has none. Only a sign-in that the
+   * person finishes does this. Other requests do not, so an app that is still signed in on another
+   * computer does not bring back an account that the person deleted.
+   */
+  private async signUp(): Promise<void> {
+    try {
+      await this.request("/v1/person", "POST", {});
+    } catch (problem) {
+      this.set({ problem: said(problem) });
     }
   }
 
@@ -2127,9 +2143,9 @@ export class AppModel {
   /**
    * Deletes the person's account, as they confirmed it. First the relay deletes what it keeps for
    * the account, and when it does not, nothing changes. A change that waits is the relay's to
-   * finish. From then on the app asks the relay nothing as the person, because a sign-in that the
-   * relay does not know makes a new account there. This computer goes back to how the installer
-   * left it, as Restore to factory settings does, and then the account at the sign-in service goes.
+   * finish. From then on the app asks the relay nothing as the person. This computer goes back to
+   * how the installer left it, as Restore to factory settings does, and then the account at the
+   * sign-in service goes.
    */
   async deleteAccount(): Promise<void> {
     const clerk = this.clerk;

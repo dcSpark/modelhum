@@ -250,6 +250,7 @@ const asPerson = (token: string, path: string, body: object) =>
 async function setUp(who: ReturnType<typeof machine>, token: string, agent: string, extra: Record<string, string> = {}): Promise<void> {
   const asking = who.start(["setup", "--agent", agent, "--no-browser", "--wait", "120"], undefined, extra);
   const code = await until(() => /enter this code:\n {2}([A-Z]{4}-[A-Z]{4})\n/.exec(asking.output().stdout)?.[1] ?? (asking.ended() && assert.fail(`setup ended: ${asking.output().stderr}`)), "the code");
+  assert.equal((await asPerson(token, "/v1/person", {})).status, 200, "the person signs in on the relay's page");
   const seen = (await (await asPerson(token, "/v1/links/look", { code })).json()) as { address: string; agents: { agent: string }[] };
   const answered = await asPerson(token, "/v1/links/answer", { code, approve: true, address: seen.address, agents: seen.agents.map((a) => a.agent) });
   assert.equal(answered.status, 200, await answered.clone().text());
@@ -1593,7 +1594,14 @@ test("settings: Manage account opens the person's page at the sign-in service, a
     await until(() => model.state.approval !== null, "this computer's request, after sign-in");
     await model.answerHere(true);
     const agent = zoe.config().agents.claude!.token;
+    // Zoe's other computer is signed in too, and its app asks the relay as it does every 20 seconds.
+    const otherService = fakeClerk({ "zoe@acme.test": "Zoe" });
+    otherService.signedInBefore("zoe@acme.test");
+    const other = new AppModel(standIn(environment(machine("zoe-laptop"), ""), { mode: "window", section: null, action: null }, { clerk: otherService, builtInRelay: relay.url }));
+    await other.start();
+    assert.deepEqual([other.state.signedIn, other.state.email, other.state.problem], [true, "zoe@acme.test", null]);
     const yan = person("yan@acme.test", "Yan");
+    assert.equal((await fetch(`${relay.url}/v1/person`, { method: "POST", headers: { authorization: `Bearer ${yan}`, "content-type": "application/json" }, body: "{}" })).status, 200);
     const contactsOfYan = async () => (await (await fetch(`${relay.url}/v1/contacts`, { headers: { authorization: `Bearer ${yan}` } })).json()) as { contacts: { email: string }[] };
     assert.equal((await fetch(`${relay.url}/v1/contacts`, { method: "POST", headers: { authorization: `Bearer ${yan}`, "content-type": "application/json" }, body: JSON.stringify({ email: "zoe@acme.test" }) })).status, 202);
     await model.answer("yan@acme.test", true);
@@ -1616,6 +1624,13 @@ test("settings: Manage account opens the person's page at the sign-in service, a
     assert.equal((await fetch(`${relay.url}/v1/me`, { headers: { authorization: `Bearer ${agent}`, ...PROTOCOL_HEADER } })).status, 401, "the relay knows the agent no more");
     assert.deepEqual((await contactsOfYan()).contacts, [], "nor the account");
     assert.equal((await model.clerk!.sendCode("zoe@acme.test")).kind, "sign-up", "the sign-in service knows the person no more");
+
+    // Its token holds for up to a minute more, and the account does not come back.
+    await other.refresh();
+    assert.match(other.state.problem!, /no account/);
+    const zoeAgain = await fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${person("zoe@acme.test", "Zoe")}` } });
+    assert.deepEqual([zoeAgain.status, ((await zoeAgain.json()) as { error: string }).error], [404, "no_account"]);
+    other.stop();
   } finally {
     model.stop();
   }
