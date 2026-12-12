@@ -10,6 +10,7 @@ import { doInNode, fakeClerk, standIn, windowBuilt, windowServer, type WindowSer
 import { eventually, findChrome, launch, type Browser, type Page } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { startIngest } from "./ingest.ts";
+import { FLAVOR } from "../client/src/flavor.ts";
 import { fingerprint, parseToken } from "../client/src/join.ts";
 import { keyCode, newAgentKeys, publicKeysOf } from "../client/src/seal.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
@@ -17,8 +18,8 @@ import { runOnce } from "../app/src/perform.ts";
 import { BIN, BIN_ARGS, installClient, messageId, PATH_WITHOUT_MODELHUM, relayAndMachines, threadId, until, waitingJoin, wrapped } from "./harness.ts";
 
 /** Where build-app.sh leaves the app: a bundle on macOS, and the program itself elsewhere. */
-const BUILT = process.env.MODELHUM_APP ?? join(import.meta.dirname, "../dist", process.platform === "darwin" ? "Modelhum.app" : process.platform === "win32" ? "Modelhum.exe" : "Modelhum");
-const programOf = (app: string) => (app.endsWith(".app") ? join(app, "Contents", "MacOS", "Modelhum") : app);
+const BUILT = process.env.MODELHUM_APP ?? join(import.meta.dirname, "../dist", process.platform === "darwin" ? `${FLAVOR.app}.app` : process.platform === "win32" ? `${FLAVOR.appFile}.exe` : FLAVOR.appFile);
+const programOf = (app: string) => (app.endsWith(".app") ? join(app, "Contents", "MacOS", FLAVOR.appFile) : app);
 /** Whether these tests start the built app. */
 const REAL = process.env.MODELHUM_APP_TESTS === "1";
 if (REAL) assert.ok(existsSync(programOf(BUILT)), `MODELHUM_APP_TESTS=1 needs the built app at ${BUILT}: sh build-app.sh`);
@@ -41,7 +42,7 @@ const appFor = (root: string) => (REAL ? BUILT : standInApp(root));
 
 /** An empty stand-in for the app, of no version, which is enough for the client to say that the app is there. */
 function standInApp(root: string): string {
-  const app = join(root, process.platform === "darwin" ? "Modelhum.app" : process.platform === "win32" ? "Modelhum.exe" : "Modelhum.AppImage");
+  const app = join(root, process.platform === "darwin" ? `${FLAVOR.app}.app` : process.platform === "win32" ? `${FLAVOR.appFile}.exe` : `${FLAVOR.appFile}.AppImage`);
   if (!existsSync(programOf(app))) {
     mkdirSync(join(programOf(app), ".."), { recursive: true });
     writeFileSync(programOf(app), "");
@@ -599,20 +600,20 @@ test("a client whose answer the app cannot read is not taken for a missing clien
   const other = join(odd.home, "other-client.mjs");
   writeFileSync(other, 'console.log(JSON.stringify({ version: "0.0.1", agents: ["claude"] }));\n');
   const unreadable = seenIn((await run(odd, "", ["--do", "show"], { MODELHUM_BIN: `${process.execPath}\n${other}` })).out);
-  assert.match(unreadable.clientProblem, /could not read what the modelhum client on this (Mac|PC|computer) answered: setUp is missing/);
+  assert.match(unreadable.clientProblem, new RegExp(`could not read what the ${FLAVOR.command} client on this (Mac|PC|computer) answered: setUp is missing`));
   assert.doesNotMatch(unreadable.clientProblem, /not installed/);
   const missing = seenIn((await run(odd, "", ["--do", "show"], { MODELHUM_BIN: join(odd.home, "no-client") })).out);
-  assert.match(missing.clientProblem, /^The modelhum client is not installed on this (Mac|PC|computer)/);
+  assert.match(missing.clientProblem, new RegExp(`^The ${FLAVOR.command} client is not installed on this (Mac|PC|computer)`));
   const action = await run(odd, "", ["--do", "connect", "bob@acme.test"], { MODELHUM_BIN: join(odd.home, "no-client") });
-  assert.match(seenIn(action.out).problem, /^The modelhum client is not installed on this (Mac|PC|computer)/);
+  assert.match(seenIn(action.out).problem, new RegExp(`^The ${FLAVOR.command} client is not installed on this (Mac|PC|computer)`));
 });
 
 test("the tray does not count messages waiting for an AI", { skip }, async () => {
   const quiet = await press(machine("zed"), person("zed@acme.test", "Zed"), "show");
-  assert.deepEqual(quiet.tray, { title: "", tooltip: "Modelhum" });
+  assert.deepEqual(quiet.tray, { title: "", tooltip: FLAVOR.app });
   const busy = await press(ana, anaToken(), "show");
   assert.equal(busy.unread, 1);
-  assert.deepEqual(busy.tray, { title: "", tooltip: "Modelhum" });
+  assert.deepEqual(busy.tray, { title: "", tooltip: FLAVOR.app });
 });
 
 test("P-23: each computer shows the version of Modelhum that its newest message came from, and one older than this computer's is marked", () => {
@@ -802,13 +803,14 @@ test("settings: the switches change this computer through the client", { skip },
   assert.deepEqual([claudeOff.hooks.map((h) => h.on), claudeOff.watcher], [[false, false], false]);
   const pluginFiles = [join(ana.userHome, ".claude", "settings.json"), join(ana.userHome, ".claude", "plugins", "installed_plugins.json")];
   mkdirSync(join(ana.userHome, ".claude", "plugins"), { recursive: true });
-  writeFileSync(pluginFiles[0]!, JSON.stringify({ enabledPlugins: { "modelhum@modelhum": true } }));
-  writeFileSync(pluginFiles[1]!, JSON.stringify({ version: 2, plugins: { "modelhum@modelhum": [{ scope: "user", version: "9.9.9" }] } }));
+  const plugin = `${FLAVOR.command}@${FLAVOR.command}`;
+  writeFileSync(pluginFiles[0]!, JSON.stringify({ enabledPlugins: { [plugin]: true } }));
+  writeFileSync(pluginFiles[1]!, JSON.stringify({ version: 2, plugins: { [plugin]: [{ scope: "user", version: "9.9.9" }] } }));
   const refused = await run(ana, anaToken(), ["--do", "hook", "claude", "off"]);
   assert.equal(refused.code, 3);
   const pluginOff = seenIn(refused.out);
   assert.deepEqual(pluginOff.hooks.map((h) => h.on), [true, false]);
-  assert.equal(pluginOff.problem, "Claude Code's notices come from the Modelhum plugin modelhum@modelhum, so they stay on.\n\nTo turn them off, turn off the Modelhum plugin in Claude Code.\nThat also takes away its Modelhum skills.");
+  assert.equal(pluginOff.problem, `Claude Code's notices come from the ${FLAVOR.app} plugin ${plugin}, so they stay on.\n\nTo turn them off, turn off the ${FLAVOR.app} plugin in Claude Code.\nThat also takes away its ${FLAVOR.app} skills.`);
   for (const file of pluginFiles) rmSync(file);
   const atLogin = await press(ana, anaToken(), "open-at-login", "on");
   assert.equal(atLogin.openAtLogin, true);
@@ -1276,7 +1278,7 @@ test("Settings keeps the emoji at the middle of an exported path in one piece", 
   }
 });
 
-const DOCTOR_TOO_OLD = 'modelhum: unknown command "doctor".\n\nTo see the commands, run:\n  modelhum help\n';
+const DOCTOR_TOO_OLD = `${FLAVOR.command}: unknown command "doctor".\n\nTo see the commands, run:\n  ${FLAVOR.command} help\n`;
 
 test("Doctor: the client's doctor checks this computer, its problems are not an error of the app, a client too old for it says to update, and a second check waits for the first", { skip }, async () => {
   const doc = plain.machine("doc");
@@ -1288,8 +1290,8 @@ test("Doctor: the client's doctor checks this computer, its problems are not an 
   const seen = seenIn(checked.out);
   assert.equal(seen.problem, "");
   assert.equal(seen.doctor.state, "done");
-  const client = join(doc.home, "bin", "modelhum");
-  const notInstalled = `The modelhum client is not installed at ${client}.\nThe plugins' hooks, the MCP server and the Modelhum app run it from there.\n\nTo install it, run:\n  curl -fsSL ${plain.relay.url}/install.sh | sh`;
+  const client = join(doc.home, "bin", FLAVOR.command);
+  const notInstalled = `The ${FLAVOR.command} client is not installed at ${client}.\nThe plugins' hooks, the MCP server and the ${FLAVOR.app} app run it from there.\n\nTo install it, run:\n  curl -fsSL ${plain.relay.url}/install.sh | sh`;
   assert.ok(seen.doctor.problems.includes(notInstalled), seen.doctor.problems.join("\n\n"));
   assert.ok(seen.doctor.checked.includes(`client: not installed at ${client}`), seen.doctor.checked.join("\n"));
   assert.equal(seen.doctor.failed, "");
@@ -1310,7 +1312,7 @@ test("Doctor: the client's doctor checks this computer, its problems are not an 
     problems: [],
     notes: [],
     checked: [],
-    failed: `The modelhum client on ${here(model.platform)} is too old for this check. To use it, update Modelhum.`,
+    failed: `The ${FLAVOR.command} client on ${here(model.platform)} is too old for this check. To use it, update Modelhum.`,
   });
   asked = 0;
   await Promise.all([model.checkThisComputer(), model.checkThisComputer()]);
@@ -1386,19 +1388,19 @@ test("Check in Settings opens the Doctor screen, which shows each problem with i
       await page.close();
     }
   };
-  const client = join(who.home, "bin", "modelhum");
+  const client = join(who.home, "bin", FLAVOR.command);
 
   const problems = await doctorScreen("doctor-problems", PATH_WITHOUT_MODELHUM);
   assert.ok(problems.text.includes("\nFound 2 problems.\n"), problems.text);
-  assert.ok(problems.text.includes(`The modelhum client is not installed at ${client}.\n`), problems.text);
-  assert.ok(problems.text.includes("The modelhum command is not on PATH.\n"), problems.text);
+  assert.ok(problems.text.includes(`The ${FLAVOR.command} client is not installed at ${client}.\n`), problems.text);
+  assert.ok(problems.text.includes(`The ${FLAVOR.command} command is not on PATH.\n`), problems.text);
   assert.ok(problems.code.includes(`curl -fsSL ${plain.relay.url}/install.sh | sh`), `the install command is code to copy: ${problems.code.join(", ")}`);
-  assert.ok(problems.text.includes(`\nclient: not installed at ${client}\nPATH: no modelhum command\n`), problems.text);
+  assert.ok(problems.text.includes(`\nclient: not installed at ${client}\nPATH: no ${FLAVOR.command} command\n`), problems.text);
 
   const none = await doctorScreen("doctor-no-problems", installClient(who, "dev"));
   assert.ok(none.text.includes("\nFound no problems.\n"), none.text);
   assert.deepEqual(none.code, []);
-  assert.ok(none.text.includes(`\nclient: dev at ${client}\nPATH: modelhum is ${client}\n`), none.text);
+  assert.ok(none.text.includes(`\nclient: dev at ${client}\nPATH: ${FLAVOR.command} is ${client}\n`), none.text);
 });
 
 test("the person's own sign-in is not used at a relay the app was not built for", { skip }, async () => {
@@ -1432,6 +1434,8 @@ test("sign-in: on a relay with terms, the app approves this computer only after 
     model.stop();
   }
 });
+
+const CALLBACK = `${FLAVOR.identifier}://callback`;
 
 // The app's own sign-in screen works through Clerk's API, which a stand-in answers here
 // (fakeClerk in app-backend.ts). So this checks the app's steps, and not Clerk: a real sign-in is
@@ -1475,9 +1479,9 @@ test("sign-in: a person signs in on the app's own screen, by emailed code or thr
     const opened = ivo.env({}).MODELHUM_OPEN_FILE!;
     await model.clerk!.withProvider("github");
     const page = readFileSync(opened, "utf8").trim().split("\n").at(-1)!;
-    assert.match(page, /^https:\/\/accounts\.service\.test\/sign-in\?attempt=sia_\d+&back=io\.dcspark\.modelhum%3A%2F%2Fcallback$/);
+    assert.equal(page.replace(/attempt=sia_\d+&/, "attempt=sia_N&"), `https://accounts.service.test/sign-in?attempt=sia_N&back=${encodeURIComponent(CALLBACK)}`);
     assert.equal(await model.clerk!.callback("https://evil.example/callback?rotating_token_nonce=n1"), false, "only the app's own address finishes a sign-in");
-    assert.equal(await model.clerk!.callback("io.dcspark.modelhum://callback?rotating_token_nonce=n1"), true);
+    assert.equal(await model.clerk!.callback(`${CALLBACK}?rotating_token_nonce=n1`), true);
     await until(() => model.state.signedIn && model.state.email === "pre@acme.test", "the person who came back from the service");
     let down = true;
     let relayOffline = true;
@@ -1506,7 +1510,7 @@ test("sign-in: a person signs in on the app's own screen, by emailed code or thr
     } finally {
       later.stop();
     }
-    assert.equal(await model.clerk!.callback("io.dcspark.modelhum://callback?rotating_token_nonce=n1"), false, "the way back works once");
+    assert.equal(await model.clerk!.callback(`${CALLBACK}?rotating_token_nonce=n1`), false, "the way back works once");
 
     // Someone with an account signs in with a code, and no account is made.
     await model.signOut();
@@ -1625,12 +1629,12 @@ test("an app opened from inside an AI is no AI: it shows the conversations, and 
 
   const logs = join(kim.home, "logs");
   // The app says at launch which variables it removed. That line is the built app's own.
-  if (REAL) assert.match(readFileSync(join(logs, "app.log"), "utf8"), /launch: Modelhum \S+, pid \d+, .*removed agent variables: CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_THREAD_ID\n/);
+  if (REAL) assert.match(readFileSync(join(logs, "app.log"), "utf8"), new RegExp(`launch: ${FLAVOR.app} \\S+, pid \\d+, .*removed agent variables: CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_THREAD_ID\n`));
   const state = JSON.parse(readFileSync(join(logs, "app-state.json"), "utf8")) as { setUp: boolean; signedIn: boolean; lastRefresh: string };
   assert.deepEqual([state.setUp, state.signedIn, typeof state.lastRefresh], [true, false, "string"]);
   assert.equal(join(seen.exportedLogs, ".."), logs);
   const exported = readFileSync(seen.exportedLogs, "utf8");
-  assert.match(exported, /## Modelhum app processes/);
+  assert.ok(exported.includes(`## ${FLAVOR.app} app processes`), exported);
   assert.ok(!exported.includes(kim.config().agents.main!.token), "the export holds no token");
 });
 
