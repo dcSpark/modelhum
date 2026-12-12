@@ -126,6 +126,8 @@ export function fakeClerk(people: Record<string, string> = {}) {
 export interface Instead {
   clerk?: ReturnType<typeof fakeClerk>;
   builtInRelay?: string;
+  /** What the program gives as the way back from a sign-in service. Null, the app's own address, when not set. */
+  signInReturn?: string;
   /** Each tray that the app sets, newest last. */
   trays?: Tray[];
   /** Each problem that the window reports, newest last. */
@@ -183,6 +185,9 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
     },
     async clerkForget() {
       if (instead.clerk) instead.clerk.forgotten = true;
+    },
+    async signInReturn() {
+      return instead.signInReturn ?? null;
     },
     async open(url) {
       // As the client does: the address goes to the file that stands in for the browser.

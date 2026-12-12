@@ -6,7 +6,7 @@ import { after, test } from "node:test";
 import { AppModel, canApprove, channelList, channelMine, closeVerb, doctorParagraphs, findChannel, here, isOlder, menuLines, menuList, sideAI } from "../app/src/model.ts";
 import type { ChannelEnd, ClientStatus, Conversation, JoinRequest, Side } from "../app/src/types.ts";
 import type { Tray } from "../app/src/backend.ts";
-import { doInNode, fakeClerk, standIn, windowBuilt, windowServer, type WindowServer } from "./app-backend.ts";
+import { doInNode, fakeClerk, standIn, windowBuilt, windowServer, type Instead, type WindowServer } from "./app-backend.ts";
 import { eventually, findChrome, launch, type Browser, type Page } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { startIngest } from "./ingest.ts";
@@ -1445,7 +1445,8 @@ test("sign-in: a person signs in on the app's own screen, by emailed code or thr
   const ivo = machine("ivo");
   mkdirSync(join(ivo.userHome, ".claude"), { recursive: true });
   const service = fakeClerk({ "pre@acme.test": "Pre Existing" });
-  const model = new AppModel(standIn(environment(ivo, ""), { mode: "window", section: null, action: null }, { clerk: service, builtInRelay: relay.url }));
+  const instead: Instead = { clerk: service, builtInRelay: relay.url };
+  const model = new AppModel(standIn(environment(ivo, ""), { mode: "window", section: null, action: null }, instead));
   try {
     await model.start();
     assert.deepEqual([model.state.signedIn, model.canSignIn, model.state.signInRefused], [false, true, null]);
@@ -1516,6 +1517,12 @@ test("sign-in: a person signs in on the app's own screen, by emailed code or thr
     await model.signOut();
     assert.equal((await model.clerk!.sendCode("pre@acme.test")).kind, "sign-in");
     assert.ok(!service.asked.slice(-3).includes("POST /client/sign_ups"));
+
+    // When the program listens on this computer, the service sends the browser back there.
+    instead.signInReturn = "http://127.0.0.1:47615/callback";
+    await model.clerk!.withProvider("github");
+    const listened = new URL(readFileSync(opened, "utf8").trim().split("\n").at(-1)!);
+    assert.equal(listened.searchParams.get("back"), instead.signInReturn);
   } finally {
     model.stop();
   }

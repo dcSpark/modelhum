@@ -11,6 +11,7 @@ export const tauriBackend: Backend = {
   http: (request) => invoke("http", { request }),
   clerk: (request) => invoke("clerk", { request }),
   clerkForget: (publishableKey) => invoke("clerk_forget", { publishableKey }),
+  signInReturn: () => invoke("sign_in_return"),
   open: (url) => invoke("open", { url }),
   reveal: (path) => invoke("reveal", { path }),
   log: (line) => invoke("log", { line }),

@@ -12,11 +12,13 @@ struct Row {
     command: String,
     home: String,
     relay: String,
+    #[serde(rename = "signInReturn")]
+    sign_in_return: String,
 }
 
 /// The names that src/flavor.rs gives the program, derived as flavorNamed in client/src/flavor.ts
 /// derives them, under the names that client/names.ts prints them with.
-fn names(flavor: &str, row: &Row) -> [(&'static str, String); 8] {
+fn names(flavor: &str, row: &Row) -> [(&'static str, String); 9] {
     [
         ("FLAVOR_NAME", flavor.to_string()),
         ("FLAVOR_APP", row.app.clone()),
@@ -26,6 +28,7 @@ fn names(flavor: &str, row: &Row) -> [(&'static str, String); 8] {
         ("FLAVOR_COMMAND", row.command.clone()),
         ("FLAVOR_HOME", row.home.clone()),
         ("FLAVOR_RELAY", row.relay.clone()),
+        ("FLAVOR_SIGN_IN_RETURN", row.sign_in_return.clone()),
     ]
 }
 

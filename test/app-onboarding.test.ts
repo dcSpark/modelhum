@@ -74,6 +74,7 @@ function makeHarness(overrides: {
     },
     clerk: async () => ({ status: 200, body: "{}" }),
     clerkForget: async () => {},
+    signInReturn: async () => null,
     open: async () => {},
     reveal: async () => {},
     log: async () => {},

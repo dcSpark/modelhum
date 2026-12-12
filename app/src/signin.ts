@@ -1,7 +1,9 @@
 // Signing a person in with Clerk, the way a native app does: the app's own screen asks, and
 // Clerk's Frontend API does the work. Google, GitHub or Discord sign the person in on their own
-// page, in the person's browser, and come back to the app through its address,
-// io.dcspark.modelhum://callback. A code by email stays in the app.
+// page, in the person's browser, and come back to the app at an address on this computer that the
+// program listens at (Backend.signInReturn), or else through the app's own address,
+// io.dcspark.modelhum://callback. The program gives either as that address. A code by email stays
+// in the app.
 //
 // A native app is known to Clerk by a client token, which stands for every sign-in made with it.
 // The program around the window keeps that token in the system's keychain and adds it to each
@@ -11,7 +13,7 @@
 import type { Backend } from "./backend.ts";
 import { FLAVOR } from "../../client/src/flavor.ts";
 
-/** Where a sign-in service sends the person back to. The app is registered for this address. */
+/** The app's own address, which the program also gives the way back from a sign-in service as. The app is registered for it. */
 export const CALLBACK = `${FLAVOR.identifier}://callback`;
 
 /** The services the app offers, in the order it shows them, when the Clerk application has them on. */
@@ -125,7 +127,8 @@ export class ClerkSignIn {
 
   /** Google, GitHub or Discord. The service's own page opens in the person's browser, and `callback` finishes it. */
   async withProvider(provider: Provider["id"]): Promise<void> {
-    const attempt = await this.ask<Attempt>("POST", "/client/sign_ins", { form: { strategy: `oauth_${provider}`, redirect_url: CALLBACK } });
+    const back = (await this.backend.signInReturn()) ?? CALLBACK;
+    const attempt = await this.ask<Attempt>("POST", "/client/sign_ins", { form: { strategy: `oauth_${provider}`, redirect_url: back } });
     const page = attempt.first_factor_verification?.external_verification_redirect_url;
     if (!page) throw new Error("The sign-in service gave no page to sign in on.");
     this.waiting = attempt.id;
