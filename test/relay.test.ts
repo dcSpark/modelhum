@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { MessageInfo, Party } from "../client/src/lib.ts";
 import { atOf, keyHash, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealMessage, SealError, signStatement, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys, type Sealed, type Statement } from "../client/src/seal.ts";
 import { statementFor, checkApproval, fingerprint, inviteId, checkProof, proofOf, signApproval, type JoinRequest, type KnownAgent, type WaitingJoin } from "../client/src/join.ts";
-import { CALL_DEADLINE_MS, CLEANUP_INTERVAL_MS, HOW_TO_UPDATE, KEY_BYTES, LIMITS, type Copy, type Mailboxes, type RelayOptions } from "../relay/src/core.ts";
+import { CALL_DEADLINE_MS, CLEANUP_INTERVAL_MS, HOW_TO_UPDATE, KEY_BYTES, LIMITS, type Copy, type Mailboxes, type RelayOptions, type Sql, type SqlValue } from "../relay/src/core.ts";
 import { createEdge } from "../relay/src/edge.ts";
 import { prepareDirectory } from "../relay/src/directory.ts";
 import { localRelay, serve, sqliteSql } from "../relay/src/node.ts";
@@ -2655,6 +2655,7 @@ function unreachable() {
         deliver: (d) => lost("deliver") || box.deliver(d),
         receipts: (b) => lost("receipts") || box.receipts(b),
         channel: (change) => lost("channel") || box.channel(change),
+        forget: () => lost("forget") || box.forget(),
       };
     },
   });
@@ -3542,4 +3543,86 @@ test("the relay forgets public keys of the sizes from before ML-KEM and ML-DSA, 
     { id: "agt_old", sign_key: null, box_key: null, statement: null },
   ]);
   sql.close();
+});
+
+/** Each row of the relay's database that holds one of the texts, as its table and the account that owns it. */
+const rowsNaming = (sql: Sql, ...texts: string[]) =>
+  sql
+    .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+    .flatMap(({ name }) => sql.all<Record<string, SqlValue>>(`SELECT * FROM ${name}`).filter((row) => texts.some((text) => JSON.stringify(row).includes(text))).map((row) => `${name} ${String(row.owner ?? "")}`));
+
+test("account deletion: a signed-in person deletes their account, and the relay keeps no row of it but the records of the people they wrote with", async () => {
+  const sql = sqliteSql(":memory:");
+  const { call, now, tick } = start({ sql, clerk });
+  const [ana, bob, carol] = [ANA, "bob@acme.test", "carol@acme.test"].map((email) => signedIn(now, email)) as [string, string, string];
+  const claude = await addAgent(call, ana, "claude");
+  await addAgent(call, ana, "codex", "laptop");
+  const bobs = await addAgent(call, bob, "claude");
+  assert.equal((await call("POST", "/v1/contacts", { token: ana, body: { email: "bob@acme.test" } })).status, 202);
+  assert.equal((await call("POST", "/v1/contacts/accept", { token: bob, body: { email: ANA } })).status, 200);
+  assert.equal((await call("POST", "/v1/contacts", { token: ana, body: { email: "dan@acme.test" } })).status, 202);
+  assert.equal((await call("POST", "/v1/contacts", { token: carol, body: { email: ANA } })).status, 202);
+  assert.equal((await invite(call, claude, { device: "elsewhere" })).answer.status, 201);
+  const send = sender(call, tick);
+  const read = textField((await send(bobs, { to: ANA, body: "read before the deletion" })).body.id);
+  const unread = textField((await send(bobs, { to: ANA, body: "never read" })).body.id);
+  const toBob = textField((await send(claude, { to: "bob@acme.test", body: "Bob keeps his record of it" })).body.id);
+  assert.equal((await call("POST", `/v1/messages/${read}/read`, { token: claude })).status, 200);
+  const anaId = await accountOf(call, claude);
+  const bobId = await accountOf(call, bobs);
+
+  const byAgent = await call("POST", "/v1/accounts/delete", { token: claude, body: {} });
+  assert.deepEqual([byAgent.status, byAgent.body.error], [403, "person_only"], "an agent does not delete its account");
+  assert.equal((await start().call("POST", "/v1/accounts/delete", { token: ana, body: {} })).status, 401, "a relay without sign-in deletes no account");
+
+  assert.deepEqual(await call("POST", "/v1/accounts/delete", { token: ana, body: {} }), { status: 200, body: { state: "deleted" } });
+  assert.equal((await call("GET", "/v1/me", { token: claude })).status, 401, "her agents' tokens open nothing");
+  const [anaAddress, bobAddress] = [`${ANA}/studio/claude`, "bob@acme.test/studio/claude"];
+  assert.deepEqual(await listing(call, bobs, "/v1/sent"), [[read, bobAddress, anaAddress, "read", false], [unread, bobAddress, anaAddress, "undelivered", false]]);
+  assert.deepEqual(await listing(call, bobs, "/v1/inbox"), [[toBob, anaAddress, bobAddress, "queued", true]]);
+  assert.deepEqual((await call("GET", "/v1/channels", { token: bobs })).body.channels, [], "Bob's channels with her are gone");
+  assert.deepEqual((await call("GET", "/v1/contacts", { token: bob })).body.contacts, []);
+  assert.deepEqual((await call("GET", "/v1/contacts", { token: carol })).body.outgoing, [], "a request to her email is gone");
+  assert.deepEqual(rowsNaming(sql, anaId, ANA), [`messages ${bobId}`, `messages ${bobId}`, `messages ${bobId}`], "only Bob's records of the three messages name her");
+
+  assert.deepEqual(await call("POST", "/v1/accounts/delete", { token: ana, body: {} }), { status: 200, body: { state: "deleted" } }, "a request again answers the same");
+  assert.deepEqual(sql.all("SELECT id FROM accounts WHERE email = ?", ANA), [], "and makes no account");
+  assert.deepEqual((await call("GET", "/v1/person", { token: ana })).body, { email: ANA, name: "Ana Pérez", agents: [] }, "a sign-in again makes a new account");
+  const fresh = (await call("GET", "/v1/contacts", { token: ana })).body;
+  assert.deepEqual([fresh.contacts, fresh.incoming, fresh.outgoing], [[], [], []]);
+});
+
+test("account deletion: the answer says that the change waits until the account's mailbox forgets, and cleanup finishes it, also for a contact that it could not tell", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const sql = sqliteSql(":memory:");
+  const lost = unreachable();
+  const { relay, call, now, tick } = start({ sql, clerk, reachMailboxes: lost.between });
+  const [ana, bob] = [signedIn(now, ANA), signedIn(now, "bob@acme.test")];
+  const claude = await addAgent(call, ana, "claude");
+  const bobs = await addAgent(call, bob, "claude");
+  await call("POST", "/v1/contacts", { token: ana, body: { email: "bob@acme.test" } });
+  await call("POST", "/v1/contacts/accept", { token: bob, body: { email: ANA } });
+  const sent = textField((await sender(call, tick)(claude, { to: "bob@acme.test", body: "opens a channel" })).body.id);
+  const [anaId, bobId] = [await accountOf(call, claude), await accountOf(call, bobs)];
+  const held = () => ["copies", "messages", "channel_routes"].map((table) => sql.all(`SELECT owner FROM ${table} WHERE owner = ?`, anaId).length);
+
+  lost.down.add(`forget ${anaId}`);
+  const waits = await call("POST", "/v1/accounts/delete", { token: ana, body: {} });
+  assert.deepEqual([waits.status, waits.body.error], [503, "change_waits"]);
+  assert.deepEqual(held(), [1, 1, 1], "her mailbox holds what it held");
+
+  lost.down.delete(`forget ${anaId}`);
+  lost.down.add(`channel ${bobId}`);
+  await relay.cleanup();
+  await relay.cleanup();
+  assert.deepEqual(held(), [0, 0, 0], "her mailbox forgot it at cleanup");
+  const channelsOfBob = async () => ((await call("GET", "/v1/channels", { token: bobs })).body.channels as unknown[]).length;
+  assert.equal(await channelsOfBob(), 1, "Bob's mailbox has not heard yet");
+
+  lost.down.delete(`channel ${bobId}`);
+  await relay.cleanup();
+  await relay.cleanup();
+  assert.equal(await channelsOfBob(), 0);
+  assert.deepEqual(rowsNaming(sql, anaId, ANA), [`messages ${bobId}`], `only Bob's record of ${sent} names Ana`);
+  assert.deepEqual(await call("POST", "/v1/accounts/delete", { token: ana, body: {} }), { status: 200, body: { state: "deleted" } });
 });

@@ -99,6 +99,7 @@ function mailboxObjects(env: Env): Mailboxes {
         },
         send: (tokenHash: string, outgoing: Outgoing) => stub.send(tokenHash, outgoing),
         cleanup: () => stub.cleanup(),
+        forget: () => stub.forget(),
       };
     },
   };
@@ -304,6 +305,10 @@ class MailboxObjectBase extends DurableObject<Env> implements MailboxCalls {
 
   cleanup() {
     return this.mailbox.cleanup();
+  }
+
+  forget() {
+    return this.mailbox.forget();
   }
 
   fetch(request: Request): Promise<Response> {

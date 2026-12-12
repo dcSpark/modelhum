@@ -1,5 +1,5 @@
 import {
-  agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, fullAddress, fullAddressIn, HOW_TO_UPDATE, HttpError, internalError, json, keyHash, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
+  agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, fullAddress, fullAddressIn, HOW_TO_UPDATE, HttpError, internalError, json, keyHash, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
   reached, readJson, replyOf, olderRelayLeft, SOCKET_PATH, SOCKET_REFUSED, unknownToken, type AccountFacts, type AccountId, type Address, type ChannelPeerInfo, type ChannelPeersResult, type Contact, type Delivery,
   type Envelope, type FormerAgent, type Copy, type Mailbox, type Mailboxes, type OutboxEntry, type Outgoing, type OwnAgent, type PublicAgent, type PublicKeys,
   type Receipt, type Refusal, type Reply, type RoomRef, type Sealed, type Sql, type WakeNoLaterThan, type Watcher, type Watchers,
@@ -141,6 +141,8 @@ function knowing(copy: Copy): Known {
 
 const KNOWN_COPIES = 1000;
 
+const FORGET_ROWS = 500;
+
 interface Self {
   known: Known;
   account: AccountFacts;
@@ -159,6 +161,7 @@ interface MailboxOptions {
 export interface MailboxStore {
   mailboxes: Mailboxes;
   waiting(): number;
+  /** The accounts whose mailbox holds a copy, or calls to carry, as the mailbox of a deleted account can. */
   owners(): AccountId[];
   cleanupDue(owner: AccountId): number | null;
 }
@@ -1069,7 +1072,41 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
         notify(owner);
         await outbox.carryAll(owner);
       },
+      async forget() {
+        const { told, done } = sql.tx(() => forgetSome(owner));
+        notify(owner);
+        await outbox.carry(owner, told);
+        return done;
+      },
     };
+  }
+
+  /**
+   * One step of forgetting the mailbox of a deleted account, of at most FORGET_ROWS rows of each
+   * table. The copy goes first, so that no token opens the mailbox from then on. Each peer of a
+   * channel learns that the channel is gone, and each sender of a message that was not read learns
+   * that it reaches nobody. Only those calls stay in the outbox, until they are carried.
+   */
+  function forgetSome(owner: AccountId): { told: OutboxEntry[]; done: boolean } {
+    sql.run("DELETE FROM copies WHERE owner = ?", owner);
+    parsed.delete(owner);
+    const routes = sql.all<{ rowid: number; thread: string; peer: AccountId | null }>(`SELECT rowid, thread, peer FROM channel_routes WHERE owner = ? LIMIT ${FORGET_ROWS}`, owner);
+    const told = routes.flatMap(({ thread, peer }) => (peer === NO_PEER ? [] : [outbox.post(owner, peer, { channel: { thread, by: owner, gone: true } })]));
+    const messages = sql.all<Pick<MessageRow, "id" | "from_account" | "to_account" | "read_at" | "undelivered"> & { rowid: number }>(
+      `SELECT rowid, id, from_account, to_account, read_at, undelivered FROM messages WHERE owner = ? LIMIT ${FORGET_ROWS}`, owner,
+    );
+    const unread = messages.filter((row) => row.to_account === owner && row.read_at === null && row.undelivered === null);
+    told.push(...owe(owner, unread.map((row) => ({ sender: row.from_account, receipt: { id: row.id, reader: owner, agentRemoved: true } }))));
+    const deleted = (table: string, rows: { rowid: number }[]) => {
+      for (const { rowid } of rows) sql.run(`DELETE FROM ${table} WHERE rowid = ?`, rowid);
+      return rows.length;
+    };
+    const found =
+      deleted("channel_routes", routes) +
+      deleted("messages", messages) +
+      deleted("room_refs", sql.all<{ rowid: number }>(`SELECT rowid FROM room_refs WHERE owner = ? LIMIT ${FORGET_ROWS}`, owner)) +
+      deleted("outbox", sql.all<{ rowid: number }>(`SELECT rowid FROM outbox WHERE owner = ? AND json_extract(call, '$.deliver') IS NOT NULL LIMIT ${FORGET_ROWS}`, owner));
+    return { told, done: found === 0 };
   }
 
   const waits = (owner: AccountId) => sql.all("SELECT seq FROM outbox WHERE owner = ? LIMIT 1", owner).length > 0;
@@ -1077,7 +1114,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
   return {
     mailboxes: { of: mailboxOf },
     waiting: () => [...waiters.values()].reduce((n, set) => n + set.size, 0),
-    owners: () => sql.all<{ owner: AccountId }>("SELECT owner FROM copies").map((row) => row.owner),
+    owners: () => sql.all<{ owner: AccountId }>("SELECT owner FROM copies UNION SELECT owner FROM outbox WHERE owner != ?", DIRECTORY).map((row) => row.owner),
     cleanupDue(owner) {
       const oldest = sql.all<{ at: number | null }>("SELECT MIN(created_at) AS at FROM messages WHERE owner = ?", owner)[0]?.at ?? null;
       const expires = oldest === null ? Infinity : oldest + LIMITS.keepDays * DAY;
