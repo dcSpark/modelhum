@@ -1336,20 +1336,22 @@ function AddComputer() {
   );
 }
 
-/** Lets the person pick the default relay or enter a self-hosted relay URL. */
+/** Lets the person pick a relay by name, such as the default one, or enter a self-hosted relay URL. */
 function RelayCard({ compact = false }: { compact?: boolean }) {
   const { model, state } = useModel();
-  const isCustom = model.isCustomRelay;
+  const named = model.namedRelays;
+  const active = named.find((relay) => sameRelay(relay.address, state.relay)) ?? null;
+  const isCustom = active === null;
   const isSetUp = state.status?.setUp === true;
-  const [mode, setMode] = useState<"default" | "custom">(isCustom ? "custom" : "default");
+  const [mode, setMode] = useState<string>(active?.address ?? "custom");
   const [customUrl, setCustomUrl] = useState(isCustom ? state.relay : "");
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ target: string | null; address: string } | null>(null);
 
   useEffect(() => {
-    setMode(isCustom ? "custom" : "default");
+    setMode(active?.address ?? "custom");
     if (isCustom) setCustomUrl(state.relay);
-  }, [isCustom, state.relay]);
+  }, [active?.address, isCustom, state.relay]);
 
   const apply = async (target: string | null) => {
     setError(null);
@@ -1381,49 +1383,41 @@ function RelayCard({ compact = false }: { compact?: boolean }) {
   const busy = state.switchingRelay;
   const parsedCustom = parseRelayUrl(customUrl);
   const customMatchesActive = parsedCustom.ok && sameRelay(parsedCustom.url, state.relay) && state.config !== null;
+  const picked = named.find((relay) => relay.address === mode) ?? null;
 
   return (
     <Card>
       <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
         <span className="label">Relay</span>
-        <Pill text={isCustom ? "Self-hosted" : "Default"} tone={isCustom ? "accent" : "tertiary"} />
+        <Pill text={active?.pill ?? "Self-hosted"} tone={isCustom ? "accent" : "tertiary"} />
         <span className="spacer" />
         <div className="choices" role="group" aria-label="Relay server">
-          <button
-            type="button"
-            className={`choice ${mode === "default" ? "on" : ""}`}
-            aria-pressed={mode === "default"}
-            disabled={busy}
-            onClick={() => {
-              setMode("default");
-              setError(null);
-            }}
-          >
-            Default relay
-          </button>
-          <button
-            type="button"
-            className={`choice ${mode === "custom" ? "on" : ""}`}
-            aria-pressed={mode === "custom"}
-            disabled={busy}
-            onClick={() => {
-              setMode("custom");
-              setError(null);
-            }}
-          >
-            Self-hosted
-          </button>
+          {[...named.map((relay) => ({ id: relay.address, label: relay.label })), { id: "custom", label: "Self-hosted" }].map((choice) => (
+            <button
+              key={choice.id}
+              type="button"
+              className={`choice ${mode === choice.id ? "on" : ""}`}
+              aria-pressed={mode === choice.id}
+              disabled={busy}
+              onClick={() => {
+                setMode(choice.id);
+                setError(null);
+              }}
+            >
+              {choice.label}
+            </button>
+          ))}
         </div>
       </div>
 
-      {mode === "default" ? (
+      {picked !== null ? (
         <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
-          <span className="mono select cut">{model.builtInRelay}</span>
-          {!isCustom && compact && state.config?.version && <span className="tertiary small">Version {state.config.version}</span>}
+          <span className="mono select cut">{picked.address}</span>
+          {active === picked && compact && state.config?.version && <span className="tertiary small">Version {state.config.version}</span>}
           <span className="spacer" />
-          {isCustom && (
-            <button type="button" className="button quiet" disabled={busy} onClick={() => requestSwitch(null)}>
-              {busy ? "Checking…" : isSetUp ? "Switch to default relay" : "Use default relay"}
+          {active !== picked && (
+            <button type="button" className="button quiet" disabled={busy} onClick={() => requestSwitch(sameRelay(picked.address, model.builtInRelay) ? null : picked.address)}>
+              {busy ? "Checking…" : `${isSetUp ? "Switch to" : "Use"} ${picked.label.toLowerCase()}`}
             </button>
           )}
         </div>
@@ -1458,7 +1452,7 @@ function RelayCard({ compact = false }: { compact?: boolean }) {
 
       {(!compact || isCustom || (state.config !== null && !model.relayHasSignIn)) && (
         <span className="secondary">
-          {isCustom && mode === "default" ? `Active relay: ${state.relay}. ` : ""}
+          {picked !== null && active !== picked ? `Active relay: ${state.relay}. ` : ""}
           Version {state.config?.version ?? "unknown"}.{state.config !== null && !model.relayHasSignIn ? " Accounts are made without sign-in, so addresses are not verified." : ""}
         </span>
       )}

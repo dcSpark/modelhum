@@ -51,7 +51,7 @@ import {
   type Side,
   type WaitingCode,
 } from "./types.ts";
-import { COMMAND, FLAVOR } from "../../client/src/flavor.ts";
+import { COMMAND, FLAVOR, flavorNamed, type Flavor } from "../../client/src/flavor.ts";
 
 // ---- words ----------------------------------------------------------------------------------
 
@@ -1135,6 +1135,25 @@ export interface State {
 
 const DEFAULT_RELAY = FLAVOR.relay;
 
+export interface NamedRelay {
+  label: string;
+  pill: string;
+  address: string;
+}
+
+/**
+ * The relays that the person picks by name, the built-in one first. Modelhum Dev also offers
+ * production's relay, as the default one, so that a person can try a build of main there.
+ */
+export function namedRelays(flavor: Flavor, builtIn: string): NamedRelay[] {
+  if (flavor.name === "production") return [{ label: "Default relay", pill: "Default", address: builtIn }];
+  const production = flavorNamed("production").relay;
+  return [
+    { label: `${flavor.app.replace(/^Modelhum /, "")} relay`, pill: flavor.app.replace(/^Modelhum /, ""), address: builtIn },
+    ...(sameRelay(production, builtIn) ? [] : [{ label: "Default relay", pill: "Default", address: production }]),
+  ];
+}
+
 export class AppModel {
   readonly backend: Backend;
   launch: Launch = { version: "dev", builtInRelay: DEFAULT_RELAY, platform: "macos", mode: "window", section: null, action: null, relay: null, personToken: null, canSendFeedback: false };
@@ -1259,6 +1278,11 @@ export class AppModel {
 
   get isCustomRelay(): boolean {
     return !sameRelay(this.state.relay, this.builtInRelay);
+  }
+
+  /** The relays that the person picks by name: see namedRelays. */
+  get namedRelays(): NamedRelay[] {
+    return namedRelays(FLAVOR, this.builtInRelay);
   }
 
   // ---- what follows from what the app knows ----

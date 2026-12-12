@@ -81,7 +81,9 @@ export class NoReleases extends Exit {
 }
 
 async function look(pending: ReturnType<typeof interrupted>, current: string): Promise<Found> {
-  const relay = loadStored()?.relay ?? checkRelayUrl(process.env.MODELHUM_RELAY ?? BUILT_IN_RELAY);
+  // Only Modelhum Dev's own relay holds its builds, so it updates from there on any relay.
+  const own = checkRelayUrl(process.env.MODELHUM_RELAY ?? BUILT_IN_RELAY);
+  const relay = FLAVOR.name === "production" ? (loadStored()?.relay ?? own) : own;
   const config = await api<{ downloads?: string | null }>(relay, "GET", "/v1/config");
   if (typeof config.downloads !== "string" || config.downloads === "") throw new NoReleases(relay);
   let tag = (await text(`${relay}/download/latest`, "the latest release")).trim();

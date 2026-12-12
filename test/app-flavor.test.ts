@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { FLAVOR_NAMES, flavorNamed } from "../client/src/flavor.ts";
+import { namedRelays } from "../app/src/model.ts";
 
 const TAURI = join(import.meta.dirname, "..", "app", "src-tauri");
 const config = (file: string): Record<string, unknown> => JSON.parse(readFileSync(join(TAURI, file), "utf8"));
@@ -31,4 +32,15 @@ test("another flavor's config changes only the app's names and icons", () => {
     assert.deepEqual(Object.keys(own).sort(), ["$schema", "bundle", "identifier", "mainBinaryName", "productName"], name);
     assert.deepEqual(Object.keys(own.bundle as object), ["icon"], name);
   }
+});
+
+test("the app's relay choices: production has its default relay and a self-hosted one, and Modelhum Dev adds production's relay as the default one", () => {
+  const production = flavorNamed("production");
+  const dev = flavorNamed("dev");
+  assert.deepEqual(namedRelays(production, production.relay), [{ label: "Default relay", pill: "Default", address: production.relay }]);
+  assert.deepEqual(namedRelays(dev, dev.relay), [
+    { label: "Dev relay", pill: "Dev", address: dev.relay },
+    { label: "Default relay", pill: "Default", address: production.relay },
+  ]);
+  assert.deepEqual(namedRelays(dev, production.relay), [{ label: "Dev relay", pill: "Dev", address: production.relay }], "a build with production's relay built in names it once");
 });
