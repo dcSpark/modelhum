@@ -58,6 +58,7 @@ function makeHarness(overrides: {
     relay,
     personToken: "tok",
     canSendFeedback: false,
+    canUsePasskeys: false,
     ...overrides.launch,
   };
   const backend: Backend = {
@@ -79,6 +80,7 @@ function makeHarness(overrides: {
     log: async () => {},
     report: async () => {},
     sendFeedback: async () => {},
+    passkey: async () => null,
     saveState: async () => {},
     tray: async () => {},
     askForNotices: async () => {},
