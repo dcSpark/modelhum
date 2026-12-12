@@ -58,11 +58,18 @@ export function fakeClerk(people: Record<string, string> = {}) {
     asked: [] as string[],
     /** Whether the app was told to forget the client's token, as at sign-out. */
     forgotten: false,
+    /** The people whose account the app deleted. */
+    deleted: [] as string[],
     /** How long a token lasts. The app asks for a new one 15 seconds before a token ends. */
     tokenSeconds: 60,
     /** The session ends at the service, as when its lifetime is over. */
     endSession() {
       session = null;
+    },
+    /** The person signed in earlier, as a session that the app finds when it starts. */
+    signedInBefore(email: string) {
+      people[email] ??= email;
+      begin(email);
     },
     async ask({ method, path, query = {}, form = {} }: { method: string; path: string; query?: Record<string, string>; form?: Record<string, string> }): Promise<HttpAnswer> {
       fake.asked.push(`${method} ${path}`);
@@ -71,7 +78,13 @@ export function fakeClerk(people: Record<string, string> = {}) {
       const made = attempt === undefined ? undefined : attempts.get(attempt);
       switch (route) {
         case "GET /environment":
-          return { status: 200, body: JSON.stringify({ user_settings: { social: { oauth_google: { enabled: true }, oauth_github: { enabled: true }, oauth_discord: { enabled: false } } } }) };
+          return {
+            status: 200,
+            body: JSON.stringify({
+              user_settings: { social: { oauth_google: { enabled: true }, oauth_github: { enabled: true }, oauth_discord: { enabled: false } } },
+              display_config: { user_profile_url: "https://accounts.service.test/user" },
+            }),
+          };
         case "GET /client":
           return { status: 200, body: JSON.stringify({ response: client(), client: null }) };
         case "POST /client/sign_ins": {
@@ -114,6 +127,16 @@ export function fakeClerk(people: Record<string, string> = {}) {
         case "POST /client/sessions/sess_ID/remove":
           session = null;
           return answer({ status: "removed" });
+        // DELETE /v1/me, as Clerk's Frontend API takes it from a client that sends only GET and POST.
+        case "POST /me": {
+          if (query._method !== "DELETE") return refuse(405, "method_not_allowed", "Only DELETE.");
+          if (!session || query._clerk_session_id !== session.id) return refuse(404, "resource_not_found", "No such session.");
+          const { email } = session;
+          delete people[email];
+          fake.deleted.push(email);
+          session = null;
+          return answer({ object: "user", deleted: true });
+        }
         default:
           return refuse(404, "resource_not_found", `The stand-in has no ${route}.`);
       }

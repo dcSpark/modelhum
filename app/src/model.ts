@@ -1125,6 +1125,8 @@ export interface State {
   switchingRelay: boolean;
   /** Whether the removal of all of the account's agents is under way. */
   startingFresh: boolean;
+  /** Whether the deletion of the person's account is under way. */
+  deletingAccount: boolean;
   /**
    * Whether the setup screen fills the window. It does from the start on a computer that is not
    * set up, and stays until the person presses Done, also once the computer is set up.
@@ -1202,6 +1204,7 @@ export class AppModel {
     resetting: false,
     switchingRelay: false,
     startingFresh: false,
+    deletingAccount: false,
     onboarding: false,
     signInRefused: null,
     feedback: null,
@@ -1216,6 +1219,8 @@ export class AppModel {
   private pluginReviewShown = false;
   /** Whether this app opened the installed one, after it saw that the client was updated. */
   private reopening = false;
+  /** Whether the relay deleted the person's account in this run, so that no request as the person makes a new one there. */
+  private accountGone = false;
   /** Whether the problem on show came from loading, which the next good load clears. One that came from something the person did stays until they have seen it. */
   private loadingFailed = false;
   /** The last problem each section showed and when, and when the app last refreshed, for app-state.json. */
@@ -1297,6 +1302,16 @@ export class AppModel {
 
   get canSignIn(): boolean {
     return this.relayHasSignIn && this.state.signInRefused === null && this.clerk !== null;
+  }
+
+  /** The person can delete their account only signed in to the sign-in service in this app, since their account there goes too. */
+  get canDeleteAccount(): boolean {
+    return this.clerk?.signedIn === true;
+  }
+
+  /** The person's account page at the sign-in service, while they are signed in to it in this app. */
+  get accountPage(): string | null {
+    return this.clerk?.signedIn === true ? this.clerk.accountPage : null;
   }
 
   /** What this computer's agents have not read, as the client counts it. */
@@ -2046,9 +2061,6 @@ export class AppModel {
         this.set({ problem: problemText(reset.why, this.platform) });
         return await this.refresh();
       }
-      if (typeof window !== "undefined") {
-        for (const key of Object.keys(window.localStorage)) if (key.startsWith(labelPrefix)) window.localStorage.removeItem(key);
-      }
       let notice = reset.value.kept;
       if (reset.value.relay === "kept" && this.state.signedIn && setUpFor !== null && this.state.email?.toLowerCase() === setUpFor) {
         let removed = true;
@@ -2061,40 +2073,98 @@ export class AppModel {
         }
         if (removed) notice = null;
       }
-      // A token given from outside is not the person's sign-in any more either.
-      this.launch = { ...this.launch, personToken: null };
-      await this.backend.saveRelay(null);
-      this.setUpAfterSignIn = false;
-      this.set({
-        notice,
-        email: null,
-        name: null,
-        accountAgents: [],
-        people: { contacts: [], incoming: [], outgoing: [] },
-        conversations: [],
-        channels: [],
-        clients: [],
-        messages: [],
-        selectedThread: null,
-        channelsProblem: null,
-        settingUp: null,
-        approval: null,
-        approvedElsewhere: null,
-        addingDevice: false,
-        addingAI: false,
-        aiCode: null,
-        waitingCodes: [],
-        joins: [],
-        joinsProblem: null,
-        exportedLogs: null,
-        doctor: { kind: "unknown" },
-        section: "channels",
-        onboarding: true,
-      });
+      await this.forgetSetup(notice);
       if (this.clerk) await this.clerk.signOut();
       await this.sessionChanged();
     } finally {
       this.set({ resetting: false });
+    }
+  }
+
+  /** The app forgets this computer's setup, after the client forgot it, and opens the setup screen. */
+  private async forgetSetup(notice: string | null): Promise<void> {
+    if (typeof window !== "undefined") {
+      for (const key of Object.keys(window.localStorage)) if (key.startsWith(labelPrefix)) window.localStorage.removeItem(key);
+    }
+    // A token given from outside is not the person's sign-in any more either.
+    this.launch = { ...this.launch, personToken: null };
+    await this.backend.saveRelay(null);
+    this.setUpAfterSignIn = false;
+    this.set({
+      notice,
+      email: null,
+      name: null,
+      accountAgents: [],
+      people: { contacts: [], incoming: [], outgoing: [] },
+      conversations: [],
+      channels: [],
+      clients: [],
+      messages: [],
+      selectedThread: null,
+      channelsProblem: null,
+      settingUp: null,
+      approval: null,
+      approvedElsewhere: null,
+      addingDevice: false,
+      addingAI: false,
+      aiCode: null,
+      waitingCodes: [],
+      joins: [],
+      joinsProblem: null,
+      exportedLogs: null,
+      doctor: { kind: "unknown" },
+      section: "channels",
+      onboarding: true,
+    });
+  }
+
+  /** Opens the person's account page at the sign-in service, in their browser. */
+  async manageAccount(): Promise<void> {
+    const page = this.accountPage;
+    if (page !== null) await this.backend.open(page);
+  }
+
+  /**
+   * Deletes the person's account, as they confirmed it. First the relay deletes what it keeps for
+   * the account, and when it does not, nothing changes. A change that waits is the relay's to
+   * finish. From then on the app asks the relay nothing as the person, because a sign-in that the
+   * relay does not know makes a new account there. This computer goes back to how the installer
+   * left it, as Restore to factory settings does, and then the account at the sign-in service goes.
+   */
+  async deleteAccount(): Promise<void> {
+    const clerk = this.clerk;
+    if (!clerk?.signedIn) return;
+    this.set({ deletingAccount: true });
+    try {
+      try {
+        await this.request("/v1/accounts/delete", "POST", {});
+      } catch (problem) {
+        if (!(problem instanceof RelayProblem && problem.code === "change_waits")) throw problem;
+      }
+      this.accountGone = true;
+      const reset = await this.json(resetDone, ["reset", "--yes", "--json"]);
+      let signInKept: string | null = null;
+      try {
+        await clerk.deleteUser();
+      } catch (problem) {
+        signInKept = said(problem);
+        await clerk.signOut();
+      }
+      if (reset.ok) await this.forgetSetup(null);
+      this.set({
+        problem:
+          signInKept !== null
+            ? `The relay deleted your account, but the sign-in service did not delete your sign-in.\n\n${signInKept}\n\nSign in, and delete your account again.`
+            : reset.ok
+              ? null
+              : problemText(reset.why, this.platform),
+      });
+      await this.sessionChanged();
+    } catch (problem) {
+      this.set({ problem: said(problem) });
+    } finally {
+      this.accountGone = false;
+      this.set({ deletingAccount: false });
     }
   }
 
@@ -2584,6 +2654,7 @@ export class AppModel {
 
   /** The token that says who the person is: the one given from outside, or one from the sign-in service. */
   private async personToken(): Promise<string> {
+    if (this.accountGone) throw new Error("Your account is deleted.");
     if (this.launch.personToken !== null) return this.launch.personToken;
     if (!this.clerk) throw new Error("Nobody is signed in.");
     return this.clerk.token();

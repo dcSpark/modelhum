@@ -15,7 +15,7 @@ import { fingerprint, parseToken } from "../client/src/join.ts";
 import { keyCode, newAgentKeys, publicKeysOf } from "../client/src/seal.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
 import { runOnce } from "../app/src/perform.ts";
-import { BIN, BIN_ARGS, installClient, messageId, PATH_WITHOUT_MODELHUM, relayAndMachines, threadId, until, waitingJoin, wrapped } from "./harness.ts";
+import { BIN, BIN_ARGS, installClient, messageId, PATH_WITHOUT_MODELHUM, PROTOCOL_HEADER, relayAndMachines, threadId, until, waitingJoin, wrapped } from "./harness.ts";
 
 /** Where build-app.sh leaves the app: a bundle on macOS, and the program itself elsewhere. */
 const BUILT = process.env.MODELHUM_APP ?? join(import.meta.dirname, "../dist", process.platform === "darwin" ? `${FLAVOR.app}.app` : process.platform === "win32" ? `${FLAVOR.appFile}.exe` : FLAVOR.appFile);
@@ -1236,6 +1236,35 @@ test("the window draws each section, and the sign-in screen", { skip: onlyWithPi
   await page.close();
 });
 
+test("Settings offers Manage account and Delete account to a person signed in on the app, and Delete account asks first, with what goes", { skip: onlyWithPictures }, async () => {
+  const vic = machine("vic");
+  await setUp(vic, person("vic@acme.test", "Vic"), "claude", { CLAUDECODE: "1" });
+  const service = fakeClerk();
+  service.signedInBefore("vic@acme.test");
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).page(environment(vic, ""), "settings", null, { clerk: service, builtInRelay: relay.url }, "window"), { width: 1040, height: 680 });
+  const click = (text: string) => page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === ${JSON.stringify(text)}).click()`);
+  try {
+    await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1" && document.body.textContent.includes("Manage account")`).catch(() => false), "Settings, signed in", 60_000);
+    await click("Manage account");
+    const opened = vic.env({}).MODELHUM_OPEN_FILE!;
+    await eventually(async () => existsSync(opened) && readFileSync(opened, "utf8").includes("https://accounts.service.test/user"), "the account page");
+    await click("Delete");
+    const question = await eventually(() => page.run<string>(`document.querySelector("[role=alertdialog]")?.innerText ?? ""`), "the question");
+    assert.match(question, /Delete your account\?/);
+    assert.match(question, /your agents on all of your computers, your contacts, and the messages that it keeps for you/);
+    assert.match(question, /You cannot undo this\./);
+    if (SHOTS) writeFileSync(join(SHOTS, "settings-delete-account.png"), await page.shot());
+    await click("Cancel");
+    await eventually(() => page.run<boolean>(`!document.querySelector("[role=alertdialog]")`), "the question to close");
+    assert.deepEqual(service.deleted, []);
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
+});
+
 test("Escape closes the visible notice and Return accepts the error underneath after focus leaves OK", { skip: onlyWithPictures }, async () => {
   const who = machine("offline");
   mkdirSync(who.home, { recursive: true });
@@ -1544,6 +1573,50 @@ test("sign-in: when the sign-in ends at the service, the app is signed out and s
 
     await signIn();
     await until(() => model.state.signedIn && model.state.problem === null, "the box to close after the person signed in again");
+  } finally {
+    model.stop();
+  }
+});
+
+test("settings: Manage account opens the person's page at the sign-in service, and Delete account deletes the account on the relay and there, and restores this computer", { skip }, async () => {
+  const zoe = machine("zoe");
+  mkdirSync(join(zoe.userHome, ".claude"), { recursive: true });
+  const service = fakeClerk();
+  const backend = standIn(environment(zoe, ""), { mode: "window", section: null, action: null }, { clerk: service, builtInRelay: relay.url });
+  const http = backend.http;
+  let relayOffline = false;
+  backend.http = (request) => (relayOffline && new URL(request.url).pathname === "/v1/accounts/delete" ? Promise.reject(new Error("offline")) : http(request));
+  const model = new AppModel(backend);
+  try {
+    await model.start();
+    assert.deepEqual([model.canDeleteAccount, model.accountPage], [false, null], "only for a person who is signed in");
+    assert.equal(await model.clerk!.verify(await model.clerk!.sendCode("zoe@acme.test"), service.CODE), true);
+    await until(() => model.state.approval !== null, "this computer's request, after sign-in");
+    await model.answerHere(true);
+    const agent = zoe.config().agents.claude!.token;
+    const yan = person("yan@acme.test", "Yan");
+    const contactsOfYan = async () => (await (await fetch(`${relay.url}/v1/contacts`, { headers: { authorization: `Bearer ${yan}` } })).json()) as { contacts: { email: string }[] };
+    assert.equal((await fetch(`${relay.url}/v1/contacts`, { method: "POST", headers: { authorization: `Bearer ${yan}`, "content-type": "application/json" }, body: JSON.stringify({ email: "zoe@acme.test" }) })).status, 202);
+    await model.answer("yan@acme.test", true);
+    assert.deepEqual((await contactsOfYan()).contacts.map((contact) => contact.email), ["zoe@acme.test"]);
+
+    await model.manageAccount();
+    assert.equal(readFileSync(zoe.env({}).MODELHUM_OPEN_FILE!, "utf8").trim().split("\n").at(-1), "https://accounts.service.test/user");
+
+    relayOffline = true;
+    await model.deleteAccount();
+    assert.match(model.state.problem!, /offline/);
+    assert.deepEqual([model.state.signedIn, service.deleted, existsSync(join(zoe.home, "config.json"))], [true, [], true], "when the relay does not delete, nothing changes");
+
+    relayOffline = false;
+    model.set({ problem: null });
+    await model.deleteAccount();
+    assert.deepEqual([model.state.problem, model.state.signedIn, model.state.onboarding, model.state.email, model.agentRows], [null, false, true, null, []]);
+    assert.deepEqual(service.deleted, ["zoe@acme.test"]);
+    assert.equal(existsSync(join(zoe.home, "config.json")), false);
+    assert.equal((await fetch(`${relay.url}/v1/me`, { headers: { authorization: `Bearer ${agent}`, ...PROTOCOL_HEADER } })).status, 401, "the relay knows the agent no more");
+    assert.deepEqual((await contactsOfYan()).contacts, [], "nor the account");
+    assert.equal((await model.clerk!.sendCode("zoe@acme.test")).kind, "sign-up", "the sign-in service knows the person no more");
   } finally {
     model.stop();
   }

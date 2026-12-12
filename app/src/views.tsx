@@ -1514,6 +1514,7 @@ function Settings() {
   const status = state.status;
   const update = state.update;
   const [restoring, setRestoring] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [reading, setReading] = useState<keyof typeof LEGAL | null>(null);
   return (
     <Page title="Settings">
@@ -1533,6 +1534,11 @@ function Settings() {
             <span className="select cut">{state.email}</span>
             {state.signedIn ? <Pill text="Signed in" tone="good" /> : model.relayHasSignIn && <Pill text="Not signed in" />}
             <span className="spacer" />
+            {model.accountPage !== null && (
+              <button type="button" className="button quiet" onClick={() => void model.manageAccount()}>
+                Manage account
+              </button>
+            )}
             {state.signedIn && (
               <button type="button" className="button quiet" onClick={() => void model.signOut()}>
                 Sign out
@@ -1679,6 +1685,17 @@ function Settings() {
           </button>
         </div>
       </Card>
+      {model.canDeleteAccount && (
+        <Card>
+          <div className="row" style={{ gap: 12 }}>
+            <span className="label fill">Delete account</span>
+            {state.deletingAccount && <Spinner />}
+            <button type="button" className="button quiet danger-text" disabled={state.deletingAccount} onClick={() => setDeleting(true)}>
+              Delete
+            </button>
+          </div>
+        </Card>
+      )}
       <div className="row" style={{ justifyContent: "center", gap: 14, marginTop: 4 }}>
         <span className="tertiary" style={{ fontSize: 12 }}>
           Made with love by Shinkai Foundation
@@ -1691,6 +1708,15 @@ function Settings() {
         </button>
       </div>
       {reading && <MarkdownSheet markdown={LEGAL[reading]} close={() => setReading(null)} />}
+      {deleting && (
+        <Question
+          title="Delete your account?"
+          text={`The relay deletes your account, your agents on all of your computers, your contacts, and the messages that it keeps for you. Then the sign-in service deletes your sign-in, and ${here(platform)} goes back to its factory settings. You cannot undo this.`}
+          confirm={{ title: "Delete account", run: () => void model.deleteAccount() }}
+          danger
+          close={() => setDeleting(false)}
+        />
+      )}
       {restoring && (
         <Question
           title={`Restore ${here(platform)} to factory settings?`}

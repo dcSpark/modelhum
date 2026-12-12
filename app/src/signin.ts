@@ -55,6 +55,16 @@ interface Attempt {
   first_factor_verification?: { status: string; external_verification_redirect_url?: string | null; error?: { code: string; message: string; long_message?: string } | null } | null;
 }
 
+/** An address that the browser may open: https only, as it comes from an answer of the sign-in service. */
+function webPage(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    return new URL(value).protocol === "https:" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The part of a token that says when it ends, in milliseconds. Zero when it cannot be read. */
 function endOf(jwt: string): number {
   try {
@@ -71,6 +81,7 @@ export class ClerkSignIn {
   private readonly key: string;
   private session: Session | null = null;
   private offered: Provider[] = [];
+  private page: string | null = null;
   /** The sign-in that a service is asked about, until the person comes back from it. */
   private waiting: string | null = null;
   private held: { jwt: string; until: number } | null = null;
@@ -92,11 +103,17 @@ export class ClerkSignIn {
     return this.offered;
   }
 
+  /** The page where the person manages their account at the sign-in service, as Clerk names it. null when it names none. */
+  get accountPage(): string | null {
+    return this.page;
+  }
+
   /** Asks Clerk what it offers and whether this app is signed in already. */
   async load(): Promise<void> {
-    const environment = await this.ask<{ user_settings?: { social?: Record<string, { enabled?: boolean }> } }>("GET", "/environment");
+    const environment = await this.ask<{ user_settings?: { social?: Record<string, { enabled?: boolean }> }; display_config?: { user_profile_url?: unknown } }>("GET", "/environment");
     const social = environment.user_settings?.social ?? {};
     this.offered = KNOWN.filter((provider) => social[`oauth_${provider.id}`]?.enabled === true);
+    this.page = webPage(environment.display_config?.user_profile_url);
     await this.ask("GET", "/client");
     this.told = this.signedIn;
   }
@@ -109,6 +126,19 @@ export class ClerkSignIn {
     if (typeof answer.jwt !== "string") throw new Error("The sign-in service gave no token.");
     this.held = { jwt: answer.jwt, until: endOf(answer.jwt) - 15_000 };
     return answer.jwt;
+  }
+
+  /**
+   * Deletes the person's account at the sign-in service, which signs this app out. Clerk's
+   * Frontend API takes a DELETE as a POST with `_method`, as Clerk's own client sends it
+   * (packages/clerk-js/src/core/fapiClient.ts), and the app sends only GET and POST.
+   */
+  async deleteUser(): Promise<void> {
+    if (!this.session) throw new Error("Nobody is signed in.");
+    await this.ask("POST", "/me", { query: { _method: "DELETE", _clerk_session_id: this.session.id } });
+    this.end();
+    await this.backend.clerkForget(this.key);
+    this.tell();
   }
 
   async signOut(): Promise<void> {
