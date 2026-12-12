@@ -8,7 +8,7 @@ import { after, before } from "node:test";
 import assert from "node:assert/strict";
 import type { RelayOptions } from "../relay/src/core.ts";
 import type { FileStore } from "../relay/src/downloads.ts";
-import { flavorNamed } from "../client/src/flavor.ts";
+import { FLAVOR_NAMES, flavorNamed } from "../client/src/flavor.ts";
 import { clientCommand } from "../client/src/lib.ts";
 import { atOf, keyHash, newId, sealMessage, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import { serve, sqliteSql } from "../relay/src/node.ts";
@@ -67,10 +67,10 @@ export function fakeShell(folder: string, path: string, startup = "echo 'Welcome
   return shell;
 }
 
-/** This run's PATH without the folders that have a modelhum command, such as the person's own installed client. */
+/** This run's PATH without the folders that have a command of a flavor, such as the person's own installed client. */
 export const PATH_WITHOUT_MODELHUM = (process.env.PATH ?? "")
   .split(delimiter)
-  .filter((folder) => folder !== "" && !existsSync(join(folder, "modelhum")))
+  .filter((folder) => folder !== "" && !FLAVOR_NAMES.some((name) => existsSync(join(folder, flavorNamed(name).command))))
   .join(delimiter);
 
 /**
@@ -80,7 +80,7 @@ export const PATH_WITHOUT_MODELHUM = (process.env.PATH ?? "")
 export function installClient(who: { home: string }, version: string): string {
   const quoted = [BIN, ...BIN_ARGS].map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
   mkdirSync(join(who.home, "bin"), { recursive: true });
-  writeFileSync(join(who.home, "bin", "modelhum"), `#!/bin/sh\nif [ "$1" = version ]; then echo ${version}; exit 0; fi\nexec ${quoted} "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(who.home, "bin", TESTED.command), `#!/bin/sh\nif [ "$1" = version ]; then echo ${version}; exit 0; fi\nexec ${quoted} "$@"\n`, { mode: 0o755 });
   return `${join(who.home, "bin")}${delimiter}${PATH_WITHOUT_MODELHUM}`;
 }
 
