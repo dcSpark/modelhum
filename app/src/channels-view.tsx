@@ -9,7 +9,7 @@ import {
   channelLabelKey,
   messageSender,
   openChannels,
-  needsAttention,
+  approvalsHere,
   channelsIn,
   closeVerb,
   findChannel,
@@ -75,7 +75,7 @@ export function Channels() {
       {removing && (
         <Question
           title={`Remove this channel from ${here(platform)}?`}
-          text="Unread messages in it are marked read. The other side keeps its copy."
+          text="This also clears any pending messages from your AI’s inbox and marks them as read for the sender. The other side keeps its copy."
           confirm={{ title: "Remove", run: () => void model.deleteHere(removing) }}
           danger
           close={() => setRemoving(null)}
@@ -131,14 +131,9 @@ export function Channels() {
           </div>
           <input type="search" className="field" aria-label="Search channels" placeholder="Search channels" value={query} onChange={(e) => setQuery(e.target.value)} />
           <div className="scroll channel-list">
-            {rows.map((channel, i) => {
-              const attention = needsAttention(channel);
-              const split = i === 0 || needsAttention(rows[i - 1]!) !== attention;
-              return <div key={channel.id}>
-                {!history && split && (attention || i > 0) && <h2 className="small secondary">{attention ? "Needs attention" : "Other channels"}</h2>}
-                <ChannelRow {...actions(channel)} selected={channel === detail} />
-              </div>;
-            })}
+            {rows.map((channel) => (
+              <ChannelRow key={channel.id} {...actions(channel)} selected={channel === detail} />
+            ))}
             {search && !rows.length && <p className="secondary">No matching {history ? "closed" : "open"} channels.</p>}
           </div>
         </div>
@@ -182,7 +177,6 @@ function StartGuide({ close }: { close: () => void }) {
 }
 
 const titleOf = (channel: ChannelItem) => localStorage.getItem(channelLabelKey(channel.id)) || channelTitle(channel);
-const unreadOf = (channel: ChannelItem) => channel.conversation?.unread ?? 0;
 
 interface ChannelActions {
   channel: ChannelItem;
@@ -252,7 +246,6 @@ function ChannelRow(props: ChannelActions & { selected: boolean }) {
   const { model } = useModel();
   const canInviteLine = channel.canInvite && (channel.isGroup || channel.line === null);
   const context = useContextMenu([
-    ...(unreadOf(channel) > 0 ? [{ title: "Mark as read", run: () => void model.markRead(channel.id) }] : []),
     ...(channel.state === "waiting" && channel.line !== null ? [{ title: "Copy connect line", run: () => void copyOrSay(channel.line!, model) }] : []),
     ...(canInviteLine
       ? [
@@ -282,10 +275,9 @@ function ChannelRow(props: ChannelActions & { selected: boolean }) {
         <strong className="channel-title" title={title}>{title}</strong>
         {summary && <span className="small secondary cut" title={summary}>{summary}</span>}
         <span className="row group-meta">
-          {waiting && <span className="warn">{channel.offered ? "Connect an AI" : "Waiting for connection"}</span>}
+          {waiting && <span className="secondary">Waiting for connection</span>}
           {showGroupUI(channel) && <span className="group-badge">{memberCountLabel(channel.members.length)}{channel.mode && ` · ${channel.mode}`}</span>}
-          {channel.pendingJoins.length > 0 && <Pill text={pendingJoinLabel(channel.pendingJoins.length)} tone="warn" />}
-          {unreadOf(channel) > 0 && <span className="accent">{unreadOf(channel)} unread</span>}
+          {approvalsHere(channel) > 0 && <Pill text="Approval required" tone="warn" />}
           {time !== null && <span className="secondary" title={when(time)}>{closed ? (isGroupChannel(channel) || channel.openedHere ? "Closed " : "Left ") : ""}{ago(time)}</span>}
         </span>
       </span>
@@ -475,7 +467,7 @@ function PendingJoins({ channel, now }: { channel: ChannelItem; now: number }) {
   const [busy, setBusy] = useState<string | null>(null);
   const ownEmail = (state.email ?? channel.opener.email).toLowerCase();
   const allOwnNow = channel.members.length > 0 && channel.members.every((member) => member.side.own);
-  const canAnswer = channel.members.some((member) => member.side.here && member.role === "admin");
+  const canAnswer = approvalsHere(channel) > 0;
 
   const answer = async (requestId: string, approve: boolean) => {
     setBusy(requestId);
@@ -490,7 +482,7 @@ function PendingJoins({ channel, now }: { channel: ChannelItem; now: number }) {
   return (
     <section className="pending-joins card">
       <span className="label">
-        {channel.pendingJoins.length === 1 ? "Join request waiting" : `Join requests waiting (${channel.pendingJoins.length})`}
+        {canAnswer ? "Approval required" : "Waiting for an admin"} · {pendingJoinLabel(channel.pendingJoins.length)}
       </span>
       <div className="column" style={{ gap: 10 }}>
         {channel.pendingJoins.map((request) => {
@@ -506,18 +498,18 @@ function PendingJoins({ channel, now }: { channel: ChannelItem; now: number }) {
                     Asked {ago(request.at, now)}
                   </span>
                 </div>
-                <div className="row" style={{ gap: 6, flex: "none" }}>
-                  <button type="button" className="button quiet" disabled={!canAnswer || working} onClick={() => void answer(request.id, false)}>
+                {canAnswer && <div className="row" style={{ gap: 6, flex: "none" }}>
+                  <button type="button" className="button quiet" disabled={working} onClick={() => void answer(request.id, false)}>
                     Decline
                   </button>
-                  <button type="button" className="button" disabled={!canAnswer || working} onClick={() => void answer(request.id, true)}>
+                  <button type="button" className="button" disabled={working} onClick={() => void answer(request.id, true)}>
                     Approve
                   </button>
-                </div>
+                </div>}
               </div>
               {isExternal && (
                 <span className="small warn">
-                  {allOwnNow
+                  {canAnswer && allOwnNow
                     ? "This agent belongs to another person. If you approve it, full trust turns off for this channel."
                     : "This agent belongs to another person."}
                 </span>
@@ -602,7 +594,7 @@ function ChannelDetail(props: ChannelActions & { messages: Message[] }) {
         {names !== title && <span className="secondary">{names}</span>}
         <div className="row conversation-state">
           {channel.state === "closed" ? <span>{word} {channel.closesAt !== null && ago(channel.closesAt)}</span>
-            : channel.state === "waiting" ? <span className="warn">{channel.offered ? "Connect an AI" : "Waiting for connection"}</span>
+            : channel.state === "waiting" ? <span className="secondary">Waiting for connection</span>
             : <span>Open</span>}
           {channel.fullTrust && <Pill text="Full trust" tone="warn" />}
           {channel.closesAt !== null && channel.state !== "closed" && <span className="warn">Closes {fromNow(channel.closesAt)}</span>}
@@ -628,12 +620,6 @@ function ChannelDetail(props: ChannelActions & { messages: Message[] }) {
       <div className="row actions">
         {channel.state === "waiting" && channel.line !== null && <CopyLine line={channel.line} />}
         {canInviteLine && <InviteButton channelId={channel.id} onCreated={setInviteLine} />}
-        {unreadOf(channel) > 0 && (
-          <button type="button" className="button quiet row" style={{ gap: 6 }} onClick={() => void model.markRead(channel.id)}>
-            <Icon name="check" size={13} />
-            Mark as read
-          </button>
-        )}
       </div>
       {inviteLine !== null && channel.state !== "closed" && (
         <div className="column" style={{ gap: 6 }}>
@@ -666,31 +652,28 @@ function Transcript({ messages, channel, title }: { messages: Message[]; channel
   </div>;
 }
 
-/** Whether this computer's agent read a message, or how far it got to the other side. */
-function progress(message: Message): { text: string; tone: "accent" | "tertiary" | "warn" } {
-  if (message.incoming && message.state !== "read") return { text: "Unread", tone: "accent" };
-  if (message.state === "read") return { text: "Read", tone: "tertiary" };
-  if (message.state === "delivered") return { text: "Delivered", tone: "tertiary" };
-  if (message.state === "undelivered") return { text: "Not delivered", tone: "warn" };
-  return { text: "Waiting", tone: "tertiary" };
+function delivery(message: Message): string {
+  if (message.state === "undelivered") return "Not delivered";
+  if (message.state === "read") return "Read by recipient";
+  if (message.state === "delivered") return "Delivered";
+  return "Sending";
 }
 
 function MessageEntry({ message, channel, grouped, title }: { message: Message; channel: ChannelItem; grouped: boolean; title: string }) {
   const [expanded, setExpanded] = useState(false);
   const content = message.content;
-  const mark = progress(message);
   const sender = messageSender(message, channel);
   const side = channel.members.find(({ side }) => side.address === message.from.address)?.side;
   const preview = "text" in content ? content.text.slice(0, 520).split("\n", 8).join("\n") : "";
   const long = "text" in content && content.text.length > preview.length;
   const event = channelEvent(message);
   const meta = <>
-    <div className="select">{messageRoute(message, channel)} · {when(message.at)} · {mark.text}</div>
+    <div className="select">{messageRoute(message, channel)} · {when(message.at)} · {delivery(message)}</div>
     <div className="select">{message.from.address} → {message.to.address}</div>
     {message.client && <div>Modelhum {message.client}</div>}
   </>;
   const status = <>
-    {message.state !== "read" && (message.incoming || message.state !== "delivered") && <Pill text={mark.text} tone={mark.tone} />}
+    {message.state === "undelivered" && <Pill text="Not delivered" tone="warn" />}
     {!message.encrypted && <span className="warn">Not encrypted</span>}
     {message.incoming && message.from.email !== message.to.email && !message.from.verified && <span className="warn">Unverified email</span>}
   </>;

@@ -459,7 +459,9 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
     assert.equal(initial.membersCount, 3);
     assert.equal(initial.pendingCount, 2);
     assert.match(initial.rowText, /3 members · mention/);
-    assert.match(initial.rowText, /2 join requests/);
+    assert.match(initial.rowText, /Approval required/);
+    assert.match(initial.detailText, /2 join requests/);
+    assert.doesNotMatch(initial.rowText + initial.detailText, /Needs attention|unread|Mark as read/i);
     assert.match(initial.rowText, /\+1/);
 
     assert.match(initial.detailText, /Members\s+3 members/);
@@ -603,7 +605,9 @@ test("Channels keeps two sessions of the same AI distinct in closed history", { 
   await who.ok(["send"], "Yes. Only new invoices use the retry queue.", second);
   await who.ok(["send"], "Details: " + "line\n".repeat(100) + "End of report", second);
   await who.ok(["close-channel", id!], undefined, first);
-  await who.ok(["channels", "mark-read", id!]);
+  const pending = async () => parse(channelsListed, await who.ok(["channels", "--json"])).conversations.find((c) => c.id === id)?.unread;
+  const before = await pending();
+  assert.ok(before);
 
   browser ??= launch(chrome!);
   served ??= windowServer();
@@ -628,7 +632,9 @@ test("Channels keeps two sessions of the same AI distinct in closed history", { 
     assert.match(text, /Review the migration/);
     assert.match(text, /Full trust/);
     assert.match(text, /Session 1[\s\S]+Can we keep[\s\S]+Session 2[\s\S]+Only new invoices/);
-    assert.doesNotMatch(text, /thr_|End of report|Remove from/);
+    assert.doesNotMatch(text, /thr_|End of report|Remove from|unread|Mark as read/i);
+    assert.equal(await page.run(`document.querySelector(".nav.on .count")`), null);
+    assert.equal(await pending(), before);
     assert.equal(await page.run(`document.querySelector(".channel-title").innerText`), "Review the migration");
     await saveShot(page, "closed-history");
     await click("Show more");

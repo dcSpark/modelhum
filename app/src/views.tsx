@@ -111,7 +111,7 @@ const SECTION_ICONS: Record<Listed, ReactNode> = {
 function Sidebar() {
   const { model, state } = useModel();
   const marked = backTo(state.section) ?? state.section;
-  const badge = (section: Section) => (section === "channels" ? model.unread + model.roomJoinsWaiting : section === "devices" ? (model.thisComputerWaits ? 1 : 0) + model.joinsToAnswer.length : section === "people" ? model.waiting : 0);
+  const badge = (section: Section) => (section === "channels" ? model.roomJoinsWaiting : section === "devices" ? (model.thisComputerWaits ? 1 : 0) + model.joinsToAnswer.length : section === "people" ? model.waiting : 0);
   return (
     <nav className="sidebar">
       <div className="brand">

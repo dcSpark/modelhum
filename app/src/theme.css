@@ -847,17 +847,6 @@ select:focus-visible,
   padding: 8px 12px;
 }
 
-.channel-list h2 {
-  padding: 6px 8px;
-  font-weight: 600;
-}
-
-.channel-list > div + div h2 {
-  border-top: 1px solid var(--divider);
-  margin-top: 10px;
-  padding-top: 14px;
-}
-
 .channel-title {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -958,11 +947,6 @@ select:focus-visible,
 
 .channel-row .group-meta {
   font-size: 11px;
-}
-
-.channel-row .group-meta .accent {
-  color: var(--accent);
-  font-weight: 600;
 }
 
 /* The one on show, on the right. */

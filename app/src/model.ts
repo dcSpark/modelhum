@@ -391,7 +391,7 @@ export interface MenuList {
 const MENU_ROWS = 3;
 
 export function menuList(channels: ChannelList, waiting: Person[], asking: JoinRequest[], update: UpdateState, now: number): MenuList {
-  const open = channels.groups.flatMap((group) => group.items).filter((channel): channel is ChannelItem & { state: TrayDot } => channel.state !== "closed");
+  const open = openChannels(channels);
   return {
     channels: open.slice(0, MENU_ROWS).map((channel) => menuChannel(channel, now)),
     moreChannels: Math.max(0, open.length - MENU_ROWS),
@@ -439,7 +439,7 @@ function menuChannel(channel: ChannelItem & { state: TrayDot }, now: number): Me
     ? channel.members.some((m) => m.side.device !== opener.device || !m.side.own || !opener.own)
     : joiner !== null && (joiner.device !== opener.device || !joiner.own || !opener.own);
   const last = channel.conversation?.last ?? null;
-  const pending = channel.pendingJoins.length;
+  const pending = approvalsHere(channel);
   const detail =
     pending > 0
       ? `${pending} join request${pending === 1 ? "" : "s"} waiting · Approve in Modelhum…`
@@ -466,8 +466,6 @@ function menuChannel(channel: ChannelItem & { state: TrayDot }, now: number): Me
 }
 
 function groupActivity(channel: ChannelItem, last: Message): string {
-  const unread = channel.conversation?.unread ?? 0;
-  if (unread > 0) return `${unread} unread`;
   if (last.kind === "fyi") return "FYI";
   if (last.mentions && last.mentions.length > 0) {
     return last.mentions.includes("all") ? "To all" : `Waits for ${formatMentions(last.mentions, channel)}`;
@@ -765,16 +763,15 @@ export function channelTitle(channel: ChannelItem): string {
     sideSession(channel.opener) || (channel.joiner && sideSession(channel.joiner)) || channelNames(channel);
 }
 
-function priority(channel: ChannelItem): number {
-  if (channel.pendingJoins.length || channel.offered) return 2;
-  return channel.conversation?.unread ? 1 : 0;
+export function approvalsHere(channel: ChannelItem): number {
+  return channel.state !== "closed" && channel.members.some((member) => member.side.here && member.role === "admin")
+    ? channel.pendingJoins.length : 0;
 }
 
-export const needsAttention = (channel: ChannelItem) => priority(channel) > 0;
-
-export function openChannels(list: ChannelList): ChannelItem[] {
-  return list.groups.filter((g) => g.state !== "closed").flatMap((g) => g.items)
-    .sort((a, b) => priority(b) - priority(a) || lastActivity(b) - lastActivity(a));
+export function openChannels(list: ChannelList) {
+  return list.groups.flatMap((group) => group.items)
+    .filter((channel): channel is ChannelItem & { state: TrayDot } => channel.state !== "closed")
+    .sort((a, b) => lastActivity(b) - lastActivity(a));
 }
 
 export function firstShown(list: ChannelList): string | null {
@@ -1310,22 +1307,19 @@ export class AppModel {
     return this.state.joins.filter((join) => join.verified !== null);
   }
 
-  /** External join requests waiting on open group channels. */
   get roomJoinsWaiting(): number {
-    return this.channelList.groups.flatMap((group) => group.items).reduce((sum, channel) => sum + (channel.state === "closed" ? 0 : channel.pendingJoins.length), 0);
+    return this.channelList.groups.flatMap((group) => group.items).reduce((sum, channel) => sum + approvalsHere(channel), 0);
   }
 
-  /** What the tray shows: the number of unread messages, channel join requests, contact requests and computers asking to join that wait here, and who is signed in. */
   get tray(): Tray {
-    const { unread, waiting } = this;
+    const { waiting } = this;
     const joining = this.joinsToAnswer.length;
     const roomJoins = this.roomJoinsWaiting;
     const email = this.state.email;
-    const messages = unread === 0 ? "No unread messages" : `${unread} unread message${unread === 1 ? "" : "s"}`;
     const roomJoinText = roomJoins > 0 ? `${roomJoins} channel join request${roomJoins === 1 ? "" : "s"} waiting` : null;
     const requests = waiting > 0 ? `${waiting} contact request${waiting === 1 ? "" : "s"} waiting` : null;
     const joins = joining > 0 ? `${joining} computer${joining === 1 ? "" : "s"} asking to join` : null;
-    const count = unread + roomJoins + waiting + joining;
+    const count = roomJoins + waiting + joining;
     const list = this.menuList;
     // A row's id says what its click does. "show:" ones open the window, on what they name.
     // The channels are one group. Each has a row that opens it, with its dot, and a grey row under it.
@@ -1348,7 +1342,7 @@ export class AppModel {
     const update: TrayRow = list.update !== null ? { id: "update", text: list.update } : { id: "show:settings:check-updates", text: "Check for Updates…" };
     return {
       title: count > 0 ? String(count) : "",
-      tooltip: count > 0 ? `Modelhum: ${[unread > 0 ? messages : null, roomJoinText, joins, requests].filter(Boolean).join(", ")}` : "Modelhum",
+      tooltip: count > 0 ? `Modelhum: ${[roomJoinText, joins, requests].filter(Boolean).join(", ")}` : "Modelhum",
       // Who is signed in, then what waits.
       groups: [
         ...(email ? [[{ id: null, text: email }]] : []),

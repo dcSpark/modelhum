@@ -606,12 +606,12 @@ test("a client whose answer the app cannot read is not taken for a missing clien
   assert.match(seenIn(action.out).problem, /^The modelhum client is not installed on this (Mac|PC|computer)/);
 });
 
-test("the tray carries the number of unread messages and of requests that wait", { skip }, async () => {
+test("the tray does not count messages waiting for an AI", { skip }, async () => {
   const quiet = await press(machine("zed"), person("zed@acme.test", "Zed"), "show");
   assert.deepEqual(quiet.tray, { title: "", tooltip: "Modelhum" });
   const busy = await press(ana, anaToken(), "show");
   assert.equal(busy.unread, 1);
-  assert.deepEqual(busy.tray, { title: "1", tooltip: "Modelhum: 1 unread message" });
+  assert.deepEqual(busy.tray, { title: "", tooltip: "Modelhum" });
 });
 
 test("P-23: each computer shows the version of Modelhum that its newest message came from, and one older than this computer's is marked", () => {
@@ -705,19 +705,19 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
   ];
   const list = menu(ends, conversations);
   assert.deepEqual(menuLines(list), [
-    "[active] Claude Code ↔ Codex · Fix the relay ↔ notes",
-    "Waits for Claude Code · Review notes · 31m ago",
     "[waiting] Claude Code · Deploy the worker",
     "Waits for the other AI to connect",
+    "[active] Claude Code ↔ Codex · Fix the relay ↔ notes",
+    "Waits for Claude Code · Review notes · 31m ago",
     "[idle] Grok ↔ Claude Code · vm ↔ studio",
     "Idle · Can we move the retries out of… · 2d ago",
     "vm wants to join · Approve in Modelhum…",
     "kit wants to join · Approve on the computer that made the line",
   ]);
   // Each channel's row opens it, and a newer release is offered.
-  assert.deepEqual([list.channels.map((c) => c.thread), list.update], [["thr_1", "thr_w", "thr_2"], "Update to 9.9.9"]);
+  assert.deepEqual([list.channels.map((c) => c.thread), list.update], [["thr_w", "thr_1", "thr_2"], "Update to 9.9.9"]);
 
-  // Two more: one with another person's AI, which waits for it, and one idle for nine days. Three show, active first, newest first.
+  // Two more: one with another person's AI, which waits for it, and one idle for nine days. The three most recent show.
   const more = menu(
     [...ends, end("thr_3", claude, bob, "opened", now - 20 * minute), end("thr_4", codex, grok, "opened", now - 10 * day)],
     [...conversations, conversation("thr_3", 0, now - 10 * 1000, claude, bob, "", "Done"), conversation("thr_4", 0, now - 9 * day, grok, codex, "Old", "")],
@@ -725,10 +725,10 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
   assert.deepEqual(menuLines(more).slice(0, 7), [
     "[active] Claude Code ↔ main · studio ↔ laptop · Bob Lee",
     "Waits for Bob Lee's main · Done · just now",
-    "[active] Claude Code ↔ Codex · Fix the relay ↔ notes",
-    "Waits for Claude Code · Review notes · 31m ago",
     "[waiting] Claude Code · Deploy the worker",
     "Waits for the other AI to connect",
+    "[active] Claude Code ↔ Codex · Fix the relay ↔ notes",
+    "Waits for Claude Code · Review notes · 31m ago",
     "2 more in Modelhum…",
   ]);
 });
@@ -1582,9 +1582,8 @@ test("channels: the app groups this computer's channels, closes one, and removes
     [waiting, "claude", codexAt, "opened", "waiting"],
     [waiting, "codex", claudeAt, "offered", "waiting"],
   ].sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`)));
-  // The tray's menu has both, in the order of Channels: the active one, which waits for the AI that the last message went to, then the waiting one.
   // Each names its sessions: by the name that Claude Code gave one, else by its folder.
-  const [active, answers, waits, connect] = shown.menu.slice(0, 4).map((row) => row.replace(/ · .+ · just now$/, " · … · just now"));
+  const [waits, connect, active, answers] = shown.menu.slice(0, 4).map((row) => row.replace(/ · .+ · just now$/, " · … · just now"));
   assert.deepEqual([active, answers, connect], ["[active] Claude Code ↔ Codex · Fix the relay ↔ notes", "Waits for Claude Code · … · just now", "Connect a Codex session to read it"]);
   assert.match(waits!, /^\[waiting\] Claude Code ↔ Codex\b/);
   // Its activity is its messages, with their text, from the client on this computer.
