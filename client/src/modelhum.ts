@@ -2209,7 +2209,9 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      it on the computer that made it
   modelhum status [--key] [--json]    who this command acts as, this device, the agents and the
                                      address that reaches each, contacts, this session's
-                                     channels, and notices (--key: the code of this agent's keys)
+                                     channels, and notices
+  modelhum status --key               the key code for this agent
+  modelhum status --key --json        its public keys, key code and invitation fingerprint
   modelhum doctor [--json]            check that Modelhum works on this computer: the client, PATH,
                                      the setup, the relay, updates, the app, the plugins, the skills,
                                      the MCP server and the watcher. It says what to do about each

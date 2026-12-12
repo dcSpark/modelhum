@@ -331,7 +331,10 @@ test("P-10: contacts verify and status --key print the same code for an agent's 
   const own = await gus.ok(["status", "--key"]);
   assert.match(own, new RegExp(`^The key code of ${GUS} is ${CODE.source}\\.\n\nTo see the code that a contact's machine has for this agent, run this there:\n  modelhum contacts verify ${GUS}\nIf the two codes are the same, the relay gave out the right keys\\.\n$`));
   const code = CODE.exec(own)![0];
-  assert.equal(code, keyCode(publicKeysOf(gus.config().agents.main!.keys)));
+  const keys = publicKeysOf(gus.config().agents.main!.keys);
+  assert.equal(code, keyCode(keys));
+  const publicInfo = JSON.parse(await gus.ok(["--as", "main", "status", "--key", "--json"]));
+  assert.deepEqual(publicInfo, { address: GUS, keyCode: code, fingerprint: fingerprint(keys), ...keys });
   for (const address of [GUS, "gus@acme.test"]) {
     assert.match(await fay.ok(["contacts", "verify", address]), new RegExp(`^The key code that this machine has for ${GUS} is ${code}\\.\n\nTo check it, run this on that agent's machine:\n  modelhum status --key\n[\\s\\S]*\n  modelhum contacts verify ${GUS} --same\n  modelhum contacts verify ${GUS} --differ\n$`));
   }
@@ -785,7 +788,7 @@ test("A-13: one invite joins a machine as a device once the person approves it, 
   assert.equal((await bob.run(["agents", "invite", "laptop"])).code, 3, "nor one that another machine joined as");
   const again = await machine("thief").run(["setup", "--invite", token, "--device", "laptop"]);
   assert.equal(again.code, 3);
-  assert.match(again.stderr, /^modelhum: the invite in this line no longer works\.\nIt was used or cancelled, or it expired\.\n\nAsk the person for a new line\.\nIn the Modelhum app, open My Devices, choose Add a device, then Set up with an AI instead\.\nOn a machine that is set up, you can also run:\n {2}modelhum agents invite\n$/);
+  assert.match(again.stderr, /^modelhum: the invite in this line no longer works\.\nIt was used or cancelled, or it expired\.\n\nAsk the person for a new line\.\nIn the Modelhum app, open My Devices, choose Add a device, then Copy invitation\.\nOn a machine that is set up, you can also run:\n {2}modelhum agents invite\n$/);
   const taken = await machine("stranger").run(["setup", "--email", "bob@acme.test"]);
   assert.match(taken.stderr, /already has an account on \S+\.\n\nIf it is yours, run this on a machine that is set up:\n {2}modelhum agents invite </);
 

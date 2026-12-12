@@ -19,7 +19,6 @@ import {
   doctorParagraphs,
   here,
   joinsAs,
-  linkCode,
   nameProblem,
   parseRelayUrl,
   problemText,
@@ -33,10 +32,8 @@ import {
   selectionLimit,
   canApprove,
   owesTerms,
-  setupCommand,
   shellAddress,
   spoken,
-  windowsSetupCommand,
   stepOptional,
   stepTitle,
   type AgentRow,
@@ -50,8 +47,8 @@ import {
   type UpdateState,
 } from "./model.ts";
 import { SignInSheet } from "./signin-view.tsx";
-import type { JoinRequest, Person } from "./types.ts";
-import { BrandMark, Card, ComputerMark, CopyBox, Drawn, Empty, Icon, Menu, MiddleCut, Page, Pill, ProgramMark, Question, Sheet, Spinner, StepNumber, Switch, useModel, VerifiedMark, VersionLabel, WorksWith } from "./ui.tsx";
+import type { AgentPublicKeys, JoinRequest, Person } from "./types.ts";
+import { BrandMark, Card, ComputerMark, CopyBox, CopyButton, Drawn, Empty, Icon, Menu, MiddleCut, Page, Pill, ProgramMark, Question, Sheet, Spinner, StepNumber, Switch, useModel, VerifiedMark, VersionLabel, when, WorksWith } from "./ui.tsx";
 import privacy from "../../legal/privacy-policy.md" with { type: "text" };
 import terms from "../../legal/terms-of-service.md" with { type: "text" };
 import { MarkdownSheet } from "./markdown-view.tsx";
@@ -70,6 +67,7 @@ export function Root() {
           <main className="content">{!state.loaded ? <div className="empty">{<Spinner />}</div> : <SectionView section={state.section} />}</main>
         </div>
       )}
+      {state.loaded && model.devicesSheet === "addDevice" && <AddDeviceSheet />}
       {state.signingIn && <SignInSheet />}
       {state.feedback !== null && <FeedbackSheet form={state.feedback} />}
       {state.problem !== null && state.loaded && <Question title="Modelhum could not do that" text={state.problem} close={() => model.set({ problem: null })} />}
@@ -266,8 +264,6 @@ function Devices() {
   const [change, setChange] = useState<DeviceChange | null>(null);
   const devices = model.devices;
   const email = state.status?.email ?? state.email;
-  // One sheet, whose content follows the model. A code entered in Add device turns it into
-  // Approve in place, and closing one never clears the other.
   const sheet = model.devicesSheet;
   return (
     <div className="devices scroll fill">
@@ -345,7 +341,6 @@ function Devices() {
         />
       )}
       {sheet === "approve" && <ApproveSheet />}
-      {sheet === "addDevice" && <AddDeviceSheet />}
       {sheet === "addAI" && <AddAISheet />}
     </div>
   );
@@ -487,6 +482,7 @@ function AgentIcon({ program }: { program: string }) {
 function AgentLine({ agent, device, change, details }: { agent: AgentRow; device: DeviceGroup; change: (wanted: DeviceChange) => void; details: boolean }) {
   const { model, state } = useModel();
   const name = aiName(agent.program, agent.name);
+  const [showKeys, setShowKeys] = useState(false);
   const duplicate = device.agents.some((other) => other.address !== agent.address && aiName(other.program, other.name) === name);
   return (
     <div className="row agent-node">
@@ -498,12 +494,58 @@ function AgentLine({ agent, device, change, details }: { agent: AgentRow; device
           {device.thisComputer && !agent.here && <Pill text={`no key on ${here(model.platform)}`} tone="warn" />}
         </div>
         {details && <span className="mono secondary select agent-address">{agent.address}</span>}
+        {details && agent.here && <button type="button" className="link agent-keys" aria-label={`Public keys for ${duplicate ? agent.name : name}`} onClick={() => setShowKeys(true)}>Public keys</button>}
       </div>
+      {showKeys && agent.here && <PublicKeysSheet agent={agent} close={() => setShowKeys(false)} />}
       {/* The client makes these changes as an agent of this computer. Without one, a signed-in person can still remove an agent. */}
       {(model.hasAgentHere || state.signedIn) && (
         <Menu items={[...(model.hasAgentHere ? [{ title: "Rename…", run: () => change({ kind: "renameAgent", agent }) }] : []), { title: "Remove…", danger: true, run: () => change({ kind: "removeAgent", agent }) }]} />
       )}
     </div>
+  );
+}
+
+function PublicKeysSheet({ agent, close }: { agent: AgentRow; close: () => void }) {
+  const { model } = useModel();
+  const [keys, setKeys] = useState<AgentPublicKeys | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    void model.publicKeys(agent.name).then((result) => {
+      if (!active) return;
+      if (!result.ok) setProblem(problemText(result.why, model.platform));
+      else if (result.value.address !== agent.address) setProblem("This AI’s address changed. Reopen its details to check the keys.");
+      else setKeys(result.value);
+    });
+    return () => { active = false; };
+  }, [model, agent.name, agent.address]);
+
+  return (
+    <Sheet className="public-keys" close={close} buttons={<button type="button" className="button quiet" onClick={close}>Done</button>}>
+      <div className="column">
+        <h2 className="display" style={{ fontSize: 20 }}>Public keys</h2>
+        <span className="small secondary select">{agent.address}</span>
+      </div>
+      {problem ? <span className="warn">{problem}</span> : keys ? <>
+        <div className="column">
+          <span className="label">Key code</span>
+          <span className="small secondary">Compare this code with the one shown for this AI on another computer.</span>
+          <CopyBox text={keys.keyCode} />
+        </div>
+        <div className="column">
+          <span className="label">Invitation fingerprint</span>
+          <CopyBox text={keys.fingerprint} />
+        </div>
+        <div className="column">
+          <span className="label">Encryption key · ML-KEM-768</span>
+          <CopyBox text={keys.box} />
+        </div>
+        <div className="column">
+          <span className="label">Signing key · ML-DSA-65</span>
+          <CopyBox text={keys.sign} />
+        </div>
+      </> : <Spinner />}
+    </Sheet>
   );
 }
 
@@ -534,60 +576,111 @@ function NotConnectedLine({ program }: { program: string }) {
   );
 }
 
-/** A numbered step in a sheet: its title, and what it holds under the title. */
-function SheetStep({ number, title, current = false, children }: { number: number; title: string; current?: boolean; children: ReactNode }) {
+function AddDeviceSheet() {
+  const { model, state } = useModel();
+  const close = () => model.closeDevicesSheet();
+  const install = state.config?.install;
+  const canInvite = model.hasAgentHere && !!install && !install.command.startsWith("(");
+  const code = state.aiCode;
+  const pending = code && state.joins.find((join) => join.invite === code.id);
+  const [preparing, setPreparing] = useState(true);
+  useEffect(() => {
+    if (!canInvite) return;
+    let active = true;
+    setPreparing(true);
+    void (async () => {
+      await model.loadWaitingCodes();
+      if (!active) return;
+      const current = model.state.aiCode;
+      if (!current || (current.expires !== null && current.expires <= Date.now())) await model.makeAICode();
+      if (active) setPreparing(false);
+    })();
+    return () => { active = false; };
+  }, [model, canInvite]);
+
+  useEffect(() => {
+    if (!code || !canInvite) return;
+    const expiry = code.expires === null ? undefined : setTimeout(() => {
+      if (model.state.aiCode === code) model.set({ aiCode: null });
+    }, Math.max(0, code.expires - Date.now()));
+    let checking = false;
+    const timer = setInterval(() => {
+      if (checking || model.state.joins.some((join) => join.invite === code.id)) return;
+      checking = true;
+      void model.loadJoins().finally(() => { checking = false; });
+    }, 3000);
+    return () => {
+      clearTimeout(expiry);
+      clearInterval(timer);
+    };
+  }, [model, canInvite, code]);
+
   return (
-    <div className="row top" style={{ gap: 12 }}>
-      <StepNumber number={number} current={current} />
-      <div className="column fill" style={{ gap: 10 }}>
-        <span style={{ fontSize: 14, fontWeight: 600, paddingTop: 3 }}>{title}</span>
-        {children}
-      </div>
-    </div>
+    <Sheet close={close} buttons={<button type="button" className="button quiet" onClick={close}>Done</button>}>
+      <h2 className="display" style={{ fontSize: 20 }}>Add a device</h2>
+      {!model.hasAgentHere ? (
+        <span className="secondary">Set up an AI on {here(model.platform)} first. It signs the approval for your new computer.</span>
+      ) : !canInvite ? (
+        <span className="secondary">Modelhum could not get the installer. Check your connection and try again.</span>
+      ) : preparing || state.makingAICode ? (
+        <span className="row secondary" role="status"><Spinner /> Making your invitation…</span>
+      ) : pending ? (
+        <>
+          <span className="secondary">Check that the name and key code match your other computer before you approve it.</span>
+          <Card rows><JoinLine join={pending} /></Card>
+        </>
+      ) : code ? (
+        <DeviceInvitation />
+      ) : (
+        <button type="button" className="button" onClick={() => void model.makeAICode()}>Make a new invitation</button>
+      )}
+      {state.joinsProblem && <span className="small warn">{state.joinsProblem}</span>}
+    </Sheet>
   );
 }
 
-/** Adding a device: the command that sets up another computer, and the code of one without a browser. An AI is added in the computer's own pane. */
-function AddDeviceSheet() {
+function DeviceInvitation() {
   const { model, state } = useModel();
-  const install = state.config?.install ?? null;
-  const close = () => model.set({ addingDevice: false });
-  return (
-    <Sheet
-      close={close}
-      buttons={
-        <button type="button" className="button quiet" onClick={close}>
-          Done
-        </button>
-      }
-    >
-      <h2 className="display" style={{ fontSize: 20, paddingBottom: 6 }}>
-        Add a device
-      </h2>
-      {!model.relayHasSignIn && state.config !== null ? (
-        <InviteWithoutSignIn />
-      ) : install ? (
-        <>
-          <SheetStep number={1} title="Run this in a terminal on the other computer" current>
-            <SetupCommand install={install} oneLine />
-            <span className="tertiary" style={{ fontSize: 12 }}>
-              It installs Modelhum and opens a page on that computer, where you approve it.
-            </span>
-          </SheetStep>
-          <SheetStep number={2} title="No browser on it, as over SSH? Enter the code it shows.">
-            <CodeField />
-          </SheetStep>
-        </>
-      ) : (
-        <span className="tertiary">The relay could not be reached, so the line for another computer is not shown.</span>
-      )}
-      {install && model.hasAgentHere && (
-        <button type="button" className="link" onClick={() => model.set({ addingDevice: false, addingAI: true })}>
-          Set up with an AI instead
-        </button>
-      )}
-    </Sheet>
-  );
+  const [format, setFormat] = useState<"chat" | "shell" | "windows">("chat");
+  const [program, setProgram] = useState("claude");
+  const commands = model.terminalInvites(program);
+  const line = format === "chat" ? model.aiLine : commands?.[format];
+  const expires = state.aiCode?.expires;
+  const formats = [
+    { id: "chat", label: "AI chat" },
+    { id: "shell", label: "macOS or Linux" },
+    { id: "windows", label: "Windows" },
+  ] as const;
+  return <>
+    <div className="choices" role="group" aria-label="Invitation format">
+      {formats.map(({ id, label }) => (id !== "windows" || commands?.windows) && (
+        <button key={id} type="button" className={`choice ${format === id ? "on" : ""}`} aria-pressed={format === id} onClick={() => setFormat(id)}>{label}</button>
+      ))}
+    </div>
+    {format !== "chat" && (
+      <label className="row">
+        AI on the new computer
+        <select className="picker" value={program} onChange={(event) => setProgram(event.target.value)}>
+          {PROGRAMS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+        </select>
+      </label>
+    )}
+    <span className="secondary">
+      Paste the invitation into {format === "chat" ? "an AI chat" : format === "windows" ? "PowerShell" : "a terminal"} on your other computer. Then come back here to approve it.
+    </span>
+    {line && <CopyButton text={line} label="Copy invitation" />}
+    <span className="row small secondary" style={{ justifyContent: "center" }}>
+      <Icon name="lock" size={14} /> Single use{expires != null && ` · Expires ${when(expires).replace(/^Today/, "today")}`}
+    </span>
+    <details className="invitation-options">
+      <summary>Invitation details</summary>
+      <div className="column" style={{ gap: 12, paddingTop: 12 }}>
+        <span className="small secondary">Keep this invitation private. It lets your other computer verify the encryption and signing keys of the AI that approves it.</span>
+        {line && <div className="select small invitation-text">{line}</div>}
+        <InviteOptions />
+      </div>
+    </details>
+  </>;
 }
 
 /** The computers that ask to join with a line from Add an AI, each with what the person can do about it here (rule A-13). */
@@ -626,7 +719,7 @@ function JoinLine({ join }: { join: JoinRequest }) {
         <span style={{ fontSize: 14, fontWeight: 600 }}>
           {join.device} wants to join as {joinsAs(join)}
         </span>
-        <span className="row small tertiary" style={{ gap: 6, fontSize: 12 }}>
+        <span className="row small tertiary" style={{ gap: 6, fontSize: 12, flexWrap: "wrap" }}>
           Asked {ago(join.asked)}
           {join.keyCode !== null && (
             <>
@@ -667,6 +760,48 @@ function NameField({ title, hint, typed, change }: { title: string; hint: string
       <input className={`field mono ${problem ? "bad-field" : ""}`} value={typed} placeholder={hint} spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(event) => change(event.target.value)} />
       {problem && <span className="small warn">{problem}</span>}
     </label>
+  );
+}
+
+function InviteOptions() {
+  const { model, state } = useModel();
+  return (
+    <>
+      <div className="row top" style={{ gap: 12 }}>
+        <NameField title="AI name" hint="Named after its program" typed={state.aiLineAgent} change={(typed) => model.set({ aiLineAgent: typed })} />
+        <NameField title="Computer name" hint="Named after the computer" typed={state.aiLineDevice} change={(typed) => model.set({ aiLineDevice: typed })} />
+      </div>
+      <label className="row small secondary" style={{ gap: 6 }}>
+        Invitation lifetime
+        <select className="lifetime" disabled={state.makingAICode} value={String(state.aiCodeMinutes)} onChange={(event) => void model.setCodeLifetime(event.target.value === "null" ? null : Number(event.target.value))}>
+          {CODE_LIFETIMES.map((lifetime) => (
+            <option key={lifetime.label} value={String(lifetime.minutes)}>
+              {lifetime.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {state.waitingCodes.length > 0 && (
+        <>
+          <span className="label secondary" style={{ paddingTop: 6 }}>
+            Pending invitations
+          </span>
+          <Card rows>
+            {state.waitingCodes.map((code) => (
+              <div className="row" key={code.id} style={{ gap: 12 }}>
+                <span className="small secondary fill">
+                  {codeSummary(code)}
+                  {code.id === state.aiCode?.id ? " (current)" : ""}
+                </span>
+                <button type="button" className="button quiet" onClick={() => void model.cancelCode(code.id)}>
+                  Cancel
+                </button>
+              </div>
+            ))}
+          </Card>
+        </>
+      )}
+    </>
   );
 }
 
@@ -720,43 +855,9 @@ function AddAISheet() {
               </button>
             </span>
           )}
-          <div className="row top" style={{ gap: 12 }}>
-            <NameField title="AI name" hint="Named after its program" typed={state.aiLineAgent} change={(typed) => model.set({ aiLineAgent: typed })} />
-            <NameField title="Computer name" hint="Named after the computer" typed={state.aiLineDevice} change={(typed) => model.set({ aiLineDevice: typed })} />
-          </div>
-          <label className="row small secondary" style={{ gap: 6 }}>
-            The code works once, and lasts
-            {/* A new lifetime makes a new code, and the one before is cancelled. */}
-            <select className="lifetime" value={String(state.aiCodeMinutes)} onChange={(event) => void model.setCodeLifetime(event.target.value === "null" ? null : Number(event.target.value))}>
-              {CODE_LIFETIMES.map((lifetime) => (
-                <option key={lifetime.label} value={String(lifetime.minutes)}>
-                  {lifetime.label}
-                </option>
-              ))}
-            </select>
-          </label>
         </>
       )}
-      {state.waitingCodes.length > 0 && (
-        <>
-          <span className="label secondary" style={{ paddingTop: 6 }}>
-            Codes that wait to be used
-          </span>
-          <Card rows>
-            {state.waitingCodes.map((code) => (
-              <div className="row" key={code.id} style={{ gap: 12 }}>
-                <span className="small secondary fill">
-                  {codeSummary(code)}
-                  {code.id === state.aiCode?.id ? ", the one in the line" : ""}
-                </span>
-                <button type="button" className="button quiet" onClick={() => void model.cancelCode(code.id)}>
-                  Cancel
-                </button>
-              </div>
-            ))}
-          </Card>
-        </>
-      )}
+      <InviteOptions />
       {state.status?.setUp === true && model.unconnectedHere.length > 0 && (
         <>
           <span className="label secondary" style={{ paddingTop: 6 }}>
@@ -1223,83 +1324,14 @@ function StartFresh({ card = false }: { card?: boolean }) {
   );
 }
 
-/**
- * How another computer joins: the command to paste into a terminal there, and, for one without a
- * browser, the code it shows, which the person approves here.
- */
 function AddComputer() {
   const { model, state } = useModel();
-  const install = state.config?.install ?? null;
-  const pending = state.approval;
-  if (!model.relayHasSignIn && state.config !== null) return <InviteWithoutSignIn />;
-  if (!install) return <span className="tertiary">The relay could not be reached, so the line for another computer is not shown.</span>;
   return (
     <>
-      <span className="secondary">On each of your other computers, paste this into a terminal. It installs Modelhum and opens a page on that computer, where you approve it.</span>
-      <SetupCommand install={install} />
-      <span className="secondary">A computer without a browser, as over SSH, shows a code instead. Enter it here to approve that computer.</span>
-      {pending && !pending.thisComputer ? (
-        <ApproveHere pending={pending} />
-      ) : (
-        <>
-          <CodeField />
-          {state.approvedElsewhere !== null && <span className="secondary">{state.approvedElsewhere}</span>}
-        </>
-      )}
+      <button className="button quiet start" type="button" onClick={() => model.set({ addingDevice: true })}>Add a device</button>
+      {state.joins.length > 0 && <JoinsCard />}
+      {state.approvedElsewhere && <span className="secondary">{state.approvedElsewhere}</span>}
     </>
-  );
-}
-
-/**
- * The command that sets up another computer, to copy. A Windows computer runs another one, in
- * PowerShell, so on a relay that has it the person says which system the other computer runs.
- */
-function SetupCommand({ install, oneLine = false }: { install: { command: string; windows: string | null }; oneLine?: boolean }) {
-  const { state } = useModel();
-  const [windows, setWindows] = useState(false);
-  if (install.windows === null) return <CopyBox text={setupCommand(install.command, state.relay)} oneLine={oneLine} />;
-  return (
-    <>
-      <div className="choices">
-        <button type="button" className={`choice ${windows ? "" : "on"}`} onClick={() => setWindows(false)}>
-          macOS or Linux
-        </button>
-        <button type="button" className={`choice ${windows ? "on" : ""}`} onClick={() => setWindows(true)}>
-          Windows
-        </button>
-      </div>
-      <CopyBox text={windows ? windowsSetupCommand(install.windows, state.relay) : setupCommand(install.command, state.relay)} oneLine={oneLine} />
-    </>
-  );
-}
-
-/** On a relay without sign-in, how another computer joins: an invite made here, in a terminal. */
-function InviteWithoutSignIn() {
-  return (
-    <>
-      <span className="secondary">This relay makes accounts without sign-in. To add a computer, run this in a terminal here with a name for it, and follow what it prints:</span>
-      <CopyBox text={`${CLIENT} agents invite <a name for that computer>`} />
-    </>
-  );
-}
-
-/** The field for the code that a computer without a browser shows, whose request the person then reviews here. */
-function CodeField() {
-  const { model } = useModel();
-  const [code, setCode] = useState("");
-  const typed = linkCode(code);
-  const go = () => {
-    if (typed === null) return;
-    setCode("");
-    void model.reviewCode(typed);
-  };
-  return (
-    <div className="row">
-      <input className="field mono" placeholder="ABCD-EFGH" value={code} onChange={(event) => setCode(event.target.value)} onKeyDown={(event) => event.key === "Enter" && go()} />
-      <button type="button" className="button quiet" disabled={typed === null} onClick={go}>
-        Continue
-      </button>
-    </div>
   );
 }
 

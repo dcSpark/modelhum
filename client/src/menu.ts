@@ -4,6 +4,7 @@ import { analyticsState } from "./telemetry.ts";
 import { connectLine, fullTrust, heldBy, loadEnds, sessionHere, withInstallHint } from "./channels.ts";
 import { listChannelsAndRooms, tryFetchVerifiedRoom, type ChannelsResponse } from "./room-client.ts";
 import { roomFullTrust, type RoomMode } from "./rooms.ts";
+import { fingerprint } from "./join.ts";
 import { keyCode, publicKeysOf } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
 import { hooksState, watcherState } from "./notices.ts";
@@ -191,7 +192,9 @@ export async function status(args: Args): Promise<void> {
   if (flag(args, "key") === "true") {
     const config = await ready();
     const address = fullAddress(config);
-    out(`The key code of ${address} is ${keyCode(publicKeysOf(config.keys))}.\n`);
+    const keys = publicKeysOf(config.keys);
+    if (flag(args, "json") === "true") return out(JSON.stringify({ address, keyCode: keyCode(keys), fingerprint: fingerprint(keys), ...keys }));
+    out(`The key code of ${address} is ${keyCode(keys)}.\n`);
     out(`To see the code that a contact's machine has for this agent, run this there:\n  modelhum contacts verify ${address}`);
     out("If the two codes are the same, the relay gave out the right keys.");
     return;

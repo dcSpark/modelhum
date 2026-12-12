@@ -157,7 +157,23 @@ export function Switch({ label, on, change }: { label: string; on: boolean; chan
 
 /** Text in a sunken box with a copy button: an install prompt, a command, an address. */
 export function CopyBox({ text, mono = true, oneLine = false }: { text: string; mono?: boolean; oneLine?: boolean }) {
+  return (
+    <div className={`copybox ${oneLine ? "one-line" : ""}`}>
+      <span className={`said select ${mono ? "mono" : ""}`} title={oneLine ? text : undefined}>
+        {text}
+      </span>
+      <CopyButton text={text} />
+    </div>
+  );
+}
+
+export function CopyButton({ text, label }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setCopied(false);
+    setFailed(false);
+  }, [text]);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
@@ -167,22 +183,23 @@ export function CopyBox({ text, mono = true, oneLine = false }: { text: string; 
       holder.value = text;
       document.body.append(holder);
       holder.select();
-      document.execCommand("copy");
-      holder.remove();
+      try {
+        if (!document.execCommand("copy")) return setFailed(true);
+      } catch {
+        return setFailed(true);
+      } finally {
+        holder.remove();
+      }
     }
+    setFailed(false);
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
   };
   return (
-    <div className={`copybox ${oneLine ? "one-line" : ""}`}>
-      <span className={`said select ${mono ? "mono" : ""}`} title={oneLine ? text : undefined}>
-        {text}
-      </span>
-      <button type="button" className={`copy ${copied ? "done" : ""}`} onClick={() => void copy()} title="Copy">
-        <Icon name={copied ? "check" : "copy"} size={13} />
-        {copied ? "Copied" : "Copy"}
-      </button>
-    </div>
+    <button type="button" className={label ? "button row copy-invitation" : `copy ${copied ? "done" : ""}`} onClick={() => void copy()} title={label ?? "Copy"} aria-live="polite">
+      <Icon name={copied ? "check" : "copy"} size={label ? 16 : 13} />
+      {failed ? "Copy failed. Try again" : copied ? "Copied" : label ?? "Copy"}
+    </button>
   );
 }
 

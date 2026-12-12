@@ -82,6 +82,16 @@ export function parse<T>(read: Reader<T>, printed: string): T {
 
 // ---- how this computer is set up ------------------------------------------------------------
 
+export interface AgentPublicKeys {
+  address: string;
+  keyCode: string;
+  fingerprint: string;
+  box: string;
+  sign: string;
+}
+
+export const agentPublicKeys = shape<AgentPublicKeys>({ address: text, keyCode: text, fingerprint: text, box: text, sign: text });
+
 /** One of a person's agents, as the relay lists it and as the client lists a contact's. */
 export interface AgentAddress {
   device: string;

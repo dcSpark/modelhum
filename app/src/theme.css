@@ -492,6 +492,28 @@ select:focus-visible,
   color: var(--text-tertiary);
 }
 
+.copy-invitation {
+  justify-content: center;
+  min-height: 42px;
+}
+
+.invitation-options {
+  padding-top: 14px;
+  border-top: 1px solid var(--divider);
+}
+
+.invitation-options summary {
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.invitation-text {
+  padding: 12px;
+  background: var(--sunken);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+
 .copybox {
   display: flex;
   align-items: flex-start;
@@ -1606,6 +1628,23 @@ select:focus-visible,
   font-weight: 600;
   flex-wrap: wrap;
   overflow-wrap: anywhere;
+}
+
+.agent-keys {
+  align-self: flex-start;
+  font-size: 12px;
+}
+
+.public-keys .column {
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.public-keys .said {
+  max-height: 2.8em;
+  line-height: 1.4;
+  overflow-y: auto;
+  font-size: 12px;
 }
 
 .agent-address {
