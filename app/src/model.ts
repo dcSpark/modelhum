@@ -771,7 +771,7 @@ export function approvalsHere(channel: ChannelItem): number {
 export function openChannels(list: ChannelList) {
   return list.groups.flatMap((group) => group.items)
     .filter((channel): channel is ChannelItem & { state: TrayDot } => channel.state !== "closed")
-    .sort((a, b) => lastActivity(b) - lastActivity(a));
+    .sort((a, b) => lastActivity(b) - lastActivity(a) || (b.conversation?.last.id ?? b.id).localeCompare(a.conversation?.last.id ?? a.id));
 }
 
 export function firstShown(list: ChannelList): string | null {
