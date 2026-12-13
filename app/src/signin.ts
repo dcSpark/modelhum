@@ -99,6 +99,10 @@ export class ClerkSignIn {
     return this.session !== null;
   }
 
+  get sessionId(): string | null {
+    return this.session?.id ?? null;
+  }
+
   providers(): Provider[] {
     return this.offered;
   }
@@ -129,9 +133,10 @@ export class ClerkSignIn {
   }
 
   /** Deletes the person's account at the sign-in service, which signs this app out. */
-  async deleteUser(): Promise<void> {
-    if (!this.session) throw new Error("Nobody is signed in.");
-    await this.ask("DELETE", "/me", { query: { _clerk_session_id: this.session.id } });
+  /** Deletes the user of the given session, and refuses when that session is no longer the one signed in. */
+  async deleteUser(sessionId: string): Promise<void> {
+    if (this.session?.id !== sessionId) throw new Error("The sign-in changed.");
+    await this.ask("DELETE", "/me", { query: { _clerk_session_id: sessionId } });
     this.end();
     await this.backend.clerkForget(this.key);
     this.tell();

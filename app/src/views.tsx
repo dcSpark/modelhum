@@ -1673,7 +1673,7 @@ function Settings() {
               </button>
             )}
             {state.signedIn && (
-              <button type="button" className="button quiet" disabled={state.resetting} onClick={() => void askToSignOut()}>
+              <button type="button" className="button quiet" disabled={state.resetting || state.deletingAccount} onClick={() => void askToSignOut()}>
                 Sign out
               </button>
             )}

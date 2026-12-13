@@ -2279,7 +2279,9 @@ export class AppModel {
    */
   async deleteAccount(): Promise<void> {
     const clerk = this.clerk;
-    if (!clerk?.signedIn) return;
+    const clerkSession = clerk?.sessionId ?? null;
+    if (!clerk || clerkSession === null) return;
+    const session = this.session;
     this.set({ deletingAccount: true });
     try {
       try {
@@ -2287,12 +2289,16 @@ export class AppModel {
       } catch (problem) {
         if (!(problem instanceof RelayProblem && problem.code === "change_waits")) throw problem;
       }
+      if (session !== this.session || clerk.sessionId !== clerkSession) {
+        this.set({ problem: "The relay deleted your account, but the sign-in changed before the sign-in service deleted your sign-in.\n\nSign in to that account, and delete it again." });
+        return;
+      }
       this.accountGone = true;
       const forgot = await this.forgetThisComputer(null);
       const resetProblem = forgot ? null : this.state.problem;
       let signInKept: string | null = null;
       try {
-        await clerk.deleteUser();
+        await clerk.deleteUser(clerkSession);
       } catch (problem) {
         signInKept = said(problem);
         await clerk.signOut();

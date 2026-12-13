@@ -3655,6 +3655,42 @@ test("account deletion: the answer says that the change waits until the account'
   assert.deepEqual(await call("POST", "/v1/accounts/delete", { token: ana, body: {} }), { status: 200, body: { state: "deleted" } });
 });
 
+test("account deletion: a copy call that arrives after its deadline does not give the deleted account's mailbox back what it forgot", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const sql = sqliteSql(":memory:");
+  const held = new Set<string>();
+  const arrives = Promise.withResolvers<void>();
+  const late = (mailboxes: Mailboxes): Mailboxes => ({
+    of: (account) => {
+      const box = mailboxes.of(account);
+      return { ...box, copy: async (copy) => (held.has(account) && (await arrives.promise), box.copy(copy)) };
+    },
+  });
+  const { call, now } = start({ sql, clerk, reachMailboxes: late, waitUntil: () => {} });
+  const ana = signedIn(now, ANA);
+  await signUp(call, ana);
+  const anaId = await accountOf(call, await addAgent(call, ana, "claude"));
+  const copies = () => sql.all("SELECT owner FROM copies WHERE owner = ?", anaId).length;
+  const turns = () => new Promise((resolve) => setImmediate(resolve));
+
+  held.add(anaId);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const asking = call("POST", "/v1/contacts", { token: ana, body: { email: "noa@acme.test" } });
+  for (let tries = 0; tries < 3; tries++) {
+    for (let i = 0; i < 20; i++) await turns();
+    t.mock.timers.tick(CALL_DEADLINE_MS);
+  }
+  assert.equal((await asking).body.error, "change_waits", "the copy calls got no answer by their deadlines");
+  for (let i = 0; i < 20; i++) await turns();
+
+  const deleting = call("POST", "/v1/accounts/delete", { token: ana, body: {} });
+  for (let i = 0; i < 20; i++) await turns();
+  arrives.resolve();
+  assert.deepEqual(await deleting, { status: 200, body: { state: "deleted" } });
+  for (let i = 0; i < 20; i++) await turns();
+  assert.equal(copies(), 0, "the late copy came before the mailbox forgot");
+});
+
 test("account deletion: the account's mailbox forgets a delivery that it has yet to carry", async (t) => {
   t.mock.method(console, "error", () => {});
   const sql = sqliteSql(":memory:");

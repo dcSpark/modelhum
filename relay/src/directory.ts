@@ -358,11 +358,32 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     lastCleanup = t;
   }
 
+  /** The copy calls to each mailbox that have not ended. The outbox stops waiting for a call at its deadline, but the call can still arrive later. */
+  const copying = new Map<AccountId, Set<Promise<unknown>>>();
+
+  async function sendCopy(target: AccountId, copy: Copy): Promise<void> {
+    const sent = mailboxes.of(target).copy(copy);
+    const calls = copying.get(target) ?? new Set();
+    copying.set(target, calls.add(sent));
+    try {
+      await sent;
+    } finally {
+      calls.delete(sent);
+      if (calls.size === 0 && copying.get(target) === calls) copying.delete(target);
+    }
+  }
+
+  /** A deleted account's mailbox forgets only after each earlier copy call ended, so that no late copy gives it back what it forgot. */
+  async function forgetMailbox(target: AccountId): Promise<void> {
+    await Promise.allSettled(copying.get(target) ?? []);
+    while (!(await mailboxes.of(target).forget()));
+  }
+
   const outbox = outboxOn<number>(sql, {
     async carry(_owner, { target, call }) {
       const copy = currentCopy(target);
-      if (copy !== null) await mailboxes.of(target).copy(copy);
-      else while (!(await mailboxes.of(target).forget()));
+      if (copy !== null) await sendCopy(target, copy);
+      else await forgetMailbox(target);
       return copy?.version ?? ("copyVersion" in call ? call.copyVersion : 0);
     },
     settle: (_owner, { target }, version) => dropCopyCallsUpTo(target, version),
