@@ -56,7 +56,7 @@ function checkModel(work, jar) {
   copyFileSync(join(skill, "SignOut.tla"), join(work, "SignOut.tla"));
   const config = readFileSync(join(skill, "SignOut.cfg"), "utf8");
   const rules = [...config.matchAll(/^INVARIANT (\w+)$/gm)].map(m => m[1]);
-  assert.deepEqual(rules, ["LiveConfirmation", "MatchingEmail", "MatchingRelay", "OtherDeviceIntact"]);
+  assert.deepEqual(rules, ["LiveConfirmation", "MatchingEmail", "MatchingRelay", "OtherDeviceIntact", "SignedOutEmailHidden"]);
   const core = config.replace(/^INVARIANT .*$/gm, "");
   const java = process.env.JAVA || "java";
   function run(cfg, extra = []) {
@@ -95,6 +95,11 @@ function compare(model, paths) {
     for (const [i, state] of states.entries()) {
       nodes.add(state);
       if (i) edges.add(states[i-1] + " -> " + state);
+    }
+    for (const step of path) {
+      if ((step.expired || ["local", "preserved", "finished"].includes(step.phase)) && step.shown !== "none") {
+        failures.add("Email visible after sign-out at " + step.phase);
+      }
     }
     const last = path.at(-1);
     if ((last.reset && (last.expired || last.identity !== "owner")) ||
