@@ -39,7 +39,7 @@ An absent reply can stop a run at any prefix. The inviter may keep a valid pin e
 
 ## Coverage
 
-Sync commit `4b8151bfd25e30dff88103088b7b86b2bde4b6f1`
+Sync commit `52c37eba79a1028e1aa977b78d6d1496c54e664b`
 
 | Source | What to check |
 | --- | --- |
@@ -49,10 +49,10 @@ Sync commit `4b8151bfd25e30dff88103088b7b86b2bde4b6f1`
 | client/src/keys.ts and client/src/lib.ts | updatePins, updatePinsLocked, enrollLocked and settleLocked must preserve pins and the approved address on retry |
 | client/src/seal.ts and client/src/trust.ts | publicKeysOf, registration, sameKeys, decideSend and decideOpen. The independent spec/keys.qnt treats each pair as a single identity |
 | test/join.test.ts and test/join-replay.test.ts | Check names, both key components, signed list and refusal reasons. Replay both sets of pins after each transition |
-| test/harness.ts and test/client.test.ts | joinWith and P-24 exercise actual storage, registration, refusal of changed pairs and encrypted messages in both directions |
+| test/harness.ts, test/lying-relay.ts and test/client.test.ts | The local proxy observes approval before forwarding to either Node or Workers. joinWith and P-24 exercise actual storage, registration, refusal of changed pairs and encrypted messages in both directions |
 | test/trust-replay.test.ts | Compare post-pairing key decisions with the separate keys model |
 
-Review `git diff 4b8151bfd25e30dff88103088b7b86b2bde4b6f1 -- client/src spec test` when the runner warns or dependencies change. Check callers too. Move the sync commit forward only after confirming the correspondence, testing a broken variant in an isolated copy and rerunning the restored code. Update the runner’s file list when coverage changes. Use /maintain-formal-verification-skill to resync after unchecked edits.
+Review `git diff 52c37eba79a1028e1aa977b78d6d1496c54e664b -- client/src spec test` when the runner warns or dependencies change. Check callers too. Move the sync commit forward only after confirming the correspondence, testing a broken variant in an isolated copy and rerunning the restored code. Update the runner’s file list when coverage changes. Use /maintain-formal-verification-skill to resync after unchecked edits.
 
 For a negative control in a scratch copy, move the inviter's updatePins call after the approval POST. P-24 must fail at publication. Separately omit the signer entry check in checkApproval. P-17 must reject the resulting behavior. For the model, allow publishApproval before saveInviterPin and confirm authenticatedPairs fails. Restore each change and repeat the normal run.
 
