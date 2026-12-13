@@ -284,16 +284,18 @@ test("doctor takes no other argument", async () => {
 test("doctor says how the keys of the person's other devices stand, and names one that was set up again", { skip: onWindows }, async () => {
   const ike = machine("ike");
   const path = await setUp(ike, "9.9.9");
+  const studio = machine("ike-studio");
+  await joinWith(ike, studio, { device: "studio" });
   const laptop = machine("ike-laptop");
-  await joinWith(ike, laptop, { device: "laptop" });
+  await joinWith(studio, laptop, { device: "laptop" });
   const others = async (who: Machine) => {
     const run = await doctor(who, { PATH: path });
-    return { ...run, line: /\n- other devices: (.*)\n/.exec(run.stdout)?.[1] };
+    return { ...run, line: /\n- other devices: (.*)\n/.exec(run.stdout)?.[1]?.split(", ").find((line) => line.includes("laptop")) };
   };
 
-  // The inviting machine made no keys of the laptop its own, and the laptop took the inviting machine's from the approval.
+
   assert.equal((await others(ike)).line, "this computer did not write to laptop yet");
-  assert.equal((await others(laptop)).line, "ike has the keys that this computer remembers");
+  assert.equal((await others(studio)).line, "laptop has the keys that this computer remembers");
 
   await ike.ok(["send", "--to", "ike@acme.test/laptop/main", "--new-agent"], "hello laptop");
   const known = await others(ike);
@@ -302,7 +304,7 @@ test("doctor says how the keys of the person's other devices stand, and names on
 
   // The laptop is set up again under its name, so it has other keys at the same address.
   await ike.ok(["devices", "remove", "laptop"]);
-  await joinWith(ike, machine("ike-laptop-again"), { device: "laptop", extra: { MODELHUM_DEVICE: "laptop" } });
+  await joinWith(studio, machine("ike-laptop-again"), { device: "laptop", extra: { MODELHUM_DEVICE: "laptop" } });
   const pins = join(ike.home, "keys.json");
   const before = readFileSync(pins);
   const changed = await others(ike);
