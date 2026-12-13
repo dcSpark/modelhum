@@ -59,6 +59,8 @@ interface Shown {
 interface Seen {
   relay: string;
   signedIn: boolean;
+  /** The account this computer is set up for, when the person signed in to another one, or "". */
+  setUpForAnother: string;
   relayHasSignIn: boolean;
   email: string;
   device: string;
@@ -592,6 +594,130 @@ test("settings: Restore to factory settings takes this computer off the account,
   // Set up again, it is the person's computer as before.
   await setUp(hana, token(), "claude", { CLAUDECODE: "1" });
   assert.deepEqual((await press(hana, token(), "show")).agents.map((a) => a.address), ["hana@acme.test/hana/claude"]);
+});
+
+test("settings: Sign out takes this computer off the account, so that another account can sign in and set it up", { skip }, async () => {
+  const ines = machine("ines");
+  const first = () => person("ines@acme.test", "Ines Vega");
+  await setUp(ines, first(), "claude", { CLAUDECODE: "1" });
+
+  const out = await press(ines, first(), "sign-out-here");
+  assert.deepEqual([out.signedIn, out.onboarding, out.notice, out.problem, out.agents, out.email], [false, true, "", "", [], ""]);
+  assert.equal(existsSync(join(ines.home, "config.json")), false);
+  const profile = await fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${first()}` } });
+  assert.deepEqual(((await profile.json()) as { agents: unknown[] }).agents, []);
+
+  const second = () => person("ines.other@acme.test", "Ines Vega");
+  await setUp(ines, second(), "claude", { CLAUDECODE: "1" });
+  const again = await press(ines, second(), "show");
+  assert.deepEqual([again.setUpForAnother, again.agents.map((a) => a.address)], ["", ["ines.other@acme.test/ines/claude"]]);
+});
+
+test("settings: Sign out while another account is signed in changes nothing on this computer or on either account", { skip }, async () => {
+  const kira = machine("kira");
+  const owner = () => person("kira@acme.test", "Kira Holt");
+  const other = () => person("kira.other@acme.test", "Kira Holt");
+  await setUp(kira, owner(), "claude", { CLAUDECODE: "1" });
+
+  const out = await press(kira, other(), "sign-out-here");
+  assert.deepEqual([out.signedIn, out.problem], [false, ""]);
+  assert.equal(existsSync(join(kira.home, "config.json")), true);
+  const kept = await fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${owner()}` } });
+  assert.deepEqual(((await kept.json()) as { agents: { device: string }[] }).agents.map((agent) => agent.device), ["kira"]);
+});
+
+test("sign-in to an account that this computer is not set up for: the app says so, and sets the computer up for it when the person chooses that", { skip }, async () => {
+  const joss = machine("joss");
+  const old = () => person("joss@acme.test", "Joss Lind");
+  const next = () => person("joss.next@acme.test", "Joss Lind");
+  await setUp(joss, old(), "claude", { CLAUDECODE: "1" });
+  // The old account keeps an agent on another computer, so the relay lets this one leave without the old sign-in.
+  await setUp(machine("joss-desk"), old(), "claude", { CLAUDECODE: "1" });
+
+  const mixed = await press(joss, next(), "show");
+  assert.deepEqual([mixed.signedIn, mixed.setUpForAnother], [true, "joss@acme.test"]);
+  assert.equal((await press(joss, old(), "show")).setUpForAnother, "");
+
+  if (!onlyWithPictures) {
+    const sheet = await drawn(joss, next(), "other-account", "devices", ["show"]);
+    assert.match(sheet.text, /is set up for another account[\s\S]*You signed in as joss\.next@acme\.test[\s\S]*is set up for joss@acme\.test[\s\S]*Sign out[\s\S]*Use this account here/);
+  }
+
+  const moved = await press(joss, next(), "set-up-for-signed-in");
+  assert.deepEqual([moved.setUpForAnother, moved.problem, moved.notice], ["", "", ""]);
+  assert.deepEqual([moved.approval.thisComputer, moved.approval.address], [true, "joss.next@acme.test/joss"]);
+  const left = await fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${old()}` } });
+  assert.deepEqual(((await left.json()) as { agents: { device: string }[] }).agents.map((agent) => agent.device), ["joss-desk"]);
+});
+
+test("sign-in to another account: a computer that has all the agents of its account stays as it is, and the app says who can remove it", { skip }, async () => {
+  const lena = machine("lena");
+  const old = () => person("lena@acme.test", "Lena Roth");
+  const next = () => person("lena.next@acme.test", "Lena Roth");
+  await setUp(lena, old(), "claude", { CLAUDECODE: "1" });
+
+  const refused = seenIn((await run(lena, next(), ["--do", "set-up-for-signed-in"])).out);
+  assert.match(refused.problem, /has all the agents of lena@acme\.test[\s\S]*Sign in to the Modelhum(?: Dev)? app as lena@acme\.test/);
+  assert.equal(refused.setUpForAnother, "lena@acme.test");
+  assert.equal(existsSync(join(lena.home, "config.json")), true);
+  const kept = await fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${old()}` } });
+  assert.deepEqual(((await kept.json()) as { agents: { device: string }[] }).agents.map((agent) => agent.device), ["lena"]);
+
+  const signedOut = await press(lena, old(), "sign-out-here");
+  assert.deepEqual([signedOut.signedIn, signedOut.notice, signedOut.problem], [false, "", ""]);
+  await setUp(lena, next(), "claude", { CLAUDECODE: "1" });
+  assert.equal(lena.config().email, "lena.next@acme.test");
+  const left = await fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${old()}` } });
+  assert.deepEqual(((await left.json()) as { agents: unknown[] }).agents, []);
+});
+
+test("Settings retries a failed status read before asking to remove the computer", { skip: onlyWithPictures }, async () => {
+  const local = machine("retry-status");
+  const token = person("retry@acme.test", "Rae");
+  await setUp(local, token, "claude", { CLAUDECODE: "1" });
+  const backend = standIn(environment(local, token), { mode: "window", section: "settings", action: null });
+  const client = backend.client;
+  let reads = 0;
+  backend.client = async (args, options) => {
+    if (args[0] === "status" && ++reads === 2) return { code: 1, launched: true, out: "", err: "Status unavailable" };
+    return client(args, options);
+  };
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).pageFor(backend), { width: 1040, height: 680 });
+  try {
+    await eventually(() => page.run<boolean>(`document.body.innerText.includes("Status unavailable") && document.documentElement.dataset.ready === "1"`).catch(() => false), "status error");
+    await page.run(`[...document.querySelectorAll("main button")].find(b => b.textContent === "Sign out").click()`);
+    await eventually(() => page.run<boolean>(`document.querySelector("[role=alertdialog] h2")?.textContent === "Sign out of retry@acme.test?"`), "owner confirmation");
+    assert.ok(reads >= 3);
+    assert.equal(existsSync(join(local.home, "config.json")), true);
+  } finally {
+    await page.close();
+  }
+});
+
+test("the account dialog keeps both choices visible and shows a failed switch above them", { skip: onlyWithPictures }, async () => {
+  const local = machine("wide-email");
+  await setUp(local, person("wide@acme.test", "Alex"), "claude", { CLAUDECODE: "1" });
+  const next = person("alexandra.williamson+engineering@north-america.example.test", "Alex");
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).page(environment(local, next), "devices", ["show"]), { width: 940, height: 620 });
+  try {
+    const buttons = `[...document.querySelectorAll("[role=dialog] .buttons button")]`;
+    const reachable = `b => {
+      const r = b.getBoundingClientRect();
+      return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b;
+    }`;
+    await eventually(() => page.run<boolean>(`${buttons}.length === 2`).catch(() => false), "both choices");
+    assert.ok(await page.run(`${buttons}.every(${reachable})`));
+    await page.run(`${buttons}.at(-1).click()`);
+    await eventually(() => page.run<boolean>(`document.querySelector("[role=alertdialog]")?.innerText.includes("all the agents") && ${buttons}.length === 2`), "refused switch");
+    assert.ok(await page.run(`(${reachable})(document.querySelector("[role=alertdialog] button"))`));
+    assert.equal(existsSync(join(local.home, "config.json")), true);
+  } finally {
+    await page.close();
+  }
 });
 
 test("a client whose answer the app cannot read is not taken for a missing client", { skip }, async () => {
@@ -1944,7 +2070,11 @@ test("My Devices groups connected AIs by computer and keeps available programs s
     assert.equal(await page.run(`getComputedStyle(document.querySelector(".add-device-tile")).borderStyle`), "dotted");
     await page.run(`document.querySelector('[aria-label="Add an AI to studio"]').click()`);
     await eventually(() => page.run<boolean>(`document.querySelector('[role=dialog]')?.innerText.includes("Add an AI to studio")`), "studio setup");
-    assert.equal(await page.run(`document.querySelector('[role=dialog] .copybox .said').textContent`), "modelhum agents add claude");
+    const said = `document.querySelector('[role=dialog] .copybox .said').textContent`;
+    assert.equal(await page.run(`document.querySelector('[role=dialog] .choice.on').innerText`), "AI command");
+    assert.equal(await page.run(said), "Modelhum is set up on this computer. Add yourself to it as one of my AI agents. Run this command in your shell: `~/.modelhum/bin/modelhum agents add claude`. Then tell me what the command printed.");
+    await page.run(`[...document.querySelectorAll('[role=dialog] .choice')].find(b => b.innerText === "CLI command").click()`);
+    await eventually(() => page.run<boolean>(`${said} === "~/.modelhum/bin/modelhum agents add claude"`), "the CLI command");
     assert.equal(await page.run(`document.querySelector('[role=dialog] [aria-label="Add Hermes"]') === null`), true);
     await page.run(`document.querySelector('[role=dialog] .buttons button').click()`);
     await page.run(`document.querySelector(".device-root .link").click()`);

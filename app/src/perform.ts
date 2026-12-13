@@ -230,6 +230,12 @@ export async function perform(model: AppModel, action: string, values: string[])
     case "sign-out":
       await model.signOut();
       break;
+    case "sign-out-here":
+      await model.signOutHere();
+      break;
+    case "set-up-for-signed-in":
+      await model.setUpForSignedIn();
+      break;
     case "set-relay": {
       const target = value(0);
       if (target === "") return unknown("set-relay takes default or a relay URL");
@@ -255,6 +261,7 @@ export function seen(model: AppModel): Record<string, unknown> {
   return {
     relay: state.relay,
     signedIn: state.signedIn,
+    setUpForAnother: model.setUpForAnother ?? "",
     relayHasSignIn: model.relayHasSignIn,
     email: state.email ?? "",
     device: status?.device ?? "",

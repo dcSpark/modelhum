@@ -334,3 +334,90 @@ test("opening signed in on an unconfigured computer shows preparing immediately 
   const flashedIdleAfterLoad = snapshots.some((s) => s.loaded && s.approval === null && s.settingUp === null);
   assert.equal(flashedIdleAfterLoad, false, "never renders the idle setup button after load while auto-setup is preparing");
 });
+
+test("Settings ties sign-out to the local account, relay and current sign-in even if contacts fail", async () => {
+  const local = "ana@acme.test";
+  const relay = "https://one.invalid";
+  let profile = "bob@acme.test";
+  let setupRelay: string | null = relay;
+  let resets = 0;
+  const { model } = makeHarness({
+    launch: { relay, personToken: null },
+    client: async ([command]) => {
+      if (command === "status") return ok(statusJson({ setUp: true, relay: setupRelay, email: local }));
+      if (command === "reset") resets++;
+      return ok("{}");
+    },
+    http: async (path) => {
+      if (path === "/v1/person") return { status: 200, body: JSON.stringify({ email: profile, name: "Test", agents: [] }) };
+      if (path === "/v1/contacts") return { status: 503, body: '{"detail":"Contacts unavailable"}' };
+    },
+  });
+  try {
+    await model.start();
+    assert.equal(model.state.email, local);
+    model.launch = { ...model.launch, personToken: "second" };
+    await model.sessionChanged();
+    assert.equal(model.state.email, profile);
+    assert.equal(model.state.problem, "Contacts unavailable");
+    assert.equal(model.setUpForAnother, local);
+    assert.equal(model.signOutConfirmation, null);
+    await model.signOutHere();
+    assert.equal(model.state.signedIn, false);
+
+    profile = local;
+    model.launch = { ...model.launch, personToken: "first" };
+    for (setupRelay of [null, "https://two.invalid"]) {
+      await model.sessionChanged();
+      assert.equal(model.signOutConfirmation, null);
+      await model.setUpForSignedIn();
+    }
+    setupRelay = relay;
+    await model.sessionChanged();
+    const confirmation = model.signOutConfirmation;
+    assert.ok(confirmation);
+    await model.sessionChanged();
+    await model.signOutHere(confirmation);
+    assert.equal(model.state.signedIn, true);
+    await model.signOut();
+    await model.signOutHere(confirmation);
+    assert.equal(resets, 0);
+  } finally {
+    model.stop();
+  }
+});
+
+test("a sign-in that ends during the last account check cannot reset this computer", async () => {
+  const entered = deferred<void>();
+  const finish = deferred<void>();
+  const relay = "https://one.invalid";
+  let requests = 0;
+  let resets = 0;
+  const { model } = makeHarness({
+    launch: { relay },
+    client: async ([command]) => {
+      if (command === "status") return ok(statusJson({ setUp: true, email: "ana@acme.test", relay }));
+      if (command === "reset") resets++;
+      return ok("{}");
+    },
+    http: async (path) => {
+      if (path === "/v1/person" && ++requests === 2) {
+        entered.resolve();
+        await finish.promise;
+      }
+      return undefined;
+    },
+  });
+  try {
+    await model.start();
+    const pending = model.signOutHere();
+    await entered.promise;
+    await model.signOut();
+    finish.resolve();
+    await pending;
+    assert.equal(resets, 0);
+    assert.equal(model.state.signedIn, false);
+  } finally {
+    model.stop();
+  }
+});
