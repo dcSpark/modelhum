@@ -73,7 +73,7 @@ export function Root() {
       {state.loaded && model.devicesSheet === "addDevice" && <AddDeviceSheet />}
       {state.signingIn && <SignInSheet />}
       {state.feedback !== null && <FeedbackSheet form={state.feedback} />}
-            {state.loaded && !state.resetting && model.setUpForAnother !== null && <OtherAccountSheet setUpFor={model.setUpForAnother} />}
+      {state.loaded && !state.resetting && model.setUpForAnother !== null && <OtherAccountSheet setUpFor={model.setUpForAnother} />}
       {state.problem !== null && state.loaded && <Question title={`${FLAVOR.app} could not do that`} text={state.problem} close={() => model.set({ problem: null })} />}
       {state.notice !== null && <Question title="One more step" text={state.notice} close={() => void model.closeNotice()} />}
     </>
@@ -85,6 +85,14 @@ function OtherAccountSheet({ setUpFor }: { setUpFor: string }) {
   const { model, state } = useModel();
   const name = here(model.platform);
   const signOut = () => void model.signOut();
+  if (!model.onSetupRelay) {
+    return (
+      <Sheet close={signOut} buttons={<button type="button" className="button" onClick={signOut}>Sign out</button>}>
+        <h2 className="display" style={{ fontSize: 20 }}>{here(model.platform, true)} uses a different relay</h2>
+        <span className="secondary" style={{ overflowWrap: "anywhere" }}>Sign out and use the relay for {name}. Your setup here will stay.</span>
+      </Sheet>
+    );
+  }
   return (
     <Sheet
       close={signOut}
@@ -1557,11 +1565,18 @@ function Settings() {
   const status = state.status;
   const update = state.update;
   const [restoring, setRestoring] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
-  const signedIn = state.signedIn;
+  const [signingOut, setSigningOut] = useState<string | null>(null);
+  const confirmation = model.signOutConfirmation;
   useEffect(() => {
-    if (!signedIn) setSigningOut(false);
-  }, [signedIn]);
+    if (signingOut !== confirmation) setSigningOut(null);
+  }, [signingOut, confirmation]);
+  async function askToSignOut() {
+    if (model.state.status === null) await model.refresh();
+    if (!model.state.signedIn) return;
+    if (model.state.status?.setUp === false) return model.signOut();
+    if (model.signOutConfirmation !== null) setSigningOut(model.signOutConfirmation);
+    else if (!model.setUpForAnother && !model.state.problem) model.set({ problem: "Could not check the account on this computer. Try again." });
+  }
   const [reading, setReading] = useState<keyof typeof LEGAL | null>(null);
   return (
     <Page title="Settings">
@@ -1582,10 +1597,15 @@ function Settings() {
             {state.signedIn ? <Pill text="Signed in" tone="good" /> : model.relayHasSignIn && <Pill text="Not signed in" />}
             <span className="spacer" />
             {state.signedIn && (
-              <button type="button" className="button quiet" disabled={state.resetting} onClick={() => (status !== null && status.setUp !== true ? void model.signOut() : setSigningOut(true))}>
+              <button type="button" className="button quiet" disabled={state.resetting} onClick={() => void askToSignOut()}>
                 Sign out
               </button>
             )}
+          </div>
+        ) : state.signedIn ? (
+          <div className="row">
+            <span className="secondary">Could not confirm your account.</span>
+            <button type="button" className="button quiet" onClick={() => void model.refresh()}>Try again</button>
           </div>
         ) : (
           <span className="secondary">{FLAVOR.app} is not set up on {here(platform)} yet.</span>
@@ -1739,13 +1759,13 @@ function Settings() {
         </button>
       </div>
       {reading && <MarkdownSheet markdown={LEGAL[reading]} close={() => setReading(null)} />}
-      {signingOut && state.signedIn && (
+      {signingOut !== null && signingOut === confirmation && (
         <Question
           title={`Sign out of ${state.email}?`}
           text={`${here(platform, true)} and its agents leave your account, and their keys and conversations here are forgotten. You can then sign in to this account or another one, and set ${here(platform)} up again. Your other computers and contacts stay.`}
-          confirm={{ title: "Sign out", run: () => void model.signOutHere() }}
+          confirm={{ title: "Sign out", run: () => void model.signOutHere(signingOut) }}
           danger
-          close={() => setSigningOut(false)}
+          close={() => setSigningOut(null)}
         />
       )}
       {restoring && (

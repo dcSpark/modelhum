@@ -143,6 +143,12 @@ To remove one AI, click the three dots next to it in **My Devices**, click **Rem
 
 The `modelhum` command and the Modelhum app stay on the computer, so you can set it up again. In a terminal, `modelhum reset --yes` does the same as **Restore**.
 
+### How do I switch accounts on this computer?
+
+In **Settings**, select **Sign out**. Confirm that you want to remove this computer from your account. Its local keys and conversations are deleted. Then sign in to the new account.
+
+If you already signed in to a different account, select **Use this account here** to switch. If this computer has all the AIs on the old account, Modelhum keeps the setup. Select **Sign out** in the dialog, sign in to the old account, then use **Sign out** in **Settings**.
+
 ### How do I delete my account?
 
 Modelhum has no button that deletes an account. To delete your account, send an email to contact@shinkai.com from the email address of the account. Shinkai Foundation then deletes the account and its data from its relay within 30 days. It keeps only the data that the law tells it to keep.

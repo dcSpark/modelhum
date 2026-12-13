@@ -662,6 +662,62 @@ test("sign-in to another account: a computer that has all the agents of its acco
   assert.equal(existsSync(join(lena.home, "config.json")), true);
   const kept = await fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${old()}` } });
   assert.deepEqual(((await kept.json()) as { agents: { device: string }[] }).agents.map((agent) => agent.device), ["lena"]);
+
+  const signedOut = await press(lena, old(), "sign-out-here");
+  assert.deepEqual([signedOut.signedIn, signedOut.notice, signedOut.problem], [false, "", ""]);
+  await setUp(lena, next(), "claude", { CLAUDECODE: "1" });
+  assert.equal(lena.config().email, "lena.next@acme.test");
+  const left = await fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${old()}` } });
+  assert.deepEqual(((await left.json()) as { agents: unknown[] }).agents, []);
+});
+
+test("Settings retries a failed status read before asking to remove the computer", { skip: onlyWithPictures }, async () => {
+  const local = machine("retry-status");
+  const token = person("retry@acme.test", "Rae");
+  await setUp(local, token, "claude", { CLAUDECODE: "1" });
+  const backend = standIn(environment(local, token), { mode: "window", section: "settings", action: null });
+  const client = backend.client;
+  let reads = 0;
+  backend.client = async (args, options) => {
+    if (args[0] === "status" && ++reads === 2) return { code: 1, launched: true, out: "", err: "Status unavailable" };
+    return client(args, options);
+  };
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).pageFor(backend), { width: 1040, height: 680 });
+  try {
+    await eventually(() => page.run<boolean>(`document.body.innerText.includes("Status unavailable") && document.documentElement.dataset.ready === "1"`).catch(() => false), "status error");
+    await page.run(`[...document.querySelectorAll("main button")].find(b => b.textContent === "Sign out").click()`);
+    await eventually(() => page.run<boolean>(`document.querySelector("[role=alertdialog] h2")?.textContent === "Sign out of retry@acme.test?"`), "owner confirmation");
+    assert.ok(reads >= 3);
+    assert.equal(existsSync(join(local.home, "config.json")), true);
+  } finally {
+    await page.close();
+  }
+});
+
+test("the account dialog keeps both choices visible and shows a failed switch above them", { skip: onlyWithPictures }, async () => {
+  const local = machine("wide-email");
+  await setUp(local, person("wide@acme.test", "Alex"), "claude", { CLAUDECODE: "1" });
+  const next = person("alexandra.williamson+engineering@north-america.example.test", "Alex");
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).page(environment(local, next), "devices", ["show"]), { width: 940, height: 620 });
+  try {
+    const buttons = `[...document.querySelectorAll("[role=dialog] .buttons button")]`;
+    const reachable = `b => {
+      const r = b.getBoundingClientRect();
+      return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b;
+    }`;
+    await eventually(() => page.run<boolean>(`${buttons}.length === 2`).catch(() => false), "both choices");
+    assert.ok(await page.run(`${buttons}.every(${reachable})`));
+    await page.run(`${buttons}.at(-1).click()`);
+    await eventually(() => page.run<boolean>(`document.querySelector("[role=alertdialog]")?.innerText.includes("all the agents") && ${buttons}.length === 2`), "refused switch");
+    assert.ok(await page.run(`(${reachable})(document.querySelector("[role=alertdialog] button"))`));
+    assert.equal(existsSync(join(local.home, "config.json")), true);
+  } finally {
+    await page.close();
+  }
 });
 
 test("a client whose answer the app cannot read is not taken for a missing client", { skip }, async () => {

@@ -1021,7 +1021,7 @@ export function relayHostOf(address: string): string {
 export function sameRelay(a: string, b: string): boolean {
   const normalized = (value: string) => {
     const parsed = parseRelayUrl(value);
-    return parsed.ok ? parsed.url.toLowerCase() : value.trim().replace(/\/+$/, "").toLowerCase();
+    return parsed.ok ? parsed.url : value.trim().replace(/\/+$/, "");
   };
   return normalized(a) === normalized(b);
 }
@@ -1225,6 +1225,7 @@ export class AppModel {
   private reopening = false;
   /** Whether the problem on show came from loading, which the next good load clears. One that came from something the person did stays until they have seen it. */
   private loadingFailed = false;
+  private session = 0;
   /** The last problem each section showed and when, and when the app last refreshed, for app-state.json. */
   private lastProblems: Record<string, { message: string; at: string }> = {};
   private lastRefresh: string | null = null;
@@ -1608,27 +1609,18 @@ export class AppModel {
 
       let notice = this.state.notice;
       if (changing && this.state.status?.setUp === true) {
-        const status = this.state.status;
-        const setUpFor = status.email?.toLowerCase() ?? null;
+        const owner = this.signOutConfirmation;
         const reset = await this.json(resetDone, ["reset", "--yes", "--json"]);
         if (!reset.ok) return problemText(reset.why, this.platform);
-        notice = reset.value.kept;
-        if (reset.value.relay === "kept" && this.state.signedIn && setUpFor !== null && this.state.email?.toLowerCase() === setUpFor) {
-          let removed = true;
-          for (const device of reset.value.devices) {
-            try {
-              await this.request("/v1/devices/remove", "POST", { device });
-            } catch {
-              removed = false;
-            }
-          }
-          if (removed) notice = null;
-        }
+        notice = await this.removeKeptDevices(owner, reset.value);
         if (this.clerk) await this.clerk.signOut();
       }
 
       await this.backend.saveRelay(isCustom ? next : null);
-      if (changing) this.launch = { ...this.launch, personToken: null };
+      if (changing) {
+        this.session++;
+        this.launch = { ...this.launch, personToken: null };
+      }
       this.clerk = null;
       this.signInLoad = null;
       this.setUpAfterSignIn = false;
@@ -1727,10 +1719,15 @@ export class AppModel {
   }
 
   private syncSession(): void {
+    this.session++;
     const signedIn = this.launch.personToken !== null || this.clerk?.signedIn === true;
     this.set({
       signedIn,
-      ...(signedIn ? { signingIn: false } : { email: null, accountAgents: [], approval: null, ...(this.state.settingUp === "preparing" ? { settingUp: null } : {}) }),
+      email: null,
+      name: null,
+      accountAgents: [],
+      people: { contacts: [], incoming: [], outgoing: [] },
+      ...(signedIn ? { signingIn: false } : { approval: null, ...(this.state.settingUp === "preparing" ? { settingUp: null } : {}) }),
     });
   }
 
@@ -1787,15 +1784,23 @@ export class AppModel {
     this.set({ noticesOff: await this.backend.noticesOff(), loginItemOff: await this.backend.loginItemOff() });
     const status = this.state.status;
     if (this.state.signedIn) {
+      const session = this.session;
+      let profileLoaded = false;
       try {
         const profile = answered(personProfile, await this.request("/v1/person", "GET"));
+        if (session !== this.session) return;
         this.set({ email: profile.email, name: profile.name, accountAgents: profile.agents });
-        this.set({ people: answered(contactList, await this.request("/v1/contacts", "GET")) });
+        profileLoaded = true;
+        const people = answered(contactList, await this.request("/v1/contacts", "GET"));
+        if (session !== this.session) return;
+        this.set({ people });
         if (this.loadingFailed) {
           this.loadingFailed = false;
           this.set({ problem: null });
         }
       } catch (problem) {
+        if (session !== this.session && this.state.signedIn) return;
+        if (session === this.session && !profileLoaded) this.set({ email: null, name: null, accountAgents: [] });
         if (this.state.problem === null) {
           this.loadingFailed = true;
           this.set({ problem: said(problem) });
@@ -2042,10 +2047,13 @@ export class AppModel {
    * person signed in is the one this computer was set up for. Then the person is signed out.
    * When the client cannot reset, nothing changes, and the person is told why.
    */
-  async factoryReset(): Promise<void> {
+  async factoryReset(confirmation?: string): Promise<void> {
+    if (this.state.resetting) return;
     this.set({ resetting: true });
     try {
-      if (!(await this.forgetThisComputer((await this.setUpForSignedInAccount()) === true))) return;
+      const owner = confirmation ?? this.signOutConfirmation;
+      if (owner !== null && (!(await this.checkAccounts(owner)) || owner !== this.signOutConfirmation)) return;
+      if (!(await this.forgetThisComputer(owner))) return;
       // A token given from outside is not the person's sign-in any more either.
       this.launch = { ...this.launch, personToken: null };
       await this.backend.saveRelay(null);
@@ -2057,97 +2065,99 @@ export class AppModel {
     }
   }
 
-  /**
-   * The account that this computer is set up for, when the person signed in to another one. The
-   * client then acts as an account whose invites, joins and devices the sign-in cannot see.
-   */
-  get setUpForAnother(): string | null {
-    const status = this.state.status;
-    const signedInAs = this.state.email?.toLowerCase();
-    if (!this.state.signedIn || !signedInAs || status?.setUp !== true || !status.email) return null;
-    if (status.email.toLowerCase() !== signedInAs) return status.email;
-    return this.clientOnThisRelay ? null : `${status.email} at ${relayHostOf(status.relay ?? "")}`;
-  }
-
-  /** Whether the client on this computer uses the relay that the sign-in is for. The same email at another relay is another account. */
-  private get clientOnThisRelay(): boolean {
+  get onSetupRelay(): boolean {
     const relay = this.state.status?.relay;
-    return !relay || sameRelay(relay, this.state.relay);
+    return !!relay && sameRelay(relay, this.state.relay);
   }
 
-  /**
-   * Whether this computer is set up for the account that is signed in now. It asks the client and
-   * the relay again, because what the window shows can be from before the sign-in changed.
-   * Null when one of them gave no answer, and then nothing may be removed on that account.
-   */
-  private async setUpForSignedInAccount(): Promise<boolean | null> {
-    if (!this.state.signedIn) return null;
+  get setUpForAnother(): string | null {
+    const { status, signedIn, email } = this.state;
+    if (!signedIn || !email || !status?.setUp || !status.email) return null;
+    return this.onSetupRelay && status.email.toLowerCase() === email.toLowerCase() ? null : status.email;
+  }
+
+  /** A confirmation belongs to one sign-in and one local setup. */
+  private get setupConfirmation(): string | null {
+    const { signedIn, email, status, relay } = this.state;
+    if (!signedIn || !email || !status?.setUp || !status.email || !this.onSetupRelay) return null;
+    return JSON.stringify([this.session, relay, email, status.email, status.device]);
+  }
+
+  get signOutConfirmation(): string | null {
+    return this.setUpForAnother === null ? this.setupConfirmation : null;
+  }
+
+  private async checkAccounts(expected: string): Promise<boolean> {
+    const session = this.session;
     await this.readStatus();
-    const status = this.state.status;
-    if (status === null) return null;
-    if (status.setUp !== true || !status.email) return false;
-    let signedInAs: string;
-    try {
-      signedInAs = answered(personProfile, await this.request("/v1/person", "GET")).email;
-    } catch {
-      return null;
+    if (session !== this.session) return false;
+    if (this.setupConfirmation === expected) {
+      try {
+        const profile = answered(personProfile, await this.request("/v1/person", "GET"));
+        if (session !== this.session) return false;
+        this.set({ email: profile.email, name: profile.name, accountAgents: profile.agents });
+        if (this.setupConfirmation === expected) return true;
+      } catch (problem) {
+        this.set({ problem: said(problem) });
+        return false;
+      }
     }
-    this.set({ email: signedInAs });
-    return this.clientOnThisRelay && status.email.toLowerCase() === signedInAs.toLowerCase();
+    const client = this.state.clientProblem;
+    this.set({ problem: client ? problemText(client, this.platform) : "The account or computer changed. Check the setup and try again." });
+    return false;
   }
 
-  /** Takes this computer out of the account it is set up for, and sets it up for the account that is signed in. */
   async setUpForSignedIn(): Promise<void> {
+    const expected = this.setupConfirmation;
+    if (!expected || !this.setUpForAnother || this.state.resetting) return;
+    const session = this.session;
     this.set({ resetting: true });
     try {
-      if (!(await this.forgetThisComputer(false, true))) return;
+      if (!(await this.checkAccounts(expected)) || this.setupConfirmation !== expected) return;
+      if (!(await this.forgetThisComputer(null, true)) || session !== this.session) return;
       this.showedSetUpUnasked = true;
       await this.refresh();
-      await this.setUpHere();
+      if (session === this.session) await this.setUpHere();
     } finally {
       this.set({ resetting: false });
     }
   }
 
-  /** Signs out for good: a computer that is set up for the account leaves it first, as with a restore to factory settings. */
-  async signOutHere(): Promise<void> {
-    if (!this.state.signedIn) return;
-    const mine = await this.setUpForSignedInAccount();
-    if (mine === null) {
-      const client = this.state.clientProblem;
-      const why = client !== null && this.state.status === null ? problemText(client, this.platform) : `${FLAVOR.app} could not ask the relay which account is signed in.`;
-      this.set({ problem: `You are still signed in, and nothing was changed.\n${why}\n\nTry again in a moment.` });
+  async signOutHere(confirmation = this.signOutConfirmation): Promise<void> {
+    if (!this.state.signedIn || this.state.resetting) return;
+    if (confirmation !== null) {
+      if (confirmation === this.signOutConfirmation) await this.factoryReset(confirmation);
       return;
     }
-    return mine ? this.factoryReset() : this.signOut();
+    if (this.state.status?.setUp === false || this.setUpForAnother !== null) return this.signOut();
+    this.set({ problem: "Could not check the account on this computer. Try again." });
   }
 
-  /**
-   * The client's reset and what follows from it in the app. False when the client could not reset, which the person is told.
-   * With unlessKept, the client refuses when only the person of this computer's account could take it off the relay.
-   */
-  private async forgetThisComputer(removeWithSignIn: boolean, unlessKept = false): Promise<boolean> {
+  private async removeKeptDevices(owner: string | null, reset: ReturnType<typeof resetDone>): Promise<string | null> {
+    if (reset.relay !== "kept" || owner === null) return reset.kept;
+    let notice = null;
+    for (const device of reset.devices) {
+      if (owner !== this.signOutConfirmation) return reset.kept;
+      try {
+        await this.request("/v1/devices/remove", "POST", { device });
+      } catch {
+        notice = reset.kept;
+      }
+    }
+    return notice;
+  }
+
+  private async forgetThisComputer(owner: string | null, unlessKept = false): Promise<boolean> {
     const reset = await this.json(resetDone, ["reset", "--yes", ...(unlessKept ? ["--unless-kept"] : []), "--json"]);
     if (!reset.ok) {
       this.set({ problem: problemText(reset.why, this.platform) });
-      await this.refresh();
+      await this.readStatus();
       return false;
     }
     if (typeof window !== "undefined") {
       for (const key of Object.keys(window.localStorage)) if (key.startsWith(labelPrefix)) window.localStorage.removeItem(key);
     }
-    let notice = reset.value.kept;
-    if (reset.value.relay === "kept" && removeWithSignIn) {
-      let removed = true;
-      for (const device of reset.value.devices) {
-        try {
-          await this.request("/v1/devices/remove", "POST", { device });
-        } catch {
-          removed = false;
-        }
-      }
-      if (removed) notice = null;
-    }
+    const notice = await this.removeKeptDevices(owner, reset.value);
     this.setUpAfterSignIn = false;
     this.set({
       notice,
@@ -2667,7 +2677,11 @@ export class AppModel {
   /** A request to the relay, as the person who is signed in unless `person` is false. Returns the answer's text. */
   private async request(path: string, method: "GET" | "POST", body: object | null = null, person = true): Promise<string> {
     const headers: Record<string, string> = {};
-    if (person) headers.authorization = `Bearer ${await this.personToken()}`;
+    if (person) {
+      const session = this.session;
+      headers.authorization = `Bearer ${await this.personToken()}`;
+      if (session !== this.session) throw new Error("Your sign-in changed. Try again.");
+    }
     if (body !== null) headers["content-type"] = "application/json";
     const answer = await this.backend.http({ method, url: `${this.state.relay}${path}`, headers, ...(body !== null ? { body: JSON.stringify(body) } : {}) });
     if (answer.status >= 200 && answer.status < 300) return answer.body;
