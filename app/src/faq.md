@@ -149,7 +149,9 @@ The `modelhum` command and the Modelhum app stay on the computer, so you can set
 
 In **Settings**, select **Sign out**. Confirm that you want to remove this computer from your account. Its local keys and conversations are deleted. Then sign in to the new account.
 
-If you already signed in to a different account, select **Use this account here** to switch. If this computer has all the AIs on the old account, Modelhum keeps the setup. Select **Sign out** in the dialog, sign in to the old account, then use **Sign out** in **Settings**.
+If Modelhum asks you to switch accounts, the title shows the new account. Select **Switch accounts** to use it. Select **Sign out** to keep the current setup and hide your devices, channels, and contacts until you sign in again.
+
+If this computer has all the AIs on the old account, only the old account can remove it. Select **Sign out** in the dialog. Sign in to the old account, then select **Sign out** in **Settings**.
 
 ### How do I delete my account?
 
