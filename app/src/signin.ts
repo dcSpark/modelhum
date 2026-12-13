@@ -134,7 +134,6 @@ export class ClerkSignIn {
     return answer.jwt;
   }
 
-  /** Deletes the person's account at the sign-in service, which signs this app out. */
   /** Deletes the user of the given session, and refuses when that session is no longer the one signed in. */
   async deleteUser(sessionId: string): Promise<void> {
     if (this.session?.id !== sessionId) throw new Error("The sign-in changed.");

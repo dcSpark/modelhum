@@ -120,11 +120,12 @@ fn answer(stream: TcpStream) -> Option<String> {
         let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return None;
     }
+    let page = PAGE.replace("Modelhum", flavor::APP);
     let head = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nConnection: close\r\n\r\n",
-        PAGE.len()
+        page.len()
     );
-    let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(PAGE.as_bytes()));
+    let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(page.as_bytes()));
     Some(query.to_string())
 }
 
@@ -149,6 +150,7 @@ mod tests {
         let (query, page) = asked("GET /callback?rotating_token_nonce=n1 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
         assert_eq!(query.as_deref(), Some("rotating_token_nonce=n1"));
         assert!(page.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(page.contains(&format!("Go back to {}", crate::flavor::APP)));
         assert!(page.contains("You can close this tab."));
     }
 

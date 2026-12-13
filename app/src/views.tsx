@@ -1635,7 +1635,7 @@ function Settings() {
   const status = state.status;
   const update = state.update;
   const [restoring, setRestoring] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState<string | null>(null);
   const confirmation = model.signOutConfirmation;
   useEffect(() => {
@@ -1828,7 +1828,7 @@ function Settings() {
           <div className="row" style={{ gap: 12 }}>
             <span className="label fill">Delete account</span>
             {state.deletingAccount && <Spinner />}
-            <button type="button" className="button quiet danger-text" disabled={state.deletingAccount} onClick={() => setDeleting(true)}>
+            <button type="button" className="button quiet danger-text" disabled={state.deletingAccount} onClick={() => setDeleting(model.deletionConfirmation)}>
               Delete
             </button>
           </div>
@@ -1846,13 +1846,13 @@ function Settings() {
         </button>
       </div>
       {reading && <MarkdownSheet markdown={LEGAL[reading]} close={() => setReading(null)} />}
-      {deleting && (
+      {deleting && deleting === model.deletionConfirmation && (
         <Question
-          title="Delete your account?"
-          text={`The relay deletes your account, your agents on all of your computers, your contacts, and the messages that it keeps for you. Then ${here(platform)} goes back to its factory settings, and the sign-in service deletes your sign-in. You cannot undo this.`}
-          confirm={{ title: "Delete account", run: () => void model.deleteAccount() }}
+          title={`Delete the account for ${state.email}?`}
+          text={`This deletes your account, your agents on all computers, your contacts, and your messages on the relay. It also removes your Modelhum keys and conversations from ${here(platform)}. You cannot undo this.`}
+          confirm={{ title: "Delete account", run: () => void model.deleteAccount(deleting) }}
           danger
-          close={() => setDeleting(false)}
+          close={() => setDeleting(null)}
         />
       )}
       {signingOut !== null && signingOut === confirmation && (

@@ -30,6 +30,16 @@ const chrome = findChrome();
 /** For what is checked in a picture of the window. */
 const onlyWithPictures = skip || (chrome === null ? "no Chrome on this machine" : !windowBuilt() ? "the window is not built: (cd app && npm ci && npm run build)" : false);
 
+let browser: Promise<Browser> | null = null;
+let served: Promise<WindowServer> | null = null;
+after(async () => {
+  try {
+    await (await browser)?.close();
+  } finally {
+    await (await served)?.close();
+  }
+});
+
 const { relay, machine } = relayAndMachines({ clerk, installScript: "#!/bin/sh\n", windowsInstallScript: "# test" });
 const plain = relayAndMachines();
 const updates = relayAndMachines(
@@ -179,13 +189,6 @@ const seenIn = (out: string) => JSON.parse(out.trim().split("\n").at(-1)!) as Se
 const SHOTS = process.env.MODELHUM_SCREENSHOTS || null;
 if (SHOTS) assert.equal(onlyWithPictures, false, `MODELHUM_SCREENSHOTS needs the pictures: ${onlyWithPictures}`);
 
-let browser: Promise<Browser> | null = null;
-let served: Promise<WindowServer> | null = null;
-after(async () => {
-  await (await browser)?.close();
-  await (await served)?.close();
-});
-
 /**
  * Draws the window in headless Chrome after one action, on a section, and saves the picture
  * under `name` when SHOTS is set. Gives what the action ended with, and the picture.
@@ -283,6 +286,31 @@ test("signed in, the app shows the person's agents on this computer's device, an
   // Sign out works for a sign-in given from outside too, for the rest of that run.
   const out = await press(ana, anaToken(), "sign-out");
   assert.deepEqual([out.signedIn, out.problem], [false, ""]);
+});
+
+test("closing the test window server waits for a client that is still writing", async () => {
+  const server = await windowServer();
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const backend = standIn(environment(machine("drain"), ""), { mode: "window", section: null, action: null });
+  backend.log = async () => {
+    started.resolve();
+    await release.promise;
+  };
+  const page = new URL(server.pageFor(backend));
+  const url = new URL("/backend/" + page.searchParams.get("backend") + "/log", page);
+  const request = fetch(url, { method: "POST", body: '["late write"]' }).catch(() => null);
+  await started.promise;
+  let stopped = false;
+  const closed = server.close().then(() => { stopped = true; });
+  try {
+    await request;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stopped, false);
+  } finally {
+    release.resolve();
+    await closed;
+  }
 });
 
 test("devices: the person sets this computer up, adds an AI that came later, and approves another computer's code", { skip }, async () => {
@@ -1529,8 +1557,8 @@ test("Settings offers Manage account and Delete account to a person signed in on
     await eventually(async () => existsSync(opened) && readFileSync(opened, "utf8").split("\n").some((line) => line === "https://accounts.service.test/user"), "the account page");
     await page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Delete").click()`);
     const question = await eventually(() => page.run<string>(`document.querySelector("[role=alertdialog]")?.innerText ?? ""`), "the question");
-    assert.match(question, /Delete your account\?/);
-    assert.match(question, /your agents on all of your computers, your contacts, and the messages that it keeps for you/);
+    assert.match(question, /Delete the account for vic@acme\.test\?/);
+    assert.match(question, /your agents on all computers, your contacts, and your messages on the relay/);
     assert.match(question, /You cannot undo this\./);
     if (SHOTS) writeFileSync(join(SHOTS, "settings-delete-account.png"), await page.shot());
     await page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Cancel").click()`);
@@ -1826,7 +1854,7 @@ test("sign-in: a person signs in on the app's own screen, by emailed code or thr
     assert.ok(!service.asked.slice(-3).includes("POST /client/sign_ups"));
 
     // When the program listens on this computer, the service sends the browser back there.
-    instead.signInReturn = "http://127.0.0.1:47615/callback";
+    instead.signInReturn = FLAVOR.signInReturn;
     await model.clerk!.withProvider("github");
     const listened = new URL(readFileSync(opened, "utf8").trim().split("\n").at(-1)!);
     assert.equal(listened.searchParams.get("back"), instead.signInReturn);
@@ -1870,6 +1898,32 @@ test("sign-in: when the sign-in ends at the service, the app is signed out and s
   }
 });
 
+test("sign-in can read an existing profile on a relay before explicit sign-up", { skip }, async () => {
+  const who = machine("older-relay");
+  const token = person("older@acme.test", "Lee");
+  await setUp(who, token, "claude", { CLAUDECODE: "1" });
+  const backend = standIn(environment(who, token), { mode: "picture", section: "settings", action: ["show"] });
+  const http = backend.http;
+  const methods: string[] = [];
+  backend.http = async (request) => {
+    if (new URL(request.url).pathname === "/v1/person") {
+      methods.push(request.method);
+      if (request.method === "POST") return { status: 404, body: JSON.stringify({ error: "not_found" }) };
+    }
+    return http(request);
+  };
+  const model = new AppModel(backend);
+  try {
+    await model.start();
+    await model.refresh();
+    assert.deepEqual(methods, ["POST", "GET", "GET"]);
+    assert.equal(model.state.email, "older@acme.test");
+    assert.equal(model.state.problem, null);
+  } finally {
+    model.stop();
+  }
+});
+
 test("settings: Manage account opens the person's page at the sign-in service, and Delete account deletes the account on the relay and there, and restores this computer", { skip }, async (t) => {
   const zoe = machine("zoe");
   mkdirSync(join(zoe.userHome, ".claude"), { recursive: true });
@@ -1885,6 +1939,7 @@ test("settings: Manage account opens the person's page at the sign-in service, a
     assert.equal(await model.clerk!.verify(await model.clerk!.sendCode("zoe@acme.test"), service.CODE), true);
     await until(() => model.state.approval !== null, "this computer's request, after sign-in");
     await model.answerHere(true);
+    const previousConfirmation = model.deletionConfirmation;
     const agent = zoe.config().agents.claude!.token;
     // Zoe's other computer is signed in too, and its app asks the relay as it does every 20 seconds.
     const otherService = fakeClerk({ "zoe@acme.test": "Zoe" });
@@ -1929,6 +1984,8 @@ test("settings: Manage account opens the person's page at the sign-in service, a
     const signIn = async (email: string) => assert.equal(await model.clerk!.verify(await model.clerk!.sendCode(email), service.CODE), true);
     await signIn("zia@acme.test");
     await until(() => model.state.email === "zia@acme.test", "the relay account of Zia");
+    await model.deleteAccount(previousConfirmation);
+    assert.deepEqual(service.deleted, ["zoe@acme.test"], "the previous confirmation cannot delete the next account");
     const relayAnswers = Promise.withResolvers<void>();
     backend.http = async (request) => {
       if (new URL(request.url).pathname === "/v1/accounts/delete") await relayAnswers.promise;

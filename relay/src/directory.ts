@@ -1618,6 +1618,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //                              is kept as closed, and a first message on it gets 409 thread_taken.
   //   GET  /v1/messages/<id>     agent   -> MESSAGE & (CONTENT | PLAIN)
   //   POST /v1/messages/<id>/read  agent -> { state: "read" }
+  //   POST /v1/person            person  {} -> creates a missing account at sign-in and returns its profile
   //   GET  /v1/person            person  -> { email, name, agents: AGENT[] }
   //
   // A machine without an agent asks the person for one on a relay with sign-in (rule A-18), and

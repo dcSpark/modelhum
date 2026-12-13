@@ -1313,8 +1313,13 @@ export class AppModel {
   }
 
   /** The person can delete their account only signed in to the sign-in service in this app, since their account there goes too. */
+  get deletionConfirmation(): string | null {
+    if (!this.clerk?.signedIn || !this.state.email || this.setUpForAnother) return null;
+    return JSON.stringify([this.session, this.state.email, this.state.relay]);
+  }
+
   get canDeleteAccount(): boolean {
-    return this.clerk?.signedIn === true;
+    return this.deletionConfirmation !== null;
   }
 
   /** The person's account page at the sign-in service, while they are signed in to it in this app. */
@@ -1759,6 +1764,8 @@ export class AppModel {
     try {
       await this.request("/v1/person", "POST", {});
     } catch (problem) {
+      // Relays through v0.46.0 create the account on the profile read that follows.
+      if (problem instanceof RelayProblem && problem.code === "not_found") return;
       this.set({ problem: said(problem) });
     }
   }
@@ -2277,7 +2284,8 @@ export class AppModel {
    * how the installer left it, as Restore to factory settings does, and then the account at the
    * sign-in service goes.
    */
-  async deleteAccount(): Promise<void> {
+  async deleteAccount(confirmation = this.deletionConfirmation): Promise<void> {
+    if (!confirmation || confirmation !== this.deletionConfirmation || this.state.deletingAccount || this.state.resetting) return;
     const clerk = this.clerk;
     const clerkSession = clerk?.sessionId ?? null;
     if (!clerk || clerkSession === null) return;

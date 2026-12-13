@@ -327,6 +327,7 @@ export interface WindowServer {
 /** Serves the built window, and each run's stand-in at /backend/<run>/<what it asks>. */
 export async function windowServer(): Promise<WindowServer> {
   const runs = new Map<string, Backend>();
+  const pending = new Set<Promise<unknown>>();
   const server: Server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://window");
     const asked = /^\/backend\/([a-z0-9]+)\/([a-zA-Z]+)$/.exec(url.pathname);
@@ -335,12 +336,17 @@ export async function windowServer(): Promise<WindowServer> {
       const what = asked[2]!;
       if (!backend || typeof backend[what] !== "function" || what === "listen") return response.writeHead(404).end();
       let body = "";
-      for await (const piece of request) body += piece;
+      let task: Promise<unknown> | undefined;
       try {
-        const answer = await backend[what](...(JSON.parse(body) as unknown[]));
+        for await (const piece of request) body += piece;
+        task = backend[what](...(JSON.parse(body) as unknown[]));
+        pending.add(task);
+        const answer = await task;
         return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer ?? null));
       } catch (problem) {
         return response.writeHead(500, { "content-type": "text/plain" }).end(problem instanceof Error ? problem.message : String(problem));
+      } finally {
+        if (task) pending.delete(task);
       }
     }
     // A file of the built window, and nothing outside its folder.
@@ -361,10 +367,11 @@ export async function windowServer(): Promise<WindowServer> {
     page(env, section, action, instead = {}, mode = "picture") {
       return pageFor(standIn(env, { mode, section, action }, instead));
     },
-    close: () =>
-      new Promise<void>((resolve) => {
-        server.closeAllConnections();
-        server.close(() => resolve());
-      }),
+    async close() {
+      const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+      server.closeAllConnections();
+      await closed;
+      await Promise.allSettled(pending);
+    },
   };
 }
