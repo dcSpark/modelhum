@@ -56,6 +56,30 @@ These rules limit a relay in the middle to one chance, the first use, and give t
 
 ### Joining a computer
 
+The private invitation goes directly to the new computer. The relay can see the public keys. Each computer checks both keys before trusting them. The diagram shows a successful join. A failed check stops setup.
+
+```mermaid
+sequenceDiagram
+    participant M as Main computer
+    participant R as Untrusted relay
+    participant N as New computer
+    M->>M: Create a secret and fingerprint both public keys
+    M->>R: Register the hash of the secret
+    M->>N: You transfer the secret and fingerprint privately
+    N->>N: Generate signing and encryption key pairs
+    N->>R: Send device, agent, both public keys and HMAC of request
+    R->>M: Forward request and proof
+    M->>M: Check HMAC and get your approval
+    M->>M: Consume invite and save both new keys at approved address
+    M->>R: Send signed approval binding request, address and both sides' keys
+    R->>N: Forward approval and main computer's public keys
+    N->>N: Match fingerprint, verify signature and check request and both key pairs
+    N->>N: Save main computer's keys at signed address and finish registration
+    N->>R: Signed message encrypted for main computer
+    R->>M: Forward ciphertext
+    M->>M: Check sender against saved keys and decrypt
+```
+
 A computer joins the person's account by a line that the person copies on a machine of theirs and pastes into an AI on the new computer. Rule A-13 in [addresses.md](addresses.md) describes the flow. The line carries a secret and a fingerprint of the signing and box keys of the agent that made it, and it reaches the new computer without passing the relay. The request to join and the approval do pass the relay, so each side checks the other by the line.
 
 - **P-17 (model).** A new computer counts itself joined only by an approval that is signed by the keys whose fingerprint is in its line, for its own new keys, its own request, and its line. With any other answer it saves nothing, and says that the approval did not come from the machine that made the line.
