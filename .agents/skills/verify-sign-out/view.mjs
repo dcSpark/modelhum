@@ -31,7 +31,7 @@ export function step(action, from, to) {
     SignIn: "Sign in", ProfileReady: "Load profile",
     ContactsReady: to.shown === "other" ? "Different email" : "Same email",
     ContactsFail: "Contacts unavailable", DismissError: "Dismiss error",
-    AskToSignOut: "Choose Sign out", SignOutOnly: "Choose Sign out",
+    AskToSignOut: "Choose Sign out", SignOutOnly: "Sign out only",
     SessionEnds: "Session expires", ReadLocalStatus: "Refresh", DismissExpiry: "Dismiss notice",
     Confirm: to.expired ? "Reject" : "Confirm", Recheck: "Account matches",
     StatusFails: "Status unavailable", ProfileFails: "Profile unavailable",

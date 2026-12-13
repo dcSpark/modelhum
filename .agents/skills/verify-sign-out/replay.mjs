@@ -111,7 +111,7 @@ async function replay(identity, result, scenario) {
       model.set({ problem: null });
     }
     record("ready");
-    // The two callbacks are from OtherAccountSheet and Settings, respectively.
+    // A mismatch takes the non-destructive "Sign out only" choice. The owner uses Settings.
     if (model.setUpForAnother !== null) {
       await model.signOut();
       record("preserved");
