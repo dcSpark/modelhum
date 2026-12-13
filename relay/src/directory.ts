@@ -571,7 +571,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const who = signedIn(call);
     const email = parseEmail(who.email);
     const existing = accountByEmail(email);
-    if (!existing && !signUp) throw new HttpError(404, "no_account", "this email has no account on this relay. To make one, sign out of the Modelhum app and sign in again");
+    if (!existing && !signUp) throw new HttpError(404, "no_account", "This email has no account on this relay. To create one, update Modelhum to the latest version, then sign out and sign in again.");
     if (existing) {
       const first = (existing.verified_at ?? null) === null;
       sql.tx(() => {

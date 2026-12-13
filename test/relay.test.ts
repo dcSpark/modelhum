@@ -1215,6 +1215,7 @@ test("sign-in: a person who signs in gets an account with a verified email, and 
   const ana = signedIn(now, "Ana@Acme.test");
   const before = await call("GET", "/v1/person", { token: ana });
   assert.deepEqual([before.status, before.body.error], [404, "no_account"], "only the sign-up makes the account");
+  assert.match(String(before.body.detail), /update Modelhum/i, "older apps cannot create accounts by signing in again");
   assert.deepEqual(await call("POST", "/v1/person", { token: ana, body: {} }), { status: 200, body: { email: "ana@acme.test", name: "Ana Pérez", agents: [] } });
   assert.deepEqual((await call("GET", "/v1/person", { token: ana })).body, { email: "ana@acme.test", name: "Ana Pérez", agents: [] });
   const claude = await addAgent(call, ana, "claude");
@@ -3660,6 +3661,7 @@ test("account deletion: the account's mailbox forgets a delivery that it has yet
   const lost = unreachable();
   const { call, now, tick } = start({ sql, clerk, reachMailboxes: lost.between });
   const [ana, bob] = [signedIn(now, ANA), signedIn(now, "bob@acme.test")];
+  for (const token of [ana, bob]) await signUp(call, token);
   const claude = await addAgent(call, ana, "claude");
   const bobs = await addAgent(call, bob, "claude");
   await call("POST", "/v1/contacts", { token: ana, body: { email: "bob@acme.test" } });

@@ -820,9 +820,17 @@ for (const signedIn of [true, false]) {
       assert.deepEqual(resets, [["reset", "--yes", "--local-only", "--json"]]);
       assert.equal(existsSync(join(local.home, "config.json")), false);
       assert.doesNotMatch(await page.run<string>("document.body.innerText"), /New Owner|Old Owner|@acme.test/);
-      for (const [token, count] of [[owner, 1], [other, 0]] as const) {
-        const profile = await fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${token}` } });
-        assert.equal(((await profile.json()) as { agents: unknown[] }).agents.length, count);
+      const profile = (token: string) => fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${token}` } });
+      const original = await profile(owner);
+      assert.equal(original.status, 200);
+      assert.equal(((await original.json()) as { agents: unknown[] }).agents.length, 1);
+      const next = await profile(other);
+      if (signedIn) {
+        assert.equal(next.status, 200);
+        assert.deepEqual(((await next.json()) as { agents: unknown[] }).agents, []);
+      } else {
+        assert.equal(next.status, 404);
+        assert.equal(((await next.json()) as { error: string }).error, "no_account");
       }
       await page.run(`[...document.querySelectorAll(".onboarding button")].find(b => b.textContent === "Sign in").click()`);
       await enterSignInCode(page, email, service.CODE);
