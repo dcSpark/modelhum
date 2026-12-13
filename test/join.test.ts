@@ -111,6 +111,7 @@ test("P-17: a joining computer takes an approval only from the keys that its lin
   assert.equal(why({ ...good, approval: { ...good.approval, signature: "short" } }), "form");
   assert.equal(why(approvalFor(relaysOwn, r)), "fingerprint", "keys of its own, which sign");
   assert.equal(why({ ...good, approval: { ...good.approval, signer: { ...good.approval.signer, box: relaysOwn.box.public } } }), "fingerprint", "the maker's sign key with a box key of its own");
+  assert.equal(why({ ...good, approval: { ...good.approval, signer: { ...good.approval.signer, sign: relaysOwn.sign.public } } }), "fingerprint");
   assert.equal(why({ ...good, approval: { ...good.approval, statement: good.approval.statement.replace("studio/codex", "studio/grok") } }), "signature");
   assert.equal(why({ ...good, approval: { ...good.approval, signature: approvalFor(maker, requestOf(parseToken(tokenOf(newSecret(), "0".repeat(32)))!, ask, publicKeysOf(newAgentKeys()))).approval.signature } }), "signature", "the maker's signature of another statement");
   assert.equal(why({ ...good, approval: { ...good.approval, statement: "not json" } }), "signature");
@@ -119,6 +120,14 @@ test("P-17: a joining computer takes an approval only from the keys that its lin
     assert.equal(why(approvalFor(maker, r, { statement })), "statement", JSON.stringify(statement));
   }
   assert.equal(why(approvalFor(maker, r, { agents: [claude, { ...codex, address: "eve@acme.test/x/y" }] })), "statement", "an agent of someone else");
+
+  for (const agents of [
+    [], [codex], [claude, claude], [{ ...claude, box: codex.box }], [{ ...claude, sign: codex.sign }],
+    [claude, { ...codex, address: claude.address }], [claude, { ...codex, sign: claude.sign }], [claude, { ...codex, box: claude.box }],
+    [claude, { ...codex, address: "ana@acme.test/grok-vm/grok" }], [claude, { ...codex, sign: r.keys.sign }], [claude, { ...codex, box: r.keys.box }],
+  ]) {
+    assert.equal(why(approvalFor(maker, r, { agents })), "statement", "one unambiguous entry for both inviter keys");
+  }
 
   // P-20: what no signature covers is not taken. The address, the identity, the device and the
   // agent are the statement's, and the signer's address is not looked at.

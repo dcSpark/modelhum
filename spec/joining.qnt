@@ -1,14 +1,14 @@
 // -*- mode: Bluespec; -*-
 // Joining a computer to the person's account with their approval (rule A-13 in addresses.md
 // says the flow), and what a relay that sits between the two computers can and cannot do then.
-// The rules are in privacy.md, P-17 to P-22, and each property below names the rule it checks.
+// The rules are in privacy.md, P-17 to P-22 and P-24, and each property below names the rule it checks.
 //
 // The person makes a line on a computer of theirs, the inviting machine. The line carries a
 // secret and FP, the fingerprint of the signing and box keys of the agent that made it. The
 // relay gets the secret's hash. The person pastes the line into an AI on the new computer,
 // which makes its keys and asks to join with them and a proof: an HMAC of its request under the
 // secret. The inviting machine checks the proof with the secret, and on the person's Approve
-// signs a statement that names the new keys and lists the keys of its own agents. The new
+// pins both new keys, then signs a statement that names them and lists the keys of its own agents. The new
 // computer accepts only an approval whose signer has the line's FP and whose statement is for
 // its own keys, its own request and its line, and then pins the keys that the statement lists.
 //
@@ -153,6 +153,7 @@ module joining {
     a.statement.join == join,
     a.statement.invite == inviteId(line.secret),
     a.statement.keys == mine,
+    a.statement.agents.exists(e => e.keys == a.signer),
   }
 
   // What it pins once the approval checks: each agent the statement lists, with the keys and at
@@ -172,6 +173,10 @@ module joining {
   // answered there, and every statement its agent signed.
   var held: int
   var answered: Set[int]
+  // 'signed' contains only approvals released to the relay. The approved request
+  // and the durable inviter pin are local steps before publication.
+  var prepared: Statement
+  var inviterPins: Set[Entry]
   var signed: Set[Statement]
   // The new computer. It holds the line from the start. `status` is "none" before it asks, then
   // "waiting", "joined", "declined", "expired", or "refused" (an approval that failed its check).
@@ -201,6 +206,8 @@ module joining {
   action init = all {
     held' = LINE.secret,
     answered' = Set(EARLIER_JOIN),
+    prepared' = NO_STATEMENT,
+    inviterPins' = Set(),
     signed' = Set(EARLIER),
     status' = "none",
     join' = 0,
@@ -218,7 +225,7 @@ module joining {
     relayHasTheLine' = false,
   }
 
-  action inviterUnchanged = all { held' = held, answered' = answered, signed' = signed, personApproved' = personApproved, declined' = declined, signedAfterItRanOut' = signedAfterItRanOut }
+  action inviterUnchanged = all { prepared' = prepared, inviterPins' = inviterPins, held' = held, answered' = answered, signed' = signed, personApproved' = personApproved, declined' = declined, signedAfterItRanOut' = signedAfterItRanOut }
   action newComputerUnchanged = all { status' = status, join' = join, newKeys' = newKeys, asked' = asked, pins' = pins, joinedBy' = joinedBy, holdersKeys' = holdersKeys }
 
   // The new computer asks to join. setup --invite makes keys, or keeps the ones it made when it
@@ -242,13 +249,15 @@ module joining {
   }
 
   // What the relay can show the inviting machine as a request of the line: any keys that a line
-  // holder made, its own, or a line holder's signing key with its own box key. With each, a proof
+  // holder made, its own, or either half of a line holder's pair with the relay's other half. With each, a proof
   // that it carried, or one that it makes, which checks only when it has the secret.
-  def requestKeys: Set[Keys] = holdersKeys.union(Set(RELAYS)).union(holdersKeys.map(k => { sign: k.sign, box: RELAYS_OWN }))
+  def requestKeys: Set[Keys] = holdersKeys.union(Set(RELAYS))
+    .union(holdersKeys.map(k => { sign: k.sign, box: RELAYS_OWN }))
+    .union(holdersKeys.map(k => { sign: RELAYS_OWN, box: k.box }))
   def proofsFor(r: Request): Set[Proof] = proofs.union(Set(proofOf(if (relayRead.contains(SECRET)) SECRET else 0, r)))
 
   // The relay shows the inviting machine a request under an id, and the person approves or
-  // declines it in the app. Approve signs the statement, and the line is used: the machine
+  // declines it in the app. Approve fixes the statement and consumes the line. The machine
   // forgets its secret.
   action personAnswers = {
     nondet id = JOINS.oneOf()
@@ -259,20 +268,43 @@ module joining {
     all {
       if (approve) all {
         approvable(held, answered, id, r, p),
-        signed' = signed.union(Set(statementFor(id, r, listedAgents(OWN_AGENTS, KNOWN_AGENTS)))),
+        prepared' = statementFor(id, r, listedAgents(OWN_AGENTS, KNOWN_AGENTS)),
         held' = 0,
         personApproved' = personApproved.union(Set({ join: id, keys: k })),
         signedAfterItRanOut' = (signedAfterItRanOut or lineRanOut),
         declined' = declined,
       } else all {
         shows(answered, id),
-        signed' = signed, held' = held, personApproved' = personApproved, signedAfterItRanOut' = signedAfterItRanOut,
+        prepared' = prepared, held' = held, personApproved' = personApproved, signedAfterItRanOut' = signedAfterItRanOut,
         declined' = declined.union(Set(id)),
       },
+      signed' = signed, inviterPins' = inviterPins,
       answered' = answered.union(Set(id)),
       newComputerUnchanged,
       relayRead' = relayRead, proofs' = proofs, lineRanOut' = lineRanOut, relayHasTheLine' = relayHasTheLine,
     }
+  }
+
+  // "n" denotes the full address from the local account and the authenticated
+  // request. No reply from the relay participates in either client's pin.
+  pure def approvedAgent(st: Statement): Entry = { address: "n", keys: st.keys }
+
+  action keepApproval = all {
+    prepared != NO_STATEMENT,
+    prepared' = prepared, held' = held, answered' = answered, personApproved' = personApproved,
+    declined' = declined, signedAfterItRanOut' = signedAfterItRanOut,
+    newComputerUnchanged,
+    relayRead' = relayRead, proofs' = proofs, lineRanOut' = lineRanOut, relayHasTheLine' = relayHasTheLine,
+  }
+
+  action saveInviterPin = all {
+    keepApproval, inviterPins == Set(),
+    inviterPins' = Set(approvedAgent(prepared)), signed' = signed,
+  }
+
+  action publishApproval = all {
+    keepApproval, inviterPins != Set(), not(signed.contains(prepared)),
+    inviterPins' = inviterPins, signed' = signed.union(Set(prepared)),
   }
 
   // Every statement that the relay can put in an approval: one that the inviting agent signed,
@@ -281,9 +313,8 @@ module joining {
     { join: join, invite: inviteId(SECRET), keys: newKeys, agents: Set({ address: "a", keys: INVITER }, { address: "b", keys: RELAYS }, { address: "c", keys: RELAYS }) },
     { join: join, invite: inviteId(SECRET), keys: newKeys, agents: Set({ address: "a", keys: { sign: 1, box: RELAYS_OWN } }) },
   )
-  // The keys it can name as the signer's: the line's, the inviting agent's signing key with its
-  // own box key, its own, and another agent's of the account.
-  pure val SIGNERS: Set[Keys] = Set(INVITER, { sign: 1, box: RELAYS_OWN }, RELAYS, TRUE_KEYS.get("b"))
+  // The signer's pair, either half replaced, the relay's pair or another agent's pair.
+  pure val SIGNERS: Set[Keys] = Set(INVITER, { sign: 1, box: RELAYS_OWN }, { sign: RELAYS_OWN, box: 1 }, RELAYS, TRUE_KEYS.get("b"))
 
   // The relay answers the new computer's poll with "approved" and an approval of its choice.
   // A signature by the inviting agent is one only over a statement that it signed.
@@ -323,6 +354,7 @@ module joining {
     held != 0,
     held' = 0,
     lineRanOut' = true,
+    prepared' = prepared, inviterPins' = inviterPins,
     answered' = answered, signed' = signed, personApproved' = personApproved, declined' = declined, signedAfterItRanOut' = signedAfterItRanOut,
     newComputerUnchanged,
     relayRead' = relayRead, proofs' = proofs, relayHasTheLine' = relayHasTheLine,
@@ -340,9 +372,21 @@ module joining {
     proofs' = proofs, lineRanOut' = lineRanOut,
   }
 
-  // No step can be taken more than twice, so the model has no history longer than eight steps,
-  // and the checker looks at every history: 1,636 states.
-  action step = any { newComputerAsks, personAnswers, relayHandsAnApproval, relaySaysNo, lineRunsOut, relayGetsTheLine }
+  // A subset of step for sampling successful joins in test/join-replay.test.ts.
+  // This sampling schedule is never used for exhaustive checking.
+  action sampleJoin =
+    if (status == "none") any { newComputerAsks, relayGetsTheLine }
+    else if (status != "waiting") any { newComputerAsks }
+    else if (prepared == NO_STATEMENT and asked == 1) any { personAnswers, relaySaysNo }
+    else if (prepared == NO_STATEMENT) any { personAnswers }
+    else if (inviterPins == Set()) any { saveInviterPin }
+    else if (not(signed.contains(prepared))) any { publishApproval }
+    else any { relayHandsAnApproval }
+
+  // The person delivers the line privately to the intended computer.
+  action secureStep = any { newComputerAsks, personAnswers, saveInviterPin, publishApproval, relayHandsAnApproval, relaySaysNo, lineRunsOut }
+
+  action step = any { newComputerAsks, personAnswers, saveInviterPin, publishApproval, relayHandsAnApproval, relaySaysNo, lineRunsOut, relayGetsTheLine }
 
   // What the new computer sends to an agent it pinned is encrypted for the box key it pinned,
   // and the relay reads it when that key is its own, as in keys.qnt.
@@ -397,7 +441,28 @@ module joining {
     status == "joined" implies not(declined.contains(join)),
   }
 
+  // P-24: with an authentic, confidential line the inviter pins only the
+  // requested pair. Once published it is present even without a relay reply.
+  val authenticatedPairs = and {
+    inviterPins.forall(e => and {
+      e.address == "n",
+      e.keys == prepared.keys,
+      personApproved.contains({ join: prepared.join, keys: e.keys }),
+      proofs.contains(proofOf(SECRET, { invite: inviteId(SECRET), keys: e.keys })),
+      holdersKeys.contains(e.keys),
+      e.keys.sign != RELAYS_OWN, e.keys.box != RELAYS_OWN,
+    }),
+    signed.forall(st => st.invite == inviteId(LINE.secret) implies
+      inviterPins == Set({ address: "n", keys: st.keys })),
+    status == "joined" implies and {
+      inviterPins == Set({ address: "n", keys: newKeys }),
+      pins == OWN_AGENTS,
+      pins.contains({ address: "a", keys: INVITER }),
+    },
+  }
+
   val allRules = and {
+    not(relayHasTheLine) implies authenticatedPairs,
     joinedOnlyByTheLinesMachine,
     approvedOnlyTheLineHolder,
     secretNeverReachesTheRelay,
