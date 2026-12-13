@@ -44,6 +44,8 @@ The Release workflow starts for the tag. It does these steps in this sequence:
 4. It checks that the tag still points to the tested commit and deploys production’s relay.
 5. It puts the files on R2 under the tag, and points `latest` at the tag.
 
+A manual Release run can select an older tag. If its commit differs from the workflow commit, the relay tests run at that tag just before deployment.
+
 A step starts only when the step before it passed. So when a step fails, production stays on the release that it has. If a job fails because of a runner or a service, run the failed jobs of the run again. If the code has the fault, fix it on main and make a new tag.
 
 To go back to an earlier release, deploy its relay, then point `latest` at its tag. Downloads does not move `latest` to an older tag, so write the key yourself:

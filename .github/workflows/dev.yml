@@ -53,8 +53,6 @@ jobs:
   relay-tests:
     name: Test the dev relay
     uses: ./.github/workflows/relay-tests.yml
-    with:
-      ref: ${{ github.sha }}
 
   # Each target as Release builds them. See build.yml.
   build:

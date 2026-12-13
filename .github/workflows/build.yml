@@ -282,19 +282,13 @@ jobs:
 
       # ---- what this runner can run ----
 
-      # Tauri passes --target even on the host. Cargo uses a different directory without it.
+      # --release, so that they reuse what the build compiled. The program embeds the window, which
+      # the build made in its own copy of the repository, so this copy makes it again first.
       - name: Run the app's own Rust tests
         if: matrix.flavor == 'production' && matrix.target == 'linux-x64'
         env:
           MODELHUM_BUILD_CACHE: modelhum-build-cache
-        run: |
-          sh app/build/container.sh --run sh -ec '
-            cd app
-            npm ci --no-audit --no-fund
-            npm run build
-            cd ..
-            cargo test --release --target "$1" --manifest-path app/src-tauri/Cargo.toml
-          ' sh "$TRIPLE"
+        run: sh app/build/container.sh --run sh -c "cd app && npm ci --no-audit --no-fund && npm run build && cd .. && cargo test --release --manifest-path app/src-tauri/Cargo.toml"
       - name: Check that the client runs
         if: matrix.native
         run: |

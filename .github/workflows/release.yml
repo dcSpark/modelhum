@@ -57,7 +57,7 @@ jobs:
     permissions:
       contents: read
     with:
-      ref: ${{ needs.check.outputs.commit }}
+      release-commit: ${{ needs.check.outputs.commit }}
 
   # Each target as CI builds them in a run that is started by hand, on GitHub's hosted runners.
   # See build.yml.

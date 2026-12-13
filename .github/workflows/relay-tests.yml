@@ -3,9 +3,10 @@ name: Relay tests
 on:
   workflow_call:
     inputs:
-      ref:
+      release-commit:
+        description: Commit of the requested release tag, for comparison only
         type: string
-        required: true
+        default: ""
     outputs:
       commit:
         description: The commit that passed the relay tests
@@ -26,15 +27,27 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: ./.github/actions/own-home
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-      - run: npm ci --ignore-scripts --no-audit --no-fund
+      # A manual release can name a different commit. In that case relay-deploy
+      # runs the full suite at the requested tag before deploying it.
       - name: Run the relay tests in Node and on the local Workers runtime
         id: test
+        env:
+          RELEASE_COMMIT: ${{ inputs.release-commit }}
         run: |
+          commit=$(git rev-parse HEAD)
+          if [ -n "$RELEASE_COMMIT" ] && [ "$commit" != "$RELEASE_COMMIT" ]; then
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              echo "The deployment job will test the requested tag."
+              exit 0
+            fi
+            echo "::error::The release tag changed before testing."
+            exit 1
+          fi
+          npm ci --ignore-scripts --no-audit --no-fund
           sh .github/scripts/relay-tests.sh
-          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
