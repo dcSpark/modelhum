@@ -50,6 +50,12 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "::notice::This build is Modelhum Dev $version. The newest release is $newest."
 
+  relay-tests:
+    name: Test the dev relay
+    uses: ./.github/workflows/relay-tests.yml
+    with:
+      ref: ${{ github.sha }}
+
   # Each target as Release builds them. See build.yml.
   build:
     name: Build
@@ -112,7 +118,7 @@ jobs:
 
   relay:
     name: Deploy the dev relay
-    needs: pack
+    needs: [pack, relay-tests]
     uses: ./.github/workflows/relay-deploy.yml
     secrets: inherit
     permissions:
@@ -120,6 +126,7 @@ jobs:
     with:
       flavor: dev
       ref: ${{ github.sha }}
+      tested-commit: ${{ needs.relay-tests.outputs.commit }}
 
   downloads:
     name: Put the build on R2

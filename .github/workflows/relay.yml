@@ -17,6 +17,7 @@ on:
       - flavors.json
       - .github/scripts/relay-tests.sh
       - .github/workflows/relay.yml
+      - .github/workflows/relay-tests.yml
   push:
     branches: [main]
     paths:
@@ -30,6 +31,7 @@ on:
       - package-lock.json
       - .github/scripts/relay-tests.sh
       - .github/workflows/relay.yml
+      - .github/workflows/relay-tests.yml
   workflow_dispatch:
 
 permissions:
@@ -42,21 +44,11 @@ concurrency:
 
 jobs:
   workers:
-    name: Test on the Workers runtime
-    runs-on: ubuntu-latest
-    env:
-      WRANGLER_VERSION: 4.160.0
-      WRANGLER_SEND_METRICS: "false"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/own-home
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-      - name: Install the npm packages
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Run the relay tests, in Node and on the local Workers runtime
-        run: sh .github/scripts/relay-tests.sh
+    uses: ./.github/workflows/relay-tests.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ github.sha }}
 
   image:
     name: Check the container image

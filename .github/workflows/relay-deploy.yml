@@ -21,6 +21,10 @@ on:
       ref:
         required: true
         type: string
+      tested-commit:
+        description: Commit from the successful relay test job in this run
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       flavor:
@@ -37,7 +41,7 @@ permissions:
 
 jobs:
   deploy:
-    name: Test and deploy the ${{ inputs.flavor }} relay
+    name: Deploy the ${{ inputs.flavor }} relay
     runs-on: ubuntu-latest
     concurrency:
       group: relay-deploy-${{ inputs.flavor }}
@@ -50,13 +54,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
+      - name: Check the tested commit
+        if: inputs.tested-commit != ''
+        env:
+          TESTED: ${{ inputs.tested-commit }}
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$TESTED" ]; then
+            echo "::error::The relay commit changed after the tests passed."
+            exit 1
+          fi
       - uses: ./.github/actions/own-home
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
       - name: Install the npm packages
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Run the relay tests, in Node and on the local Workers runtime
+      - name: Run the relay tests for a standalone deployment
+        if: inputs.tested-commit == ''
         run: sh .github/scripts/relay-tests.sh
       # The relay reports MODELHUM_RELAY_VERSION, the deployed commit. GITHUB_SHA is the commit of
       # the run, which is main for a run started by hand.
