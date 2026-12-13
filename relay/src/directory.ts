@@ -62,6 +62,21 @@ const SCHEMA = [
      owner TEXT NOT NULL, peer TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (owner, peer))`,
 ];
 
+/** Each column of the directory that names an account, with its table. An account's deletion takes each row that names it. */
+const ACCOUNT_COLUMNS = [
+  ["agents", "account"],
+  ["former_agents", "account"],
+  ["agent_invites", "account"],
+  ["join_requests", "account"],
+  ["link_requests", "account"],
+  ["link_misses", "account"],
+  ["contact_requests", "from_account"],
+  ["contacts", "owner"],
+  ["contacts", "peer"],
+  ["copy_versions", "account"],
+  ["accounts", "id"],
+] as const;
+
 const OWN_COPY_TRIES = 3;
 
 export const INSTALLER_DOWNLOADS_LINE = 'DOWNLOADS="${MODELHUM_DOWNLOADS:-}"';
@@ -343,10 +358,32 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     lastCleanup = t;
   }
 
+  /** The copy calls to each mailbox that have not ended. The outbox stops waiting for a call at its deadline, but the call can still arrive later. */
+  const copying = new Map<AccountId, Set<Promise<unknown>>>();
+
+  async function sendCopy(target: AccountId, copy: Copy): Promise<void> {
+    const sent = mailboxes.of(target).copy(copy);
+    const calls = copying.get(target) ?? new Set();
+    copying.set(target, calls.add(sent));
+    try {
+      await sent;
+    } finally {
+      calls.delete(sent);
+      if (calls.size === 0 && copying.get(target) === calls) copying.delete(target);
+    }
+  }
+
+  /** A deleted account's mailbox forgets only after each earlier copy call ended, so that no late copy gives it back what it forgot. */
+  async function forgetMailbox(target: AccountId): Promise<void> {
+    await Promise.allSettled(copying.get(target) ?? []);
+    while (!(await mailboxes.of(target).forget()));
+  }
+
   const outbox = outboxOn<number>(sql, {
     async carry(_owner, { target, call }) {
       const copy = currentCopy(target);
-      if (copy !== null) await mailboxes.of(target).copy(copy);
+      if (copy !== null) await sendCopy(target, copy);
+      else await forgetMailbox(target);
       return copy?.version ?? ("copyVersion" in call ? call.copyVersion : 0);
     },
     settle: (_owner, { target }, version) => dropCopyCallsUpTo(target, version),
@@ -417,6 +454,9 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (only === undefined) await outbox.carryAll(DIRECTORY);
     else await outbox.carryTo(DIRECTORY, only);
   }
+
+  const deletedMailboxWaits = () =>
+    sql.all("SELECT seq FROM outbox o WHERE owner = ? AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = o.target) LIMIT 1", DIRECTORY).length > 0;
 
   const copyWaitsFor = (account: AccountId) => sql.all("SELECT seq FROM outbox WHERE owner = ? AND target = ? LIMIT 1", DIRECTORY, account).length > 0;
 
@@ -536,12 +576,23 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
   const verifyPerson = opts.clerk ? createVerifier(opts.clerk, now) : null;
 
-  function personFor(call: Call): Caller {
+  function signedIn(call: Call): Person {
     if (!verifyPerson) throw new HttpError(401, "unauthorized", "this relay has no sign-in; use an agent's token");
     const who = call.person;
     if (who === null || who instanceof TokenError) throw new HttpError(401, "sign_in_refused", `the sign-in was not accepted: ${who?.message ?? "not a token"}`);
+    return who;
+  }
+
+  /**
+   * The account of the person who signed in. Only `signUp` makes one for an email that has none.
+   * Any other request answers no_account, so an app that is still signed in elsewhere does not
+   * bring back an account that the person deleted.
+   */
+  function personFor(call: Call, signUp = false): Caller {
+    const who = signedIn(call);
     const email = parseEmail(who.email);
     const existing = accountByEmail(email);
+    if (!existing && !signUp) throw new HttpError(404, "no_account", "This email has no account on this relay. To create one, update Modelhum to the latest version, then sign out and sign in again.");
     if (existing) {
       const first = (existing.verified_at ?? null) === null;
       sql.tx(() => {
@@ -575,8 +626,12 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     return signsIn(call) ? personFor(call) : authenticate(call);
   }
 
-  function authenticatePerson(call: Call): Caller {
+  function personOnly(call: Call): void {
     if (call.bearer.startsWith("hk_")) throw new HttpError(403, "person_only", "this is for the person, signed in to the Modelhum app; an agent's token does not open it");
+  }
+
+  function authenticatePerson(call: Call): Caller {
+    personOnly(call);
     return personFor(call);
   }
 
@@ -1206,6 +1261,34 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     return json(200, { state: "removed", agents: gone.length });
   }
 
+  /**
+   * The person deletes their account. In one transaction, its copy and those of the others who
+   * see it are queued, and then each row that the directory keeps for it goes, with the contact
+   * requests to its email. Its copy call then finds no copy, so its mailbox forgets what it holds,
+   * and the answer waits for that as for any copy (rule S-4). Another request for an account that
+   * is gone answers no_account and makes none. The directory keeps nothing that names a deleted
+   * account, so it cannot tell whose mailbox has yet to forget: while any deleted account's mailbox
+   * has yet to forget, the request answers that the change waits. A new sign-in with the same email
+   * makes a new account.
+   */
+  function deleteAccount(call: Call): Response {
+    personOnly(call);
+    const account = accountByEmail(parseEmail(signedIn(call).email));
+    bodyOf(call);
+    if (!account) {
+      if (deletedMailboxWaits()) throw changeWaits();
+      return json(200, { state: "deleted" });
+    }
+    const id = account.id as AccountId;
+    sql.tx(() => {
+      queueNewCopies([id, ...showing(id).map((other) => other.id)], { others: false });
+      for (const [table, column] of ACCOUNT_COLUMNS) sql.run(`DELETE FROM ${table} WHERE ${column} = ?`, id);
+      sql.run("DELETE FROM contact_requests WHERE to_email = ?", account.email);
+    });
+    call.asker = id;
+    return json(200, { state: "deleted" });
+  }
+
   function requestContact(call: Call): Response {
     const me = authenticateEither(call);
     const email = parseEmail(bodyOf(call).email);
@@ -1270,6 +1353,13 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
   function personProfile(call: Call): Response {
     return json(200, personView(copyOf(authenticatePerson(call))));
+  }
+
+  /** The person signed in: their account, which this makes when their email has none. */
+  function signUp(call: Call): Response {
+    personOnly(call);
+    bodyOf(call);
+    return json(200, personView(copyOf(personFor(call, true))));
   }
 
   function facts(url: URL): PageFacts {
@@ -1461,6 +1551,9 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //   POST /v1/agents/invites/cancel either { id } -> { state: "cancelled" }   404 no_such_invite
   //   POST /v1/agents/remove     either  { device, agent } -> { state: "removed" }
   //   POST /v1/agents/remove-all person  {} -> { state: "removed", agents: n }   every agent of the account, on all devices
+  //   POST /v1/accounts/delete   person  {} -> { state: "deleted" }   the account, its agents, contacts and requests, and its mailbox.
+  //                              Also for an account that is gone. 503 change_waits while its mailbox, or that of any
+  //                              deleted account, has yet to forget.
   //   POST /v1/agents/rename     either  { device, agent, to } -> { state: "renamed", ...AGENT }
   //   POST /v1/agents/default    either  { device, agent } -> { state: "default", ...AGENT }   the email now reaches it
   //   POST /v1/agents/move       agent   { device, machine: MACHINE } -> { state: "moved", ...AGENT }
@@ -1525,6 +1618,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //                              is kept as closed, and a first message on it gets 409 thread_taken.
   //   GET  /v1/messages/<id>     agent   -> MESSAGE & (CONTENT | PLAIN)
   //   POST /v1/messages/<id>/read  agent -> { state: "read" }
+  //   POST /v1/person            person  {} -> creates a missing account at sign-in and returns its profile
   //   GET  /v1/person            person  -> { email, name, agents: AGENT[] }
   //
   // A machine without an agent asks the person for one on a relay with sign-in (rule A-18), and
@@ -1599,11 +1693,13 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (method === "GET" && (path === "/terms" || path === "/privacy")) return legalText(path === "/terms" ? opts.legal?.terms : opts.legal?.privacy);
     if (path.startsWith("/v1/")) checkProtocol(request, call.bearer);
     if (method === "GET" && path === "/v1/person") return personProfile(call);
+    if (method === "POST" && path === "/v1/person") return signUp(call);
     if (method === "POST" && path === "/v1/accounts") return createAccount(call);
     if (method === "GET" && path === "/v1/agents") return listAgents(call);
     if (method === "POST" && path === "/v1/agents") return createAgent(call);
     if (method === "POST" && path === "/v1/agents/remove") return removeAgent(call);
     if (method === "POST" && path === "/v1/agents/remove-all") return removeAllAgents(call);
+    if (method === "POST" && path === "/v1/accounts/delete") return deleteAccount(call);
     if (method === "POST" && path === "/v1/agents/rename") return renameAgent(call);
     if (method === "POST" && path === "/v1/agents/default") return setDefault(call, "identity");
     if (method === "POST" && path === "/v1/agents/move") return moveAgent(call);

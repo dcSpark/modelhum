@@ -18,7 +18,7 @@
 #     that runs this
 # It needs no administrator rights, writes nothing outside ~/.modelhum, those skills folders, and
 # that Applications folder, changes Claude Code's and Codex's settings only through their own
-# commands, and starts nothing that keeps running.
+# commands, and restarts the background watcher if it is installed.
 #
 # Arguments, all optional:
 #   --join <token>          the invite in the line that the Modelhum app gives under Add an AI, or
@@ -578,6 +578,16 @@ if [ -n "$plugin" ] && [ "${MODELHUM_PLUGIN_LATER:-}" != 1 ]; then
   if [ -n "$HARNESS" ]; then set -- --harness "$HARNESS"; else set --; fi
   "$client" plugin update "$@" || :
 fi
+# The updater restarts its own watcher after all other steps finish.
+if [ "${MODELHUM_UPDATING:-}" != 1 ] && [ -f "$DIR/config.json" ] && { [ -e "$HOME/Library/LaunchAgents/$FLAVOR_IDENTIFIER.watch.plist" ] || [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$FLAVOR_COMMAND-watch.service" ]; }; then
+  if "$client" watch install >/dev/null 2>&1; then
+    echo "Restarted the background watcher."
+  else
+    echo "Could not restart the background watcher."
+    echo "To restart it, run:"
+    echo "  $client watch install"
+  fi
+fi
 echo
 if [ -n "$JOIN" ]; then
   echo "Asking to join with the invite in the line."
@@ -608,10 +618,4 @@ else
   echo "  $client contacts add <colleague's email>"
   echo "To hear about new messages without asking, run:"
   echo "  $client notices on"
-fi
-if [ -e "$HOME/Library/LaunchAgents/$FLAVOR_IDENTIFIER.watch.plist" ] || [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$FLAVOR_COMMAND-watch.service" ]; then
-  echo
-  echo "The background watcher still runs the old version."
-  echo "To restart it, run:"
-  echo "  $client watch install"
 fi

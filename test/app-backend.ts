@@ -58,11 +58,18 @@ export function fakeClerk(people: Record<string, string> = {}) {
     asked: [] as string[],
     /** Whether the app was told to forget the client's token, as at sign-out. */
     forgotten: false,
+    /** The people whose account the app deleted. */
+    deleted: [] as string[],
     /** How long a token lasts. The app asks for a new one 15 seconds before a token ends. */
     tokenSeconds: 60,
     /** The session ends at the service, as when its lifetime is over. */
     endSession() {
       session = null;
+    },
+    /** The person signed in earlier, as a session that the app finds when it starts. */
+    signedInBefore(email: string) {
+      people[email] ??= email;
+      begin(email);
     },
     async ask({ method, path, query = {}, form = {} }: { method: string; path: string; query?: Record<string, string>; form?: Record<string, string> }): Promise<HttpAnswer> {
       fake.asked.push(`${method} ${path}`);
@@ -71,7 +78,13 @@ export function fakeClerk(people: Record<string, string> = {}) {
       const made = attempt === undefined ? undefined : attempts.get(attempt);
       switch (route) {
         case "GET /environment":
-          return { status: 200, body: JSON.stringify({ user_settings: { social: { oauth_google: { enabled: true }, oauth_github: { enabled: true }, oauth_discord: { enabled: false } } } }) };
+          return {
+            status: 200,
+            body: JSON.stringify({
+              user_settings: { social: { oauth_google: { enabled: true }, oauth_github: { enabled: true }, oauth_discord: { enabled: false } } },
+              display_config: { user_profile_url: "https://accounts.service.test/user" },
+            }),
+          };
         case "GET /client":
           return { status: 200, body: JSON.stringify({ response: client(), client: null }) };
         case "POST /client/sign_ins": {
@@ -114,6 +127,14 @@ export function fakeClerk(people: Record<string, string> = {}) {
         case "POST /client/sessions/sess_ID/remove":
           session = null;
           return answer({ status: "removed" });
+        case "DELETE /me": {
+          if (!session || query._clerk_session_id !== session.id) return refuse(404, "resource_not_found", "No such session.");
+          const { email } = session;
+          delete people[email];
+          fake.deleted.push(email);
+          session = null;
+          return answer({ object: "user", deleted: true });
+        }
         default:
           return refuse(404, "resource_not_found", `The stand-in has no ${route}.`);
       }
@@ -126,6 +147,8 @@ export function fakeClerk(people: Record<string, string> = {}) {
 export interface Instead {
   clerk?: ReturnType<typeof fakeClerk>;
   builtInRelay?: string;
+  /** What the program gives as the way back from a sign-in service. Null, the app's own address, when not set. */
+  signInReturn?: string;
   /** Each tray that the app sets, newest last. */
   trays?: Tray[];
   /** Each problem that the window reports, newest last. */
@@ -183,6 +206,9 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
     },
     async clerkForget() {
       if (instead.clerk) instead.clerk.forgotten = true;
+    },
+    async signInReturn() {
+      return instead.signInReturn ?? null;
     },
     async open(url) {
       // As the client does: the address goes to the file that stands in for the browser.
@@ -301,6 +327,7 @@ export interface WindowServer {
 /** Serves the built window, and each run's stand-in at /backend/<run>/<what it asks>. */
 export async function windowServer(): Promise<WindowServer> {
   const runs = new Map<string, Backend>();
+  const pending = new Set<Promise<unknown>>();
   const server: Server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://window");
     const asked = /^\/backend\/([a-z0-9]+)\/([a-zA-Z]+)$/.exec(url.pathname);
@@ -309,12 +336,17 @@ export async function windowServer(): Promise<WindowServer> {
       const what = asked[2]!;
       if (!backend || typeof backend[what] !== "function" || what === "listen") return response.writeHead(404).end();
       let body = "";
-      for await (const piece of request) body += piece;
+      let task: Promise<unknown> | undefined;
       try {
-        const answer = await backend[what](...(JSON.parse(body) as unknown[]));
+        for await (const piece of request) body += piece;
+        task = backend[what](...(JSON.parse(body) as unknown[]));
+        pending.add(task);
+        const answer = await task;
         return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer ?? null));
       } catch (problem) {
         return response.writeHead(500, { "content-type": "text/plain" }).end(problem instanceof Error ? problem.message : String(problem));
+      } finally {
+        if (task) pending.delete(task);
       }
     }
     // A file of the built window, and nothing outside its folder.
@@ -335,10 +367,11 @@ export async function windowServer(): Promise<WindowServer> {
     page(env, section, action, instead = {}, mode = "picture") {
       return pageFor(standIn(env, { mode, section, action }, instead));
     },
-    close: () =>
-      new Promise<void>((resolve) => {
-        server.closeAllConnections();
-        server.close(() => resolve());
-      }),
+    async close() {
+      const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+      server.closeAllConnections();
+      await closed;
+      await Promise.allSettled(pending);
+    },
   };
 }

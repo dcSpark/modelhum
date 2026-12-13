@@ -22,6 +22,9 @@ pub const HOME: &str = env!("FLAVOR_HOME");
 /// The relay of a build that names none.
 pub const RELAY: &str = env!("FLAVOR_RELAY");
 
+/// Where Clerk sends the browser back to after Google or GitHub. The app listens there.
+pub const SIGN_IN_RETURN: &str = env!("FLAVOR_SIGN_IN_RETURN");
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -43,6 +46,7 @@ mod tests {
             ("FLAVOR_COMMAND", super::COMMAND),
             ("FLAVOR_HOME", super::HOME),
             ("FLAVOR_RELAY", super::RELAY),
+            ("FLAVOR_SIGN_IN_RETURN", super::SIGN_IN_RETURN),
         ] {
             assert_eq!(given.get(name), Some(&value), "{name}");
         }

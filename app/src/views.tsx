@@ -1635,6 +1635,7 @@ function Settings() {
   const status = state.status;
   const update = state.update;
   const [restoring, setRestoring] = useState(false);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState<string | null>(null);
   const confirmation = model.signOutConfirmation;
   useEffect(() => {
@@ -1666,8 +1667,13 @@ function Settings() {
             <span className="select cut">{state.email}</span>
             {state.signedIn ? <Pill text="Signed in" tone="good" /> : model.relayHasSignIn && <Pill text="Not signed in" />}
             <span className="spacer" />
+            {model.accountPage !== null && (
+              <button type="button" className="button quiet" onClick={() => void model.manageAccount()}>
+                Manage account
+              </button>
+            )}
             {state.signedIn && (
-              <button type="button" className="button quiet" disabled={state.resetting} onClick={() => void askToSignOut()}>
+              <button type="button" className="button quiet" disabled={state.resetting || state.deletingAccount} onClick={() => void askToSignOut()}>
                 Sign out
               </button>
             )}
@@ -1817,6 +1823,17 @@ function Settings() {
           </button>
         </div>
       </Card>
+      {model.canDeleteAccount && (
+        <Card>
+          <div className="row" style={{ gap: 12 }}>
+            <span className="label fill">Delete account</span>
+            {state.deletingAccount && <Spinner />}
+            <button type="button" className="button quiet danger-text" disabled={state.deletingAccount} onClick={() => setDeleting(model.deletionConfirmation)}>
+              Delete
+            </button>
+          </div>
+        </Card>
+      )}
       <div className="row" style={{ justifyContent: "center", gap: 14, marginTop: 4 }}>
         <span className="tertiary" style={{ fontSize: 12 }}>
           Made with love by Shinkai Foundation
@@ -1829,6 +1846,15 @@ function Settings() {
         </button>
       </div>
       {reading && <MarkdownSheet markdown={LEGAL[reading]} close={() => setReading(null)} />}
+      {deleting && deleting === model.deletionConfirmation && (
+        <Question
+          title={`Delete the account for ${state.email}?`}
+          text={`This deletes your account, your agents on all computers, your contacts, and your messages on the relay. It also removes your Modelhum keys and conversations from ${here(platform)}. You cannot undo this.`}
+          confirm={{ title: "Delete account", run: () => void model.deleteAccount(deleting) }}
+          danger
+          close={() => setDeleting(null)}
+        />
+      )}
       {signingOut !== null && signingOut === confirmation && (
         <Question
           title={`Sign out of ${state.email}?`}

@@ -35,6 +35,16 @@ const onlyWithPictures =
         ? "the window is not built: (cd app && npm run build)"
         : false;
 
+let browser: Promise<Browser> | null = null;
+let served: Promise<WindowServer> | null = null;
+after(async () => {
+  try {
+    await (await browser)?.close();
+  } finally {
+    await (await served)?.close();
+  }
+});
+
 const { machine } = relayAndMachines();
 type Machine = ReturnType<typeof machine>;
 
@@ -54,13 +64,6 @@ const saveShot = async (page: { shot: () => Promise<Buffer> }, name: string) => 
   mkdirSync(SHOTS, { recursive: true });
   writeFileSync(join(SHOTS, `${name}.png`), await page.shot());
 };
-
-let browser: Promise<Browser> | null = null;
-let served: Promise<WindowServer> | null = null;
-after(async () => {
-  await (await browser)?.close();
-  await (await served)?.close();
-});
 
 test("types and model parse unified group channels without breaking 1:1 payloads", () => {
   const now = Date.UTC(2026, 10, 20, 12);

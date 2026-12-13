@@ -1,7 +1,9 @@
 // Signing a person in with Clerk, the way a native app does: the app's own screen asks, and
 // Clerk's Frontend API does the work. Google, GitHub or Discord sign the person in on their own
-// page, in the person's browser, and come back to the app through its address,
-// io.dcspark.modelhum://callback. A code by email stays in the app.
+// page, in the person's browser, and come back to the app at an address on this computer that the
+// program listens at (Backend.signInReturn), or else through the app's own address,
+// io.dcspark.modelhum://callback. The program gives either as that address. A code by email stays
+// in the app.
 //
 // A native app is known to Clerk by a client token, which stands for every sign-in made with it.
 // The program around the window keeps that token in the system's keychain and adds it to each
@@ -11,7 +13,7 @@
 import type { Backend } from "./backend.ts";
 import { FLAVOR } from "../../client/src/flavor.ts";
 
-/** Where a sign-in service sends the person back to. The app is registered for this address. */
+/** The app's own address, which the program also gives the way back from a sign-in service as. The app is registered for it. */
 export const CALLBACK = `${FLAVOR.identifier}://callback`;
 
 /** The services the app offers, in the order it shows them, when the Clerk application has them on. */
@@ -55,6 +57,16 @@ interface Attempt {
   first_factor_verification?: { status: string; external_verification_redirect_url?: string | null; error?: { code: string; message: string; long_message?: string } | null } | null;
 }
 
+/** An address that the browser may open: https only, as it comes from an answer of the sign-in service. */
+function webPage(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    return new URL(value).protocol === "https:" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The part of a token that says when it ends, in milliseconds. Zero when it cannot be read. */
 function endOf(jwt: string): number {
   try {
@@ -71,6 +83,7 @@ export class ClerkSignIn {
   private readonly key: string;
   private session: Session | null = null;
   private offered: Provider[] = [];
+  private page: string | null = null;
   /** The sign-in that a service is asked about, until the person comes back from it. */
   private waiting: string | null = null;
   private held: { jwt: string; until: number } | null = null;
@@ -88,15 +101,25 @@ export class ClerkSignIn {
     return this.session !== null;
   }
 
+  get sessionId(): string | null {
+    return this.session?.id ?? null;
+  }
+
   providers(): Provider[] {
     return this.offered;
   }
 
+  /** The page where the person manages their account at the sign-in service, as Clerk names it. null when it names none. */
+  get accountPage(): string | null {
+    return this.page;
+  }
+
   /** Asks Clerk what it offers and whether this app is signed in already. */
   async load(): Promise<void> {
-    const environment = await this.ask<{ user_settings?: { social?: Record<string, { enabled?: boolean }> } }>("GET", "/environment");
+    const environment = await this.ask<{ user_settings?: { social?: Record<string, { enabled?: boolean }> }; display_config?: { user_profile_url?: unknown } }>("GET", "/environment");
     const social = environment.user_settings?.social ?? {};
     this.offered = KNOWN.filter((provider) => social[`oauth_${provider.id}`]?.enabled === true);
+    this.page = webPage(environment.display_config?.user_profile_url);
     await this.ask("GET", "/client");
     this.told = this.signedIn;
   }
@@ -109,6 +132,15 @@ export class ClerkSignIn {
     if (typeof answer.jwt !== "string") throw new Error("The sign-in service gave no token.");
     this.held = { jwt: answer.jwt, until: endOf(answer.jwt) - 15_000 };
     return answer.jwt;
+  }
+
+  /** Deletes the user of the given session, and refuses when that session is no longer the one signed in. */
+  async deleteUser(sessionId: string): Promise<void> {
+    if (this.session?.id !== sessionId) throw new Error("The sign-in changed.");
+    await this.ask("DELETE", "/me", { query: { _clerk_session_id: sessionId } });
+    this.end();
+    await this.backend.clerkForget(this.key);
+    this.tell();
   }
 
   async signOut(): Promise<void> {
@@ -125,7 +157,8 @@ export class ClerkSignIn {
 
   /** Google, GitHub or Discord. The service's own page opens in the person's browser, and `callback` finishes it. */
   async withProvider(provider: Provider["id"]): Promise<void> {
-    const attempt = await this.ask<Attempt>("POST", "/client/sign_ins", { form: { strategy: `oauth_${provider}`, redirect_url: CALLBACK } });
+    const back = (await this.backend.signInReturn()) ?? CALLBACK;
+    const attempt = await this.ask<Attempt>("POST", "/client/sign_ins", { form: { strategy: `oauth_${provider}`, redirect_url: back } });
     const page = attempt.first_factor_verification?.external_verification_redirect_url;
     if (!page) throw new Error("The sign-in service gave no page to sign in on.");
     this.waiting = attempt.id;

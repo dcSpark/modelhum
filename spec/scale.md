@@ -142,6 +142,8 @@ interface Mailbox {
   send(tokenHash: string, outgoing: Outgoing): Promise<Reply>;
   /** Removes the messages that are kept no longer, and tries again what its outbox holds. */
   cleanup(): Promise<void>;
+  /** From the directory, for a deleted account: deletes some of what the mailbox holds, and tells its peers. true once nothing is left. */
+  forget(): Promise<boolean>;
 }
 
 interface Mailboxes {
@@ -156,6 +158,7 @@ The data that passes between them:
 - **A delivery** is the message as the sender's mailbox stored it, with the agents it found for both ends, and when the sender's copy made the two accounts contacts. **A receipt** names a message and its reader's account, and says when it was delivered and read, or that it reaches nobody. **A change to a channel** names its thread and the account that changed it, and says when it closes or that it is gone.
 - **The outbox** is one table for every call from one part to another that must not be lost: a copy, a delivery that was not confirmed, receipts, and a change to a channel. A part writes the call in the transaction of its own change, makes it at once, and forgets it when the call returns. Each write first asks the part's host to wake it within the hour, so that a call that never returns is tried again. The calls from one owner to one mailbox go in the order they were written, and one at a time, so a close that follows a join waits for it, and a send and cleanup do not carry one delivery at once while an attempt holds it. An attempt that fails, or that gets no answer in 15 seconds, stops the calls after it to that mailbox until the next attempt, which the next request to that mailbox or cleanup makes.
 - **A channel's route** is kept by each of its two accounts, with the other account named. A send checks the routes of both mailboxes, so when both ends close a channel at once, the earlier time holds for what is sent. When an agent is removed, its account's mailbox drops the routes of that agent and tells the mailbox at each route's other end.
+- **An account's deletion** (`POST /v1/accounts/delete`) takes each row of the directory that names the account, and queues the copies of the account and of the accounts that see it, in one transaction. The account's copy call then finds no copy, so the carrier calls `forget` on its mailbox until it answers true. Each call deletes at most 500 rows of each table: the copy first, so that no token opens the mailbox, then the routes, with a change to each channel's other end, the records, with a receipt that says it reaches nobody for each message that was not read, and the calls that wait to deliver. The other accounts' records of a message stay until it expires. The answer waits for the account's own mailbox as rule S-4 says.
 
 [relay/src/edge.ts](../relay/src/edge.ts) holds the one routing rule for both hosts, and remembers which account each token belongs to. [relay/src/parts.ts](../relay/src/parts.ts) puts the directory and every mailbox on one database, as the container runs them on its one file (S-9). On Cloudflare, from stage 3, `Mailboxes.of` gives the stub of the account's own object, `MailboxObject`, which the Worker, the directory and the other mailboxes call by RPC, and a watcher's socket by `fetch`. The directory's object, `RelayObject`, is reached by the name `relay`.
 

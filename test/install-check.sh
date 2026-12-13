@@ -18,7 +18,8 @@ sha256() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi
 }
 
-unset XDG_CONFIG_HOME
+unset XDG_CONFIG_HOME MODELHUM_HOME
+export MODELHUM_SERVICE_DRY_RUN=1 MODELHUM_SENTRY_DSN=off MODELHUM_AUTO_UPDATE=off
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -83,7 +84,7 @@ if [ "${1:-}" = --both ]; then
   (cd "$release" && sha256 * > checksums.txt)
   home="$work/home"
   mkdir -p "$home/.claude" "$home/.grok" "$home/.hermes" "$home/Library/LaunchAgents" "$home/.config/systemd/user"
-  # Production's watcher runs, and dev's does not.
+  # A leftover service file without a configured account cannot start a watcher.
   use_flavor production
   touch "$home/Library/LaunchAgents/$FLAVOR_WATCH_LABEL.plist" "$home/.config/systemd/user/$FLAVOR_WATCH_UNIT"
 
@@ -145,7 +146,10 @@ if [ "${1:-}" = --both ]; then
   done
   echo "ok: both flavors are installed in one home, each with its own client, skills and app, and an install of one leaves the other's files as they were"
 
-  echo "$said_production" | grep -qx "The background watcher still runs the old version."
+  if echo "$said_production" | grep -q "background watcher"; then
+    echo "FAILED: tried to restart a watcher without a setup" >&2
+    exit 1
+  fi
   if echo "$said_production" | grep -E "modelhum-dev|Modelhum Dev|Modelhum-Dev" >/dev/null; then
     echo "FAILED: the production install named dev's things" >&2
     exit 1
@@ -155,7 +159,7 @@ if [ "${1:-}" = --both ]; then
     exit 1
   fi
   echo "$said_dev" | grep -Fqx "  $home/.modelhum-dev/bin/modelhum-dev setup --email <your email>"
-  echo "ok: each flavor's install prints only its own names, and sees only its own watcher"
+  echo "ok: each flavor's install prints only its own names, and skips a watcher without a setup"
   exit 0
 fi
 
@@ -178,7 +182,10 @@ mkdir -p "$work/home/Library/LaunchAgents" "$work/home/.config/systemd/user"
 touch "$work/home/Library/LaunchAgents/$FLAVOR_WATCH_LABEL.plist" "$work/home/.config/systemd/user/$FLAVOR_WATCH_UNIT"
 said=$(HOME="$work/home" MODELHUM_DOWNLOAD_BASE="file://$work/release" sh install.sh)
 echo "$said"
-echo "$said" | grep -q "^The background watcher still runs the old version.$"
+if echo "$said" | grep -q "background watcher"; then
+  echo "FAILED: tried to restart a watcher without a setup" >&2
+  exit 1
+fi
 echo "$said" | grep -q "^  .*$FLAVOR_COMMAND notices on$"
 "$work/home/$client" version >/dev/null
 if [ -n "$app" ]; then

@@ -544,11 +544,22 @@ function render() {
   return offerFresh();
 }
 
+// The person signed in on this page, which makes their account when their email has none.
+let signedUp = null;
+function signUp() {
+  signedUp ??= ask("/v1/person", {}).catch((e) => {
+    signedUp = null;
+    throw e;
+  });
+  return signedUp;
+}
+
 // A person whose account has agents can remove all of them, to set machines up again from nothing.
 async function offerFresh() {
   $("fresh").hidden = true;
   $("fresh-confirm").hidden = true;
   if (answered || !window.Clerk.session) return;
+  if (!(await signUp().then(() => true, () => false))) return;
   const response = await fetch("/v1/agents", { headers: { authorization: "Bearer " + (await window.Clerk.session.getToken()) } }).catch(() => null);
   if (!response || !response.ok) return;
   const agents = (await response.json()).agents;
@@ -589,6 +600,7 @@ async function look(code, note) {
   say(note);
   const current = () => entered === code;
   try {
+    await signUp();
     const found = await ask("/v1/links/look", { code });
     if (!current()) return;
     shown = { code, address: found.address, maxAgents: found.maxAgents ?? found.agents.length, terms: found.terms === true };
