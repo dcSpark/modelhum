@@ -3696,6 +3696,7 @@ test("account deletion: a room update that comes after the account's mailbox for
   let reached: Mailboxes | null = null;
   const { call, now } = start({ sql, clerk, reachMailboxes: (mailboxes) => (reached = mailboxes) });
   const ana = signedIn(now, ANA);
+  await signUp(call, ana);
   const anaId = (await accountOf(call, await addAgent(call, ana, "claude"))) as AccountId;
   const roomRefs = () => sql.all("SELECT owner FROM room_refs WHERE owner = ?", anaId).length;
   const wake = { thread: newId("thr"), seq: 1, closesAt: null, membersCount: 2, mode: "group", agents: [`${ANA}/ana/claude`] };
