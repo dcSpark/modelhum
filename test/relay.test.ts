@@ -3610,6 +3610,8 @@ test("account deletion: the answer says that the change waits until the account'
   const waits = await call("POST", "/v1/accounts/delete", { token: ana, body: {} });
   assert.deepEqual([waits.status, waits.body.error], [503, "change_waits"]);
   assert.deepEqual(held(), [1, 1, 1], "her mailbox holds what it held");
+  const again = await call("POST", "/v1/accounts/delete", { token: ana, body: {} });
+  assert.deepEqual([again.status, again.body.error], [503, "change_waits"], "a repeated request also waits for her mailbox");
 
   lost.down.delete(`forget ${anaId}`);
   lost.down.add(`channel ${bobId}`);
