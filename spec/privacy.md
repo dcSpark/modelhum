@@ -63,7 +63,8 @@ A computer joins the person's account by a line that the person copies on a mach
 - **P-19 (model).** The line's secret leaves the inviting machine only in the line: the relay gets its hash, and a request carries only a proof made with it.
 - **P-20 (model).** The new computer pins the agents that the signed statement lists, with the keys and at the addresses that the statement gives, and takes nothing from the parts of the answer that no signature covers. The inviting machine lists only its own agents, whose keys it made, so what the new computer sends them, the relay cannot read, though it keeps the new agent's token.
 - **P-21 (model).** The inviting agent signs an approval only when the person presses Approve on that request, so no agent joins on the new computer's side without it.
-- **P-22 (model).** A line is approved once: the inviting machine forgets its secret when it signs an approval, when the line runs out, and when the person cancels it, and it does not show a request again under an id that the person declined, so a declined or expired request never leads to a joined computer. The relay can show the same keys again as a new request, and approving that is a new Approve.
+- **P-22 (model).** A line is approved once: the inviting machine forgets its secret before it signs an approval, when the line runs out, and when the person cancels it, and it does not show a request again under an id that the person declined, so a declined or expired request never leads to a joined computer. The relay can show the same keys again as a new request, and approving that is a new Approve.
+- **P-24 (model).** When the person gives the line privately to the intended computer, the inviting machine saves both keys from the authenticated request at the approved address before sending its approval. On acceptance the new computer has saved the signing and encryption keys of the inviting agent from the signed list. The relay can withhold a reply, so the inviter may remember an approved peer even if setup never finishes.
 
 ## Messages from before this
 
@@ -159,7 +160,7 @@ The model is the inviting machine, the person who answers in its app, and a new 
 
 It cannot sign with an agent's keys, make an HMAC without the secret, get the secret back from its hash or from an HMAC, or find other keys with the line's fingerprint. The new computer asks up to twice, with new keys or with the ones it had. The line can run out. The inviting machine holds keys for a third agent of the account that it got from the relay on first use, and they are the relay's own.
 
-No step can be taken more than twice, so the model has no history longer than eight steps, and the checker looks at every history: 1,636 states, in about four seconds. These hold in all of them:
+The checker explores 4,696 states including the separate case where the relay gets the line. For the private handoff alone, `--step=secureStep --invariant=authenticatedPairs` checks P-24 directly across 884 states. Each run includes all prefixes, including a stop between saving the keys and sending approval.
 
 | Rule | What holds |
 | --- | --- |
@@ -169,6 +170,7 @@ No step can be taken more than twice, so the model has no history longer than ei
 | P-20 | The new computer pins the inviting machine's agents with their own keys, as the line's agent signed them, and never keys of the relay's |
 | P-21 | Every approval, and every joined computer, is for a request that the person approved |
 | P-22 | Nothing is signed for a request that the person declined, or after the line ran out, a line is approved once, and no computer joins by a request that the person declined |
+| P-24 | With a private invitation, both machines authenticate both peer keys. The inviter saves them before publication and the new computer saves them before use. |
 
 Each of these was also checked the other way, with one of the clients' decisions taken out of the model or changed: no check of the fingerprint, of the signature, of the join, or of the keys; a proof that is not checked, or checked only for its secret; the signer pinned at the address that the relay gives for it; keys listed that the inviting machine got from the relay; a declined request shown again; the secret kept after the line was used, or after it ran out; and the secret as the invite's id. The checker finds a broken rule for each of these 12. Two checks break no rule when they are taken out, and the model says why. The check of the statement's invite: the new keys and the join already tie an approval to one request. The box key in the fingerprint: the new computer takes the keys it pins from the signed statement, not from the signer that the answer names. When it pins the signer as the answer gives it, a fingerprint of the signing key alone lets the relay put in its own box key, and the checker finds that.
 
@@ -180,6 +182,6 @@ npx --yes @informalsystems/quint@0.33.1 run spec/joining.qnt --invariant=relayNe
 
 CI runs both, and fails if the first finds a broken rule or the second stops finding the history.
 
-The model's decisions are pure definitions, named so that a test can run its histories against the client, as `test/trust-replay.test.ts` does for keys: `fingerprint`, `inviteId`, `requestOf` and `proofOf` for what the line and a request carry, `checkProof` and `verify` for `modelhum agents joins`, `shows`, `approvable`, `listedAgents` and `statementFor` for `modelhum agents approve`, and `checkApproval` and `pinsOf` for `modelhum setup --invite`. That test is not written yet. P-19 is about what the messages carry, so it also has to check that nothing the client sends the relay holds the secret.
+[The replay](../test/join-replay.test.ts) compares both computers’ decisions with the TypeScript client, including real proofs, signatures and the keys each side saves. [The local two-computer test](../test/client.test.ts) checks the saved peers at publication and after acceptance, then exercises encrypted messages in both directions. Run the [pairing check](../.agents/skills/verify-mutual-pairing/SKILL.md) to repeat both checks.
 
-What the joining model leaves out: the names, the machine id, and the program in a request, which the proof covers as it covers the keys; the statement's kind, email, device and agent; the token and the address in the answer, which no signature covers, so the new computer should take its address from the statement; a second machine of the person's, where a request shows as made elsewhere; the relay's refusals, such as a device name that is taken, which [addresses.qnt](addresses.qnt) has; the keys that the inviting machine's agents use for the new agent, which they get from the relay on first use (P-7), though the inviting machine approved them; and the cryptography itself.
+The model uses fixed full addresses. It represents the authenticated device and agent as one label and abstracts the machine ID, program, token, file operations, registration retries and cryptographic algorithms. It covers one live invitation and a prior approval. It does not establish delivery, concurrent setup, later renames, or possession of a decryption key by a dishonest endpoint.

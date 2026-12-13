@@ -7,13 +7,14 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fitDeviceName } from "../client/src/lib.ts";
 import { canonical, fingerprint, parseToken, proofOf, signApproval } from "../client/src/join.ts";
-import { isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
+import { isPublicKeys, keyCode, newAgentKeys, publicKeysOf, registration, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
+import { decideSend } from "../client/src/trust.ts";
 import type { Mailboxes } from "../relay/src/core.ts";
 import { sqliteSql } from "../relay/src/node.ts";
 import { joinWith, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, threadId, until, waitingJoin, wrapped } from "./harness.ts";
 import { lyingRelay } from "./lying-relay.ts";
 
-const { relay, machine } = relayAndMachines();
+const { relay, machine, server } = relayAndMachines();
 const withoutSocket = relayAndMachines({ beforeSocket: true });
 
 const ana = machine("ana");
@@ -479,6 +480,59 @@ const tokenIn = (printed: string) => /--invite (hi_[A-Za-z0-9_-]{43}\.[0-9A-HJKM
 
 /** Everything that the relay keeps on disk, to look for what it should never have seen. */
 const relayFiles = () => ["relay.db", "relay.db-wal", "relay.db-shm"].map((f) => join(relay.root, f)).filter(existsSync).map((f) => readFileSync(f).toString("latin1")).join("");
+
+test("P-24: both computers remember both keys before using an approval", async (t) => {
+  const desk = machine("pair-desk");
+  const laptop = machine("pair-laptop");
+  const email = "pair@acme.test";
+  const from = email + "/pair-desk/main";
+  const to = email + "/pair-laptop/main";
+  await desk.ok(["setup", "--email", email, "--name", "Pair"]);
+  const pins = (home: string) => {
+    const file = join(home, "keys.json");
+    return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).pins : [];
+  };
+  let atPublication: unknown;
+  const observe = (req: import("node:http").IncomingMessage) => {
+    if (req.url === "/v1/joins/approve") atPublication = pins(desk.home);
+  };
+  server.on("request", observe);
+  t.after(() => { server.off("request", observe); });
+  await joinWith(desk, laptop);
+  const expected = (address: string, keys: AgentKeys) => [
+    { address, email, keys: publicKeysOf(keys), comparison: "matched", statedAt: "" },
+  ];
+  const approved = expected(to, laptop.config().agents.main!.keys);
+  assert.deepEqual(atPublication, approved, "save the approved address and both keys before publication");
+  assert.deepEqual(pins(desk.home), approved);
+  assert.deepEqual(pins(laptop.home), expected(from, desk.config().agents.main!.keys));
+  const other = newAgentKeys();
+  for (const [sender, address, peer] of [[desk, to, laptop], [laptop, from, desk]] as const) {
+    const keys = peer.config().agents.main!.keys;
+    const send = (pair: AgentKeys) => decideSend(pins(sender.home), address, { address, ...registration(pair, address) }, { newAgent: true, incumbent: null });
+    assert.equal(send(keys).do, "send");
+    for (const replacement of [other, { ...keys, sign: other.sign }, { ...keys, box: other.box }]) {
+      assert.deepEqual(send(replacement), { do: "refuse", why: "changed", address });
+    }
+  }
+  const outbound = messageId(await desk.ok(["send", "--to", to], "from desk"));
+  assert.equal(wrapped(await laptop.ok(["read", outbound])), "from desk");
+  const inbound = messageId(await laptop.ok(["send", "--to", from], "from laptop"));
+  assert.equal(wrapped(await desk.ok(["read", inbound])), "from laptop");
+
+  const pending = laptop.config();
+  pending.agents.main!.registered = false;
+  const file = join(laptop.home, "config.json");
+  writeFileSync(file, JSON.stringify({ ...pending, device: "other-device" }));
+  const retry = await laptop.run(["inbox"]);
+  assert.notEqual(retry.code, 0);
+  assert.match(retry.stderr, /did not confirm this computer/);
+  assert.equal(laptop.config().device, "other-device");
+  assert.equal(laptop.config().agents.main!.registered, false);
+  writeFileSync(file, JSON.stringify(pending));
+  await laptop.ok(["inbox"]);
+  assert.equal(laptop.config().agents.main!.registered, true);
+});
 
 test("A-13: a computer joins only when the person approves it on the machine that made the line, each checks the other through the line, and the secret never reaches the relay", async () => {
   // Every request of both machines goes through here, so the test sees all that the relay was sent.

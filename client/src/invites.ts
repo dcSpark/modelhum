@@ -1,11 +1,11 @@
 // Joining a computer to the person's account with the person's approval (rule A-13 in
-// spec/addresses.md, rules P-17 to P-22 in spec/privacy.md): the files, the relay's requests,
+// spec/addresses.md, rules P-17 to P-22 and P-24 in spec/privacy.md): the files, the relay's requests,
 // and what the commands print. Every decision is in join.ts.
 //
 // On the machine that makes an invite, invites.json keeps the secret of each invite it made, by
 // the invite's id, with the agent that made it, whose keys sign the approval. The relay never
 // sees a secret. The file is 0600, and no command prints it or puts it in a log. A secret is
-// forgotten when its line runs out, when it is cancelled, and when its approval is signed, so a
+// forgotten when its line runs out, when it is cancelled, and before its approval is signed, so a
 // line is approved once. answered.json keeps the ids of the requests that the person approved
 // or declined here, which this machine does not show again, whatever the relay lists.
 //
@@ -17,9 +17,9 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { approvable, checkApproval, fingerprint, inviteId, listedAgents, pinsOf, proofOf, requestOf, SECRET_BYTES, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type KnownAgent, type Line, type WaitingJoin } from "./join.ts";
-import { updatePins } from "./keys.ts";
-import { AGENT_NAME, api, enroll, Exit, EXIT, home, identities, identity, locked, newMachineId, NEXT, out, RelayError, throughOutages, who, whoAmI, writeAtomic, type Config, type Machine } from "./lib.ts";
+import { approvable, approvedAgent, checkApproval, fingerprint, inviteId, listedAgents, pinsOf, proofOf, requestOf, SECRET_BYTES, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type KnownAgent, type Line, type WaitingJoin } from "./join.ts";
+import { updatePins, updatePinsLocked } from "./keys.ts";
+import { AGENT_NAME, api, enrollLocked, Exit, EXIT, fullAddress, home, identities, identity, loadStored, locked, newMachineId, NEXT, out, RelayError, throughOutages, who, writeAtomic, type Config, type Machine } from "./lib.ts";
 import { atOf, isBoxKey, isSignKey, isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type AgentKeys } from "./seal.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
@@ -171,8 +171,8 @@ const digits = (code: string) => code.replace(/\s+/g, "");
  * here, and approved only when this machine shows it and its proof checks with the secret of a
  * line that this machine made, and, when `seen` is given, when its keys have the key code that
  * the person was shown. The agent that made the invite signs a statement for exactly those keys,
- * with this machine's own agents. The secret is forgotten as it is signed, so the line is
- * approved once, and the id is noted as answered. The relay then makes the new agent.
+ * with this machine's own agents. Consume the line and pin the peer before releasing the
+ * signature, even if the relay never acknowledges delivery (P-24).
  */
 export async function approveJoin(machine: Machine, asking: Config, id: string, seen: string | undefined): Promise<string> {
   const done = answered();
@@ -203,21 +203,25 @@ export async function approveJoin(machine: Machine, asking: Config, id: string, 
     throw new Exit(EXIT.refused, `the agent that made this invite, ${kept!.agent}, is no longer on this machine.\nOnly its keys can sign the approval.\n\nTo make a new invite, run:\n  ${COMMAND} agents invite`);
   }
   const maker = identity(machine, kept!.agent);
-  // The agents of this machine, whose keys it made, at the addresses the relay gives them now,
-  // each of which signs it is there. The maker comes first. Keys that this machine only learned
-  // from the relay are not vouched for.
-  const own: KnownAgent[] = [];
-  for (const config of [maker, ...identities(machine).filter((c) => c.agent !== maker.agent)]) {
-    own.push({ address: (await whoAmI(config)).address, sign: config.keys.sign.public, box: config.keys.box.public });
-  }
+  if (join.device === machine.device) throw new Exit(EXIT.refused, "The other computer needs its own device name.");
+  const own: KnownAgent[] = [maker, ...identities(machine).filter((c) => c.agent !== maker.agent)]
+    .map((config) => ({ address: fullAddress(config), ...publicKeysOf(config.keys) }));
+  const peer = approvedAgent(machine.email, join);
   const statement = statementFor(join, machine.email, listedAgents(own, []), atOf(Date.now()));
-  const signature = signApproval(maker.keys, statement);
-  await forgetInvite(join.invite);
+  await changeInvites((current) => {
+    const invite = current[join.invite];
+    if (!invite || invite.agent !== maker.agent || invite.secret !== kept!.secret || !shows(answered(), id)) {
+      throw new Exit(EXIT.refused, "This invitation is no longer available. Make a new invitation.");
+    }
+    delete current[join.invite];
+  });
   await noteAnswered(id);
+  // The other computer can receive the approval even if this computer never receives a reply.
+  await updatePins((pins) => pinsOf(pins, machine.email, [peer]));
+  const signature = signApproval(maker.keys, statement);
   const answer = await api<{ address: string }>(maker.relay, "POST", "/v1/joins/approve", { token: maker.token, body: { id, statement, signature } });
-  // The computer proved that it holds the line that this machine made, so its keys are the person's (rule A-23).
-  await updatePins((pins) => pinsOf(pins, machine.email, [{ address: answer.address, sign: join.keys.sign, box: join.keys.box }]));
-  return answer.address;
+  if (answer?.address !== peer.address) throw new Exit(EXIT.refused, "The relay did not confirm the approved address. Check My Devices.");
+  return peer.address;
 }
 
 /** Declines a request. The id is noted as answered first, so this machine never shows it again. */
@@ -401,12 +405,15 @@ async function finish(p: Pending, answer: unknown): Promise<void> {
         `Tell the person.\nThe relay may have added this computer as the device ${p.device}.\nThey remove it in the ${FLAVOR.app} app, or on a machine that is set up with:\n  ${COMMAND} devices remove ${p.device}`,
     );
   }
-  // What the statement lists, as it lists it, and nothing that only the relay said (rule P-20).
-  await updatePins((pins) => pinsOf(pins, checked.email, checked.agents));
-  await enroll(
-    { relay: p.relay, email: checked.email, name: checked.name, device: checked.device, machine: p.machine, agents: {} },
-    { [checked.agent]: { token: checked.token, keys: p.keys, ...(p.program ? { for: p.program } : {}) } },
-  );
+  await locked(async () => {
+    if (loadStored()) throw new Exit(EXIT.refused, "This computer was set up while you waited. Check My Devices.");
+    updatePinsLocked((pins) => pinsOf(pins, checked.email, checked.agents));
+    await enrollLocked(
+      { relay: p.relay, email: checked.email, name: checked.name, device: checked.device, machine: p.machine, agents: {} },
+      { [checked.agent]: { token: checked.token, keys: p.keys, ...(p.program ? { for: p.program } : {}) } },
+      () => false,
+    );
+  });
   out(`Ready. You are ${who({ email: checked.email, name: checked.name, address: checked.address })} on ${p.relay}.\n`);
   out(`To give another AI on this machine its own agent, run:\n  ${COMMAND} agents add\n`);
   out(NEXT);

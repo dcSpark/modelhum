@@ -469,10 +469,16 @@ async function settleLocked(stored: Stored, chosen?: string, signal?: AbortSigna
   if (stored.device === undefined) stored.upgradedAt ??= Date.now();
   let gone: RelayError | null = null;
   const asked = new Map<LocalAgent, Me>();
-  for (const agent of Object.values(stored.agents)) {
+  for (const [name, agent] of Object.entries(stored.agents)) {
     if (stored.device !== undefined && agent.keys && agent.registered) continue;
     try {
-      asked.set(agent, await api<Me>(stored.relay, "GET", "/v1/me", { token: agent.token, signal }));
+      const me = await api<Me>(stored.relay, "GET", "/v1/me", { token: agent.token, signal });
+      // An invite already bound these keys to a device and agent, including on registration retries.
+      if (stored.device && stored.machine && agent.keys &&
+          (me.email !== stored.email || me.device !== stored.device || me.agent !== name || me.machine !== stored.machine || me.old)) {
+        throw new Exit(EXIT.refused, "The relay did not confirm this computer’s address. No keys were registered.");
+      }
+      asked.set(agent, me);
     } catch (e) {
       if (!(e instanceof RelayError && e.status === 401)) throw e;
       gone = e;

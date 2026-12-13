@@ -156,6 +156,11 @@ export interface KnownAgent {
  */
 export const listedAgents = (own: readonly KnownAgent[], _known: readonly KnownAgent[]): KnownAgent[] => own.map((a) => ({ address: a.address, sign: a.sign, box: a.box }));
 
+/** The peer approved by the inviter, from the authenticated request and the local account. */
+export function approvedAgent(email: string, request: JoinRequest): KnownAgent {
+  return { address: `${email}/${request.device}/${request.agent}`, sign: request.keys.sign, box: request.keys.box };
+}
+
 /** What the inviting agent signs: this join, for these keys, at this full address, and the inviting machine's own agents. */
 export interface ApprovalStatement {
   kind: "join-approval";
@@ -248,7 +253,8 @@ export function checkApproval(expected: Expected, answer: unknown): ApprovalChec
   const { statement, signature, signer } = approval;
   const keys = signer as Partial<PublicKeys> | null;
   if (!text(statement) || !text(signature) || !isSignature(signature) || typeof keys !== "object" || keys === null || !isSignKey(keys.sign) || !isBoxKey(keys.box)) return refuse("form");
-  if (fingerprint({ sign: keys.sign, box: keys.box }) !== expected.fingerprint) return refuse("fingerprint");
+  const maker = { sign: keys.sign, box: keys.box };
+  if (fingerprint(maker) !== expected.fingerprint) return refuse("fingerprint");
   if (!signatureHolds(keys.sign, Buffer.from(statement, "utf8"), signature)) return refuse("signature");
 
   let s: Partial<ApprovalStatement>;
@@ -267,6 +273,14 @@ export function checkApproval(expected: Expected, answer: unknown): ApprovalChec
     text(s.email) && FULL.test(`${s.email}/${s.device}/${s.agent}`) &&
     Array.isArray(s.agents) && s.agents.every(known) && s.agents.every((k) => k.address.split("/")[0] === s.email);
   if (!fits) return refuse("statement");
+  const agents = s.agents!;
+  if (!agents.some((agent) => sameKeys(agent, maker)) ||
+      new Set(agents.map((a) => a.address)).size !== agents.length ||
+      new Set(agents.map((a) => a.sign)).size !== agents.length ||
+      new Set(agents.map((a) => a.box)).size !== agents.length ||
+      agents.some((a) => a.address.split("/")[1] === r.device || a.sign === r.keys.sign || a.box === r.keys.box)) {
+    return refuse("statement");
+  }
   return {
     ok: true, email: s.email!, device: s.device!, agent: s.agent!, address: `${s.email}/${s.device}/${s.agent}`,
     agents: s.agents!.map((k) => ({ address: k.address, sign: k.sign, box: k.box })), token: a.token, name: text(a.name) ? a.name : "",
