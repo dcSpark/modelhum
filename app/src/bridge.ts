@@ -21,6 +21,7 @@ export function bridgeBackend(run: string): Backend {
     clerk: ask("clerk"),
     passkey: ask("passkey"),
     clerkForget: ask("clerkForget"),
+    signInReturn: ask("signInReturn"),
     open: ask("open"),
     reveal: ask("reveal"),
     log: ask("log"),

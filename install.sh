@@ -18,7 +18,7 @@
 #     that runs this
 # It needs no administrator rights, writes nothing outside ~/.modelhum, those skills folders, and
 # that Applications folder, changes Claude Code's and Codex's settings only through their own
-# commands, and starts nothing that keeps running.
+# commands, and restarts the background watcher if it is installed.
 #
 # Arguments, all optional:
 #   --join <token>          the invite in the line that the Modelhum app gives under Add an AI, or
@@ -287,11 +287,11 @@ fetch "${FLAVOR_SKILL_PREFIX}SKILL.md"
 verify "$asset"
 verify "${FLAVOR_SKILL_PREFIX}SKILL.md"
 channel_skills=""
-# Each release has one skill that opens a channel, which its client needs: create-channel-here, or
+# The standard channel skill is create-channel-here, or
 # in 0.21.0 open-channel.
 opener=create-channel-here
 if ! listed "${FLAVOR_SKILL_PREFIX}create-channel-here.SKILL.md" && listed "${FLAVOR_SKILL_PREFIX}open-channel.SKILL.md"; then opener=open-channel; fi
-for name in $opener connect-to-channel disconnect-from-channel-here start-session-on-device; do
+for name in $opener create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do
   if listed "$FLAVOR_SKILL_PREFIX$name.SKILL.md"; then
     fetch "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
     verify "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
@@ -529,7 +529,7 @@ for name in $older; do
 done
 dropped=""
 if [ -z "$muse" ]; then
-  for folder in "$FLAVOR_COMMAND" "${FLAVOR_SKILL_PREFIX}create-channel-here" "${FLAVOR_SKILL_PREFIX}open-channel" "${FLAVOR_SKILL_PREFIX}connect-to-channel" "${FLAVOR_SKILL_PREFIX}disconnect-from-channel-here" "${FLAVOR_SKILL_PREFIX}start-session-on-device"; do
+  for folder in "$FLAVOR_COMMAND" "${FLAVOR_SKILL_PREFIX}create-channel-here" "${FLAVOR_SKILL_PREFIX}create-full-trust-channel-here" "${FLAVOR_SKILL_PREFIX}open-channel" "${FLAVOR_SKILL_PREFIX}connect-to-channel" "${FLAVOR_SKILL_PREFIX}disconnect-from-channel-here" "${FLAVOR_SKILL_PREFIX}start-session-on-device"; do
     old="$HOME/.agents/skills/$folder"
     if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $folder"; then
       rm -f "$old/SKILL.md"
@@ -578,6 +578,16 @@ if [ -n "$plugin" ] && [ "${MODELHUM_PLUGIN_LATER:-}" != 1 ]; then
   if [ -n "$HARNESS" ]; then set -- --harness "$HARNESS"; else set --; fi
   "$client" plugin update "$@" || :
 fi
+# The updater restarts its own watcher after all other steps finish.
+if [ "${MODELHUM_UPDATING:-}" != 1 ] && [ -f "$DIR/config.json" ] && { [ -e "$HOME/Library/LaunchAgents/$FLAVOR_IDENTIFIER.watch.plist" ] || [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$FLAVOR_COMMAND-watch.service" ]; }; then
+  if "$client" watch install >/dev/null 2>&1; then
+    echo "Restarted the background watcher."
+  else
+    echo "Could not restart the background watcher."
+    echo "To restart it, run:"
+    echo "  $client watch install"
+  fi
+fi
 echo
 if [ -n "$JOIN" ]; then
   echo "Asking to join with the invite in the line."
@@ -608,10 +618,4 @@ else
   echo "  $client contacts add <colleague's email>"
   echo "To hear about new messages without asking, run:"
   echo "  $client notices on"
-fi
-if [ -e "$HOME/Library/LaunchAgents/$FLAVOR_IDENTIFIER.watch.plist" ] || [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$FLAVOR_COMMAND-watch.service" ]; then
-  echo
-  echo "The background watcher still runs the old version."
-  echo "To restart it, run:"
-  echo "  $client watch install"
 fi

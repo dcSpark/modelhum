@@ -29,6 +29,8 @@
 //   delete <thread-id>|<message-id>               removes it from this computer, as the person confirmed it
 //   close-channel <channel-id> [<when>]           closes or leaves a channel, now or at <when>: 1h, 1d, or 2026-11-20T18:00
 //   factory-reset                                 Restore to factory settings, as the person confirmed it
+//   manage-account                                opens the person's account page at the sign-in service
+//   delete-account                                deletes the person's account, as the person confirmed it
 //   finish-onboarding                             leaves the setup screen for Devices
 //   close-notice                                  closes the notice under One more step
 //   open-add-device                               opens Add device, in Devices
@@ -163,6 +165,12 @@ export async function perform(model: AppModel, action: string, values: string[])
     case "factory-reset":
       await model.factoryReset();
       break;
+    case "manage-account":
+      await model.manageAccount();
+      break;
+    case "delete-account":
+      await model.deleteAccount();
+      break;
     case "export-logs":
       await model.exportLogs();
       break;
@@ -222,6 +230,12 @@ export async function perform(model: AppModel, action: string, values: string[])
     case "sign-out":
       await model.signOut();
       break;
+    case "sign-out-here":
+      await model.signOutHere();
+      break;
+    case "set-up-for-signed-in":
+      await model.setUpForSignedIn();
+      break;
     case "set-relay": {
       const target = value(0);
       if (target === "") return unknown("set-relay takes default or a relay URL");
@@ -247,6 +261,7 @@ export function seen(model: AppModel): Record<string, unknown> {
   return {
     relay: state.relay,
     signedIn: state.signedIn,
+    setUpForAnother: model.setUpForAnother ?? "",
     relayHasSignIn: model.relayHasSignIn,
     email: state.email ?? "",
     device: status?.device ?? "",

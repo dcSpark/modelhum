@@ -115,6 +115,8 @@ export interface Backend {
   passkey(request: { publishableKey: string; ceremony: "get" | "create"; options: string }): Promise<string | null>;
   /** Forgets the token that says which client this is, when the person signs out. */
   clerkForget(publishableKey: string): Promise<void>;
+  /** Where Google or GitHub sends the browser back to: an address on this computer that the program listens at, or null when it cannot listen. */
+  signInReturn(): Promise<string | null>;
   /** Opens an address in the person's browser. Under test it is written to MODELHUM_OPEN_FILE instead. */
   open(url: string): Promise<void>;
   /** Shows a file in the system's file manager. */

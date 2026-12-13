@@ -39,6 +39,8 @@ export interface Flavor {
   worker: string;
   /** The key in the downloads bucket that names the newest release of this flavor. */
   latest: string;
+  /** Where Clerk sends the browser back to after Google or GitHub: the app listens there, on this computer only. */
+  signInReturn: string;
   /** What comes before a skill's name where both flavors put skills: a release's files and a program's skills folder. */
   skillPrefix: string;
   /** The launchd label of the watcher. */
@@ -73,6 +75,7 @@ export function flavorNamed(name: string): Flavor {
     installFrom: row.site ?? row.relay,
     worker: row.worker,
     latest: row.latest,
+    signInReturn: row.signInReturn,
     skillPrefix: flavor === "production" ? "" : `${row.command}-`,
     watchLabel: `${row.identifier}.watch`,
     watchUnit: `${row.command}-watch.service`,
@@ -87,6 +90,7 @@ export function flavorNamed(name: string): Flavor {
 export const SKILLS = [
   { name: "modelhum", file: "SKILL.md" },
   { name: "create-channel-here", file: "create-channel-here.SKILL.md" },
+  { name: "create-full-trust-channel-here", file: "create-full-trust-channel-here.SKILL.md" },
   { name: "connect-to-channel", file: "connect-to-channel.SKILL.md" },
   { name: "disconnect-from-channel-here", file: "disconnect-from-channel-here.SKILL.md" },
   { name: "start-session-on-device", file: "start-session-on-device.SKILL.md" },

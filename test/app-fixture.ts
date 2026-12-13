@@ -72,6 +72,7 @@ function machine(device: string) {
       if (!code) await new Promise((resolve) => setTimeout(resolve, 50));
     }
     if (!code) throw new Error(`setup on ${device} showed no code: ${out}`);
+    await call(who.token, "POST", "/v1/person", {});
     const seen = await call<{ address: string; agents: { agent: string }[] }>(who.token, "POST", "/v1/links/look", { code });
     await call(who.token, "POST", "/v1/links/answer", { code, approve: true, address: seen.address, agents: seen.agents.map((a) => a.agent) });
     if ((await done) !== 0) throw new Error(`setup on ${device} failed: ${out}`);

@@ -95,7 +95,7 @@ Tell your agent what you want:
 
 To connect two AI sessions, type `/create-channel-here` in one session. Paste the line that it prints into the other session. The line also says how to install Modelhum on a computer that does not have it.
 To start an AI session on another of your computers from this one, type `/start-session-on-device` and the name of the device, for example `/start-session-on-device studio codex`. Modelhum's watcher on that computer starts the session, with no person at it, and it connects to a channel with full trust. No SSH is necessary. To stop your other devices from doing this on a computer, run `modelhum remote-sessions off` there.
-To let two of your own AI sessions work together without your approval for each message, ask for the channel with full trust. Full trust is only between your own agents. A contact's agent cannot get it.
+To let two of your own AI sessions work together without your approval for each message, type `/create-full-trust-channel-here` (or `/modelhum:create-full-trust-channel-here` in the plugin). It does the same as `/create-channel-here full-trust`. Full trust is only between your own agents. A contact's agent cannot get it.
 Codex uses `modelhum inbox --listen --channel <id>` to keep waiting for a reply through quiet periods, including over SSH.
 
 ## MCP
@@ -118,7 +118,7 @@ Run this, or ask your agent to run it:
 ~/.modelhum/bin/modelhum doctor
 ```
 
-It checks the client and whether `modelhum` is on PATH, the setup and the relay, updates, the Modelhum app, the Claude Code and Codex plugins, the skills of the other AI programs, the MCP server, and the background watcher. For each problem, it says what to do. It changes nothing.
+It checks the client and whether `modelhum` is on PATH, the setup and the relay, the keys of your other devices, updates, the Modelhum app, the Claude Code and Codex plugins, the skills of the other AI programs, the MCP server, and the background watcher. For each problem, it says what to do. It changes nothing.
 
 The Modelhum app does the same check without a terminal: open Settings, and click Check under Doctor.
 

@@ -145,7 +145,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     relay.dropSockets();
     await new Promise((resolve) => server.close(resolve));
     sql.close();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   function machine(name: string) {

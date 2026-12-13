@@ -167,6 +167,7 @@ pub async fn clerk(request: ClerkRequest) -> Result<HttpAnswer, String> {
     let method = match request.method.as_str() {
         "GET" => reqwest::Method::GET,
         "POST" => reqwest::Method::POST,
+        "DELETE" => reqwest::Method::DELETE,
         other => return Err(format!("the app does not send {other} requests")),
     };
     let plain = request.path.starts_with('/') && request.path.chars().all(|c| c.is_ascii_alphanumeric() || c == '/' || c == '_');

@@ -18,6 +18,7 @@ async function personAnswers(email: string, code: string, approve = true, ticked
     assert.equal(response.status, 200, `${path}: ${await response.clone().text()}`);
     return (await response.json()) as { address: string; device: string; agents: { agent: string; address: string }[] };
   };
+  await ask("/v1/person", {});
   const seen = await ask("/v1/links/look", { code });
   await ask("/v1/links/answer", { code, approve, address: seen.address, agents: ticked ?? seen.agents.map((a) => a.agent) });
   return seen;

@@ -20,6 +20,7 @@ async function answer(email: string, code: string, approve = true, ticked?: stri
     assert.equal(response.status, 200, `${path}: ${await response.clone().text()}`);
     return (await response.json()) as { address: string; agents: { agent: string }[] };
   };
+  await ask("/v1/person", {});
   const seen = await ask("/v1/links/look", { code });
   await ask("/v1/links/answer", approve ? { code, approve, address: seen.address, agents: ticked ?? seen.agents.map((a) => a.agent) } : { code, approve });
 }
@@ -43,7 +44,7 @@ const write = (file: string, text: string) => {
 };
 
 const skillOf = (who: Machine, folder: string, name = "modelhum") => join(who.userHome, folder, "skills", name, "SKILL.md");
-const CHANNEL_SKILLS = ["create-channel-here", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device"];
+const CHANNEL_SKILLS = ["create-channel-here", "create-full-trust-channel-here", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device"];
 
 test("A-18: a setup that stopped waiting finishes when the machine's status is looked at, once the person approved", { skip }, async () => {
   const kit = machine("kit");
@@ -118,6 +119,7 @@ test("A-19: an agent that belongs to no program is any program's until it has it
   const code = await until(() => CODE_SHOWN.exec(asking.output().stdout)?.[1], "the code");
   const person = signedIn(Date.now, "ned@acme.test", { name: "Ned" });
   const ask = (path: string, body: object) => fetch(`${relay.url}${path}`, { method: "POST", headers: { authorization: `Bearer ${person}`, "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json() as Promise<{ address: string }>);
+  await ask("/v1/person", {});
   const seen = await ask("/v1/links/look", { code });
   await ask("/v1/links/answer", { code, approve: true, address: seen.address, agents: ["helper"] });
   assert.equal((await asking.done).code, 0);

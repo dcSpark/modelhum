@@ -155,6 +155,8 @@ export interface Mailbox {
   watch(request: Request, tokenHash: string): Promise<Response>;
   send(tokenHash: string, outgoing: Outgoing): Promise<Reply>;
   cleanup(): Promise<void>;
+  /** Deletes some of what the mailbox of a deleted account holds, and tells its peers. true once nothing is left. Each call can be repeated. */
+  forget(): Promise<boolean>;
 }
 
 export interface Mailboxes {

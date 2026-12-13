@@ -17,7 +17,7 @@
 #     that runs this
 # It needs no administrator rights, writes nothing outside ~\.modelhum, those skills folders, and
 # the app's entry in the Start menu, changes Claude Code's and Codex's settings only through
-# their own commands, and starts nothing that keeps running.
+# their own commands, and restarts the background watcher if it is installed.
 #
 #   irm <relay address>/install.ps1 | iex
 #
@@ -246,11 +246,11 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     Confirm-ReleaseFile "${FlavorSkillPrefix}SKILL.md"
     # The skills that are one command each, which the release has when it is new enough.
     $channelSkills = @()
-    # Each release has one skill that opens a channel, which its client needs: create-channel-here, or
+    # The standard channel skill is create-channel-here, or
     # in 0.21.0 open-channel. The skill of the other kind goes.
     $opener = if (-not (Test-Listed "${FlavorSkillPrefix}create-channel-here.SKILL.md") -and (Test-Listed "${FlavorSkillPrefix}open-channel.SKILL.md")) { "open-channel" } else { "create-channel-here" }
     $older = if ($opener -eq "open-channel") { @("create-channel-here") } else { @("open-channel") }
-    foreach ($name in @($opener, "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device")) {
+    foreach ($name in @($opener, "create-full-trust-channel-here", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device")) {
       if (Test-Listed "$FlavorSkillPrefix$name.SKILL.md") {
         Get-ReleaseFile "$FlavorSkillPrefix$name.SKILL.md"
         Confirm-ReleaseFile "$FlavorSkillPrefix$name.SKILL.md"
@@ -422,7 +422,7 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     if ($muse) { $skills += Install-Skill ".agents\skills" }
     $dropped = $false
     if (-not $muse) {
-      foreach ($name in @($FlavorCommand) + @("create-channel-here", "open-channel", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device" | ForEach-Object { "$FlavorSkillPrefix$_" })) {
+      foreach ($name in @($FlavorCommand) + @("create-channel-here", "create-full-trust-channel-here", "open-channel", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device" | ForEach-Object { "$FlavorSkillPrefix$_" })) {
         $old = Join-Path $UserHome ".agents\skills\$name"
         $file = Join-Path $old "SKILL.md"
         if ((Test-Path -LiteralPath $file -PathType Leaf) -and ((Get-Content -LiteralPath $file -TotalCount 6) -ccontains "name: $name")) {
@@ -470,6 +470,22 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
       if ($Harness) { $pluginStep += @("--harness", $Harness) }
       & $client @pluginStep
     }
+    $run = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue
+    if (-not $updating -and $run -and $run.$FlavorWatchRunValue -and (Test-Path -LiteralPath (Join-Path $Dir "config.json") -PathType Leaf)) {
+      try {
+        & $client watch install 2>$null | Out-Null
+        $restarted = $LASTEXITCODE -eq 0
+      } catch {
+        $restarted = $false
+      }
+      if ($restarted) {
+        Write-Output "Restarted the background watcher."
+      } else {
+        Write-Output "Could not restart the background watcher."
+        Write-Output "To restart it, run:"
+        Write-Output "  $client watch install"
+      }
+    }
     Write-Output ""
     if ($Join) {
       # The line says whose this computer becomes. This computer asks to join, and waits until the
@@ -510,14 +526,6 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
       Write-Output "  $client contacts add <colleague's email>"
       Write-Output "To hear about new messages without asking, run:"
       Write-Output "  $client notices on"
-    }
-    # A watcher that was running before this install still runs the old client.
-    $run = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue
-    if ($run -and $run.$FlavorWatchRunValue) {
-      Write-Output ""
-      Write-Output "The background watcher still runs the old version."
-      Write-Output "To restart it, run:"
-      Write-Output "  $client watch install"
     }
     # With UAC on, a program that a PowerShell run as administrator starts also runs as
     # administrator, and Windows keeps programs that run as the person from reaching it. The Start

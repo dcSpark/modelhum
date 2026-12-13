@@ -28,12 +28,18 @@ async function started(name: string, instead: Instead): Promise<AppModel> {
   return model;
 }
 
+/** Signs in with an emailed code. Only a sign-in that finishes makes the account on the relay. */
+async function signIn(model: AppModel, service: ReturnType<typeof fakeClerk>, email: string): Promise<void> {
+  assert.equal(await model.clerk!.verify(await model.clerk!.sendCode(email), service.CODE), true);
+  await until(() => model.state.email === email, "the person's account");
+}
+
 test("passkeys: a signed-in person adds one, and then signs in with it", { skip }, async () => {
   const service = fakeClerk();
   const passkeys = fakeAuthenticator();
-  service.startSession("pia@acme.test");
   const model = await started("pia", { clerk: service, passkeys });
   try {
+    await signIn(model, service, "pia@acme.test");
     assert.deepEqual([model.state.signedIn, model.clerk!.offersPasskey(), model.launch.canUsePasskeys], [true, true, true]);
     assert.equal(await model.clerk!.addPasskey(), true);
     assert.equal(service.unfinished, 0);
@@ -57,9 +63,9 @@ test("passkeys: a person who closes the dialog is where they were, and Clerk kee
   const service = fakeClerk();
   const passkeys = fakeAuthenticator();
   passkeys.closes = true;
-  service.startSession("quin@acme.test");
   const model = await started("quin", { clerk: service, passkeys });
   try {
+    await signIn(model, service, "quin@acme.test");
     assert.equal(await model.clerk!.addPasskey(), false);
     assert.equal(service.unfinished, 0);
 
@@ -111,39 +117,52 @@ async function window(env: ReturnType<typeof environment>, instead: Instead): Pr
 }
 
 const buttons = (page: Page, within: string) => page.run<string[]>(`[...document.querySelectorAll(${JSON.stringify(`${within} button`)})].map((button) => button.textContent)`);
-async function press(page: Page, label: string): Promise<void> {
-  const at = (await buttons(page, "body")).indexOf(label);
-  assert.notEqual(at, -1, `no "${label}" button`);
-  await page.run(`document.querySelectorAll("body button")[${at}].click()`);
+async function press(page: Page, label: string, within = "body"): Promise<void> {
+  const at = (await buttons(page, within)).indexOf(label);
+  assert.notEqual(at, -1, `no "${label}" button in ${within}`);
+  await page.run(`document.querySelectorAll(${JSON.stringify(`${within} button`)})[${at}].click()`);
+}
+
+/** Sign out in Settings asks first. */
+async function signOut(page: Page): Promise<void> {
+  await press(page, "Sign out");
+  await eventually(async () => (await buttons(page, "[role=alertdialog]")).includes("Sign out"), "the question before the sign-out");
+  await press(page, "Sign out", "[role=alertdialog]");
+  await eventually(async () => (await buttons(page, "body")).includes("Sign in"), "the signed-out app");
 }
 
 test("passkeys: the window offers them only on a system that has them", { skip: onlyWithPictures }, async () => {
   const rio = await setUpMachine("rio", "rio@acme.test");
-  const service = fakeClerk();
-  service.startSession("rio@acme.test");
-  const page = await window(rio, { clerk: service, passkeys: fakeAuthenticator() });
+  const signedIn = () => {
+    const service = fakeClerk();
+    service.startSession("rio@acme.test");
+    return service;
+  };
+
+  // A system without passkeys, first: the sign-out further down takes the computer off the account.
+  const plain = await window(rio, { clerk: signedIn() });
+  await eventually(async () => (await buttons(plain, "body")).includes("Sign out"), "the signed-in app");
+  assert.ok(!(await buttons(plain, "body")).includes("Add a passkey"));
+  await plain.close();
+  const plainSignIn = await window(rio, { clerk: fakeClerk() });
+  await eventually(async () => (await buttons(plainSignIn, "body")).includes("Sign in"), "the signed-out app");
+  await press(plainSignIn, "Sign in");
+  await eventually(async () => (await buttons(plainSignIn, ".sign-in")).includes("Email me a code"), "the sign-in screen");
+  assert.ok(!(await buttons(plainSignIn, ".sign-in")).includes("Sign in with a passkey"));
+  await plainSignIn.close();
+
+  const page = await window(rio, { clerk: signedIn(), passkeys: fakeAuthenticator() });
   await eventually(async () => (await buttons(page, "body")).includes("Add a passkey"), "the button in Settings");
   await press(page, "Add a passkey");
   await eventually(() => page.run<boolean>(`document.body.textContent.includes("Passkey added.")`), "the passkey");
   await page.picture("passkey-added");
-  await press(page, "Sign out");
-  await eventually(async () => (await buttons(page, "body")).includes("Sign in"), "the signed-out app");
+  await signOut(page);
   await press(page, "Sign in");
   await eventually(async () => (await buttons(page, ".sign-in")).includes("Sign in with a passkey"), "the sign-in screen");
   await page.picture("passkey-sign-in");
   await press(page, "Sign in with a passkey");
-  await eventually(async () => (await buttons(page, "body")).includes("Sign out"), "the person signed in");
+  // Signed in again, the computer asks to come back to the account.
+  await eventually(async () => (await buttons(page, "body")).includes("Decline"), "the person signed in");
   assert.deepEqual(page.problems, []);
   await page.close();
-
-  // The same computer and service, on a system without passkeys.
-  const plain = await window(rio, { clerk: service });
-  await eventually(async () => (await buttons(plain, "body")).includes("Sign out"), "the signed-in app");
-  assert.ok(!(await buttons(plain, "body")).includes("Add a passkey"));
-  await press(plain, "Sign out");
-  await eventually(async () => (await buttons(plain, "body")).includes("Sign in"), "the signed-out app");
-  await press(plain, "Sign in");
-  await eventually(async () => (await buttons(plain, ".sign-in")).includes("Email me a code"), "the sign-in screen");
-  assert.ok(!(await buttons(plain, ".sign-in")).includes("Sign in with a passkey"));
-  await plain.close();
 });

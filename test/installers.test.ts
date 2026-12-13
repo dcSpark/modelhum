@@ -121,10 +121,39 @@ test("each flavor installs under its own names, and the two sit side by side in 
     assert.match(said[name]!, new RegExp(`^Installed the ${flavor.app} app at .*/${escape(installedApp)}\\.$`, "m"));
     assert.match(said[name]!, new RegExp(`^ {2}${escape(client)} setup --email <your email>$`, "m"));
   }
-  assert.match(said.production!, /^The background watcher still runs the old version\.$/m);
+  assert.doesNotMatch(said.production!, /background watcher/, "no account is set up");
   assert.doesNotMatch(said.dev!, /background watcher/, "production's watcher is not dev's");
   assert.doesNotMatch(said.production!, /xperimental/);
   assert.doesNotMatch(said.dev!, /\/\.modelhum\/|bin\/modelhum\b(?!-)|Modelhum (app|plugin|skills)/);
+});
+
+test("reinstall restarts only the installed watcher and leaves update restarts to the updater", () => {
+  for (const name of FLAVOR_NAMES) {
+    const flavor = flavorNamed(name);
+    const release = join(work, "restart-" + name);
+    addRelease(release, flavor);
+    writeFileSync(join(release, flavor.command + "-" + os + "-" + process.arch), [
+      "#!/bin/sh",
+      'if [ "$*" = "watch install" ]; then echo called >> "$HOME/watch.log"; exit "$WATCH_RESULT"; fi',
+      "echo 1.0.0",
+    ].join("\n"));
+    sumUp(release);
+    const home = join(work, "restart-home-" + name);
+    mkdirSync(join(home, flavor.home), { recursive: true });
+    writeFileSync(join(home, flavor.home, "config.json"), "{}");
+    mkdirSync(join(home, ".config/systemd/user"), { recursive: true });
+    writeFileSync(join(home, ".config/systemd/user", flavor.watchUnit), "");
+    const restart = (result: string, updating: string) => {
+      const done = install(INSTALLER, home, release, { MODELHUM_FLAVOR: name, WATCH_RESULT: result, MODELHUM_UPDATING: updating });
+      assert.equal(done.code, 0, done.out + done.err);
+      return done.out;
+    };
+    assert.match(restart("0", "0"), /Restarted the background watcher\./);
+    assert.doesNotMatch(restart("0", "1"), /background watcher/);
+    const failed = restart("3", "0");
+    assert.ok(failed.includes("Could not restart the background watcher.\nTo restart it, run:\n  " + join(home, flavor.home, "bin", flavor.command) + " watch install"));
+    assert.equal(readFileSync(join(home, "watch.log"), "utf8"), "called\ncalled\n");
+  }
 });
 
 test("on Windows, install.sh hands its flavor to install.ps1, also the one that a relay wrote in", () => {

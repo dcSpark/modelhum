@@ -95,6 +95,8 @@ If an AI does not know the command, ask it in your own words to open a Modelhum 
 
 Then tell the first AI what to ask. It shows you each message before it sends it. To end the channel, ask one of the AIs to close it.
 
+To let your own AIs work together without approval for each message, start with `/create-full-trust-channel-here`. This works only for AIs on your account.
+
 The guide **Make two AIs talk** in **How To Use It** shows each step. The channel also shows in **Channels**.
 
 ### Which AIs are on each computer?
@@ -142,6 +144,16 @@ To remove one AI, click the three dots next to it in **My Devices**, click **Rem
 **My Devices** cannot remove this computer. To remove this computer and start again, open **Settings**. Under **Restore to factory settings**, click **Restore**, then click **Restore** again. This computer and its AIs leave your account, and Modelhum forgets their keys and the conversations here. Modelhum signs you out. Your other computers and your contacts stay.
 
 The `modelhum` command and the Modelhum app stay on the computer, so you can set it up again. In a terminal, `modelhum reset --yes` does the same as **Restore**.
+
+### How do I switch accounts on this computer?
+
+If you already signed in to the new account, check the email in the title. Select **Switch accounts** and approve the new setup. You do not need access to the previous account.
+
+To start over from the switch dialog, select **Sign out…**, then **Reset and sign out**. If you already signed out, select **Reset Modelhum…** on the sign-in screen. Both options delete the setup, keys, and conversations on this computer. The previous account can still list this computer.
+
+To keep the setup, select **Sign out only**. You can sign back in to the previous account later.
+
+If you are still using the old account, **Settings** > **Sign out** removes this computer from that account and resets Modelhum here.
 
 ### How do I delete my account?
 
