@@ -1892,6 +1892,23 @@ test("settings: Manage account opens the person's page at the sign-in service, a
     assert.equal((await fetch(`${relay.url}/v1/me`, { headers: { authorization: `Bearer ${agent}`, ...PROTOCOL_HEADER } })).status, 401, "the relay knows the agent no more");
     assert.deepEqual((await contactsOfYan()).contacts, [], "nor the account");
     assert.equal((await model.clerk!.sendCode("zoe@acme.test")).kind, "sign-up", "the sign-in service knows the person no more");
+
+    const signIn = async (email: string) => assert.equal(await model.clerk!.verify(await model.clerk!.sendCode(email), service.CODE), true);
+    await signIn("zia@acme.test");
+    await until(() => model.state.signedIn, "the sign-in of Zia");
+    const relayAnswers = Promise.withResolvers<void>();
+    backend.http = async (request) => {
+      if (new URL(request.url).pathname === "/v1/accounts/delete") await relayAnswers.promise;
+      return http(request);
+    };
+    const deleting = model.deleteAccount();
+    await until(() => model.state.deletingAccount, "the deletion to start");
+    await model.signOut();
+    await signIn("zed@acme.test");
+    relayAnswers.resolve();
+    await deleting;
+    assert.deepEqual(service.deleted, ["zoe@acme.test"], "the sign-in of Zed, who signed in while the relay deleted Zia, stays");
+    assert.deepEqual([model.clerk!.signedIn, model.state.problem], [true, "The relay deleted your account, but the sign-in changed before the sign-in service deleted your sign-in.\n\nSign in to that account, and delete it again."]);
   } finally {
     model.stop();
   }
