@@ -203,7 +203,14 @@ export async function finish(): Promise<void> {
     }
     await sentry.flush(FLUSH_MS);
   })().catch(() => {});
+  await waitForDelivery(sent);
+}
+
+export async function waitForDelivery(sent: Promise<void>): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
-  await Promise.race([sent, new Promise<void>((resolve) => (timer = setTimeout(resolve, EXIT_MS)))]);
-  clearTimeout(timer);
+  try {
+    await Promise.race([sent, new Promise<void>((resolve) => (timer = setTimeout(resolve, EXIT_MS)))]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
