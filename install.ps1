@@ -246,11 +246,11 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     Confirm-ReleaseFile "${FlavorSkillPrefix}SKILL.md"
     # The skills that are one command each, which the release has when it is new enough.
     $channelSkills = @()
-    # Each release has one skill that opens a channel, which its client needs: create-channel-here, or
+    # The standard channel skill is create-channel-here, or
     # in 0.21.0 open-channel. The skill of the other kind goes.
     $opener = if (-not (Test-Listed "${FlavorSkillPrefix}create-channel-here.SKILL.md") -and (Test-Listed "${FlavorSkillPrefix}open-channel.SKILL.md")) { "open-channel" } else { "create-channel-here" }
     $older = if ($opener -eq "open-channel") { @("create-channel-here") } else { @("open-channel") }
-    foreach ($name in @($opener, "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device")) {
+    foreach ($name in @($opener, "create-full-trust-channel-here", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device")) {
       if (Test-Listed "$FlavorSkillPrefix$name.SKILL.md") {
         Get-ReleaseFile "$FlavorSkillPrefix$name.SKILL.md"
         Confirm-ReleaseFile "$FlavorSkillPrefix$name.SKILL.md"
@@ -422,7 +422,7 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     if ($muse) { $skills += Install-Skill ".agents\skills" }
     $dropped = $false
     if (-not $muse) {
-      foreach ($name in @($FlavorCommand) + @("create-channel-here", "open-channel", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device" | ForEach-Object { "$FlavorSkillPrefix$_" })) {
+      foreach ($name in @($FlavorCommand) + @("create-channel-here", "create-full-trust-channel-here", "open-channel", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device" | ForEach-Object { "$FlavorSkillPrefix$_" })) {
         $old = Join-Path $UserHome ".agents\skills\$name"
         $file = Join-Path $old "SKILL.md"
         if ((Test-Path -LiteralPath $file -PathType Leaf) -and ((Get-Content -LiteralPath $file -TotalCount 6) -ccontains "name: $name")) {

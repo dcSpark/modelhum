@@ -24,7 +24,7 @@ const json = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Json;
 
 const RULE = 'If this computer has both Modelhum and Modelhum Dev, use Modelhum Dev only when the person says "dev". Otherwise, use Modelhum.';
 const INTRO = "Modelhum Dev, the test version of Modelhum. ";
-const SKILL_NAMES = ["modelhum", "create-channel-here", "connect-to-channel", "disconnect-from-channel-here"];
+const SKILL_NAMES = ["modelhum", "create-channel-here", "create-full-trust-channel-here", "connect-to-channel", "disconnect-from-channel-here"];
 const KEYS: Record<Flavor, string> = { production: "modelhum@modelhum", dev: "modelhum-dev@modelhum-dev" };
 const HOMES: Record<Flavor, string> = { production: ".modelhum", dev: ".modelhum-dev" };
 
@@ -51,7 +51,7 @@ function release(flavor: Flavor): { folder: string; unpacked: string } {
 
 test("production's release is the committed plugin, and the skills of skill/ under their own names", { skip: onWindows }, () => {
   const { folder, unpacked } = release("production");
-  assert.deepEqual(readdirSync(folder).sort(), ["SKILL.md", "connect-to-channel.SKILL.md", "create-channel-here.SKILL.md", "disconnect-from-channel-here.SKILL.md", "modelhum-plugin.tar.gz", "start-session-on-device.SKILL.md"]);
+  assert.deepEqual(readdirSync(folder).sort(), ["SKILL.md", "connect-to-channel.SKILL.md", "create-channel-here.SKILL.md", "create-full-trust-channel-here.SKILL.md", "disconnect-from-channel-here.SKILL.md", "modelhum-plugin.tar.gz", "start-session-on-device.SKILL.md"]);
   for (const name of readdirSync(folder).filter((file) => file.endsWith(".md"))) assert.ok(readFileSync(join(folder, name)).equals(readFileSync(join(REPO, "skill", name))), name);
 
   const committed = [".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json", ...files(join(REPO, "plugins")).map((file) => `plugins/${file}`)].sort();
@@ -74,6 +74,7 @@ test("dev's release has the file names of the contract, and its loose skills are
   const loose: Record<string, [string, string]> = {
     "modelhum-dev-SKILL.md": ["modelhum", "modelhum-dev"],
     "modelhum-dev-create-channel-here.SKILL.md": ["create-channel-here", "modelhum-dev-create-channel-here"],
+    "modelhum-dev-create-full-trust-channel-here.SKILL.md": ["create-full-trust-channel-here", "modelhum-dev-create-full-trust-channel-here"],
     "modelhum-dev-connect-to-channel.SKILL.md": ["connect-to-channel", "modelhum-dev-connect-to-channel"],
     "modelhum-dev-disconnect-from-channel-here.SKILL.md": ["disconnect-from-channel-here", "modelhum-dev-disconnect-from-channel-here"],
     "modelhum-dev-start-session-on-device.SKILL.md": ["start-session-on-device", "modelhum-dev-start-session-on-device"],

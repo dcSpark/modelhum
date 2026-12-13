@@ -8,6 +8,7 @@ export function testRelease(tag = "v9.9.9") {
     [`modelhum-${process.platform}-${process.arch}`]: `#!/bin/sh\nprintf '%s\\n' '${tag.slice(1)}'\n`,
     "SKILL.md": "Modelhum skill for " + tag,
     "create-channel-here.SKILL.md": "Create a channel here",
+    "create-full-trust-channel-here.SKILL.md": "Create a full-trust channel here",
     "connect-to-channel.SKILL.md": "Connect to a channel",
     "disconnect-from-channel-here.SKILL.md": "Disconnect from a channel here",
     "start-session-on-device.SKILL.md": "Start a session on another device",
