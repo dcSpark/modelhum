@@ -7,7 +7,7 @@ export function group(v) {
 }
 export function state(v) {
   switch (v.phase) {
-    case "local": return "Local account shown"
+    case "local": return "Signed out"
     case "loading": return "Signed in"
     case "profile": return "Profile received"
     case "error": return "Contacts failed"
@@ -15,7 +15,7 @@ export function state(v) {
     case "preserved": return "Setup preserved"
     case "confirm": return "Confirm sign-out"
     case "expired": return "Session ended"
-    case "notice": return "Local email restored"
+    case "notice": return "Account hidden"
     case "stale": return "Late callback"
     case "interrupted": return "Session ended during check"
     case "blocked": return "Still signed in · no reset"

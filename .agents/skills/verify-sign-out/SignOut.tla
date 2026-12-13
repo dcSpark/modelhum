@@ -8,7 +8,7 @@ Init ==
     /\ phase = "local"
     /\ identity = "none"
     /\ contacts = "pending"
-    /\ shown = "local"
+    /\ shown = "none"
     /\ expired = FALSE /\ reset = FALSE /\ removed = FALSE
 
 \* identity is the test oracle, independent of what Settings displays.
@@ -48,15 +48,15 @@ Mismatch == shown # "local" \/ identity = "remote"
 SignOutOnly ==
     /\ phase = "ready" /\ Mismatch
     /\ phase' = "preserved"
-    /\ UNCHANGED <<identity, contacts, shown, expired, reset, removed>>
+    /\ shown' = "none"
+    /\ UNCHANGED <<identity, contacts, expired, reset, removed>>
 
 AskToSignOut ==
     /\ phase = "ready" /\ ~Mismatch
     /\ phase' = "confirm"
     /\ UNCHANGED <<identity, contacts, shown, expired, reset, removed>>
 
-\* syncSession clears the email. The signed-out refresh restores the local
-\* email. Exercise a late callback even though Settings closes the dialog.
+\* Exercise a late callback after the signed-out refresh hides the account.
 SessionEnds ==
     /\ phase = "confirm"
     /\ expired' = TRUE
@@ -66,7 +66,7 @@ SessionEnds ==
 
 ReadLocalStatus ==
     /\ phase = "expired"
-    /\ shown' = "local"
+    /\ shown' = "none"
     /\ phase' = "notice"
     /\ UNCHANGED <<identity, contacts, expired, reset, removed>>
 
@@ -100,7 +100,7 @@ EndDuringCheck ==
 RejectLateReply ==
     /\ phase = "interrupted"
     /\ phase' = "preserved"
-    /\ shown' = "local"
+    /\ shown' = "none"
     /\ UNCHANGED <<identity, contacts, expired, reset, removed>>
 
 
@@ -121,7 +121,8 @@ Finish ==
     /\ phase = "kept"
     /\ removed' = (~expired /\ ~Mismatch)
     /\ phase' = "finished"
-    /\ UNCHANGED <<identity, contacts, shown, expired, reset>>
+    /\ shown' = "none"
+    /\ UNCHANGED <<identity, contacts, expired, reset>>
 
 Done == phase \in {"preserved", "finished", "blocked"} /\ UNCHANGED vars
 
@@ -134,4 +135,5 @@ LiveConfirmation == reset => ~expired
 MatchingEmail == reset => identity # "other"
 MatchingRelay == reset => identity # "remote"
 OtherDeviceIntact == removed => identity = "owner"
+SignedOutEmailHidden == (expired \/ phase \in {"local", "preserved", "finished"}) => shown = "none"
 =============================================================================
