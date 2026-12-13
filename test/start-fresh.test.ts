@@ -11,7 +11,10 @@ type Answer = { status: number; body: { address: string; agents: { agent: string
 
 function person(email: string) {
   const token = signedIn(Date.now, email, { name: "Person" });
+  // The person signed in on the relay's page, which makes their account.
+  const signedUp = fetch(`${relay.url}/v1/person`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: "{}" });
   return async (path: string, body?: object): Promise<Answer> => {
+    await signedUp;
     const response = await fetch(`${relay.url}${path}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
     return { status: response.status, body: (await response.json()) as Answer["body"] };
   };

@@ -1,5 +1,5 @@
 import {
-  agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, fullAddress, fullAddressIn, HOW_TO_UPDATE, HttpError, internalError, json, keyHash, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
+  agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, fullAddress, fullAddressIn, HOW_TO_UPDATE, HttpError, internalError, json, keyHash, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
   reached, readJson, replyOf, olderRelayLeft, SOCKET_PATH, SOCKET_REFUSED, unknownToken, type AccountFacts, type AccountId, type Address, type ChannelPeerInfo, type ChannelPeersResult, type Contact, type Delivery,
   type Envelope, type FormerAgent, type Copy, type Mailbox, type Mailboxes, type OutboxEntry, type Outgoing, type OwnAgent, type PublicAgent, type PublicKeys,
   type Receipt, type Refusal, type Reply, type RoomRef, type Sealed, type Sql, type WakeNoLaterThan, type Watcher, type Watchers,
@@ -141,6 +141,8 @@ function knowing(copy: Copy): Known {
 
 const KNOWN_COPIES = 1000;
 
+const FORGET_ROWS = 500;
+
 interface Self {
   known: Known;
   account: AccountFacts;
@@ -159,6 +161,7 @@ interface MailboxOptions {
 export interface MailboxStore {
   mailboxes: Mailboxes;
   waiting(): number;
+  /** The accounts whose mailbox holds a copy, or calls to carry, as the mailbox of a deleted account can. */
   owners(): AccountId[];
   cleanupDue(owner: AccountId): number | null;
 }
@@ -796,8 +799,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     return json(200, { channels: rows.map((row) => ({ thread: row.thread, closesAt: row.closes_at })), rooms });
   }
 
-  async function closeChannel(me: Self, request: Request): Promise<Response> {
-    const owner = me.account.id;
+  async function closeChannel(owner: AccountId, tokenHash: string, request: Request): Promise<Response> {
     const body = await readJson(request);
     const thread = body.thread;
     if (typeof thread !== "string" || !/^thr_[0-9A-HJKMNP-TV-Z]{26}$/.test(thread)) throw new HttpError(400, "bad_thread", "thread is a channel's id, thr_ and 26 letters and digits");
@@ -805,6 +807,8 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     if (typeof at !== "number" || !Number.isSafeInteger(at) || at < now() - 60_000 || at > now() + 365 * DAY) throw new HttpError(400, "bad_time", "at is a time in milliseconds, from now to a year from now");
     const closesAt = Math.max(at, now());
     const told = sql.tx(() => {
+      // The account can be deleted while the body is read.
+      const me = authenticate(owner, tokenHash);
       const route = routeOf(owner, thread);
       // A channel that modelhum create-channel-here opened has no route until its first message. Its
       // closed route keeps the id, so that its line joins it no more (rule A-21).
@@ -838,7 +842,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     if (method === "GET" && path === "/v1/keys") return keysFor(me, url);
     if (method === "GET" && path === "/v1/sent") return sent(me, url);
     if (method === "GET" && path === "/v1/channels") return listChannels(me);
-    if (method === "POST" && path === "/v1/channels/close") return closeChannel(me, request);
+    if (method === "POST" && path === "/v1/channels/close") return closeChannel(owner, tokenHash, request);
     if (method === "GET" && message && !message[2]) {
       const row = messageFor(me, message[1]!);
       return json(200, { ...describe(row, me), ...contentOf(row, me) });
@@ -963,6 +967,8 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
         return { exists: true, isParticipant, selfChannel, peers: resolveAgents(ids, allowed) };
       },
       async roomWake(wake) {
+        // A room can resolve an account before it is deleted, and wake its mailbox after it forgot.
+        if (!hasCopy(owner)) return;
         const t = now();
         const lowerAgents = wake.agents.map((a) => a.toLowerCase());
         const agentsJson = JSON.stringify(lowerAgents);
@@ -1001,6 +1007,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
         const pendingJoins = wake.pendingJoins ?? 0;
         const latestJoin = wake.latestJoin ?? null;
         sql.tx(() => {
+          if (!hasCopy(owner)) return;
           const existing = sql.all<{ reads_json: string; promoted: number; last_seq: number }>(
             "SELECT reads_json, promoted, last_seq FROM room_refs WHERE owner = ? AND thread = ?",
             owner, wake.thread,
@@ -1069,15 +1076,51 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
         notify(owner);
         await outbox.carryAll(owner);
       },
+      async forget() {
+        const { told, done } = sql.tx(() => forgetSome(owner));
+        notify(owner);
+        await outbox.carry(owner, told);
+        return done;
+      },
     };
   }
+
+  /**
+   * One step of forgetting the mailbox of a deleted account, of at most FORGET_ROWS rows of each
+   * table. The copy goes first, so that no token opens the mailbox from then on. Each peer of a
+   * channel learns that the channel is gone, and each sender of a message that was not read learns
+   * that it reaches nobody. Only those calls stay in the outbox, until they are carried.
+   */
+  function forgetSome(owner: AccountId): { told: OutboxEntry[]; done: boolean } {
+    sql.run("DELETE FROM copies WHERE owner = ?", owner);
+    parsed.delete(owner);
+    const routes = sql.all<{ rowid: number; thread: string; peer: AccountId | null }>(`SELECT rowid AS rowid, thread, peer FROM channel_routes WHERE owner = ? LIMIT ${FORGET_ROWS}`, owner);
+    const told = routes.flatMap(({ thread, peer }) => (peer === NO_PEER ? [] : [outbox.post(owner, peer, { channel: { thread, by: owner, gone: true } })]));
+    const messages = sql.all<Pick<MessageRow, "id" | "from_account" | "to_account" | "read_at" | "undelivered"> & { rowid: number }>(
+      `SELECT rowid AS rowid, id, from_account, to_account, read_at, undelivered FROM messages WHERE owner = ? LIMIT ${FORGET_ROWS}`, owner,
+    );
+    const unread = messages.filter((row) => row.to_account === owner && row.read_at === null && row.undelivered === null);
+    told.push(...owe(owner, unread.map((row) => ({ sender: row.from_account, receipt: { id: row.id, reader: owner, agentRemoved: true } }))));
+    const deleted = (table: string, rows: { rowid: number }[]) => {
+      for (const { rowid } of rows) sql.run(`DELETE FROM ${table} WHERE rowid = ?`, rowid);
+      return rows.length;
+    };
+    const found =
+      deleted("channel_routes", routes) +
+      deleted("messages", messages) +
+      deleted("room_refs", sql.all<{ rowid: number }>(`SELECT rowid AS rowid FROM room_refs WHERE owner = ? LIMIT ${FORGET_ROWS}`, owner)) +
+      deleted("outbox", sql.all<{ rowid: number }>(`SELECT rowid AS rowid FROM outbox WHERE owner = ? AND json_extract(call, '$.deliver') IS NOT NULL LIMIT ${FORGET_ROWS}`, owner));
+    return { told, done: found === 0 };
+  }
+
+  const hasCopy = (owner: AccountId) => sql.all("SELECT owner FROM copies WHERE owner = ? LIMIT 1", owner).length > 0;
 
   const waits = (owner: AccountId) => sql.all("SELECT seq FROM outbox WHERE owner = ? LIMIT 1", owner).length > 0;
 
   return {
     mailboxes: { of: mailboxOf },
     waiting: () => [...waiters.values()].reduce((n, set) => n + set.size, 0),
-    owners: () => sql.all<{ owner: AccountId }>("SELECT owner FROM copies").map((row) => row.owner),
+    owners: () => sql.all<{ owner: AccountId }>("SELECT owner FROM copies UNION SELECT owner FROM outbox WHERE owner != ?", DIRECTORY).map((row) => row.owner),
     cleanupDue(owner) {
       const oldest = sql.all<{ at: number | null }>("SELECT MIN(created_at) AS at FROM messages WHERE owner = ?", owner)[0]?.at ?? null;
       const expires = oldest === null ? Infinity : oldest + LIMITS.keepDays * DAY;

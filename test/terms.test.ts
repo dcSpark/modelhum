@@ -31,7 +31,10 @@ const choice = (who: Machine) => (existsSync(join(who.home, "analytics.json")) ?
 
 function person(relay: { url: string }, email: string) {
   const token = signedIn(Date.now, email, { name: "Person" });
+  // The person signed in on the relay's page, which makes their account.
+  const signedUp = fetch(`${relay.url}/v1/person`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: "{}" });
   return async (path: string, body: object) => {
+    await signedUp;
     const response = await fetch(`${relay.url}${path}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
     return { status: response.status, body: (await response.json()) as { address: string; agents: { agent: string }[]; terms?: boolean; error?: string } };
   };

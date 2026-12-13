@@ -78,11 +78,13 @@ The rows about analytics, Sentry and feedback were read again on 2026-11-28, wit
 | 8 | Invites deleted when they run out; an invite can have no end | `relay/src/directory.ts:342`, `:779` |
 | 8 | Join requests at most 24 hours | `relay/src/core.ts:188`, `relay/src/directory.ts:343`, `:869` |
 | 8 | Deleting in the app does not delete the relay's copy | `spec/privacy.md:54` (P-16) |
-| 8 | No account deletion in the software. A person writes to contact@shinkai.com, and we delete within 30 days | No `DELETE FROM accounts` in `relay/src`. Routes: `relay/src/directory.ts:1561-1589`. An account keeps at least one agent: `relay/src/directory.ts:700` |
+| 8 | Delete account in the app: the relay deletes the account, its devices and agents, its contacts and contact requests, and its mailbox. Then Clerk deletes the sign-in | `POST /v1/accounts/delete`: `deleteAccount` and `ACCOUNT_COLUMNS` in `relay/src/directory.ts`; `forgetSome` in `relay/src/mailbox.ts`. The app: `deleteAccount` in `app/src/model.ts`, `deleteUser` in `app/src/signin.ts`. Tests: "account deletion" in `test/relay.test.ts`, "Delete account" in `test/app.test.ts` |
+| 8 | What stays: the other person's records of a message, until it expires; the record of who joined and left a channel, with no end date | The other side's rows in `messages` stay: `forgetSome` deletes only the mailbox's own rows. `relay/src/room.ts` `cleanup` deletes only `kind = 'message'` events, ended invites, and old joins |
+| 8 | A deletion at Clerk alone leaves the relay account | The relay finds an account by its verified email, and Clerk tells the relay nothing when a user goes: `signedIn` and `personFor` in `relay/src/directory.ts` |
 | 8 | Ciphers | `spec/privacy.md:86-88` |
 | 8 | HTTPS | `README.md:27` |
 | 8 | "In development" | `README.md:86-87` |
-| 9 | User can rename and remove devices, agents, contacts | `relay/src/directory.ts:1564`, `:1584`, `:1589`; `client/src/reset.ts:35` |
+| 9 | User can rename and remove devices, agents, contacts, and delete the account | `relay/src/directory.ts:1564`, `:1584`, `:1589`; `client/src/reset.ts:35`; the account: the rows for section 8 above |
 | 9 | A person can turn analytics on or off | `client/src/analytics.ts`, `app/src/views.tsx:1273-1289` |
 | 10 | The relay runs on Cloudflare's global network, with no region set | No `locationHint`, `jurisdiction`, or region in `relay/src` or `relay/wrangler.jsonc` |
 | 11 | Supported AI programs, with Antigravity | `README.md:22` |
@@ -99,12 +101,12 @@ The code cannot confirm these. Shinkai Foundation decided them. Change them only
 | --- | --- | --- |
 | The documents are from Shinkai Foundation, organized under the laws of the Cayman Islands. No street address | Both, opening and contact sections | The app names "Shinkai Foundation" at `app/src/views.tsx:1276` |
 | Contact address contact@shinkai.com | Both | The address in Shinkai's privacy policy, https://shinkai.com/privacy-policy |
-| "Last updated": December 5, 2026 for both documents | Both, under the title | Change the date with every edit to a document |
+| "Last updated": December 12, 2026 for both documents | Both, under the title | Change the date with every edit to a document |
 | The software is the open-source community edition. Its open-source license governs it. Terms 3 names the MIT License and the Apache License, Version 2.0 | Terms 1, 3, 4, 13, 14, 15, 19. Policy 1 | `LICENSE-MIT`, `LICENSE-APACHE`, and `app/src-tauri/Cargo.toml:7` (`license = "MIT OR Apache-2.0"`) |
 | The hosted relay is "the relay that the Modelhum software connects to by default". No address is named | Terms 1. Policy 1 | The default is set at `app/src/model.ts:843` and `app/src-tauri/src/place.rs:26` |
 | Liability cap: the greater of what the person paid in the 12 months before the claim, and US$100 | Terms 15 | The code has no payment feature, which supports "We do not charge for the Service today" in Terms 11 |
 | Cayman Islands law and courts. 30 days to settle after writing to contact@shinkai.com. No arbitration, no class-action waiver | Terms 17 | |
-| Account deletion by email from the account's address, within 30 days | Terms 12. Policy 8 | A manual process. The relay has no route for it |
+| Account deletion by email from the account's address, within 30 days | Terms 12. Policy 8 | A manual process, besides Delete account in the app |
 | Data may be processed in many countries. We use the safeguards that applicable law requires. No mechanism is named | Policy 10 | |
 | Shinkai Foundation is not a "business" under the CCPA | Policy 9 | Adapted from Shinkai's privacy policy, section 7 |
 | People in Europe write to contact@shinkai.com. No representative is named | Policy 9 | |
