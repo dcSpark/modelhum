@@ -14,7 +14,7 @@ import { sqliteSql } from "../relay/src/node.ts";
 import { joinWith, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, threadId, until, waitingJoin, wrapped } from "./harness.ts";
 import { lyingRelay } from "./lying-relay.ts";
 
-const { relay, machine, server } = relayAndMachines();
+const { relay, machine } = relayAndMachines();
 const withoutSocket = relayAndMachines({ beforeSocket: true });
 
 const ana = machine("ana");
@@ -487,17 +487,20 @@ test("P-24: both computers remember both keys before using an approval", async (
   const email = "pair@acme.test";
   const from = email + "/pair-desk/main";
   const to = email + "/pair-laptop/main";
-  await desk.ok(["setup", "--email", email, "--name", "Pair"]);
+  const front = lyingRelay();
+  await front.start(relay.url);
+  t.after(() => front.stop());
+  await desk.ok(["setup", "--email", email, "--name", "Pair", "--relay", front.url]);
   const pins = (home: string) => {
     const file = join(home, "keys.json");
     return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).pins : [];
   };
   let atPublication: unknown;
-  const observe = (req: import("node:http").IncomingMessage) => {
-    if (req.url === "/v1/joins/approve") atPublication = pins(desk.home);
-  };
-  server.on("request", observe);
-  t.after(() => { server.off("request", observe); });
+  front.lie({
+    pre: (request) => {
+      if (request.path === "/v1/joins/approve") atPublication = pins(desk.home);
+    },
+  });
   await joinWith(desk, laptop);
   const expected = (address: string, keys: AgentKeys) => [
     { address, email, keys: publicKeysOf(keys), comparison: "matched", statedAt: "" },

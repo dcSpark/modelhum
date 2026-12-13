@@ -9,6 +9,9 @@ on:
   pull_request:
     paths:
       - relay/**
+      - test/client.test.ts
+      - test/harness.ts
+      - test/lying-relay.ts
       - install.sh
       - install.ps1
       - flavors.json

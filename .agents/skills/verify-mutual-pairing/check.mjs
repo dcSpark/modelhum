@@ -8,7 +8,7 @@ const cwd = resolve(import.meta.dirname, "../../..");
 const baseline = readFileSync(join(import.meta.dirname, "SKILL.md"), "utf8").match(/Sync commit .([0-9a-f]{40})/)?.[1];
 const files = [
   ...["invites", "join", "lib", "keys", "seal", "trust"].map(name => `client/src/${name}.ts`),
-  "spec/joining.qnt", "spec/keys.qnt", "spec/privacy.md", "spec/addresses.md", "test/harness.ts",
+  "spec/joining.qnt", "spec/keys.qnt", "spec/privacy.md", "spec/addresses.md", "test/harness.ts", "test/lying-relay.ts",
   ...["client", "join", "join-replay", "trust-replay"].map(name => `test/${name}.test.ts`),
 ];
 if (!baseline || spawnSync("git", ["diff", "--quiet", baseline, "--", ...files], { cwd }).status !== 0) {
