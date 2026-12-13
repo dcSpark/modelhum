@@ -45,19 +45,19 @@ History fields are identity, contacts, session, then observed destructive calls.
 
 ## Coverage
 
-Sync commit: `a99f33a6c81faff372087e3d21abf6fe1f78bcc0`
+Sync commit: `dc13463d2ff47194c7b1d2d1b46a8819a7538480`
 
 | Product source | Model steps and replay boundary |
 | --- | --- |
 | `app/src/model.ts` · `AppModel.start`, `sessionChanged`, `syncSession`, `refreshState` | Init through DismissError. The client is configured before sign-in. The first profile request succeeds. The app displays the profile before reading contacts. The replay observes request boundaries and the published email. |
-| `app/src/views.tsx` · `Root`, `OtherAccountSheet`, `Settings` | SignOutOnly, AskToSignOut, DismissExpiry and Confirm. Replay uses `setUpForAnother` and passes the original `signOutConfirmation` to the action, even after expiry. React event wiring and the lifetime of the confirmation are assumptions. Check these separately in headless Chrome. |
+| `app/src/views.tsx` · `Root`, `OtherAccountSheet`, `LocalReset`, `Settings` | SignOutOnly, AskToSignOut, DismissExpiry and Confirm. Replay uses `setUpForAnother` and passes the original `signOutConfirmation` to the action, even after expiry. React event wiring and the lifetime of the confirmation are assumptions. Check these separately in headless Chrome. |
 | `app/src/signin.ts` · `ClerkSignIn.ask`, `end`, `tell` and `AppModel.syncSession` | SessionEnds and ReadLocalStatus. Replay changes the test sign-in input to absent and invokes `sessionChanged`. It does not run Clerk or measure refresh timing. |
-| `app/src/model.ts` · `setUpForAnother`, `setupConfirmation`, `signOutHere`, `factoryReset`, `checkAccounts`, `forgetThisComputer`, `removeKeptDevices`, `request` | Confirm through Finish. Observe the client reset and the exact device removal request. Finish and SignOutOnly record the displayed email after sign-out completes. |
+| `app/src/model.ts` · `setUpForAnother`, `setupConfirmation`, `signOutHere`, `factoryReset`, `finishReset`, `checkAccounts`, `forgetThisComputer`, `removeKeptDevices`, `request` | Confirm through Finish. Observe the client reset and the exact device removal request. Finish and SignOutOnly record the displayed email after sign-out completes. |
 | `client/src/reset.ts` · `reset`, `removeDevices`, `keptForThePerson` and `app/src/types.ts` · `clientStatus`, `personProfile`, `contactList`, `resetDone` | ResetReturns uses the real response shape for the last registration on a sign-in relay. The client, local erasure and relay writes are simulated. The TypeScript response readers run. |
 
-The bound is one configured computer, one last device and one sign-out attempt. A different account or relay can have a device of the same name. The initial refresh completes before the user acts. For each identity and contacts result, run five cases. The owner can confirm successfully, lose the session before confirming, lose it during the final profile request, receive an unreadable status, or receive a failed profile response. The two mismatches never offer confirmation. Each produces one distinct path per contacts result. The 30 runs therefore give 14 distinct histories.
+The bound is one configured computer, one last device and one sign-out attempt. A different account or relay can have a device of the same name. The initial refresh completes before the user acts. For each identity and contacts result, run five cases. The owner can confirm successfully, lose the session before confirming, lose it during the final profile request, receive an unreadable status, or receive a failed profile response. For both mismatches, the replay selects **Sign out only**. This choice preserves the local setup and produces one distinct path per contacts result. The 30 runs therefore give 14 distinct histories.
 
-The check covers the five sign-out rules only. It excludes arbitrary interleavings, expiry after dispatch, device renames, migration, and multiple devices. Use the app tests for switch refusal, recovery, dialog layout, commands and source-only runs.
+The check covers the five sign-out rules only. It excludes arbitrary interleavings, expiry after dispatch, device renames, migration, and multiple devices. The explicit **Switch accounts**, **Reset and sign out** and signed-out **Reset** actions are separate from a Settings sign-out. Check those with `test/app.test.ts`, `test/app-onboarding.test.ts` and `test/put-away.test.ts`. A last registration can stay on the previous account while setup continues. A local-only reset must leave both accounts unchanged.
 
 ## Maintain the check
 
