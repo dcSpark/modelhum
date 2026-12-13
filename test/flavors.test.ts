@@ -39,6 +39,7 @@ test("production's names are the ones that installed clients, services and plugi
     [
       ["modelhum", "SKILL.md"],
       ["create-channel-here", "create-channel-here.SKILL.md"],
+      ["create-full-trust-channel-here", "create-full-trust-channel-here.SKILL.md"],
       ["connect-to-channel", "connect-to-channel.SKILL.md"],
       ["disconnect-from-channel-here", "disconnect-from-channel-here.SKILL.md"],
       ["start-session-on-device", "start-session-on-device.SKILL.md"],

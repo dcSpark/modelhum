@@ -913,6 +913,13 @@ export function addAILine(install: { command: string; windows: string | null }, 
   return `Modelhum lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address${email ? ` under ${email}` : ""} with the invite in this command, with PROGRAM replaced by the program you run in (${ids.slice(0, -1).join(", ")}, or ${ids.at(-1)}): \`${command}\`.${onWindows} It may wait for me to approve this computer. Let it finish, and tell me what it prints.`;
 }
 
+/** By the client's installed path, because an AI's shell and a new terminal do not always have its folder on PATH. */
+export const addAgentCommand = (program: string): string => `${CLIENT} agents add ${program}`;
+
+/** What the person pastes into a chat of the program on a computer that is set up, so that the AI adds itself. */
+export const addAgentPrompt = (program: string): string =>
+  `${FLAVOR.app} is set up on this computer. Add yourself to it as one of my AI agents. Run this command in your shell: \`${addAgentCommand(program)}\`. Then tell me what the command printed.`;
+
 /** A name as it goes into the line: without spaces around it, in small letters. */
 export const typedName = (typed: string): string => typed.trim().toLowerCase();
 
@@ -1014,7 +1021,7 @@ export function relayHostOf(address: string): string {
 export function sameRelay(a: string, b: string): boolean {
   const normalized = (value: string) => {
     const parsed = parseRelayUrl(value);
-    return parsed.ok ? parsed.url.toLowerCase() : value.trim().replace(/\/+$/, "").toLowerCase();
+    return parsed.ok ? parsed.url : value.trim().replace(/\/+$/, "");
   };
   return normalized(a) === normalized(b);
 }
@@ -1223,6 +1230,7 @@ export class AppModel {
   private accountGone = false;
   /** Whether the problem on show came from loading, which the next good load clears. One that came from something the person did stays until they have seen it. */
   private loadingFailed = false;
+  private session = 0;
   /** The last problem each section showed and when, and when the app last refreshed, for app-state.json. */
   private lastProblems: Record<string, { message: string; at: string }> = {};
   private lastRefresh: string | null = null;
@@ -1314,9 +1322,20 @@ export class AppModel {
     return this.clerk?.signedIn === true ? this.clerk.accountPage : null;
   }
 
+  get checkingAccount(): boolean {
+    return this.state.signedIn && !this.state.email && !this.loadingFailed && !this.state.problem;
+  }
+
+  get accountHidden(): boolean {
+    const { config, signedIn, email } = this.state;
+    if (signedIn) return !email || this.setUpForAnother !== null;
+    if (this.state.status?.setUp && !this.onSetupRelay) return true;
+    return config?.signUp !== "open" && config?.signUp !== "join-code";
+  }
+
   /** What this computer's agents have not read, as the client counts it. */
   get unread(): number {
-    return this.state.status?.unread ?? 0;
+    return this.accountHidden ? 0 : this.state.status?.unread ?? 0;
   }
 
   /** The contact requests that wait for the person. */
@@ -1334,10 +1353,11 @@ export class AppModel {
   }
 
   get tray(): Tray {
-    const { waiting } = this;
-    const joining = this.joinsToAnswer.length;
-    const roomJoins = this.roomJoinsWaiting;
-    const email = this.state.email;
+    const hidden = this.accountHidden;
+    const waiting = hidden ? 0 : this.waiting;
+    const joining = hidden ? 0 : this.joinsToAnswer.length;
+    const roomJoins = hidden ? 0 : this.roomJoinsWaiting;
+    const email = hidden ? null : this.state.email;
     const roomJoinText = roomJoins > 0 ? `${roomJoins} channel join request${roomJoins === 1 ? "" : "s"} waiting` : null;
     const requests = waiting > 0 ? `${waiting} contact request${waiting === 1 ? "" : "s"} waiting` : null;
     const joins = joining > 0 ? `${joining} computer${joining === 1 ? "" : "s"} asking to join` : null;
@@ -1380,6 +1400,7 @@ export class AppModel {
 
   /** What the tray's menu lists of what waits for the person, made from what the app already knows. */
   get menuList(): MenuList {
+    if (this.accountHidden) return menuList({ groups: [] }, [], [], this.state.update, Date.now());
     return menuList(this.channelList, this.state.people.incoming, this.state.joins, this.state.update, Date.now());
   }
 
@@ -1442,6 +1463,7 @@ export class AppModel {
    * known to the relay and not here.
    */
   get agentRows(): AgentRow[] {
+    if (this.accountHidden) return [];
     const local: AgentRow[] = (this.state.status?.agents ?? []).map((agent) => ({ ...agent }));
     const known = new Set(local.map((agent) => agent.address));
     const elsewhere = this.state.accountAgents
@@ -1618,27 +1640,18 @@ export class AppModel {
 
       let notice = this.state.notice;
       if (changing && this.state.status?.setUp === true) {
-        const status = this.state.status;
-        const setUpFor = status.email?.toLowerCase() ?? null;
+        const owner = this.signOutConfirmation;
         const reset = await this.json(resetDone, ["reset", "--yes", "--json"]);
         if (!reset.ok) return problemText(reset.why, this.platform);
-        notice = reset.value.kept;
-        if (reset.value.relay === "kept" && this.state.signedIn && setUpFor !== null && this.state.email?.toLowerCase() === setUpFor) {
-          let removed = true;
-          for (const device of reset.value.devices) {
-            try {
-              await this.request("/v1/devices/remove", "POST", { device });
-            } catch {
-              removed = false;
-            }
-          }
-          if (removed) notice = null;
-        }
+        notice = await this.removeKeptDevices(owner, reset.value);
         if (this.clerk) await this.clerk.signOut();
       }
 
       await this.backend.saveRelay(isCustom ? next : null);
-      if (changing) this.launch = { ...this.launch, personToken: null };
+      if (changing) {
+        this.session++;
+        this.launch = { ...this.launch, personToken: null };
+      }
       this.clerk = null;
       this.signInLoad = null;
       this.setUpAfterSignIn = false;
@@ -1751,10 +1764,26 @@ export class AppModel {
   }
 
   private syncSession(): void {
+    this.session++;
     const signedIn = this.launch.personToken !== null || this.clerk?.signedIn === true;
     this.set({
       signedIn,
-      ...(signedIn ? { signingIn: false } : { email: null, accountAgents: [], approval: null, ...(this.state.settingUp === "preparing" ? { settingUp: null } : {}) }),
+      email: null,
+      name: null,
+      accountAgents: [],
+      people: { contacts: [], incoming: [], outgoing: [] },
+      addingDevice: false,
+      addingAI: false,
+      aiCode: null,
+      waitingCodes: [],
+      feedback: null,
+      joins: [],
+      channels: [],
+      conversations: [],
+      clients: [],
+      messages: [],
+      selectedThread: null,
+      ...(signedIn ? { signingIn: false } : { approval: null, ...(this.state.settingUp === "preparing" ? { settingUp: null } : {}) }),
     });
   }
 
@@ -1811,22 +1840,31 @@ export class AppModel {
     this.set({ noticesOff: await this.backend.noticesOff(), loginItemOff: await this.backend.loginItemOff() });
     const status = this.state.status;
     if (this.state.signedIn) {
+      const session = this.session;
+      let profileLoaded = false;
       try {
         const profile = answered(personProfile, await this.request("/v1/person", "GET"));
+        if (session !== this.session) return;
+        this.set({ email: profile.email, name: profile.name, accountAgents: profile.agents });
+        profileLoaded = true;
         const people = answered(contactList, await this.request("/v1/contacts", "GET"));
-        this.set({ email: profile.email, name: profile.name, accountAgents: profile.agents, people });
+        if (session !== this.session) return;
+        this.set({ people });
         if (this.loadingFailed) {
           this.loadingFailed = false;
           this.set({ problem: null });
         }
       } catch (problem) {
+        if (session !== this.session && this.state.signedIn) return;
+        if (session === this.session && !profileLoaded) this.set({ email: null, name: null, accountAgents: [] });
         if (this.state.problem === null) {
           this.loadingFailed = true;
           this.set({ problem: said(problem) });
         }
       }
+    } else if (this.accountHidden) {
+      this.set({ email: null, name: null, people: { contacts: [], incoming: [], outgoing: [] } });
     } else if (status) {
-      // Without sign-in, the client on this computer is the only source.
       this.set({ email: status.email, name: status.name, people: { contacts: status.contacts, incoming: status.incoming, outgoing: status.outgoing } });
     }
     await this.loadChannels();
@@ -1939,8 +1977,10 @@ export class AppModel {
    * cannot give them, what was on show stays, with the reason.
    */
   async loadChannels(): Promise<void> {
-    if (!this.hasAgentHere) return this.set({ conversations: [], channels: [], clients: [], messages: [], selectedThread: null, channelsProblem: null });
+    if (this.accountHidden || !this.hasAgentHere) return this.set({ conversations: [], channels: [], clients: [], messages: [], selectedThread: null, channelsProblem: null });
+    const session = this.session;
     const listed = await this.json(channelsListed, ["channels", "--json"]);
+    if (session !== this.session || this.accountHidden) return;
     if (!listed.ok) return this.set({ channelsProblem: problemText(listed.why, this.platform) });
     this.set({ conversations: listed.value.conversations, channels: listed.value.channels, clients: listed.value.clients, channelsProblem: null });
     // The first in the list is on show until the person picks another or closes it, and once the one on show is gone.
@@ -2066,30 +2106,14 @@ export class AppModel {
    * person signed in is the one this computer was set up for. Then the person is signed out.
    * When the client cannot reset, nothing changes, and the person is told why.
    */
-  async factoryReset(): Promise<void> {
+  async factoryReset(confirmation?: string): Promise<void> {
+    if (this.state.resetting) return;
     this.set({ resetting: true });
     try {
-      // Whose computer this was, before the client forgets it.
-      const status = this.state.status;
-      const setUpFor = status?.setUp === true ? (status.email?.toLowerCase() ?? null) : null;
-      const reset = await this.json(resetDone, ["reset", "--yes", "--json"]);
-      if (!reset.ok) {
-        this.set({ problem: problemText(reset.why, this.platform) });
-        return await this.refresh();
-      }
-      let notice = reset.value.kept;
-      if (reset.value.relay === "kept" && this.state.signedIn && setUpFor !== null && this.state.email?.toLowerCase() === setUpFor) {
-        let removed = true;
-        for (const device of reset.value.devices) {
-          try {
-            await this.request("/v1/devices/remove", "POST", { device });
-          } catch {
-            removed = false;
-          }
-        }
-        if (removed) notice = null;
-      }
-      await this.forgetSetup(notice);
+      const owner = confirmation ?? this.signOutConfirmation;
+      if (owner !== null && (!(await this.checkAccounts(owner)) || owner !== this.signOutConfirmation)) return;
+      if (!(await this.forgetThisComputer(owner))) return;
+      await this.forgetPerson();
       if (this.clerk) await this.clerk.signOut();
       await this.sessionChanged();
     } finally {
@@ -2097,21 +2121,102 @@ export class AppModel {
     }
   }
 
-  /** The app forgets this computer's setup, after the client forgot it, and opens the setup screen. */
-  private async forgetSetup(notice: string | null): Promise<void> {
+  get onSetupRelay(): boolean {
+    const relay = this.state.status?.relay;
+    return !!relay && sameRelay(relay, this.state.relay);
+  }
+
+  get setUpForAnother(): string | null {
+    const { status, signedIn, email } = this.state;
+    if (!signedIn || !email || !status?.setUp || !status.email) return null;
+    return this.onSetupRelay && status.email.toLowerCase() === email.toLowerCase() ? null : status.email;
+  }
+
+  /** A confirmation belongs to one sign-in and one local setup. */
+  private get setupConfirmation(): string | null {
+    const { signedIn, email, status, relay } = this.state;
+    if (!signedIn || !email || !status?.setUp || !status.email || !this.onSetupRelay) return null;
+    return JSON.stringify([this.session, relay, email, status.email, status.device]);
+  }
+
+  get signOutConfirmation(): string | null {
+    return this.setUpForAnother === null ? this.setupConfirmation : null;
+  }
+
+  private async checkAccounts(expected: string): Promise<boolean> {
+    const session = this.session;
+    await this.readStatus();
+    if (session !== this.session) return false;
+    if (this.setupConfirmation === expected) {
+      try {
+        const profile = answered(personProfile, await this.request("/v1/person", "GET"));
+        if (session !== this.session) return false;
+        this.set({ email: profile.email, name: profile.name, accountAgents: profile.agents });
+        if (this.setupConfirmation === expected) return true;
+      } catch (problem) {
+        this.set({ problem: said(problem) });
+        return false;
+      }
+    }
+    const client = this.state.clientProblem;
+    this.set({ problem: client ? problemText(client, this.platform) : "The account or computer changed. Check the setup and try again." });
+    return false;
+  }
+
+  async setUpForSignedIn(): Promise<void> {
+    const expected = this.setupConfirmation;
+    if (!expected || !this.setUpForAnother || this.state.resetting) return;
+    const session = this.session;
+    this.set({ resetting: true });
+    try {
+      if (!(await this.checkAccounts(expected)) || this.setupConfirmation !== expected) return;
+      if (!(await this.forgetThisComputer(null, true)) || session !== this.session) return;
+      this.showedSetUpUnasked = true;
+      await this.refresh();
+      if (session === this.session) await this.setUpHere();
+    } finally {
+      this.set({ resetting: false });
+    }
+  }
+
+  async signOutHere(confirmation = this.signOutConfirmation): Promise<void> {
+    if (!this.state.signedIn || this.state.resetting) return;
+    if (confirmation !== null) {
+      if (confirmation === this.signOutConfirmation) await this.factoryReset(confirmation);
+      return;
+    }
+    if (this.state.status?.setUp === false || this.setUpForAnother !== null) return this.signOut();
+    this.set({ problem: "Could not check the account on this computer. Try again." });
+  }
+
+  private async removeKeptDevices(owner: string | null, reset: ReturnType<typeof resetDone>): Promise<string | null> {
+    if (reset.relay !== "kept" || owner === null) return reset.kept;
+    let notice = null;
+    for (const device of reset.devices) {
+      if (owner !== this.signOutConfirmation) return reset.kept;
+      try {
+        await this.request("/v1/devices/remove", "POST", { device });
+      } catch {
+        notice = reset.kept;
+      }
+    }
+    return notice;
+  }
+
+  private async forgetThisComputer(owner: string | null, unlessKept = false): Promise<boolean> {
+    const reset = await this.json(resetDone, ["reset", "--yes", ...(unlessKept ? ["--unless-kept"] : []), "--json"]);
+    if (!reset.ok) {
+      this.set({ problem: problemText(reset.why, this.platform) });
+      await this.readStatus();
+      return false;
+    }
     if (typeof window !== "undefined") {
       for (const key of Object.keys(window.localStorage)) if (key.startsWith(labelPrefix)) window.localStorage.removeItem(key);
     }
-    // A token given from outside is not the person's sign-in any more either.
-    this.launch = { ...this.launch, personToken: null };
-    await this.backend.saveRelay(null);
+    const notice = await this.removeKeptDevices(owner, reset.value);
     this.setUpAfterSignIn = false;
     this.set({
       notice,
-      email: null,
-      name: null,
-      accountAgents: [],
-      people: { contacts: [], incoming: [], outgoing: [] },
       conversations: [],
       channels: [],
       clients: [],
@@ -2127,11 +2232,19 @@ export class AppModel {
       waitingCodes: [],
       joins: [],
       joinsProblem: null,
-      exportedLogs: null,
       doctor: { kind: "unknown" },
       section: "channels",
       onboarding: true,
     });
+    return true;
+  }
+
+  /** The app forgets the person, after this computer was reset. */
+  private async forgetPerson(): Promise<void> {
+    // A token given from outside is not the person's sign-in any more either.
+    this.launch = { ...this.launch, personToken: null };
+    await this.backend.saveRelay(null);
+    this.set({ email: null, name: null, accountAgents: [], people: { contacts: [], incoming: [], outgoing: [] }, exportedLogs: null });
   }
 
   /** Opens the person's account page at the sign-in service, in their browser. */
@@ -2158,7 +2271,8 @@ export class AppModel {
         if (!(problem instanceof RelayProblem && problem.code === "change_waits")) throw problem;
       }
       this.accountGone = true;
-      const reset = await this.json(resetDone, ["reset", "--yes", "--json"]);
+      const forgot = await this.forgetThisComputer(null);
+      const resetProblem = forgot ? null : this.state.problem;
       let signInKept: string | null = null;
       try {
         await clerk.deleteUser();
@@ -2166,14 +2280,13 @@ export class AppModel {
         signInKept = said(problem);
         await clerk.signOut();
       }
-      if (reset.ok) await this.forgetSetup(null);
+      if (forgot) await this.forgetPerson();
       this.set({
+        notice: null,
         problem:
           signInKept !== null
             ? `The relay deleted your account, but the sign-in service did not delete your sign-in.\n\n${signInKept}\n\nSign in, and delete your account again.`
-            : reset.ok
-              ? null
-              : problemText(reset.why, this.platform),
+            : resetProblem,
       });
       await this.sessionChanged();
     } catch (problem) {
@@ -2488,8 +2601,10 @@ export class AppModel {
    * stays, with the reason.
    */
   async loadJoins(): Promise<void> {
-    if (!this.hasAgentHere) return this.set({ joins: [], joinsProblem: null });
+    if (this.accountHidden || !this.hasAgentHere) return this.set({ joins: [], joinsProblem: null });
+    const session = this.session;
     const listed = await this.json(joinsListed, ["agents", "joins", "--json"]);
+    if (session !== this.session || this.accountHidden) return;
     if (!listed.ok) return this.set({ joinsProblem: problemText(listed.why, this.platform) });
     this.set({ joins: listed.value.joins, joinsProblem: null });
     await this.tellNewJoins();
@@ -2679,7 +2794,11 @@ export class AppModel {
   /** A request to the relay, as the person who is signed in unless `person` is false. Returns the answer's text. */
   private async request(path: string, method: "GET" | "POST", body: object | null = null, person = true): Promise<string> {
     const headers: Record<string, string> = {};
-    if (person) headers.authorization = `Bearer ${await this.personToken()}`;
+    if (person) {
+      const session = this.session;
+      headers.authorization = `Bearer ${await this.personToken()}`;
+      if (session !== this.session) throw new Error("Your sign-in changed. Try again.");
+    }
     if (body !== null) headers["content-type"] = "application/json";
     const answer = await this.backend.http({ method, url: `${this.state.relay}${path}`, headers, ...(body !== null ? { body: JSON.stringify(body) } : {}) });
     if (answer.status >= 200 && answer.status < 300) return answer.body;

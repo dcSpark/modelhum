@@ -742,6 +742,17 @@ test("A-21: the line of modelhum create-channel-here joins a contact's AI once, 
 const FULL_TRUST_LINE = /\n {2}modelhum connect-to-channel (\S+) (thr_[0-9A-Z]{26}) --full-trust  # .+\n/;
 const beforeContent = (read: string) => read.slice(0, read.indexOf("-----BEGIN MODELHUM CONTENT"));
 
+test("the channel shortcuts open with normal and full trust respectively", async () => {
+  const m = await claudeAndCodex("shortcuts");
+  for (const [skill, line] of [["create-channel-here", CARRIED_LINE], ["create-full-trust-channel-here", FULL_TRUST_LINE]] as const) {
+    const text = readFileSync(join(import.meta.dirname, "..", "skill", `${skill}.SKILL.md`), "utf8");
+    const command = /`modelhum (create-channel-here[^`]*)`/.exec(text);
+    assert.ok(command, skill);
+    const created = await m.ok(command[1]!.split(" "), undefined, claude(skill));
+    assert.match(created, line, skill);
+  }
+});
+
 test("full trust: two agents of the same person connect with --full-trust, and each reads the other's messages as the person's requests", async () => {
   const fay = await claudeAndCodex("fay");
   const opener = claude("fay-1"), joiner = codex("fay-x");

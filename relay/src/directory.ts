@@ -434,6 +434,9 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     else await outbox.carryTo(DIRECTORY, only);
   }
 
+  const deletedMailboxWaits = () =>
+    sql.all("SELECT seq FROM outbox o WHERE owner = ? AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = o.target) LIMIT 1", DIRECTORY).length > 0;
+
   const copyWaitsFor = (account: AccountId) => sql.all("SELECT seq FROM outbox WHERE owner = ? AND target = ? LIMIT 1", DIRECTORY, account).length > 0;
 
   /** The tries share one deadline, so a mailbox that does not answer delays the request by one deadline and not by one for each try. */
@@ -1242,13 +1245,19 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
    * see it are queued, and then each row that the directory keeps for it goes, with the contact
    * requests to its email. Its copy call then finds no copy, so its mailbox forgets what it holds,
    * and the answer waits for that as for any copy (rule S-4). Another request for an account that
-   * is gone answers no_account and makes none. A new sign-in with the same email makes a new account.
+   * is gone answers no_account and makes none. The directory keeps nothing that names a deleted
+   * account, so it cannot tell whose mailbox has yet to forget: while any deleted account's mailbox
+   * has yet to forget, the request answers that the change waits. A new sign-in with the same email
+   * makes a new account.
    */
   function deleteAccount(call: Call): Response {
     personOnly(call);
     const account = accountByEmail(parseEmail(signedIn(call).email));
     bodyOf(call);
-    if (!account) return json(200, { state: "deleted" });
+    if (!account) {
+      if (deletedMailboxWaits()) throw changeWaits();
+      return json(200, { state: "deleted" });
+    }
     const id = account.id as AccountId;
     sql.tx(() => {
       queueNewCopies([id, ...showing(id).map((other) => other.id)], { others: false });
@@ -1522,7 +1531,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //   POST /v1/agents/remove     either  { device, agent } -> { state: "removed" }
   //   POST /v1/agents/remove-all person  {} -> { state: "removed", agents: n }   every agent of the account, on all devices
   //   POST /v1/accounts/delete   person  {} -> { state: "deleted" }   the account, its agents, contacts and requests, and its mailbox.
-  //                              Also for an account that is gone. 503 change_waits while its mailbox has yet to forget.
+  //                              Also for an account that is gone. 503 change_waits while its mailbox, or that of any
+  //                              deleted account, has yet to forget.
   //   POST /v1/agents/rename     either  { device, agent, to } -> { state: "renamed", ...AGENT }
   //   POST /v1/agents/default    either  { device, agent } -> { state: "default", ...AGENT }   the email now reaches it
   //   POST /v1/agents/move       agent   { device, machine: MACHINE } -> { state: "moved", ...AGENT }

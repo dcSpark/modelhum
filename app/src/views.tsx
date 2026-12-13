@@ -45,6 +45,8 @@ import {
   type Section,
   type StepState,
   type UpdateState,
+  addAgentCommand,
+  addAgentPrompt,
 } from "./model.ts";
 import { SignInSheet } from "./signin-view.tsx";
 import type { AgentPublicKeys, JoinRequest, Person } from "./types.ts";
@@ -60,20 +62,89 @@ export function Root() {
   return (
     <>
       <div className="drag" data-tauri-drag-region />
-      {state.onboarding && state.loaded ? (
+      {!state.loaded ? (
+        <div className="empty" style={{ height: "100%" }}><Spinner /></div>
+      ) : model.accountHidden && (!state.onboarding || state.status?.setUp) ? (
+        <AccountSignIn />
+      ) : state.onboarding ? (
         <Onboarding />
       ) : (
         <div className="window">
           <Sidebar />
-          <main className="content">{!state.loaded ? <div className="empty">{<Spinner />}</div> : <SectionView section={state.section} />}</main>
+          <main className="content"><SectionView section={state.section} /></main>
         </div>
       )}
-      {state.loaded && model.devicesSheet === "addDevice" && <AddDeviceSheet />}
+      {state.loaded && !model.accountHidden && model.devicesSheet === "addDevice" && <AddDeviceSheet />}
       {state.signingIn && <SignInSheet />}
-      {state.feedback !== null && <FeedbackSheet form={state.feedback} />}
+      {!model.accountHidden && state.feedback !== null && <FeedbackSheet form={state.feedback} />}
+      {state.loaded && !state.resetting && model.setUpForAnother !== null && <OtherAccountSheet setUpFor={model.setUpForAnother} />}
       {state.problem !== null && state.loaded && <Question title={`${FLAVOR.app} could not do that`} text={state.problem} close={() => model.set({ problem: null })} />}
       {state.notice !== null && <Question title="One more step" text={state.notice} close={() => void model.closeNotice()} />}
     </>
+  );
+}
+
+function AccountSignIn() {
+  const { model, state } = useModel();
+  if (model.setUpForAnother !== null && !state.resetting) return null;
+  if (state.resetting || model.checkingAccount) return <div className="empty" style={{ height: "100%" }}><Spinner /></div>;
+  return (
+    <main className="empty signed-out" style={{ height: "100%" }}>
+      <BrandMark size={48} />
+      <h1 className="display" style={{ fontSize: 24 }}>{FLAVOR.app}</h1>
+      {state.signedIn ? (
+        <>
+          <p className="secondary">Could not confirm your account.</p>
+          <button type="button" className="button" onClick={() => void model.refresh()}>Try again</button>
+          <button type="button" className="link" onClick={() => void model.signOut()}>Sign out</button>
+        </>
+      ) : model.canSignIn ? (
+        <>
+          <p className="secondary">Sign in to see your channels, devices, and contacts.</p>
+          <button type="button" className="button" onClick={() => model.set({ signingIn: true })}>Sign in</button>
+        </>
+      ) : (
+        <>
+          <p className="secondary">{state.signInRefused ?? "Sign-in is unavailable."}</p>
+          <button type="button" className="button" onClick={() => void model.refresh()}>Try again</button>
+          <RelayCard compact />
+        </>
+      )}
+    </main>
+  );
+}
+
+/** The person signed in to an account that this computer is not set up for. Nothing works until one of the two changes. */
+function OtherAccountSheet({ setUpFor }: { setUpFor: string }) {
+  const { model, state } = useModel();
+  const name = here(model.platform);
+  const signOut = () => void model.signOut();
+  if (!model.onSetupRelay) {
+    return (
+      <Sheet close={signOut} buttons={<button type="button" className="button" onClick={signOut}>Sign out</button>}>
+        <h2 className="display" style={{ fontSize: 20 }}>{here(model.platform, true)} uses a different relay</h2>
+        <span className="secondary" style={{ overflowWrap: "anywhere" }}>Sign out and use the relay for {name}. Your setup here will stay.</span>
+      </Sheet>
+    );
+  }
+  return (
+    <Sheet
+      close={signOut}
+      buttons={
+        <>
+          <button type="button" className="button quiet" onClick={signOut}>Sign out</button>
+          <button type="button" className="button" style={{ background: "var(--danger)" }} onClick={() => void model.setUpForSignedIn()}>Switch accounts</button>
+        </>
+      }
+    >
+      <h2 className="display" style={{ fontSize: 20, overflowWrap: "anywhere" }}>
+        Switch {name} to {state.email}?
+      </h2>
+      <span className="secondary" style={{ overflowWrap: "anywhere" }}>
+        {FLAVOR.app} will remove {name} and its AI agents from <strong>{setUpFor}</strong>. It will delete their keys and conversations from {name}.
+      </span>
+      <span className="secondary">Sign out to keep your current setup.</span>
+    </Sheet>
   );
 }
 
@@ -444,7 +515,12 @@ function AddToDevice({ device, close }: { device: DeviceGroup; close: () => void
   const installed = device.thisComputer ? model.unconnectedHere : [];
   const choices = PROGRAMS.filter(({ id }) => !installed.includes(id) && !device.agents.some((agent) => agent.program === id || agent.name === id));
   const [selected, setSelected] = useState("");
+  const [format, setFormat] = useState<"chat" | "shell">("chat");
   const program = choices.find((item) => item.id === selected) ?? choices[0];
+  const formats = [
+    { id: "chat", label: "AI command" },
+    { id: "shell", label: "CLI command" },
+  ] as const;
   return (
     <Sheet close={close} buttons={<button type="button" className="button quiet" onClick={close}>Done</button>}>
       <h2 className="display">Add an AI to {device.name}</h2>
@@ -464,8 +540,17 @@ function AddToDevice({ device, close }: { device: DeviceGroup; close: () => void
               {choices.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </label>
-          <p className="secondary">Paste this command into a {program.name} chat on <strong>{device.name}</strong>. The command adds the AI on the computer where it runs.</p>
-          <CopyBox key={program.id} text={`${COMMAND} agents add ${program.id}`} />
+          <div className="choices" role="group" aria-label="Command format">
+            {formats.map(({ id, label }) => (
+              <button key={id} type="button" className={`choice ${format === id ? "on" : ""}`} aria-pressed={format === id} onClick={() => setFormat(id)}>{label}</button>
+            ))}
+          </div>
+          <p className="secondary">
+            {format === "chat" ? <>Paste this into a {program.name} chat</> : <>Run this command in a terminal</>} on <strong>{device.name}</strong>. It adds the AI on the computer where it runs.
+          </p>
+          {format === "chat"
+            ? <CopyBox key={`chat-${program.id}`} text={addAgentPrompt(program.id)} mono={false} />
+            : <CopyBox key={`shell-${program.id}`} text={addAgentCommand(program.id)} />}
         </>
       ) : installed.length === 0 && <span className="secondary">All supported AIs are already configured on this computer.</span>}
     </Sheet>
@@ -1515,6 +1600,18 @@ function Settings() {
   const update = state.update;
   const [restoring, setRestoring] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [signingOut, setSigningOut] = useState<string | null>(null);
+  const confirmation = model.signOutConfirmation;
+  useEffect(() => {
+    if (signingOut !== confirmation) setSigningOut(null);
+  }, [signingOut, confirmation]);
+  async function askToSignOut() {
+    if (model.state.status === null) await model.refresh();
+    if (!model.state.signedIn) return;
+    if (model.state.status?.setUp === false) return model.signOut();
+    if (model.signOutConfirmation !== null) setSigningOut(model.signOutConfirmation);
+    else if (!model.setUpForAnother && !model.state.problem) model.set({ problem: "Could not check the account on this computer. Try again." });
+  }
   const [reading, setReading] = useState<keyof typeof LEGAL | null>(null);
   return (
     <Page title="Settings">
@@ -1540,10 +1637,15 @@ function Settings() {
               </button>
             )}
             {state.signedIn && (
-              <button type="button" className="button quiet" onClick={() => void model.signOut()}>
+              <button type="button" className="button quiet" disabled={state.resetting} onClick={() => void askToSignOut()}>
                 Sign out
               </button>
             )}
+          </div>
+        ) : state.signedIn ? (
+          <div className="row">
+            <span className="secondary">Could not confirm your account.</span>
+            <button type="button" className="button quiet" onClick={() => void model.refresh()}>Try again</button>
           </div>
         ) : (
           <span className="secondary">{FLAVOR.app} is not set up on {here(platform)} yet.</span>
@@ -1715,6 +1817,15 @@ function Settings() {
           confirm={{ title: "Delete account", run: () => void model.deleteAccount() }}
           danger
           close={() => setDeleting(false)}
+        />
+      )}
+      {signingOut !== null && signingOut === confirmation && (
+        <Question
+          title={`Sign out of ${state.email}?`}
+          text={`${here(platform, true)} and its agents leave your account, and their keys and conversations here are forgotten. You can then sign in to this account or another one, and set ${here(platform)} up again. Your other computers and contacts stay.`}
+          confirm={{ title: "Sign out", run: () => void model.signOutHere(signingOut) }}
+          danger
+          close={() => setSigningOut(null)}
         />
       )}
       {restoring && (
