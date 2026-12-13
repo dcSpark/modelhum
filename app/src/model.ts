@@ -913,6 +913,12 @@ export function addAILine(install: { command: string; windows: string | null }, 
   return `Modelhum lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address${email ? ` under ${email}` : ""} with the invite in this command, with PROGRAM replaced by the program you run in (${ids.slice(0, -1).join(", ")}, or ${ids.at(-1)}): \`${command}\`.${onWindows} It may wait for me to approve this computer. Let it finish, and tell me what it prints.`;
 }
 
+export const addAgentCommand = (program: string): string => `${COMMAND} agents add ${program}`;
+
+/** What the person pastes into a chat of the program on a computer that is set up, so that the AI adds itself. */
+export const addAgentPrompt = (program: string): string =>
+  `${FLAVOR.app} is set up on this computer. Add yourself to it as one of my AI agents. Run this command in your shell: \`${addAgentCommand(program)}\`. Then tell me what the command printed.`;
+
 /** A name as it goes into the line: without spaces around it, in small letters. */
 export const typedName = (typed: string): string => typed.trim().toLowerCase();
 
@@ -2038,64 +2044,98 @@ export class AppModel {
   async factoryReset(): Promise<void> {
     this.set({ resetting: true });
     try {
-      // Whose computer this was, before the client forgets it.
-      const status = this.state.status;
-      const setUpFor = status?.setUp === true ? (status.email?.toLowerCase() ?? null) : null;
-      const reset = await this.json(resetDone, ["reset", "--yes", "--json"]);
-      if (!reset.ok) {
-        this.set({ problem: problemText(reset.why, this.platform) });
-        return await this.refresh();
-      }
-      if (typeof window !== "undefined") {
-        for (const key of Object.keys(window.localStorage)) if (key.startsWith(labelPrefix)) window.localStorage.removeItem(key);
-      }
-      let notice = reset.value.kept;
-      if (reset.value.relay === "kept" && this.state.signedIn && setUpFor !== null && this.state.email?.toLowerCase() === setUpFor) {
-        let removed = true;
-        for (const device of reset.value.devices) {
-          try {
-            await this.request("/v1/devices/remove", "POST", { device });
-          } catch {
-            removed = false;
-          }
-        }
-        if (removed) notice = null;
-      }
+      if (!(await this.forgetThisComputer())) return;
       // A token given from outside is not the person's sign-in any more either.
       this.launch = { ...this.launch, personToken: null };
       await this.backend.saveRelay(null);
-      this.setUpAfterSignIn = false;
-      this.set({
-        notice,
-        email: null,
-        name: null,
-        accountAgents: [],
-        people: { contacts: [], incoming: [], outgoing: [] },
-        conversations: [],
-        channels: [],
-        clients: [],
-        messages: [],
-        selectedThread: null,
-        channelsProblem: null,
-        settingUp: null,
-        approval: null,
-        approvedElsewhere: null,
-        addingDevice: false,
-        addingAI: false,
-        aiCode: null,
-        waitingCodes: [],
-        joins: [],
-        joinsProblem: null,
-        exportedLogs: null,
-        doctor: { kind: "unknown" },
-        section: "channels",
-        onboarding: true,
-      });
+      this.set({ email: null, name: null, accountAgents: [], people: { contacts: [], incoming: [], outgoing: [] }, exportedLogs: null });
       if (this.clerk) await this.clerk.signOut();
       await this.sessionChanged();
     } finally {
       this.set({ resetting: false });
     }
+  }
+
+  /**
+   * The account that this computer is set up for, when the person signed in to another one. The
+   * client then acts as an account whose invites, joins and devices the sign-in cannot see.
+   */
+  get setUpForAnother(): string | null {
+    const status = this.state.status;
+    const signedInAs = this.state.email?.toLowerCase();
+    if (!this.state.signedIn || !signedInAs || status?.setUp !== true || !status.email) return null;
+    return status.email.toLowerCase() === signedInAs ? null : status.email;
+  }
+
+  /** Takes this computer out of the account it is set up for, and sets it up for the account that is signed in. */
+  async setUpForSignedIn(): Promise<void> {
+    this.set({ resetting: true });
+    try {
+      if (!(await this.forgetThisComputer())) return;
+      this.showedSetUpUnasked = true;
+      await this.refresh();
+      await this.setUpHere();
+    } finally {
+      this.set({ resetting: false });
+    }
+  }
+
+  /** Signs out for good: a computer that is set up for the account leaves it first, as with a restore to factory settings. */
+  async signOutHere(): Promise<void> {
+    const status = this.state.status;
+    if (status?.setUp === true && this.setUpForAnother === null) return this.factoryReset();
+    return this.signOut();
+  }
+
+  /** The client's reset and what follows from it in the app. False when the client could not reset, which the person is told. */
+  private async forgetThisComputer(): Promise<boolean> {
+    // Whose computer this was, before the client forgets it.
+    const status = this.state.status;
+    const setUpFor = status?.setUp === true ? (status.email?.toLowerCase() ?? null) : null;
+    const reset = await this.json(resetDone, ["reset", "--yes", "--json"]);
+    if (!reset.ok) {
+      this.set({ problem: problemText(reset.why, this.platform) });
+      await this.refresh();
+      return false;
+    }
+    if (typeof window !== "undefined") {
+      for (const key of Object.keys(window.localStorage)) if (key.startsWith(labelPrefix)) window.localStorage.removeItem(key);
+    }
+    let notice = reset.value.kept;
+    if (reset.value.relay === "kept" && this.state.signedIn && setUpFor !== null && this.state.email?.toLowerCase() === setUpFor) {
+      let removed = true;
+      for (const device of reset.value.devices) {
+        try {
+          await this.request("/v1/devices/remove", "POST", { device });
+        } catch {
+          removed = false;
+        }
+      }
+      if (removed) notice = null;
+    }
+    this.setUpAfterSignIn = false;
+    this.set({
+      notice,
+      conversations: [],
+      channels: [],
+      clients: [],
+      messages: [],
+      selectedThread: null,
+      channelsProblem: null,
+      settingUp: null,
+      approval: null,
+      approvedElsewhere: null,
+      addingDevice: false,
+      addingAI: false,
+      aiCode: null,
+      waitingCodes: [],
+      joins: [],
+      joinsProblem: null,
+      doctor: { kind: "unknown" },
+      section: "channels",
+      onboarding: true,
+    });
+    return true;
   }
 
   /** The agents that go when the person starts fresh: all of the account's, on every computer. Only a signed-in person can remove them all. */

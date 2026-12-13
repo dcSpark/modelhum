@@ -45,6 +45,8 @@ import {
   type Section,
   type StepState,
   type UpdateState,
+  addAgentCommand,
+  addAgentPrompt,
 } from "./model.ts";
 import { SignInSheet } from "./signin-view.tsx";
 import type { AgentPublicKeys, JoinRequest, Person } from "./types.ts";
@@ -72,8 +74,35 @@ export function Root() {
       {state.signingIn && <SignInSheet />}
       {state.feedback !== null && <FeedbackSheet form={state.feedback} />}
       {state.problem !== null && state.loaded && <Question title={`${FLAVOR.app} could not do that`} text={state.problem} close={() => model.set({ problem: null })} />}
+      {state.loaded && !state.resetting && model.setUpForAnother !== null && <OtherAccountSheet setUpFor={model.setUpForAnother} />}
       {state.notice !== null && <Question title="One more step" text={state.notice} close={() => void model.closeNotice()} />}
     </>
+  );
+}
+
+/** The person signed in to an account that this computer is not set up for. Nothing works until one of the two changes. */
+function OtherAccountSheet({ setUpFor }: { setUpFor: string }) {
+  const { model, state } = useModel();
+  const name = here(model.platform);
+  const signOut = () => void model.signOut();
+  return (
+    <Sheet
+      close={signOut}
+      buttons={
+        <>
+          <button type="button" className="button quiet" onClick={signOut}>Sign out</button>
+          <button type="button" className="button" style={{ background: "var(--danger)" }} onClick={() => void model.setUpForSignedIn()}>Use {state.email} here</button>
+        </>
+      }
+    >
+      <h2 className="display" style={{ fontSize: 20 }}>{here(model.platform, true)} is set up for another account</h2>
+      <span className="secondary">
+        You signed in as <strong>{state.email}</strong>, and {name} is set up for <strong>{setUpFor}</strong>.
+      </span>
+      <span className="secondary">
+        To use {state.email} here, {name} and its agents leave {setUpFor}, and their keys and conversations here are forgotten. Then {name} is set up for {state.email}.
+      </span>
+    </Sheet>
   );
 }
 
@@ -444,7 +473,12 @@ function AddToDevice({ device, close }: { device: DeviceGroup; close: () => void
   const installed = device.thisComputer ? model.unconnectedHere : [];
   const choices = PROGRAMS.filter(({ id }) => !installed.includes(id) && !device.agents.some((agent) => agent.program === id || agent.name === id));
   const [selected, setSelected] = useState("");
+  const [format, setFormat] = useState<"chat" | "shell">("chat");
   const program = choices.find((item) => item.id === selected) ?? choices[0];
+  const formats = [
+    { id: "chat", label: "AI command" },
+    { id: "shell", label: "CLI command" },
+  ] as const;
   return (
     <Sheet close={close} buttons={<button type="button" className="button quiet" onClick={close}>Done</button>}>
       <h2 className="display">Add an AI to {device.name}</h2>
@@ -464,8 +498,17 @@ function AddToDevice({ device, close }: { device: DeviceGroup; close: () => void
               {choices.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </label>
-          <p className="secondary">Paste this command into a {program.name} chat on <strong>{device.name}</strong>. The command adds the AI on the computer where it runs.</p>
-          <CopyBox key={program.id} text={`${COMMAND} agents add ${program.id}`} />
+          <div className="choices" role="group" aria-label="Command format">
+            {formats.map(({ id, label }) => (
+              <button key={id} type="button" className={`choice ${format === id ? "on" : ""}`} aria-pressed={format === id} onClick={() => setFormat(id)}>{label}</button>
+            ))}
+          </div>
+          <p className="secondary">
+            {format === "chat" ? <>Paste this into a {program.name} chat</> : <>Run this command in a terminal</>} on <strong>{device.name}</strong>. It adds the AI on the computer where it runs.
+          </p>
+          {format === "chat"
+            ? <CopyBox key={`chat-${program.id}`} text={addAgentPrompt(program.id)} mono={false} />
+            : <CopyBox key={`shell-${program.id}`} text={addAgentCommand(program.id)} />}
         </>
       ) : installed.length === 0 && <span className="secondary">All supported AIs are already configured on this computer.</span>}
     </Sheet>
@@ -1514,6 +1557,7 @@ function Settings() {
   const status = state.status;
   const update = state.update;
   const [restoring, setRestoring] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [reading, setReading] = useState<keyof typeof LEGAL | null>(null);
   return (
     <Page title="Settings">
@@ -1534,7 +1578,7 @@ function Settings() {
             {state.signedIn ? <Pill text="Signed in" tone="good" /> : model.relayHasSignIn && <Pill text="Not signed in" />}
             <span className="spacer" />
             {state.signedIn && (
-              <button type="button" className="button quiet" onClick={() => void model.signOut()}>
+              <button type="button" className="button quiet" disabled={state.resetting} onClick={() => (state.status?.setUp === true ? setSigningOut(true) : void model.signOut())}>
                 Sign out
               </button>
             )}
@@ -1691,6 +1735,15 @@ function Settings() {
         </button>
       </div>
       {reading && <MarkdownSheet markdown={LEGAL[reading]} close={() => setReading(null)} />}
+      {signingOut && (
+        <Question
+          title={`Sign out of ${state.email}?`}
+          text={`${here(platform, true)} and its agents leave your account, and their keys and conversations here are forgotten. You can then sign in to this account or another one, and set ${here(platform)} up again. Your other computers and contacts stay.`}
+          confirm={{ title: "Sign out", run: () => void model.signOutHere() }}
+          danger
+          close={() => setSigningOut(false)}
+        />
+      )}
       {restoring && (
         <Question
           title={`Restore ${here(platform)} to factory settings?`}
