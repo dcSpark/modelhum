@@ -252,6 +252,7 @@ const asPerson = (token: string, path: string, body: object) =>
 async function setUp(who: ReturnType<typeof machine>, token: string, agent: string, extra: Record<string, string> = {}): Promise<void> {
   const asking = who.start(["setup", "--agent", agent, "--no-browser", "--wait", "120"], undefined, extra);
   const code = await until(() => /enter this code:\n {2}([A-Z]{4}-[A-Z]{4})\n/.exec(asking.output().stdout)?.[1] ?? (asking.ended() && assert.fail(`setup ended: ${asking.output().stderr}`)), "the code");
+  assert.equal((await asPerson(token, "/v1/person", {})).status, 200, "the person signs in on the relay's page");
   const seen = (await (await asPerson(token, "/v1/links/look", { code })).json()) as { address: string; agents: { agent: string }[] };
   const answered = await asPerson(token, "/v1/links/answer", { code, approve: true, address: seen.address, agents: seen.agents.map((a) => a.agent) });
   assert.equal(answered.status, 200, await answered.clone().text());
@@ -819,9 +820,17 @@ for (const signedIn of [true, false]) {
       assert.deepEqual(resets, [["reset", "--yes", "--local-only", "--json"]]);
       assert.equal(existsSync(join(local.home, "config.json")), false);
       assert.doesNotMatch(await page.run<string>("document.body.innerText"), /New Owner|Old Owner|@acme.test/);
-      for (const [token, count] of [[owner, 1], [other, 0]] as const) {
-        const profile = await fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${token}` } });
-        assert.equal(((await profile.json()) as { agents: unknown[] }).agents.length, count);
+      const profile = (token: string) => fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${token}` } });
+      const original = await profile(owner);
+      assert.equal(original.status, 200);
+      assert.equal(((await original.json()) as { agents: unknown[] }).agents.length, 1);
+      const next = await profile(other);
+      if (signedIn) {
+        assert.equal(next.status, 200);
+        assert.deepEqual(((await next.json()) as { agents: unknown[] }).agents, []);
+      } else {
+        assert.equal(next.status, 404);
+        assert.equal(((await next.json()) as { error: string }).error, "no_account");
       }
       await page.run(`[...document.querySelectorAll(".onboarding button")].find(b => b.textContent === "Sign in").click()`);
       await enterSignInCode(page, email, service.CODE);
@@ -831,6 +840,7 @@ for (const signedIn of [true, false]) {
     } finally {
       await page.close();
     }
+    assert.deepEqual((await press(local, other, "decline-here")).approval, {});
   });
 }
 
@@ -1853,7 +1863,7 @@ test("sign-in: when the sign-in ends at the service, the app is signed out and s
   }
 });
 
-test("settings: Manage account opens the person's page at the sign-in service, and Delete account deletes the account on the relay and there, and restores this computer", { skip }, async () => {
+test("settings: Manage account opens the person's page at the sign-in service, and Delete account deletes the account on the relay and there, and restores this computer", { skip }, async (t) => {
   const zoe = machine("zoe");
   mkdirSync(join(zoe.userHome, ".claude"), { recursive: true });
   const service = fakeClerk();
@@ -1869,7 +1879,17 @@ test("settings: Manage account opens the person's page at the sign-in service, a
     await until(() => model.state.approval !== null, "this computer's request, after sign-in");
     await model.answerHere(true);
     const agent = zoe.config().agents.claude!.token;
+    // Zoe's other computer is signed in too, and its app asks the relay as it does every 20 seconds.
+    const otherService = fakeClerk({ "zoe@acme.test": "Zoe" });
+    otherService.signedInBefore("zoe@acme.test");
+    const laptop = machine("zoe-laptop");
+    await setUp(laptop, person("zoe@acme.test", "Zoe"), "claude", { CLAUDECODE: "1" });
+    const other = new AppModel(standIn(environment(laptop, ""), { mode: "window", section: null, action: null }, { clerk: otherService, builtInRelay: relay.url }));
+    t.after(() => other.stop());
+    await other.start();
+    assert.deepEqual([other.state.signedIn, other.state.email, other.state.problem], [true, "zoe@acme.test", null]);
     const yan = person("yan@acme.test", "Yan");
+    assert.equal((await fetch(`${relay.url}/v1/person`, { method: "POST", headers: { authorization: `Bearer ${yan}`, "content-type": "application/json" }, body: "{}" })).status, 200);
     const contactsOfYan = async () => (await (await fetch(`${relay.url}/v1/contacts`, { headers: { authorization: `Bearer ${yan}` } })).json()) as { contacts: { email: string }[] };
     assert.equal((await fetch(`${relay.url}/v1/contacts`, { method: "POST", headers: { authorization: `Bearer ${yan}`, "content-type": "application/json" }, body: JSON.stringify({ email: "zoe@acme.test" }) })).status, 202);
     await model.answer("yan@acme.test", true);
@@ -1893,9 +1913,15 @@ test("settings: Manage account opens the person's page at the sign-in service, a
     assert.deepEqual((await contactsOfYan()).contacts, [], "nor the account");
     assert.equal((await model.clerk!.sendCode("zoe@acme.test")).kind, "sign-up", "the sign-in service knows the person no more");
 
+    // Its token holds for up to a minute more, and the account does not come back.
+    await other.refresh();
+    assert.match(other.state.problem!, /no account/);
+    const zoeAgain = await fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${person("zoe@acme.test", "Zoe")}` } });
+    assert.deepEqual([zoeAgain.status, ((await zoeAgain.json()) as { error: string }).error], [404, "no_account"]);
+
     const signIn = async (email: string) => assert.equal(await model.clerk!.verify(await model.clerk!.sendCode(email), service.CODE), true);
     await signIn("zia@acme.test");
-    await until(() => model.state.signedIn, "the sign-in of Zia");
+    await until(() => model.state.email === "zia@acme.test", "the relay account of Zia");
     const relayAnswers = Promise.withResolvers<void>();
     backend.http = async (request) => {
       if (new URL(request.url).pathname === "/v1/accounts/delete") await relayAnswers.promise;

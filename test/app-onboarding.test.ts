@@ -401,8 +401,8 @@ test("a sign-in that ends during the last account check cannot reset this comput
       if (command === "reset") resets++;
       return ok("{}");
     },
-    http: async (path) => {
-      if (path === "/v1/person" && ++requests === 2) {
+    http: async (path, method) => {
+      if (path === "/v1/person" && method === "GET" && ++requests === 2) {
         entered.resolve();
         await finish.promise;
       }
