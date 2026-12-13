@@ -39,6 +39,8 @@ export interface Flavor {
   worker: string;
   /** The key in the downloads bucket that names the newest release of this flavor. */
   latest: string;
+  /** Where Clerk sends the browser back to after Google or GitHub: the app listens there, on this computer only. */
+  signInReturn: string;
   /** What comes before a skill's name where both flavors put skills: a release's files and a program's skills folder. */
   skillPrefix: string;
   /** The launchd label of the watcher. */
@@ -73,6 +75,7 @@ export function flavorNamed(name: string): Flavor {
     installFrom: row.site ?? row.relay,
     worker: row.worker,
     latest: row.latest,
+    signInReturn: row.signInReturn,
     skillPrefix: flavor === "production" ? "" : `${row.command}-`,
     watchLabel: `${row.identifier}.watch`,
     watchUnit: `${row.command}-watch.service`,

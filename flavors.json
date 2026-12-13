@@ -7,7 +7,8 @@
     "relay": "https://relay.modelhum.com",
     "site": "https://modelhum.com",
     "worker": "modelhum-relay",
-    "latest": "latest"
+    "latest": "latest",
+    "signInReturn": "http://127.0.0.1:47615/callback"
   },
   "dev": {
     "app": "Modelhum Dev",
@@ -17,6 +18,7 @@
     "relay": "https://relay-dev.modelhum.com",
     "site": null,
     "worker": "modelhum-relay-dev",
-    "latest": "dev/latest"
+    "latest": "dev/latest",
+    "signInReturn": "http://127.0.0.1:47616/callback"
   }
 }

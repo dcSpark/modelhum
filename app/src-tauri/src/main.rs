@@ -33,6 +33,7 @@ mod notices;
 mod place;
 mod register;
 mod scrub;
+mod sign_in_return;
 mod telemetry;
 mod tray;
 
@@ -168,7 +169,7 @@ pub fn show_window(app: &AppHandle) {
 }
 
 /// An address that opened the app: a sign-in service on its way back, or a click on a notification.
-fn came(app: &AppHandle, url: &str) {
+pub fn came(app: &AppHandle, url: &str) {
     notices::trace(&format!("opened with {}", url.split(['?', '#']).next().unwrap_or(url)));
     show_window(app);
     if url.starts_with(&format!("{}://callback", place::SCHEME)) {
@@ -231,6 +232,12 @@ async fn clerk(request: net::ClerkRequest) -> Result<net::HttpAnswer, String> {
     let answer = net::clerk(request).await;
     timed.answered(&answer);
     answer
+}
+
+/// Where Clerk sends the browser back to after Google or GitHub, when the app can listen there.
+#[tauri::command]
+fn sign_in_return(app: AppHandle) -> Option<String> {
+    sign_in_return::start(&app)
 }
 
 #[tauri::command]
@@ -466,6 +473,7 @@ fn main() {
             http,
             clerk,
             clerk_forget,
+            sign_in_return,
             open,
             reveal,
             log,
