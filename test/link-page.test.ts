@@ -72,8 +72,8 @@ test("A-18: in a browser, the page that setup opens has its code, and the person
     assert.deepEqual(await page.run(`[...document.querySelectorAll(".step")].map((step) => step.dataset.state)`), ["current", "later", "later", "later"]);
     assert.equal(await page.run("location.hash"), "", "the code leaves the address bar");
     await page.picture("1-sign-in");
-    await page.run("location.reload()");
-    await eventually(() => page.run<boolean>(shown("#stand-in-sign-in")), "the sign-in again");
+    await page.run("window.beforeReload = true; location.reload()");
+    await eventually(() => page.run<boolean>(`!window.beforeReload && ${shown("#stand-in-sign-in")}`).catch(() => false), "the sign-in again");
     await page.run(`document.querySelector("#stand-in-sign-in").click()`);
     await eventually(() => page.run<boolean>(shown("#approve")), "what the machine asks, without typing the code");
     assert.equal(await page.run(text("#who-email")), "kim@acme.test");
