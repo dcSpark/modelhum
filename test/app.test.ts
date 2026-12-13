@@ -840,6 +840,7 @@ for (const signedIn of [true, false]) {
     } finally {
       await page.close();
     }
+    assert.deepEqual((await press(local, other, "decline-here")).approval, {});
   });
 }
 
@@ -1862,7 +1863,7 @@ test("sign-in: when the sign-in ends at the service, the app is signed out and s
   }
 });
 
-test("settings: Manage account opens the person's page at the sign-in service, and Delete account deletes the account on the relay and there, and restores this computer", { skip }, async () => {
+test("settings: Manage account opens the person's page at the sign-in service, and Delete account deletes the account on the relay and there, and restores this computer", { skip }, async (t) => {
   const zoe = machine("zoe");
   mkdirSync(join(zoe.userHome, ".claude"), { recursive: true });
   const service = fakeClerk();
@@ -1881,7 +1882,10 @@ test("settings: Manage account opens the person's page at the sign-in service, a
     // Zoe's other computer is signed in too, and its app asks the relay as it does every 20 seconds.
     const otherService = fakeClerk({ "zoe@acme.test": "Zoe" });
     otherService.signedInBefore("zoe@acme.test");
-    const other = new AppModel(standIn(environment(machine("zoe-laptop"), ""), { mode: "window", section: null, action: null }, { clerk: otherService, builtInRelay: relay.url }));
+    const laptop = machine("zoe-laptop");
+    await setUp(laptop, person("zoe@acme.test", "Zoe"), "claude", { CLAUDECODE: "1" });
+    const other = new AppModel(standIn(environment(laptop, ""), { mode: "window", section: null, action: null }, { clerk: otherService, builtInRelay: relay.url }));
+    t.after(() => other.stop());
     await other.start();
     assert.deepEqual([other.state.signedIn, other.state.email, other.state.problem], [true, "zoe@acme.test", null]);
     const yan = person("yan@acme.test", "Yan");
@@ -1914,7 +1918,6 @@ test("settings: Manage account opens the person's page at the sign-in service, a
     assert.match(other.state.problem!, /no account/);
     const zoeAgain = await fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${person("zoe@acme.test", "Zoe")}` } });
     assert.deepEqual([zoeAgain.status, ((await zoeAgain.json()) as { error: string }).error], [404, "no_account"]);
-    other.stop();
   } finally {
     model.stop();
   }
