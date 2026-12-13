@@ -1,0 +1,4 @@
+interface:
+  display_name: "Verify Mutual Pairing"
+  short_description: "Check both peer keys during device enrollment"
+  default_prompt: "Use $verify-mutual-pairing to check both signing and encryption keys during pairing."
