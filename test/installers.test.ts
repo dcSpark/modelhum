@@ -121,7 +121,7 @@ test("each flavor installs under its own names, and the two sit side by side in 
     assert.match(said[name]!, new RegExp(`^Installed the ${flavor.app} app at .*/${escape(installedApp)}\\.$`, "m"));
     assert.match(said[name]!, new RegExp(`^ {2}${escape(client)} setup --email <your email>$`, "m"));
   }
-  assert.match(said.production!, /^Restarted the background watcher\.$/m);
+  assert.doesNotMatch(said.production!, /background watcher/, "no account is set up");
   assert.doesNotMatch(said.dev!, /background watcher/, "production's watcher is not dev's");
   assert.doesNotMatch(said.production!, /xperimental/);
   assert.doesNotMatch(said.dev!, /\/\.modelhum\/|bin\/modelhum\b(?!-)|Modelhum (app|plugin|skills)/);
@@ -139,6 +139,8 @@ test("reinstall restarts only the installed watcher and leaves update restarts t
     ].join("\n"));
     sumUp(release);
     const home = join(work, "restart-home-" + name);
+    mkdirSync(join(home, flavor.home), { recursive: true });
+    writeFileSync(join(home, flavor.home, "config.json"), "{}");
     mkdirSync(join(home, ".config/systemd/user"), { recursive: true });
     writeFileSync(join(home, ".config/systemd/user", flavor.watchUnit), "");
     const restart = (result: string, updating: string) => {

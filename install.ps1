@@ -471,7 +471,7 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
       & $client @pluginStep
     }
     $run = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue
-    if (-not $updating -and $run -and $run.$FlavorWatchRunValue) {
+    if (-not $updating -and $run -and $run.$FlavorWatchRunValue -and (Test-Path -LiteralPath (Join-Path $Dir "config.json") -PathType Leaf)) {
       try {
         & $client watch install 2>$null | Out-Null
         $restarted = $LASTEXITCODE -eq 0

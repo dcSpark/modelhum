@@ -22,6 +22,7 @@ test("production's names are the ones that installed clients, services and plugi
     home: ".modelhum",
     relay: "https://relay.modelhum.com",
     site: "https://modelhum.com",
+    signInReturn: "http://127.0.0.1:47615/callback",
     installFrom: "https://modelhum.com",
     worker: "modelhum-relay",
     latest: "latest",

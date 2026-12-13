@@ -579,7 +579,7 @@ if [ -n "$plugin" ] && [ "${MODELHUM_PLUGIN_LATER:-}" != 1 ]; then
   "$client" plugin update "$@" || :
 fi
 # The updater restarts its own watcher after all other steps finish.
-if [ "${MODELHUM_UPDATING:-}" != 1 ] && { [ -e "$HOME/Library/LaunchAgents/$FLAVOR_IDENTIFIER.watch.plist" ] || [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$FLAVOR_COMMAND-watch.service" ]; }; then
+if [ "${MODELHUM_UPDATING:-}" != 1 ] && [ -f "$DIR/config.json" ] && { [ -e "$HOME/Library/LaunchAgents/$FLAVOR_IDENTIFIER.watch.plist" ] || [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$FLAVOR_COMMAND-watch.service" ]; }; then
   if "$client" watch install >/dev/null 2>&1; then
     echo "Restarted the background watcher."
   else
