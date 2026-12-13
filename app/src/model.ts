@@ -2113,9 +2113,34 @@ export class AppModel {
       const owner = confirmation ?? this.signOutConfirmation;
       if (owner !== null && (!(await this.checkAccounts(owner)) || owner !== this.signOutConfirmation)) return;
       if (!(await this.forgetThisComputer(owner))) return;
-      await this.forgetPerson();
-      if (this.clerk) await this.clerk.signOut();
-      await this.sessionChanged();
+      await this.finishReset();
+    } finally {
+      this.set({ resetting: false });
+    }
+  }
+
+  private async finishReset(): Promise<void> {
+    await this.backend.saveRelay(null);
+    this.set({ exportedLogs: null });
+    await this.signOut();
+  }
+
+  get localResetConfirmation(): string | null {
+    const { signedIn, email, status, relay } = this.state;
+    if (!status?.setUp || (signedIn && !this.setUpForAnother)) return null;
+    return JSON.stringify([this.session, signedIn, email, relay, status.relay, status.email, status.device]);
+  }
+
+  async resetLocalAndSignOut(confirmation: string): Promise<void> {
+    if (this.state.resetting || confirmation !== this.localResetConfirmation) return;
+    this.set({ resetting: true });
+    try {
+      await this.readStatus();
+      if (confirmation !== this.localResetConfirmation) {
+        this.set({ problem: "The setup changed. Check this computer and try again." });
+        return;
+      }
+      if (await this.forgetThisComputer(null, "local")) await this.finishReset();
     } finally {
       this.set({ resetting: false });
     }
@@ -2170,7 +2195,7 @@ export class AppModel {
     this.set({ resetting: true });
     try {
       if (!(await this.checkAccounts(expected)) || this.setupConfirmation !== expected) return;
-      if (!(await this.forgetThisComputer(null, true)) || session !== this.session) return;
+      if (!(await this.forgetThisComputer(null, "switch")) || session !== this.session) return;
       this.showedSetUpUnasked = true;
       await this.refresh();
       if (session === this.session) await this.setUpHere();
@@ -2203,8 +2228,8 @@ export class AppModel {
     return notice;
   }
 
-  private async forgetThisComputer(owner: string | null, unlessKept = false): Promise<boolean> {
-    const reset = await this.json(resetDone, ["reset", "--yes", ...(unlessKept ? ["--unless-kept"] : []), "--json"]);
+  private async forgetThisComputer(owner: string | null, mode: "restore" | "switch" | "local" = "restore"): Promise<boolean> {
+    const reset = await this.json(resetDone, ["reset", "--yes", ...(mode === "local" ? ["--local-only"] : []), "--json"]);
     if (!reset.ok) {
       this.set({ problem: problemText(reset.why, this.platform) });
       await this.readStatus();
@@ -2213,7 +2238,7 @@ export class AppModel {
     if (typeof window !== "undefined") {
       for (const key of Object.keys(window.localStorage)) if (key.startsWith(labelPrefix)) window.localStorage.removeItem(key);
     }
-    const notice = await this.removeKeptDevices(owner, reset.value);
+    const notice = mode === "restore" ? await this.removeKeptDevices(owner, reset.value) : null;
     this.setUpAfterSignIn = false;
     this.set({
       notice,
@@ -2237,14 +2262,6 @@ export class AppModel {
       onboarding: true,
     });
     return true;
-  }
-
-  /** The app forgets the person, after this computer was reset. */
-  private async forgetPerson(): Promise<void> {
-    // A token given from outside is not the person's sign-in any more either.
-    this.launch = { ...this.launch, personToken: null };
-    await this.backend.saveRelay(null);
-    this.set({ email: null, name: null, accountAgents: [], people: { contacts: [], incoming: [], outgoing: [] }, exportedLogs: null });
   }
 
   /** Opens the person's account page at the sign-in service, in their browser. */
@@ -2280,7 +2297,11 @@ export class AppModel {
         signInKept = said(problem);
         await clerk.signOut();
       }
-      if (forgot) await this.forgetPerson();
+      if (forgot) {
+        await this.backend.saveRelay(null);
+        this.set({ exportedLogs: null });
+      }
+      this.launch = { ...this.launch, personToken: null };
       this.set({
         notice: null,
         problem:

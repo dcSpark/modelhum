@@ -1090,10 +1090,10 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
   function forgetSome(owner: AccountId): { told: OutboxEntry[]; done: boolean } {
     sql.run("DELETE FROM copies WHERE owner = ?", owner);
     parsed.delete(owner);
-    const routes = sql.all<{ rowid: number; thread: string; peer: AccountId | null }>(`SELECT rowid, thread, peer FROM channel_routes WHERE owner = ? LIMIT ${FORGET_ROWS}`, owner);
+    const routes = sql.all<{ rowid: number; thread: string; peer: AccountId | null }>(`SELECT rowid AS rowid, thread, peer FROM channel_routes WHERE owner = ? LIMIT ${FORGET_ROWS}`, owner);
     const told = routes.flatMap(({ thread, peer }) => (peer === NO_PEER ? [] : [outbox.post(owner, peer, { channel: { thread, by: owner, gone: true } })]));
     const messages = sql.all<Pick<MessageRow, "id" | "from_account" | "to_account" | "read_at" | "undelivered"> & { rowid: number }>(
-      `SELECT rowid, id, from_account, to_account, read_at, undelivered FROM messages WHERE owner = ? LIMIT ${FORGET_ROWS}`, owner,
+      `SELECT rowid AS rowid, id, from_account, to_account, read_at, undelivered FROM messages WHERE owner = ? LIMIT ${FORGET_ROWS}`, owner,
     );
     const unread = messages.filter((row) => row.to_account === owner && row.read_at === null && row.undelivered === null);
     told.push(...owe(owner, unread.map((row) => ({ sender: row.from_account, receipt: { id: row.id, reader: owner, agentRemoved: true } }))));
@@ -1104,8 +1104,8 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     const found =
       deleted("channel_routes", routes) +
       deleted("messages", messages) +
-      deleted("room_refs", sql.all<{ rowid: number }>(`SELECT rowid FROM room_refs WHERE owner = ? LIMIT ${FORGET_ROWS}`, owner)) +
-      deleted("outbox", sql.all<{ rowid: number }>(`SELECT rowid FROM outbox WHERE owner = ? AND json_extract(call, '$.deliver') IS NOT NULL LIMIT ${FORGET_ROWS}`, owner));
+      deleted("room_refs", sql.all<{ rowid: number }>(`SELECT rowid AS rowid FROM room_refs WHERE owner = ? LIMIT ${FORGET_ROWS}`, owner)) +
+      deleted("outbox", sql.all<{ rowid: number }>(`SELECT rowid AS rowid FROM outbox WHERE owner = ? AND json_extract(call, '$.deliver') IS NOT NULL LIMIT ${FORGET_ROWS}`, owner));
     return { told, done: found === 0 };
   }
 

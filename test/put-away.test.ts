@@ -150,6 +150,23 @@ test("A-22: modelhum reset removes this machine's device on the relay, forgets i
   assert.equal(await fresh.ok(["reset", "--yes"], undefined, dry), "This machine was not set up.\n\nTo set it up, run:\n  modelhum setup\n");
 });
 
+test("a local reset needs confirmation and works without access to the previous relay", async () => {
+  const local = machine("offline-reset");
+  await local.ok(["setup", "--email", "offline@tidy.test"]);
+  const config = local.config();
+  const file = join(local.home, "config.json");
+  writeFileSync(file, JSON.stringify({ ...config, relay: "http://127.0.0.1:1" }));
+  for (const args of [["--local-only"], ["--local-only", "--yes", "--unless-kept"], ["--local-only=false", "--yes"]]) {
+    assert.equal((await local.run(["reset", ...args], undefined, dry)).code, 1);
+    assert.ok(existsSync(file));
+  }
+  const done = JSON.parse(await local.ok(["reset", "--local-only", "--yes", "--json"], undefined, dry)) as Reset;
+  assert.equal(done.relay, "kept");
+  assert.deepEqual(done.devices, []);
+  assert.equal(existsSync(file), false);
+  assert.equal(await answers(config.agents.main!.token, "/v1/me"), 200);
+});
+
 test("A-22: on a relay without sign-in, reset refuses while this machine holds all of the account's agents, and changes nothing, also with a config.json from before devices", async () => {
   const dot = machine("dot");
   await dot.ok(["setup", "--email", "dot@tidy.test"]);

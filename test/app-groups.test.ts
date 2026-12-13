@@ -645,7 +645,10 @@ test("Channels keeps two sessions of the same AI distinct in closed history", { 
         field.dispatchEvent(new Event("input", { bubbles: true }));
       })()`);
     };
-    await eventually(() => page.run<boolean>(`document.body.innerText.includes("No open channels")`), "closed history without an open channel");
+    await eventually(
+      () => page.run<boolean>(`document.documentElement?.dataset.ready === "1" && document.body.innerText.includes("No open channels")`),
+      "closed history without an open channel",
+    );
     await click("View closed channels (1)");
     await eventually(() => page.run<boolean>(`document.body.innerText.includes("Only new invoices")`), "readable transcript");
     const text = await page.run<string>(`document.querySelector(".detail-panel").innerText`);

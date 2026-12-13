@@ -3653,3 +3653,24 @@ test("account deletion: the answer says that the change waits until the account'
   assert.deepEqual(rowsNaming(sql, anaId, ANA), [`messages ${bobId}`], `only Bob's record of ${sent} names Ana`);
   assert.deepEqual(await call("POST", "/v1/accounts/delete", { token: ana, body: {} }), { status: 200, body: { state: "deleted" } });
 });
+
+test("account deletion: the account's mailbox forgets a delivery that it has yet to carry", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const sql = sqliteSql(":memory:");
+  const lost = unreachable();
+  const { call, now, tick } = start({ sql, clerk, reachMailboxes: lost.between });
+  const [ana, bob] = [signedIn(now, ANA), signedIn(now, "bob@acme.test")];
+  const claude = await addAgent(call, ana, "claude");
+  const bobs = await addAgent(call, bob, "claude");
+  await call("POST", "/v1/contacts", { token: ana, body: { email: "bob@acme.test" } });
+  await call("POST", "/v1/contacts/accept", { token: bob, body: { email: ANA } });
+  const anaId = await accountOf(call, claude);
+  lost.down.add(`deliver ${await accountOf(call, bobs)}`);
+  assert.equal((await sender(call, tick)(claude, { to: "bob@acme.test", body: "waits for Bob" })).body.state, "queued");
+  const deliveries = () => sql.all("SELECT seq FROM outbox WHERE owner = ? AND json_extract(call, '$.deliver') IS NOT NULL", anaId).length;
+  assert.equal(deliveries(), 1);
+
+  assert.deepEqual(await call("POST", "/v1/accounts/delete", { token: ana, body: {} }), { status: 200, body: { state: "deleted" } });
+  assert.equal(deliveries(), 0);
+  assert.deepEqual(rowsNaming(sql, anaId, ANA), []);
+});
