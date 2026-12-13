@@ -2,15 +2,15 @@
 // factory settings in the Modelhum app runs it, then signs the person out and shows the setup
 // screen again.
 //
-//   modelhum reset --yes [--unless-kept] [--json]
+//   modelhum reset --yes [--unless-kept | --local-only] [--json]
 //     { "relay": "removed" | "gone" | "kept" | "none", "devices": ["studio"], "kept": string | null,
 //       "watcher": boolean, "forgot": ["config.json", …] }
 //
 // relay says what became of this machine's devices on the relay: removed now, gone already
 // (removed from another machine), kept (and kept tells the person how to remove them), or
 // none on a machine that was not set up. devices are their names as the relay knows them now.
-// With --unless-kept, a reset that would end with kept changes nothing and is refused. The app
-// uses it when the person who is signed in there is not the one who could remove the devices.
+// With --unless-kept, a reset that would end with kept changes nothing and is refused.
+// With --local-only, reset skips the relay and forgets only the setup on this computer.
 // watcher says whether a background watcher was stopped. forgot names what the state folder
 // held of this setup and no longer does.
 //
@@ -19,7 +19,7 @@
 // Which devices they are is what the relay says of each agent here now, not what config.json
 // says: a device can have been renamed from another machine, and its old name given to another
 // one. A machine from before devices has an agent on a device of each agent's name (rule A-9).
-// A relay that cannot be reached changes nothing, and neither does one without sign-in when
+// By default, an unreachable relay changes nothing, and neither does one without sign-in when
 // these are all of the person's agents, because then nobody could use the person's email again.
 
 import { existsSync, rmSync } from "node:fs";
@@ -96,15 +96,26 @@ async function removeDevices(stored: Stored, unlessKept: boolean): Promise<Remov
 }
 
 export async function reset(args: Args): Promise<void> {
-  only(args, ["yes", "json", "unless-kept"]);
-  if (args.positional.length > 0) throw new Exit(EXIT.usage, `usage: ${COMMAND} reset --yes [--unless-kept] [--json]`);
+  only(args, ["yes", "json", "unless-kept", "local-only"]);
+  const localOnly = flag(args, "local-only") === "true";
+  if (args.positional.length > 0 || (args.flags.has("local-only") && (!localOnly || args.flags.has("unless-kept")))) {
+    throw new Exit(EXIT.usage, `usage: ${COMMAND} reset --yes [--unless-kept | --local-only] [--json]`);
+  }
+  if (localOnly && flag(args, "yes") !== "true") {
+    throw new Exit(EXIT.usage, `This deletes the local setup, keys and conversations.\nThe device stays on the account.\n\nTo continue, run:\n  ${COMMAND} reset --local-only --yes`);
+  }
   if (flag(args, "yes") !== "true") throw new Exit(EXIT.usage, `${WHAT}\n\nTo continue, run:\n  ${COMMAND} reset --yes`);
   const json = flag(args, "json") === "true";
   const unlessKept = flag(args, "unless-kept") === "true";
 
   const done = await locked(async () => {
     const stored = loadStored();
-    const removal: Removal | null = stored ? await removeDevices(stored, unlessKept) : null;
+    let removal: Removal | null = null;
+    if (stored) {
+      removal = localOnly
+        ? { relay: "kept", devices: [], kept: "The local reset did not change the account on the relay." }
+        : await removeDevices(stored, unlessKept);
+    }
     const watcher = serviceInstalled() && stopService();
     const forgot = SETUP_STATE.filter((name) => existsSync(join(home(), name)));
     for (const name of forgot) rmSync(join(home(), name), { recursive: true, force: true });
