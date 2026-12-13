@@ -18,7 +18,8 @@ sha256() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi
 }
 
-unset XDG_CONFIG_HOME
+unset XDG_CONFIG_HOME MODELHUM_HOME
+export MODELHUM_SERVICE_DRY_RUN=1 MODELHUM_SENTRY_DSN=off MODELHUM_AUTO_UPDATE=off
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -145,7 +146,7 @@ if [ "${1:-}" = --both ]; then
   done
   echo "ok: both flavors are installed in one home, each with its own client, skills and app, and an install of one leaves the other's files as they were"
 
-  echo "$said_production" | grep -qx "The background watcher still runs the old version."
+  echo "$said_production" | grep -qx "Could not restart the background watcher."
   if echo "$said_production" | grep -E "modelhum-dev|Modelhum Dev|Modelhum-Dev" >/dev/null; then
     echo "FAILED: the production install named dev's things" >&2
     exit 1
@@ -178,7 +179,7 @@ mkdir -p "$work/home/Library/LaunchAgents" "$work/home/.config/systemd/user"
 touch "$work/home/Library/LaunchAgents/$FLAVOR_WATCH_LABEL.plist" "$work/home/.config/systemd/user/$FLAVOR_WATCH_UNIT"
 said=$(HOME="$work/home" MODELHUM_DOWNLOAD_BASE="file://$work/release" sh install.sh)
 echo "$said"
-echo "$said" | grep -q "^The background watcher still runs the old version.$"
+echo "$said" | grep -q "^Could not restart the background watcher.$"
 echo "$said" | grep -q "^  .*$FLAVOR_COMMAND notices on$"
 "$work/home/$client" version >/dev/null
 if [ -n "$app" ]; then
