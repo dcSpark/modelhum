@@ -26,11 +26,13 @@ Read **every result** with pstack `/statechart`. Give it scratch copies of the a
 
 ## Read the evidence
 
-The first check explores the graph including successors of failures. Every rule then gets its own breadth-first TLC run so an earlier failure cannot mask a later one. The replay compares the projected state and transition sets in both directions. The 11 terminal `Done` loops at the recorded commit have no product operation.
+The first check explores the graph including successors of failures. Every rule then gets its own breadth-first TLC run so an earlier failure cannot mask a later one. The replay compares the projected state and transition sets in both directions. The 10 terminal `Done` loops at the recorded commit have no product operation.
 
-The reference run at the sync commit reached 67 states and 66 transitions excluding terminal loops. Four rules failed. Eight of 11 distinct histories were unsafe. These are open findings, never a passing baseline.
+The sync commit reached 42 states and 45 transitions excluding terminal loops. All four rules passed. The real app model produced the same graph with 14 distinct histories and no unsafe history. The live owner must still complete sign-out, including when contacts fail.
 
-| Rule | Shortest counterexample at the sync commit |
+At the original PR commit `0451d4b`, all four rules failed and eight of 11 histories were unsafe. The fixed version rejects the earlier failures and adds checks for errors and expiry during confirmation.
+
+| Rule | Original counterexample at 0451d4b |
 | --- | --- |
 | MatchingRelay | The app signs in on another relay under the same email. Confirming sign-out sends a reset. |
 | MatchingEmail | A different profile loads. Contacts return 503. Dismissing the error leaves the old email. Settings accepts a reset. |
@@ -41,22 +43,24 @@ History fields are identity, contacts, session, then observed destructive calls.
 
 ## Coverage
 
-Sync commit: `0451d4b426f1906d26b21e53d3fd438289fa6d19`
+Sync commit: `7e286695cfac26ce3249cb5a92f5374ab134ae25`
 
 | Product source | Model steps and replay boundary |
 | --- | --- |
-| `app/src/model.ts` · `AppModel.start`, `sessionChanged`, `syncSession`, `refreshState` | Init through DismissError. The client is configured before sign-in. The person request succeeds. Only the contacts response varies. The replay observes request boundaries and the published email. |
-| `app/src/views.tsx` · `Root`, `OtherAccountSheet`, `Settings` | SignOutOnly, AskToSignOut, DismissExpiry and Confirm. Replay selects `signOut` or `signOutHere` using the real `setUpForAnother` getter. React event wiring and the lifetime of the confirmation are assumptions. Check these separately in headless Chrome. |
+| `app/src/model.ts` · `AppModel.start`, `sessionChanged`, `syncSession`, `refreshState` | Init through DismissError. The client is configured before sign-in. The first profile request succeeds. The app displays the profile before reading contacts. The replay observes request boundaries and the published email. |
+| `app/src/views.tsx` · `Root`, `OtherAccountSheet`, `Settings` | SignOutOnly, AskToSignOut, DismissExpiry and Confirm. Replay uses `setUpForAnother` and passes the original `signOutConfirmation` to the action, even after expiry. React event wiring and the lifetime of the confirmation are assumptions. Check these separately in headless Chrome. |
 | `app/src/signin.ts` · `ClerkSignIn.ask`, `end`, `tell` and `AppModel.syncSession` | SessionEnds and ReadLocalStatus. Replay changes the test sign-in input to absent and invokes `sessionChanged`. It does not run Clerk or measure refresh timing. |
-| `app/src/model.ts` · `setUpForAnother`, `signOutHere`, `factoryReset`, `forgetThisComputer`, `request` | Confirm through Finish. Observe the client reset and the exact device removal request. Finish retains the email used for the decision, before the final signed-out refresh. |
+| `app/src/model.ts` · `setUpForAnother`, `setupConfirmation`, `signOutHere`, `factoryReset`, `checkAccounts`, `forgetThisComputer`, `removeKeptDevices`, `request` | Confirm through Finish. Observe the client reset and the exact device removal request. Finish retains the email used for the decision, before the final signed-out refresh. |
 | `client/src/reset.ts` · `reset`, `removeDevices`, `keptForThePerson` and `app/src/types.ts` · `clientStatus`, `personProfile`, `contactList`, `resetDone` | ResetReturns uses the real response shape for the last registration on a sign-in relay. The client, local erasure and relay writes are simulated. The TypeScript response readers run. |
 
-The bound is one sign-in followed by one sign-out attempt on one configured machine. One other machine may have the same name. Explore three identity cases, contacts success or failure, and expiry or no expiry while a confirmation is open. The mismatch choice signs out without confirmation, so the two expiry choices coincide there. Each scenario waits for the refresh to settle before the person acts. The app may make other calls between observed steps. No arbitrary interleaving, timeouts, logout during a reset, deliberate account migration, failed status read, renamed device, multi-device reset, or full-system guarantee is covered.
+The bound is one configured computer, one last device and one sign-out attempt. A different account or relay can have a device of the same name. The initial refresh completes before the user acts. For each identity and contacts result, run five cases. The owner can confirm successfully, lose the session before confirming, lose it during the final profile request, receive an unreadable status, or receive a failed profile response. The two mismatches never offer confirmation. Each produces one distinct path per contacts result. The 30 runs therefore give 14 distinct histories.
+
+The check covers the four sign-out rules only. It excludes arbitrary interleavings, expiry after dispatch, device renames, migration, and multiple devices. Use the app tests for switch refusal, recovery, dialog layout, commands and source-only runs.
 
 ## Maintain the check
 
 1. Diff the covered functions against the sync commit. Check the session source, when Settings publishes an email, whether a confirmation can still be used, the last-device reply and which relay receives removal.
 2. Reproduce the shortest trace using temporary homes, the local test relay and the headless harness in `test/app.test.ts`. Compare the selected account, the devices on each account and the presence of local setup. Never start the native app. Treat any disagreement with the real flow as a model or fixture issue until explained.
 3. For intended changes update transitions, fixtures, chart labels and bounds together. Keep the ownership rule unless the product contract explicitly changes. Recheck normal owner sign-out and mismatched sign-out as controls. Do not accept missing histories as evidence of a fix.
-4. In a disposable checkout, temporarily make `setUpForAnother` return null even for a different email. At the recorded commit the command must exit 2 and add `other ok live reset` to the unsafe histories. The later email check still blocks relay removal in this specific mutation. Restore that scratch change and rerun. Update the expected counterexample if the guard moves.
+4. In a disposable source copy, change the comparison in `setUpForAnother` to consider only `this.onSetupRelay`. The unchanged TLA+ model should pass. The replay must exit 2 and report both `other ok live reset remove` and `other failed live reset remove`. Restore the scratch file and rerun. Update this example if the guard moves.
 5. Move the sync commit forward only after confirming the model, real replay and UI still describe the new commit. Refresh the recorded results and the file list in `check.mjs` together. Use `/maintain-formal-verification-skill` after changes that missed this check.

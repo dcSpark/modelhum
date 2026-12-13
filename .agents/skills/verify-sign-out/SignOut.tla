@@ -17,20 +17,20 @@ SignIn ==
     /\ phase = "local"
     /\ identity' \in {"owner", "other", "remote"}
     /\ phase' = "loading"
-    /\ UNCHANGED <<contacts, shown, expired, reset, removed>>
+    /\ shown' = "none"
+    /\ UNCHANGED <<contacts, expired, reset, removed>>
 
 ProfileReady ==
     /\ phase = "loading"
     /\ phase' = "profile"
-    /\ UNCHANGED <<identity, contacts, shown, expired, reset, removed>>
+    /\ shown' = IF identity = "other" THEN "other" ELSE "local"
+    /\ UNCHANGED <<identity, contacts, expired, reset, removed>>
 
-\* AppModel.refreshState publishes the profile only after the contacts fetch.
 ContactsReady ==
     /\ phase = "profile"
     /\ contacts' = "ok"
-    /\ shown' = IF identity = "other" THEN "other" ELSE "local"
     /\ phase' = "ready"
-    /\ UNCHANGED <<identity, expired, reset, removed>>
+    /\ UNCHANGED <<identity, shown, expired, reset, removed>>
 
 ContactsFail ==
     /\ phase = "profile"
@@ -44,7 +44,7 @@ DismissError ==
     /\ UNCHANGED <<identity, contacts, shown, expired, reset, removed>>
 
 \* OtherAccountSheet calls signOut. Settings opens a confirmation.
-Mismatch == ~expired /\ shown # "local"
+Mismatch == shown # "local" \/ identity = "remote"
 SignOutOnly ==
     /\ phase = "ready" /\ Mismatch
     /\ phase' = "preserved"
@@ -56,7 +56,7 @@ AskToSignOut ==
     /\ UNCHANGED <<identity, contacts, shown, expired, reset, removed>>
 
 \* syncSession clears the email. The signed-out refresh restores the local
-\* email. Settings still has its signingOut flag after the notice closes.
+\* email. Exercise a late callback even though Settings closes the dialog.
 SessionEnds ==
     /\ phase = "confirm"
     /\ expired' = TRUE
@@ -75,12 +75,39 @@ DismissExpiry ==
     /\ phase' = "stale"
     /\ UNCHANGED <<identity, contacts, shown, expired, reset, removed>>
 
-\* signOutHere calls factoryReset when the configured device has no
-\* reported mismatch. Observe the first destructive command at dispatch.
 Confirm ==
     /\ phase \in {"confirm", "stale"}
-    /\ reset' = ~Mismatch
-    /\ phase' = IF Mismatch THEN "preserved" ELSE "reset"
+    /\ phase' = IF expired \/ Mismatch THEN "preserved" ELSE "checking"
+    /\ UNCHANGED <<identity, contacts, shown, expired, reset, removed>>
+
+StatusFails ==
+    /\ phase = "confirm"
+    /\ phase' = "blocked"
+    /\ UNCHANGED <<identity, contacts, shown, expired, reset, removed>>
+
+ProfileFails ==
+    /\ phase = "checking"
+    /\ phase' = "blocked"
+    /\ UNCHANGED <<identity, contacts, shown, expired, reset, removed>>
+
+EndDuringCheck ==
+    /\ phase = "checking"
+    /\ phase' = "interrupted"
+    /\ expired' = TRUE
+    /\ shown' = "none"
+    /\ UNCHANGED <<identity, contacts, reset, removed>>
+
+RejectLateReply ==
+    /\ phase = "interrupted"
+    /\ phase' = "preserved"
+    /\ shown' = "local"
+    /\ UNCHANGED <<identity, contacts, expired, reset, removed>>
+
+
+Recheck ==
+    /\ phase = "checking"
+    /\ reset' = TRUE
+    /\ phase' = "reset"
     /\ UNCHANGED <<identity, contacts, shown, expired, removed>>
 
 \* reset.ts returns "kept" for the last device after clearing local setup.
@@ -92,15 +119,16 @@ ResetReturns ==
 \* forgetThisComputer uses the current sign-in for the fallback removal.
 Finish ==
     /\ phase = "kept"
-    /\ removed' = (~expired /\ shown = "local")
+    /\ removed' = (~expired /\ ~Mismatch)
     /\ phase' = "finished"
     /\ UNCHANGED <<identity, contacts, shown, expired, reset>>
 
-Done == phase \in {"preserved", "finished"} /\ UNCHANGED vars
+Done == phase \in {"preserved", "finished", "blocked"} /\ UNCHANGED vars
 
 Next == SignIn \/ ProfileReady \/ ContactsReady \/ ContactsFail \/ DismissError
         \/ SignOutOnly \/ AskToSignOut \/ SessionEnds \/ ReadLocalStatus
-        \/ DismissExpiry \/ Confirm \/ ResetReturns \/ Finish \/ Done
+        \/ StatusFails \/ ProfileFails \/ EndDuringCheck \/ RejectLateReply
+        \/ DismissExpiry \/ Confirm \/ Recheck \/ ResetReturns \/ Finish \/ Done
 
 LiveConfirmation == reset => ~expired
 MatchingEmail == reset => identity # "other"

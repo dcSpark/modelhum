@@ -56,7 +56,7 @@ function checkModel(work, jar) {
   copyFileSync(join(skill, "SignOut.tla"), join(work, "SignOut.tla"));
   const config = readFileSync(join(skill, "SignOut.cfg"), "utf8");
   const rules = [...config.matchAll(/^INVARIANT (\w+)$/gm)].map(m => m[1]);
-  assert.ok(rules.length);
+  assert.deepEqual(rules, ["LiveConfirmation", "MatchingEmail", "MatchingRelay", "OtherDeviceIntact"]);
   const core = config.replace(/^INVARIANT .*$/gm, "");
   const java = process.env.JAVA || "java";
   function run(cfg, extra = []) {
