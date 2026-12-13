@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { MessageInfo, Party } from "../client/src/lib.ts";
 import { atOf, keyHash, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealMessage, SealError, signStatement, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys, type Sealed, type Statement } from "../client/src/seal.ts";
 import { statementFor, checkApproval, fingerprint, inviteId, checkProof, proofOf, signApproval, type JoinRequest, type KnownAgent, type WaitingJoin } from "../client/src/join.ts";
-import { CALL_DEADLINE_MS, CLEANUP_INTERVAL_MS, HOW_TO_UPDATE, KEY_BYTES, LIMITS, type Copy, type Mailboxes, type RelayOptions, type Sql, type SqlValue } from "../relay/src/core.ts";
+import { CALL_DEADLINE_MS, CLEANUP_INTERVAL_MS, HOW_TO_UPDATE, KEY_BYTES, LIMITS, type AccountId, type Copy, type Mailboxes, type RelayOptions, type Sql, type SqlValue } from "../relay/src/core.ts";
 import { createEdge } from "../relay/src/edge.ts";
 import { prepareDirectory } from "../relay/src/directory.ts";
 import { localRelay, serve, sqliteSql } from "../relay/src/node.ts";
@@ -3662,6 +3662,23 @@ test("account deletion: a copy call that arrives after its deadline does not giv
   assert.deepEqual(await deleting, { status: 200, body: { state: "deleted" } });
   for (let i = 0; i < 20; i++) await turns();
   assert.equal(copies(), 0, "the late copy came before the mailbox forgot");
+});
+
+test("account deletion: a room update that comes after the account's mailbox forgot gives it back nothing", async () => {
+  const sql = sqliteSql(":memory:");
+  let reached: Mailboxes | null = null;
+  const { call, now } = start({ sql, clerk, reachMailboxes: (mailboxes) => (reached = mailboxes) });
+  const ana = signedIn(now, ANA);
+  const anaId = (await accountOf(call, await addAgent(call, ana, "claude"))) as AccountId;
+  const roomRefs = () => sql.all("SELECT owner FROM room_refs WHERE owner = ?", anaId).length;
+  const wake = { thread: newId("thr"), seq: 1, closesAt: null, membersCount: 2, mode: "group", agents: [`${ANA}/ana/claude`] };
+  await reached!.of(anaId).roomWake(wake);
+  assert.equal(roomRefs(), 1);
+
+  assert.deepEqual(await call("POST", "/v1/accounts/delete", { token: ana, body: {} }), { status: 200, body: { state: "deleted" } });
+  assert.equal(roomRefs(), 0);
+  await reached!.of(anaId).roomWake({ ...wake, seq: 2 });
+  assert.equal(roomRefs(), 0);
 });
 
 test("account deletion: the account's mailbox forgets a delivery that it has yet to carry", async (t) => {

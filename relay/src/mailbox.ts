@@ -966,6 +966,8 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
         return { exists: true, isParticipant, selfChannel, peers: resolveAgents(ids, allowed) };
       },
       async roomWake(wake) {
+        // A room can resolve an account before it is deleted, and wake its mailbox after it forgot.
+        if (!hasCopy(owner)) return;
         const t = now();
         const lowerAgents = wake.agents.map((a) => a.toLowerCase());
         const agentsJson = JSON.stringify(lowerAgents);
@@ -1004,6 +1006,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
         const pendingJoins = wake.pendingJoins ?? 0;
         const latestJoin = wake.latestJoin ?? null;
         sql.tx(() => {
+          if (!hasCopy(owner)) return;
           const existing = sql.all<{ reads_json: string; promoted: number; last_seq: number }>(
             "SELECT reads_json, promoted, last_seq FROM room_refs WHERE owner = ? AND thread = ?",
             owner, wake.thread,
@@ -1108,6 +1111,8 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
       deleted("outbox", sql.all<{ rowid: number }>(`SELECT rowid AS rowid FROM outbox WHERE owner = ? AND json_extract(call, '$.deliver') IS NOT NULL LIMIT ${FORGET_ROWS}`, owner));
     return { told, done: found === 0 };
   }
+
+  const hasCopy = (owner: AccountId) => sql.all("SELECT owner FROM copies WHERE owner = ? LIMIT 1", owner).length > 0;
 
   const waits = (owner: AccountId) => sql.all("SELECT seq FROM outbox WHERE owner = ? LIMIT 1", owner).length > 0;
 
