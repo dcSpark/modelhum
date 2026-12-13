@@ -797,14 +797,17 @@ for (const signedIn of [true, false]) {
           return true;
         })()`), label);
       };
-      await eventually(() => page.run<boolean>(`document.documentElement?.dataset.ready === "1"`), "loaded window");
+      // The Dev client tests also run against the production window in CI.
+      const app = await eventually(() => page.run<string>(`document.querySelector(".signed-out h1")?.textContent ?? ""`), "signed-out window");
+      assert.match(app, /^Modelhum(?: Dev)?$/);
       if (signedIn) {
         await click("Sign in");
         await enterSignInCode(page, email, service.CODE);
       }
-      const open = signedIn ? "Sign out…" : `Reset ${FLAVOR.app}…`;
+      const open = signedIn ? "Sign out…" : `Reset ${app}…`;
       await click(open);
-      await eventually(() => page.run<boolean>(`document.body.innerText.includes("permanently deletes the Modelhum setup")`), "local data warning");
+      const warning = `permanently deletes the ${app} setup`;
+      await eventually(() => page.run<boolean>(`document.body.innerText.includes(${JSON.stringify(warning)})`), "local data warning");
       if (SHOTS) writeFileSync(join(SHOTS, signedIn ? "reset-sign-out.png" : "reset-signed-out.png"), await page.shot());
       await page.run(`window.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}))`);
       await eventually(() => page.run<boolean>(`!document.body.innerText.includes("After the reset")`), "reset canceled");
