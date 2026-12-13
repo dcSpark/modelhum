@@ -1322,9 +1322,20 @@ export class AppModel {
     return this.clerk?.signedIn === true ? this.clerk.accountPage : null;
   }
 
+  get checkingAccount(): boolean {
+    return this.state.signedIn && !this.state.email && !this.loadingFailed && !this.state.problem;
+  }
+
+  get accountHidden(): boolean {
+    const { config, signedIn, email } = this.state;
+    if (signedIn) return !email || this.setUpForAnother !== null;
+    if (this.state.status?.setUp && !this.onSetupRelay) return true;
+    return config?.signUp !== "open" && config?.signUp !== "join-code";
+  }
+
   /** What this computer's agents have not read, as the client counts it. */
   get unread(): number {
-    return this.state.status?.unread ?? 0;
+    return this.accountHidden ? 0 : this.state.status?.unread ?? 0;
   }
 
   /** The contact requests that wait for the person. */
@@ -1342,10 +1353,11 @@ export class AppModel {
   }
 
   get tray(): Tray {
-    const { waiting } = this;
-    const joining = this.joinsToAnswer.length;
-    const roomJoins = this.roomJoinsWaiting;
-    const email = this.state.email;
+    const hidden = this.accountHidden;
+    const waiting = hidden ? 0 : this.waiting;
+    const joining = hidden ? 0 : this.joinsToAnswer.length;
+    const roomJoins = hidden ? 0 : this.roomJoinsWaiting;
+    const email = hidden ? null : this.state.email;
     const roomJoinText = roomJoins > 0 ? `${roomJoins} channel join request${roomJoins === 1 ? "" : "s"} waiting` : null;
     const requests = waiting > 0 ? `${waiting} contact request${waiting === 1 ? "" : "s"} waiting` : null;
     const joins = joining > 0 ? `${joining} computer${joining === 1 ? "" : "s"} asking to join` : null;
@@ -1388,6 +1400,7 @@ export class AppModel {
 
   /** What the tray's menu lists of what waits for the person, made from what the app already knows. */
   get menuList(): MenuList {
+    if (this.accountHidden) return menuList({ groups: [] }, [], [], this.state.update, Date.now());
     return menuList(this.channelList, this.state.people.incoming, this.state.joins, this.state.update, Date.now());
   }
 
@@ -1450,6 +1463,7 @@ export class AppModel {
    * known to the relay and not here.
    */
   get agentRows(): AgentRow[] {
+    if (this.accountHidden) return [];
     const local: AgentRow[] = (this.state.status?.agents ?? []).map((agent) => ({ ...agent }));
     const known = new Set(local.map((agent) => agent.address));
     const elsewhere = this.state.accountAgents
@@ -1742,6 +1756,17 @@ export class AppModel {
       name: null,
       accountAgents: [],
       people: { contacts: [], incoming: [], outgoing: [] },
+      addingDevice: false,
+      addingAI: false,
+      aiCode: null,
+      waitingCodes: [],
+      feedback: null,
+      joins: [],
+      channels: [],
+      conversations: [],
+      clients: [],
+      messages: [],
+      selectedThread: null,
       ...(signedIn ? { signingIn: false } : { approval: null, ...(this.state.settingUp === "preparing" ? { settingUp: null } : {}) }),
     });
   }
@@ -1821,8 +1846,9 @@ export class AppModel {
           this.set({ problem: said(problem) });
         }
       }
+    } else if (this.accountHidden) {
+      this.set({ email: null, name: null, people: { contacts: [], incoming: [], outgoing: [] } });
     } else if (status) {
-      // Without sign-in, the client on this computer is the only source.
       this.set({ email: status.email, name: status.name, people: { contacts: status.contacts, incoming: status.incoming, outgoing: status.outgoing } });
     }
     await this.loadChannels();
@@ -1935,8 +1961,10 @@ export class AppModel {
    * cannot give them, what was on show stays, with the reason.
    */
   async loadChannels(): Promise<void> {
-    if (!this.hasAgentHere) return this.set({ conversations: [], channels: [], clients: [], messages: [], selectedThread: null, channelsProblem: null });
+    if (this.accountHidden || !this.hasAgentHere) return this.set({ conversations: [], channels: [], clients: [], messages: [], selectedThread: null, channelsProblem: null });
+    const session = this.session;
     const listed = await this.json(channelsListed, ["channels", "--json"]);
+    if (session !== this.session || this.accountHidden) return;
     if (!listed.ok) return this.set({ channelsProblem: problemText(listed.why, this.platform) });
     this.set({ conversations: listed.value.conversations, channels: listed.value.channels, clients: listed.value.clients, channelsProblem: null });
     // The first in the list is on show until the person picks another or closes it, and once the one on show is gone.
@@ -2557,8 +2585,10 @@ export class AppModel {
    * stays, with the reason.
    */
   async loadJoins(): Promise<void> {
-    if (!this.hasAgentHere) return this.set({ joins: [], joinsProblem: null });
+    if (this.accountHidden || !this.hasAgentHere) return this.set({ joins: [], joinsProblem: null });
+    const session = this.session;
     const listed = await this.json(joinsListed, ["agents", "joins", "--json"]);
+    if (session !== this.session || this.accountHidden) return;
     if (!listed.ok) return this.set({ joinsProblem: problemText(listed.why, this.platform) });
     this.set({ joins: listed.value.joins, joinsProblem: null });
     await this.tellNewJoins();

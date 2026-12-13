@@ -62,21 +62,55 @@ export function Root() {
   return (
     <>
       <div className="drag" data-tauri-drag-region />
-      {state.onboarding && state.loaded ? (
+      {!state.loaded ? (
+        <div className="empty" style={{ height: "100%" }}><Spinner /></div>
+      ) : model.accountHidden && (!state.onboarding || state.status?.setUp) ? (
+        <AccountSignIn />
+      ) : state.onboarding ? (
         <Onboarding />
       ) : (
         <div className="window">
           <Sidebar />
-          <main className="content">{!state.loaded ? <div className="empty">{<Spinner />}</div> : <SectionView section={state.section} />}</main>
+          <main className="content"><SectionView section={state.section} /></main>
         </div>
       )}
-      {state.loaded && model.devicesSheet === "addDevice" && <AddDeviceSheet />}
+      {state.loaded && !model.accountHidden && model.devicesSheet === "addDevice" && <AddDeviceSheet />}
       {state.signingIn && <SignInSheet />}
-      {state.feedback !== null && <FeedbackSheet form={state.feedback} />}
+      {!model.accountHidden && state.feedback !== null && <FeedbackSheet form={state.feedback} />}
       {state.loaded && !state.resetting && model.setUpForAnother !== null && <OtherAccountSheet setUpFor={model.setUpForAnother} />}
       {state.problem !== null && state.loaded && <Question title={`${FLAVOR.app} could not do that`} text={state.problem} close={() => model.set({ problem: null })} />}
       {state.notice !== null && <Question title="One more step" text={state.notice} close={() => void model.closeNotice()} />}
     </>
+  );
+}
+
+function AccountSignIn() {
+  const { model, state } = useModel();
+  if (model.setUpForAnother !== null && !state.resetting) return null;
+  if (state.resetting || model.checkingAccount) return <div className="empty" style={{ height: "100%" }}><Spinner /></div>;
+  return (
+    <main className="empty signed-out" style={{ height: "100%" }}>
+      <BrandMark size={48} />
+      <h1 className="display" style={{ fontSize: 24 }}>{FLAVOR.app}</h1>
+      {state.signedIn ? (
+        <>
+          <p className="secondary">Could not confirm your account.</p>
+          <button type="button" className="button" onClick={() => void model.refresh()}>Try again</button>
+          <button type="button" className="link" onClick={() => void model.signOut()}>Sign out</button>
+        </>
+      ) : model.canSignIn ? (
+        <>
+          <p className="secondary">Sign in to see your channels, devices, and contacts.</p>
+          <button type="button" className="button" onClick={() => model.set({ signingIn: true })}>Sign in</button>
+        </>
+      ) : (
+        <>
+          <p className="secondary">{state.signInRefused ?? "Sign-in is unavailable."}</p>
+          <button type="button" className="button" onClick={() => void model.refresh()}>Try again</button>
+          <RelayCard compact />
+        </>
+      )}
+    </main>
   );
 }
 
@@ -99,17 +133,17 @@ function OtherAccountSheet({ setUpFor }: { setUpFor: string }) {
       buttons={
         <>
           <button type="button" className="button quiet" onClick={signOut}>Sign out</button>
-          <button type="button" className="button" style={{ background: "var(--danger)" }} onClick={() => void model.setUpForSignedIn()}>Use this account here</button>
+          <button type="button" className="button" style={{ background: "var(--danger)" }} onClick={() => void model.setUpForSignedIn()}>Switch accounts</button>
         </>
       }
     >
-      <h2 className="display" style={{ fontSize: 20 }}>{here(model.platform, true)} is set up for another account</h2>
+      <h2 className="display" style={{ fontSize: 20, overflowWrap: "anywhere" }}>
+        Switch {name} to {state.email}?
+      </h2>
       <span className="secondary" style={{ overflowWrap: "anywhere" }}>
-        You signed in as <strong>{state.email}</strong>, and {name} is set up for <strong>{setUpFor}</strong>.
+        {FLAVOR.app} will remove {name} and its AI agents from <strong>{setUpFor}</strong>. It will delete their keys and conversations from {name}.
       </span>
-      <span className="secondary" style={{ overflowWrap: "anywhere" }}>
-        To use {state.email} here, {name} and its agents leave {setUpFor}, and their keys and conversations here are forgotten. Then {name} is set up for {state.email}.
-      </span>
+      <span className="secondary">Sign out to keep your current setup.</span>
     </Sheet>
   );
 }

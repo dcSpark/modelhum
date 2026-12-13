@@ -96,7 +96,9 @@ async function replay(identity, result, scenario) {
 
   try {
     await model.start();
-    assert.equal(model.state.email, localEmail);
+    assert.equal(model.state.status.email, localEmail);
+    assert.equal(model.state.email, null);
+    assert.equal(model.accountHidden, true);
     assert.equal(model.state.status.relay, localRelay);
     record("local");
     model.launch = { ...model.launch, personToken: "fixture" };
@@ -111,8 +113,8 @@ async function replay(identity, result, scenario) {
     record("ready");
     // The two callbacks are from OtherAccountSheet and Settings, respectively.
     if (model.setUpForAnother !== null) {
-      record("preserved");
       await model.signOut();
+      record("preserved");
     } else {
       const confirmation = model.signOutConfirmation;
       assert.ok(confirmation);
@@ -123,11 +125,8 @@ async function replay(identity, result, scenario) {
         model.set({ problem: null });
         record("stale");
       }
-      const before = steps.at(-1);
       await model.signOutHere(confirmation);
-      // Finish projects the request outcome before the final signed-out refresh.
-      if (reset) steps.push({ ...before, phase: "finished", reset, removed });
-      else record(model.state.problem ? "blocked" : "preserved");
+      record(reset ? "finished" : model.state.problem ? "blocked" : "preserved");
     }
     if (identity === "owner" && scenario === "live") {
       assert.ok(reset && removed, "Live owner sign-out must complete");
@@ -137,6 +136,12 @@ async function replay(identity, result, scenario) {
     if (blocked) assert.match(model.state.problem, /Status unavailable|Profile unavailable/);
     else assert.equal(model.state.problem, null);
     assert.equal(model.state.signedIn, blocked);
+    if (!blocked) {
+      assert.equal(model.state.email, null);
+      assert.equal(model.accountHidden, true);
+      assert.deepEqual(model.devices, []);
+      assert.deepEqual(model.tray.groups, []);
+    }
     return steps;
   } finally {
     model.stop();
