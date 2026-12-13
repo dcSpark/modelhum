@@ -39,7 +39,7 @@ An absent reply can stop a run at any prefix. The inviter may keep a valid pin e
 
 ## Coverage
 
-Sync commit `95814dfac209992d5d768fe35a3354b506006dfe`
+Sync commit `4b8151bfd25e30dff88103088b7b86b2bde4b6f1`
 
 | Source | What to check |
 | --- | --- |
@@ -52,7 +52,7 @@ Sync commit `95814dfac209992d5d768fe35a3354b506006dfe`
 | test/harness.ts and test/client.test.ts | joinWith and P-24 exercise actual storage, registration, refusal of changed pairs and encrypted messages in both directions |
 | test/trust-replay.test.ts | Compare post-pairing key decisions with the separate keys model |
 
-Review `git diff 95814dfac209992d5d768fe35a3354b506006dfe -- client/src spec test` when the runner warns or dependencies change. Check callers too. Move the sync commit forward only after confirming the correspondence, testing a broken variant in an isolated copy and rerunning the restored code. Update the runner’s file list when coverage changes. Use /maintain-formal-verification-skill to resync after unchecked edits.
+Review `git diff 4b8151bfd25e30dff88103088b7b86b2bde4b6f1 -- client/src spec test` when the runner warns or dependencies change. Check callers too. Move the sync commit forward only after confirming the correspondence, testing a broken variant in an isolated copy and rerunning the restored code. Update the runner’s file list when coverage changes. Use /maintain-formal-verification-skill to resync after unchecked edits.
 
 For a negative control in a scratch copy, move the inviter's updatePins call after the approval POST. P-24 must fail at publication. Separately omit the signer entry check in checkApproval. P-17 must reject the resulting behavior. For the model, allow publishApproval before saveInviterPin and confirm authenticatedPairs fails. Restore each change and repeat the normal run.
 
