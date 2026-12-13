@@ -3681,6 +3681,32 @@ test("account deletion: a room update that comes after the account's mailbox for
   assert.equal(roomRefs(), 0);
 });
 
+test("account deletion: a channel close whose body arrives after the account's mailbox forgot writes nothing", async () => {
+  const sql = sqliteSql(":memory:");
+  const { relay, call, now } = start({ sql, clerk });
+  const ana = signedIn(now, ANA);
+  const claude = await addAgent(call, ana, "claude");
+  const anaId = await accountOf(call, claude);
+  const routes = () => sql.all("SELECT owner FROM channel_routes WHERE owner = ?", anaId).length;
+  const body = Promise.withResolvers<void>();
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      await body.promise;
+      controller.enqueue(new TextEncoder().encode(JSON.stringify({ thread: newId("thr") })));
+      controller.close();
+    },
+  });
+  const closing = relay.handle(
+    new Request("https://relay.test/v1/channels/close", { method: "POST", headers: { authorization: `Bearer ${claude}`, ...PROTOCOL_HEADER }, body: stream, duplex: "half" } as RequestInit),
+  );
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(await call("POST", "/v1/accounts/delete", { token: ana, body: {} }), { status: 200, body: { state: "deleted" } });
+  body.resolve();
+  assert.equal((await closing).status, 401);
+  assert.equal(routes(), 0);
+});
+
 test("account deletion: the account's mailbox forgets a delivery that it has yet to carry", async (t) => {
   t.mock.method(console, "error", () => {});
   const sql = sqliteSql(":memory:");

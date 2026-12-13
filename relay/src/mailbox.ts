@@ -799,8 +799,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     return json(200, { channels: rows.map((row) => ({ thread: row.thread, closesAt: row.closes_at })), rooms });
   }
 
-  async function closeChannel(me: Self, request: Request): Promise<Response> {
-    const owner = me.account.id;
+  async function closeChannel(owner: AccountId, tokenHash: string, request: Request): Promise<Response> {
     const body = await readJson(request);
     const thread = body.thread;
     if (typeof thread !== "string" || !/^thr_[0-9A-HJKMNP-TV-Z]{26}$/.test(thread)) throw new HttpError(400, "bad_thread", "thread is a channel's id, thr_ and 26 letters and digits");
@@ -808,6 +807,8 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     if (typeof at !== "number" || !Number.isSafeInteger(at) || at < now() - 60_000 || at > now() + 365 * DAY) throw new HttpError(400, "bad_time", "at is a time in milliseconds, from now to a year from now");
     const closesAt = Math.max(at, now());
     const told = sql.tx(() => {
+      // The account can be deleted while the body is read.
+      const me = authenticate(owner, tokenHash);
       const route = routeOf(owner, thread);
       // A channel that modelhum create-channel-here opened has no route until its first message. Its
       // closed route keeps the id, so that its line joins it no more (rule A-21).
@@ -841,7 +842,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     if (method === "GET" && path === "/v1/keys") return keysFor(me, url);
     if (method === "GET" && path === "/v1/sent") return sent(me, url);
     if (method === "GET" && path === "/v1/channels") return listChannels(me);
-    if (method === "POST" && path === "/v1/channels/close") return closeChannel(me, request);
+    if (method === "POST" && path === "/v1/channels/close") return closeChannel(owner, tokenHash, request);
     if (method === "GET" && message && !message[2]) {
       const row = messageFor(me, message[1]!);
       return json(200, { ...describe(row, me), ...contentOf(row, me) });
