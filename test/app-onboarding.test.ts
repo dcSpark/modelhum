@@ -422,3 +422,34 @@ test("a sign-in that ends during the last account check cannot reset this comput
     model.stop();
   }
 });
+
+test("a local reset cannot follow a different sign-in or erase a replacement setup", async () => {
+  const relay = "https://one.invalid";
+  let email = "old@acme.test";
+  let resets = 0;
+  const { model } = makeHarness({
+    launch: { relay, personToken: null },
+    client: async ([command]) => {
+      if (command === "status") return ok(statusJson({ setUp: true, relay, email }));
+      if (command === "reset") resets++;
+      return ok("{}");
+    },
+  });
+  try {
+    await model.start();
+    const signedOut = model.localResetConfirmation;
+    assert.ok(signedOut);
+    model.launch = { ...model.launch, personToken: "new" };
+    await model.sessionChanged();
+    await model.resetLocalAndSignOut(signedOut);
+    const before = model.localResetConfirmation;
+    assert.ok(before);
+    email = "replacement@acme.test";
+    await model.resetLocalAndSignOut(before);
+    assert.equal(resets, 0);
+    assert.equal(model.state.signedIn, true);
+    assert.equal(model.state.status?.email, email);
+  } finally {
+    model.stop();
+  }
+});

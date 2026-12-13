@@ -110,20 +110,56 @@ function AccountSignIn() {
           <RelayCard compact />
         </>
       )}
+      {!state.signedIn && <LocalReset />}
     </main>
   );
 }
 
-/** The person signed in to an account that this computer is not set up for. Nothing works until one of the two changes. */
+function LocalReset({ signOut = false }: { signOut?: boolean }) {
+  const { model } = useModel();
+  const [confirmation, setConfirmation] = useState<string | null>(null);
+  const current = model.localResetConfirmation;
+  if (!current) return null;
+  const close = () => setConfirmation(null);
+  return (
+    <>
+      <button type="button" className={signOut ? "button quiet" : "link"} onClick={() => setConfirmation(current)}>
+        {signOut ? "Sign out…" : `Reset ${FLAVOR.app}…`}
+      </button>
+      {confirmation === current && (
+        <Sheet
+          close={close}
+          buttons={
+            <>
+              <button type="button" className="button quiet" onClick={signOut ? () => void model.signOut() : close}>
+                {signOut ? "Sign out only" : "Cancel"}
+              </button>
+              <button type="button" className="button" style={{ background: "var(--danger)" }} onClick={() => void model.resetLocalAndSignOut(confirmation)}>
+                {signOut ? "Reset and sign out" : "Reset"}
+              </button>
+            </>
+          }
+        >
+          <h2 className="display" style={{ fontSize: 20 }}>Reset {FLAVOR.app} on {here(model.platform)}?</h2>
+          <span className="secondary">
+            This permanently deletes the {FLAVOR.app} setup, keys, and conversations on {here(model.platform)}. Your accounts and other computers stay unchanged.
+          </span>
+          <span className="secondary">After the reset, you can sign in with any account.</span>
+        </Sheet>
+      )}
+    </>
+  );
+}
+
 function OtherAccountSheet({ setUpFor }: { setUpFor: string }) {
   const { model, state } = useModel();
   const name = here(model.platform);
   const signOut = () => void model.signOut();
   if (!model.onSetupRelay) {
     return (
-      <Sheet close={signOut} buttons={<button type="button" className="button" onClick={signOut}>Sign out</button>}>
+      <Sheet close={signOut} buttons={<LocalReset signOut />}>
         <h2 className="display" style={{ fontSize: 20 }}>{here(model.platform, true)} uses a different relay</h2>
-        <span className="secondary" style={{ overflowWrap: "anywhere" }}>Sign out and use the relay for {name}. Your setup here will stay.</span>
+        <span className="secondary" style={{ overflowWrap: "anywhere" }}>Sign out to use the original relay, or reset {FLAVOR.app} here to start over.</span>
       </Sheet>
     );
   }
@@ -132,7 +168,7 @@ function OtherAccountSheet({ setUpFor }: { setUpFor: string }) {
       close={signOut}
       buttons={
         <>
-          <button type="button" className="button quiet" onClick={signOut}>Sign out</button>
+          <LocalReset signOut />
           <button type="button" className="button" style={{ background: "var(--danger)" }} onClick={() => void model.setUpForSignedIn()}>Switch accounts</button>
         </>
       }
@@ -141,9 +177,9 @@ function OtherAccountSheet({ setUpFor }: { setUpFor: string }) {
         Switch {name} to {state.email}?
       </h2>
       <span className="secondary" style={{ overflowWrap: "anywhere" }}>
-        {FLAVOR.app} will remove {name} and its AI agents from <strong>{setUpFor}</strong>. It will delete their keys and conversations from {name}.
+        Switching permanently deletes the {FLAVOR.app} keys and conversations for <strong>{setUpFor}</strong> on {name}.
       </span>
-      <span className="secondary">Sign out to keep your current setup.</span>
+      <span className="secondary">You can finish setup without signing in to the old account. The old account may still list {name}.</span>
     </Sheet>
   );
 }

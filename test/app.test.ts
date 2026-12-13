@@ -647,9 +647,8 @@ test("sign-in to an account that this computer is not set up for: the app says s
   if (!onlyWithPictures) {
     const sheet = await drawn(joss, next(), "other-account", "devices", ["show"]);
     assert.match(sheet.text, /Switch this (Mac|PC|computer) to joss\.next@acme\.test\?/);
-    assert.match(sheet.text, /remove this (Mac|PC|computer) and its AI agents from joss@acme\.test/);
-    assert.match(sheet.text, /delete their keys and conversations from this (Mac|PC|computer)/);
-    assert.match(sheet.text, /Sign out to keep your current setup\.[\s\S]*Sign out[\s\S]*Switch accounts/);
+    assert.match(sheet.text, /permanently deletes the Modelhum(?: Dev)? keys and conversations for joss@acme\.test/);
+    assert.match(sheet.text, /without signing in to the old account[\s\S]*Sign out…[\s\S]*Switch accounts/);
   }
 
   const moved = await press(joss, next(), "set-up-for-signed-in");
@@ -659,25 +658,30 @@ test("sign-in to an account that this computer is not set up for: the app says s
   assert.deepEqual(((await left.json()) as { agents: { device: string }[] }).agents.map((agent) => agent.device), ["joss-desk"]);
 });
 
-test("sign-in to another account: a computer that has all the agents of its account stays as it is, and the app says who can remove it", { skip }, async () => {
+test("switching the last computer completes setup without signing back in to the old account", { skip }, async () => {
   const lena = machine("lena");
-  const old = () => person("lena@acme.test", "Lena Roth");
-  const next = () => person("lena.next@acme.test", "Lena Roth");
-  await setUp(lena, old(), "claude", { CLAUDECODE: "1" });
+  mkdirSync(join(lena.userHome, ".claude"), { recursive: true });
+  const old = person("lena@acme.test", "Lena Roth");
+  const next = person("lena.next@acme.test", "Lena Roth");
+  await setUp(lena, old, "claude", { CLAUDECODE: "1" });
+  const other = machine("other-lena");
+  await setUp(other, next, "claude", { CLAUDECODE: "1", MODELHUM_DEVICE: "lena" });
+  assert.equal(other.config().device, "lena");
+  const oldKeys = lena.config().agents.claude!.keys;
+  await lena.ok(["create-channel-here"], undefined, { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "old" });
+  assert.ok(existsSync(join(lena.home, "channels.json")));
 
-  const refused = seenIn((await run(lena, next(), ["--do", "set-up-for-signed-in"])).out);
-  assert.match(refused.problem, /has all the agents of lena@acme\.test[\s\S]*Sign in to the Modelhum(?: Dev)? app as lena@acme\.test/);
-  assert.equal(refused.setUpForAnother, "lena@acme.test");
-  assert.equal(existsSync(join(lena.home, "config.json")), true);
-  const kept = await fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${old()}` } });
-  assert.deepEqual(((await kept.json()) as { agents: { device: string }[] }).agents.map((agent) => agent.device), ["lena"]);
-
-  const signedOut = await press(lena, old(), "sign-out-here");
-  assert.deepEqual([signedOut.signedIn, signedOut.notice, signedOut.problem], [false, "", ""]);
-  await setUp(lena, next(), "claude", { CLAUDECODE: "1" });
+  const moved = await press(lena, next, "set-up-for-signed-in");
+  assert.deepEqual([moved.signedIn, moved.setUpForAnother, moved.problem, moved.notice], [true, "", "", ""]);
+  assert.equal(moved.approval.address, "lena.next@acme.test/lena-2");
+  assert.equal(existsSync(join(lena.home, "channels.json")), false);
+  const approved = await press(lena, next, "approve-here", "claude");
+  assert.deepEqual(approved.agents.map((a) => a.address).sort(), ["lena.next@acme.test/lena-2/claude", "lena.next@acme.test/lena/claude"]);
   assert.equal(lena.config().email, "lena.next@acme.test");
-  const left = await fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${old()}` } });
-  assert.deepEqual(((await left.json()) as { agents: unknown[] }).agents, []);
+  assert.ok(oldKeys && lena.config().agents.claude!.keys && JSON.stringify(lena.config().agents.claude!.keys) !== JSON.stringify(oldKeys));
+
+  const kept = await fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${old}` } });
+  assert.deepEqual(((await kept.json()) as { agents: { device: string }[] }).agents.map((a) => a.device), ["lena"]);
 });
 
 test("Settings retries a failed status read before asking to remove the computer", { skip: onlyWithPictures }, async () => {
@@ -705,6 +709,20 @@ test("Settings retries a failed status read before asking to remove the computer
   }
 });
 
+async function enterSignInCode(page: Page, email: string, code: string) {
+  const enter = async (text: string, button: string) => {
+    await eventually(() => page.run<boolean>(`[...document.querySelectorAll(".sign-in button")].some(b => b.textContent === "${button}") && !!document.querySelector(".sign-in input:enabled")`), button);
+    await page.run(`(() => {
+      const field = document.querySelector(".sign-in input");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, ${JSON.stringify(text)});
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await page.run(`[...document.querySelectorAll(".sign-in button")].find(b => b.textContent === "${button}").click()`);
+  };
+  await enter(email, "Email me a code");
+  await enter(code, "Verify");
+}
+
 test("signing out of the account switch hides both identities and keeps local setup", { skip: onlyWithPictures }, async () => {
   const local = machine("switch-back");
   const owner = person("saved@acme.test", "Saved Owner");
@@ -723,6 +741,8 @@ test("signing out of the account switch hides both identities and keeps local se
     await eventually(() => page.run<boolean>(`document.querySelector("[role=dialog] h2")?.textContent.includes("other@acme.test")`).catch(() => false), "the destination account");
     assert.equal(await page.run(`document.querySelector(".device-tree") === null`), true);
     await page.run(`document.querySelector("[role=dialog] .quiet").click()`);
+    await eventually(() => page.run<boolean>(`[...document.querySelectorAll("button")].some(b => b.textContent === "Sign out only")`), "sign-out choices");
+    await page.run(`[...document.querySelectorAll("button")].find(b => b.textContent === "Sign out only").click()`);
     await eventually(() => page.run<boolean>(`!document.querySelector("[role=dialog]") && !!document.querySelector(".signed-out")`), "sign-out");
     assert.doesNotMatch(await page.run<string>("document.body.innerText"), /saved@acme|other@acme|Saved Owner|Other Person|switch-back/);
   } finally {
@@ -738,17 +758,7 @@ test("signing out of the account switch hides both identities and keeps local se
     assert.doesNotMatch(await reopened.run<string>("document.body.innerText"), /saved@acme|other@acme|Saved Owner|Other Person|switch-back/);
     if (SHOTS) writeFileSync(join(SHOTS, "signed-out.png"), await reopened.shot());
     await reopened.run(`document.querySelector(".signed-out button").click()`);
-    const enter = async (text: string, button: string) => {
-      await eventually(() => reopened.run<boolean>(`[...document.querySelectorAll(".sign-in button")].some(b => b.textContent === "${button}") && !!document.querySelector(".sign-in input:enabled")`), button);
-      await reopened.run(`(() => {
-        const field = document.querySelector(".sign-in input");
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "${text}");
-        field.dispatchEvent(new Event("input", { bubbles: true }));
-      })()`);
-      await reopened.run(`[...document.querySelectorAll(".sign-in button")].find(b => b.textContent === "${button}").click()`);
-    };
-    await enter("saved@acme.test", "Email me a code");
-    await enter(service.CODE, "Verify");
+    await enterSignInCode(reopened, "saved@acme.test", service.CODE);
     await eventually(() => reopened.run<boolean>(`document.querySelector(".device-tree h2")?.textContent === "switch-back"`), "the owner's device");
     assert.equal(await reopened.run(`document.querySelector(".account .who").textContent`), "Saved Owner");
     assert.deepEqual(reopened.problems, []);
@@ -757,13 +767,83 @@ test("signing out of the account switch hides both identities and keeps local se
   }
 });
 
+for (const signedIn of [true, false]) {
+  test(`local reset ${signedIn ? "from the switch dialog signs out" : "while signed out returns to setup"} without the old account`, { skip: onlyWithPictures }, async () => {
+    const local = machine(signedIn ? "reset-switch" : "reset-out");
+    const owner = person(signedIn ? "reset-switch@acme.test" : "reset-out@acme.test", "Old Owner");
+    const email = signedIn ? "next-switch@acme.test" : "next-out@acme.test";
+    const other = person(email, "New Owner");
+    const service = fakeClerk({ [email]: "New Owner" });
+    await setUp(local, owner, "claude", { CLAUDECODE: "1" });
+    const backend = standIn(environment(local, ""), { mode: "window", section: "devices", action: null }, { clerk: service, builtInRelay: relay.url });
+    const client = backend.client;
+    const resets: string[][] = [];
+    backend.client = async (args, options) => {
+      if (args[0] === "reset") resets.push([...args]);
+      return client(args, options);
+    };
+    browser ??= launch(chrome!);
+    served ??= windowServer();
+    const page = await (await browser).open((await served).pageFor(backend), { width: 940, height: 620 });
+    try {
+      const click = async (label: string) => {
+        const button = `[...document.querySelectorAll("button")].find(b => b.textContent === ${JSON.stringify(label)})`;
+        await eventually(() => page.run<boolean>(`!!${button}`), label);
+        assert.ok(await page.run(`(() => {
+          const b = ${button};
+          const r = b.getBoundingClientRect();
+          if (document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) !== b) return false;
+          b.click();
+          return true;
+        })()`), label);
+      };
+      // The Dev client tests also run against the production window in CI.
+      const app = await eventually(() => page.run<string>(`document.querySelector(".signed-out h1")?.textContent ?? ""`), "signed-out window");
+      assert.match(app, /^Modelhum(?: Dev)?$/);
+      if (signedIn) {
+        await click("Sign in");
+        await enterSignInCode(page, email, service.CODE);
+      }
+      const open = signedIn ? "Sign out…" : `Reset ${app}…`;
+      await click(open);
+      const warning = `permanently deletes the ${app} setup`;
+      await eventually(() => page.run<boolean>(`document.body.innerText.includes(${JSON.stringify(warning)})`), "local data warning");
+      if (SHOTS) writeFileSync(join(SHOTS, signedIn ? "reset-sign-out.png" : "reset-signed-out.png"), await page.shot());
+      await page.run(`window.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}))`);
+      await eventually(() => page.run<boolean>(`!document.body.innerText.includes("After the reset")`), "reset canceled");
+      assert.deepEqual(resets, []);
+      assert.ok(existsSync(join(local.home, "config.json")));
+      await click(open);
+      await click(signedIn ? "Reset and sign out" : "Reset");
+      await eventually(() => page.run<boolean>(`!!document.querySelector(".onboarding") && !document.querySelector(".scrim")`), "fresh setup");
+      assert.deepEqual(resets, [["reset", "--yes", "--local-only", "--json"]]);
+      assert.equal(existsSync(join(local.home, "config.json")), false);
+      assert.doesNotMatch(await page.run<string>("document.body.innerText"), /New Owner|Old Owner|@acme.test/);
+      for (const [token, count] of [[owner, 1], [other, 0]] as const) {
+        const profile = await fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${token}` } });
+        assert.equal(((await profile.json()) as { agents: unknown[] }).agents.length, count);
+      }
+      await page.run(`[...document.querySelectorAll(".onboarding button")].find(b => b.textContent === "Sign in").click()`);
+      await enterSignInCode(page, email, service.CODE);
+      await eventually(() => page.run<boolean>(`document.querySelector(".onboarding")?.innerText.includes("${email}/")`), "setup with the new account");
+      assert.equal(await page.run(`document.querySelector(".scrim") === null`), true);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+}
+
 test("the account dialog keeps both choices visible and shows a failed switch above them", { skip: onlyWithPictures }, async () => {
   const local = machine("wide-email");
   await setUp(local, person("wide@acme.test", "Alex"), "claude", { CLAUDECODE: "1" });
   const next = person("alexandra.williamson+engineering@north-america.example.test", "Alex");
   browser ??= launch(chrome!);
   served ??= windowServer();
-  const page = await (await browser).open((await served).page(environment(local, next), "devices", ["show"]), { width: 520, height: 620 });
+  const backend = standIn(environment(local, next), { mode: "picture", section: "devices", action: ["show"] });
+  const client = backend.client;
+  backend.client = async (args, options) => args[0] === "reset" ? { code: 1, launched: true, out: "", err: "Reset failed" } : client(args, options);
+  const page = await (await browser).open((await served).pageFor(backend), { width: 520, height: 620 });
   try {
     const buttons = `[...document.querySelectorAll("[role=dialog] .buttons button")]`;
     const reachable = `b => {
@@ -774,7 +854,7 @@ test("the account dialog keeps both choices visible and shows a failed switch ab
     assert.ok(await page.run(`[...document.querySelectorAll("[role=dialog] .body, [role=dialog] .buttons")].every(el => el.scrollWidth <= el.clientWidth)`));
     assert.ok(await page.run(`${buttons}.every(${reachable})`));
     await page.run(`${buttons}.at(-1).click()`);
-    await eventually(() => page.run<boolean>(`document.querySelector("[role=alertdialog]")?.innerText.includes("all the agents") && ${buttons}.length === 2`), "refused switch");
+    await eventually(() => page.run<boolean>(`document.querySelector("[role=alertdialog]")?.innerText.includes("Reset failed") && ${buttons}.length === 2`), "refused switch");
     assert.ok(await page.run(`(${reachable})(document.querySelector("[role=alertdialog] button"))`));
     assert.equal(existsSync(join(local.home, "config.json")), true);
   } finally {

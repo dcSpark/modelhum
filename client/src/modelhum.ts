@@ -2318,6 +2318,7 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   ${COMMAND} analytics [on|off]         whether Modelhum sends error reports, timings and log lines
                                      from this computer to its makers. Alone, it says which. Only
                                      the person turns it on
+  ${COMMAND} reset --local-only --yes   forget this machine's setup without contacting the relay
   ${COMMAND} reset --yes [--json]       remove this machine's device from your account and forget its
                                      setup, so it can be set up again. An AI runs it only when
                                      the person tells it to
