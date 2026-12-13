@@ -913,7 +913,8 @@ export function addAILine(install: { command: string; windows: string | null }, 
   return `Modelhum lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address${email ? ` under ${email}` : ""} with the invite in this command, with PROGRAM replaced by the program you run in (${ids.slice(0, -1).join(", ")}, or ${ids.at(-1)}): \`${command}\`.${onWindows} It may wait for me to approve this computer. Let it finish, and tell me what it prints.`;
 }
 
-export const addAgentCommand = (program: string): string => `${COMMAND} agents add ${program}`;
+/** By the client's installed path, because an AI's shell and a new terminal do not always have its folder on PATH. */
+export const addAgentCommand = (program: string): string => `${CLIENT} agents add ${program}`;
 
 /** What the person pastes into a chat of the program on a computer that is set up, so that the AI adds itself. */
 export const addAgentPrompt = (program: string): string =>
@@ -1788,8 +1789,8 @@ export class AppModel {
     if (this.state.signedIn) {
       try {
         const profile = answered(personProfile, await this.request("/v1/person", "GET"));
-        const people = answered(contactList, await this.request("/v1/contacts", "GET"));
-        this.set({ email: profile.email, name: profile.name, accountAgents: profile.agents, people });
+        this.set({ email: profile.email, name: profile.name, accountAgents: profile.agents });
+        this.set({ people: answered(contactList, await this.request("/v1/contacts", "GET")) });
         if (this.loadingFailed) {
           this.loadingFailed = false;
           this.set({ problem: null });
@@ -2044,7 +2045,7 @@ export class AppModel {
   async factoryReset(): Promise<void> {
     this.set({ resetting: true });
     try {
-      if (!(await this.forgetThisComputer())) return;
+      if (!(await this.forgetThisComputer((await this.setUpForSignedInAccount()) === true))) return;
       // A token given from outside is not the person's sign-in any more either.
       this.launch = { ...this.launch, personToken: null };
       await this.backend.saveRelay(null);
@@ -2064,14 +2065,42 @@ export class AppModel {
     const status = this.state.status;
     const signedInAs = this.state.email?.toLowerCase();
     if (!this.state.signedIn || !signedInAs || status?.setUp !== true || !status.email) return null;
-    return status.email.toLowerCase() === signedInAs ? null : status.email;
+    if (status.email.toLowerCase() !== signedInAs) return status.email;
+    return this.clientOnThisRelay ? null : `${status.email} at ${relayHostOf(status.relay ?? "")}`;
+  }
+
+  /** Whether the client on this computer uses the relay that the sign-in is for. The same email at another relay is another account. */
+  private get clientOnThisRelay(): boolean {
+    const relay = this.state.status?.relay;
+    return !relay || sameRelay(relay, this.state.relay);
+  }
+
+  /**
+   * Whether this computer is set up for the account that is signed in now. It asks the client and
+   * the relay again, because what the window shows can be from before the sign-in changed.
+   * Null when one of them gave no answer, and then nothing may be removed on that account.
+   */
+  private async setUpForSignedInAccount(): Promise<boolean | null> {
+    if (!this.state.signedIn) return null;
+    await this.readStatus();
+    const status = this.state.status;
+    if (status === null) return null;
+    if (status.setUp !== true || !status.email) return false;
+    let signedInAs: string;
+    try {
+      signedInAs = answered(personProfile, await this.request("/v1/person", "GET")).email;
+    } catch {
+      return null;
+    }
+    this.set({ email: signedInAs });
+    return this.clientOnThisRelay && status.email.toLowerCase() === signedInAs.toLowerCase();
   }
 
   /** Takes this computer out of the account it is set up for, and sets it up for the account that is signed in. */
   async setUpForSignedIn(): Promise<void> {
     this.set({ resetting: true });
     try {
-      if (!(await this.forgetThisComputer())) return;
+      if (!(await this.forgetThisComputer(false, true))) return;
       this.showedSetUpUnasked = true;
       await this.refresh();
       await this.setUpHere();
@@ -2082,17 +2111,23 @@ export class AppModel {
 
   /** Signs out for good: a computer that is set up for the account leaves it first, as with a restore to factory settings. */
   async signOutHere(): Promise<void> {
-    const status = this.state.status;
-    if (status?.setUp === true && this.setUpForAnother === null) return this.factoryReset();
-    return this.signOut();
+    if (!this.state.signedIn) return;
+    const mine = await this.setUpForSignedInAccount();
+    if (mine === null) {
+      const client = this.state.clientProblem;
+      const why = client !== null && this.state.status === null ? problemText(client, this.platform) : `${FLAVOR.app} could not ask the relay which account is signed in.`;
+      this.set({ problem: `You are still signed in, and nothing was changed.\n${why}\n\nTry again in a moment.` });
+      return;
+    }
+    return mine ? this.factoryReset() : this.signOut();
   }
 
-  /** The client's reset and what follows from it in the app. False when the client could not reset, which the person is told. */
-  private async forgetThisComputer(): Promise<boolean> {
-    // Whose computer this was, before the client forgets it.
-    const status = this.state.status;
-    const setUpFor = status?.setUp === true ? (status.email?.toLowerCase() ?? null) : null;
-    const reset = await this.json(resetDone, ["reset", "--yes", "--json"]);
+  /**
+   * The client's reset and what follows from it in the app. False when the client could not reset, which the person is told.
+   * With unlessKept, the client refuses when only the person of this computer's account could take it off the relay.
+   */
+  private async forgetThisComputer(removeWithSignIn: boolean, unlessKept = false): Promise<boolean> {
+    const reset = await this.json(resetDone, ["reset", "--yes", ...(unlessKept ? ["--unless-kept"] : []), "--json"]);
     if (!reset.ok) {
       this.set({ problem: problemText(reset.why, this.platform) });
       await this.refresh();
@@ -2102,7 +2137,7 @@ export class AppModel {
       for (const key of Object.keys(window.localStorage)) if (key.startsWith(labelPrefix)) window.localStorage.removeItem(key);
     }
     let notice = reset.value.kept;
-    if (reset.value.relay === "kept" && this.state.signedIn && setUpFor !== null && this.state.email?.toLowerCase() === setUpFor) {
+    if (reset.value.relay === "kept" && removeWithSignIn) {
       let removed = true;
       for (const device of reset.value.devices) {
         try {

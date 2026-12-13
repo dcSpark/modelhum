@@ -73,8 +73,8 @@ export function Root() {
       {state.loaded && model.devicesSheet === "addDevice" && <AddDeviceSheet />}
       {state.signingIn && <SignInSheet />}
       {state.feedback !== null && <FeedbackSheet form={state.feedback} />}
+            {state.loaded && !state.resetting && model.setUpForAnother !== null && <OtherAccountSheet setUpFor={model.setUpForAnother} />}
       {state.problem !== null && state.loaded && <Question title={`${FLAVOR.app} could not do that`} text={state.problem} close={() => model.set({ problem: null })} />}
-      {state.loaded && !state.resetting && model.setUpForAnother !== null && <OtherAccountSheet setUpFor={model.setUpForAnother} />}
       {state.notice !== null && <Question title="One more step" text={state.notice} close={() => void model.closeNotice()} />}
     </>
   );
@@ -91,15 +91,15 @@ function OtherAccountSheet({ setUpFor }: { setUpFor: string }) {
       buttons={
         <>
           <button type="button" className="button quiet" onClick={signOut}>Sign out</button>
-          <button type="button" className="button" style={{ background: "var(--danger)" }} onClick={() => void model.setUpForSignedIn()}>Use {state.email} here</button>
+          <button type="button" className="button" style={{ background: "var(--danger)" }} onClick={() => void model.setUpForSignedIn()}>Use this account here</button>
         </>
       }
     >
       <h2 className="display" style={{ fontSize: 20 }}>{here(model.platform, true)} is set up for another account</h2>
-      <span className="secondary">
+      <span className="secondary" style={{ overflowWrap: "anywhere" }}>
         You signed in as <strong>{state.email}</strong>, and {name} is set up for <strong>{setUpFor}</strong>.
       </span>
-      <span className="secondary">
+      <span className="secondary" style={{ overflowWrap: "anywhere" }}>
         To use {state.email} here, {name} and its agents leave {setUpFor}, and their keys and conversations here are forgotten. Then {name} is set up for {state.email}.
       </span>
     </Sheet>
@@ -1558,6 +1558,10 @@ function Settings() {
   const update = state.update;
   const [restoring, setRestoring] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const signedIn = state.signedIn;
+  useEffect(() => {
+    if (!signedIn) setSigningOut(false);
+  }, [signedIn]);
   const [reading, setReading] = useState<keyof typeof LEGAL | null>(null);
   return (
     <Page title="Settings">
@@ -1578,7 +1582,7 @@ function Settings() {
             {state.signedIn ? <Pill text="Signed in" tone="good" /> : model.relayHasSignIn && <Pill text="Not signed in" />}
             <span className="spacer" />
             {state.signedIn && (
-              <button type="button" className="button quiet" disabled={state.resetting} onClick={() => (state.status?.setUp === true ? setSigningOut(true) : void model.signOut())}>
+              <button type="button" className="button quiet" disabled={state.resetting} onClick={() => (status !== null && status.setUp !== true ? void model.signOut() : setSigningOut(true))}>
                 Sign out
               </button>
             )}
@@ -1735,7 +1739,7 @@ function Settings() {
         </button>
       </div>
       {reading && <MarkdownSheet markdown={LEGAL[reading]} close={() => setReading(null)} />}
-      {signingOut && (
+      {signingOut && state.signedIn && (
         <Question
           title={`Sign out of ${state.email}?`}
           text={`${here(platform, true)} and its agents leave your account, and their keys and conversations here are forgotten. You can then sign in to this account or another one, and set ${here(platform)} up again. Your other computers and contacts stay.`}
