@@ -87,6 +87,7 @@ export function flavorNamed(name: string): Flavor {
 export const SKILLS = [
   { name: "modelhum", file: "SKILL.md" },
   { name: "create-channel-here", file: "create-channel-here.SKILL.md" },
+  { name: "create-full-trust-channel-here", file: "create-full-trust-channel-here.SKILL.md" },
   { name: "connect-to-channel", file: "connect-to-channel.SKILL.md" },
   { name: "disconnect-from-channel-here", file: "disconnect-from-channel-here.SKILL.md" },
   { name: "start-session-on-device", file: "start-session-on-device.SKILL.md" },

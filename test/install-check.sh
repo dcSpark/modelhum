@@ -35,7 +35,7 @@ use_flavor() {
 add_release() {
   mkdir -p "$1"
   cp "$2" "$1/$FLAVOR_COMMAND-$os-$arch"
-  for name in modelhum create-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do
+  for name in modelhum create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do
     file="$name.SKILL.md" folder="$FLAVOR_SKILL_PREFIX$name"
     if [ "$name" = modelhum ]; then file=SKILL.md folder="$FLAVOR_COMMAND"; fi
     sed "1,6s/^name: $name\$/name: $folder/" "skill/$file" > "$1/$FLAVOR_SKILL_PREFIX$file"
@@ -93,7 +93,7 @@ if [ "${1:-}" = --both ]; then
     set -- "$FLAVOR_HOME" "$where/$installed"
     for programs in .claude .grok .hermes; do
       set -- "$@" "$programs/skills/$FLAVOR_COMMAND"
-      for name in create-channel-here connect-to-channel disconnect-from-channel-here; do set -- "$@" "$programs/skills/$FLAVOR_SKILL_PREFIX$name"; done
+      for name in create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here; do set -- "$@" "$programs/skills/$FLAVOR_SKILL_PREFIX$name"; done
     done
     (cd "$home" && find "$@" -type f | LC_ALL=C sort | while read -r file; do sha256 "$file"; done)
   }
@@ -134,7 +134,7 @@ if [ "${1:-}" = --both ]; then
     "$home/$FLAVOR_HOME/bin/$FLAVOR_COMMAND" version >/dev/null
     printf '#!/bin/sh\n# %s\n' "$flavor" | cmp -s - "$home/$where/$program"
     for programs in .claude .grok .hermes; do
-      for name in modelhum create-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do
+      for name in modelhum create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do
         file="$name.SKILL.md" folder="$FLAVOR_SKILL_PREFIX$name"
         if [ "$name" = modelhum ]; then file=SKILL.md folder="$FLAVOR_COMMAND"; fi
         cmp -s "$release/$FLAVOR_SKILL_PREFIX$file" "$home/$programs/skills/$folder/SKILL.md"
@@ -241,8 +241,8 @@ if [ "$os" = linux ]; then
 fi
 
 cmp -s "$skill" "$work/home/.claude/skills/$FLAVOR_COMMAND/SKILL.md"
-for name in create-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do cmp -s "$work/release/$FLAVOR_SKILL_PREFIX$name.SKILL.md" "$work/home/.claude/skills/$FLAVOR_SKILL_PREFIX$name/SKILL.md"; done
-for file in SKILL.md create-channel-here.SKILL.md connect-to-channel.SKILL.md disconnect-from-channel-here.SKILL.md start-session-on-device.SKILL.md; do cmp -s "$work/release/$FLAVOR_SKILL_PREFIX$file" "$work/home/$dir/$file"; done
+for name in create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do cmp -s "$work/release/$FLAVOR_SKILL_PREFIX$name.SKILL.md" "$work/home/.claude/skills/$FLAVOR_SKILL_PREFIX$name/SKILL.md"; done
+for file in SKILL.md create-channel-here.SKILL.md create-full-trust-channel-here.SKILL.md connect-to-channel.SKILL.md disconnect-from-channel-here.SKILL.md start-session-on-device.SKILL.md; do cmp -s "$work/release/$FLAVOR_SKILL_PREFIX$file" "$work/home/$dir/$file"; done
 if [ -e "$work/home/.hermes" ] || [ -e "$work/home/.agents" ]; then
   echo "FAILED: a skill folder was made for a program that is not on the machine, or in ~/.agents for Codex" >&2
   exit 1
