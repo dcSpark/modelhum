@@ -3,7 +3,7 @@ import { createInterface } from "node:readline";
 import { fullTrust, sight } from "../client/src/channels.ts";
 import { fingerprint, inviterKeys, parseToken, tokenOf } from "../client/src/join.ts";
 import { defaultPolicy, roomFullTrust, shouldWake } from "../client/src/rooms.ts";
-import { newAgentKeys, publicKeysOf, signStatement } from "../client/src/seal.ts";
+import { keyCode, newAgentKeys, publicKeysOf, signStatement } from "../client/src/seal.ts";
 import { decideStart } from "../client/src/start-session.ts";
 import { decideOpen, decideSend, reaches } from "../client/src/trust.ts";
 
@@ -24,7 +24,14 @@ const pin = (keys, address, mismatched) => ({
   keys, email: "u1@example.test", address, statedAt: now, comparison: mismatched ? "mismatched" : "unchecked",
 });
 
+// These fixed-size byte patterns exercise public encodings only.
+function pattern(sign,box) {
+  return { sign: Buffer.alloc(1952,sign).toString("base64url"), box: Buffer.alloc(1184,box).toString("base64url") };
+}
+
 const decisions = {
+  fingerprint(a,b) { return fingerprint(pattern(a,b)); },
+  comparison(a,b) { return keyCode(pattern(a,b)); },
   start(on, modesAllowed, samePerson, otherDevice, compared, ageMs, wantsMode, answered, running, startsLastHour) {
     return decideStart({ on, modesAllowed, samePerson, otherDevice, compared, ageMs, wantsMode,
       answered, running, startsLastHour }).do === "start";
@@ -80,5 +87,5 @@ for await (const row of createInterface({ input: process.stdin })) {
   assert.equal(decisions[name](...args), expected, row);
   counts[name] = (counts[name] ?? 0) + 1;
 }
-assert.deepEqual(counts, { start: 4608, wake: 2304, pair: 4, trust: 20, route: 24, send: 512, legacy: 4, sight: 628, direct: 8 });
+assert.deepEqual(counts, { start: 4608, wake: 2304, pair: 4, trust: 20, route: 24, send: 512, legacy: 4, sight: 628, direct: 8, fingerprint: 256, comparison: 256 });
 console.log("Client decisions matching Dafny", counts);

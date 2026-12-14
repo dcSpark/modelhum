@@ -50,7 +50,7 @@ a human review, separate from Dafny verification.
 | Rule | Scope | Proofs | Result and boundary |
 | --- | --- | --- | --- |
 | `checksBeforeSending` | Client | [NoDowngrade](JoinCodec.dfy), [RouteBinding](JoinCodec.dfy), [FingerprintEquality](flows/DisplayCodes.dfy) | A current invitation requires both keys before an encrypted request. The displayed fingerprint binds the full 20-byte prefix. |
-| `authenticatedPairs` | Conditional | [MutualAuthentication](Protocol.dfy), [PairedTransport](EndToEnd.dfy), [WireAgreement](wire/Pairing.dfy) | The private handoff, trusted signers, fresh keys and binding fingerprints authenticate both key pairs. |
+| `authenticatedPairs` | Conditional | [MutualAuthentication](Protocol.dfy), [PairedTransport](EndToEnd.dfy), [WireAgreement](wire/Pairing.dfy), [ProtocolSecurity](composition/Packet.dfy) | The private handoff, trusted signers, fresh keys and binding fingerprints authenticate both key pairs. |
 | `joinedOnlyByTheLinesMachine` | Client | [DeliveredApprovalOrigin](Knowledge.dfy), [CheckedInstall](JoinOwnership.dfy), [MutualAuthentication](Protocol.dfy) | Completion requires an approval for the saved request signed by the invitation’s key. |
 | `approvedOnlyTheLineHolder` | Conditional | [ProofOrigin](Knowledge.dfy), [DeliveredJoinOrigin](Knowledge.dfy), [PinOrigin](Protocol.dfy) | An authentic request originates with a line holder. This does not identify a person if the line was disclosed. |
 | `secretNeverReachesTheRelay` | Client | [NoDerivation](Knowledge.dfy), [PacketSecurity](Transport.dfy) | No relay computation derives the line secret in the private-handoff model. |
@@ -86,7 +86,7 @@ a human review, separate from Dafny verification.
 | `senderNeverWakes` | Client | [Notification](groups/Wake.dfy), [PacketSecurity](Transport.dfy) | The author’s own seat cannot wake for the post. |
 | `promotionMatchesVerifiedPeers` | Conditional | [Promotion](Channels.dfy), [ChannelPeer](Channels.dfy) | Promotion preserves the two previously bound peers. The initial binding must be authentic. |
 | `watermarkNeverRegresses` | Client | [PositionStep](groups/Positions.dfy), [Retention](groups/Positions.dfy), [NoRollbackAtWake](Lifecycle.dfy) | The stored local position is monotone across processed epochs within one setup. |
-| `supersededEpochNeverWakes` | Client | [SupersededSilent](groups/Wake.dfy), [NoRepeatWake](groups/Positions.dfy) | Old posts can remain in history while the watcher suppresses stale notifications. |
+| `supersededEpochNeverWakes` | Client | [SupersededSilent](groups/Wake.dfy), [NoRepeatWake](groups/Positions.dfy), [AfterRead](composition/Notify.dfy) | Old posts can remain in history while the watcher suppresses stale notifications. |
 | `activeInviteIssuerIsMember` | Conditional | [EligibleIssuer](RoomAuthority.dfy), [IssuerKey](RoomAuthority.dfy), [NonAdminInvitation](RoomLimits.dfy) | A valid issuer must be a member. Admin-only issuance requires the admin policy. Open policy permits a member to invite a regular member. |
 | `inviteAutoEmailMatchesIssuer` | Client | [IssuerKey](RoomAuthority.dfy), [SelfJoinAuthority](RoomAuthority.dfy) | A nonempty automatic admission account must agree with the signed issuer account. |
 
@@ -94,7 +94,7 @@ a human review, separate from Dafny verification.
 
 | Rule | Scope | Proofs | Result and boundary |
 | --- | --- | --- | --- |
-| `onlyComparedKeysStart` | Client | [OnRelease](authority/Execution.dfy), [NoRelayAuthority](Lifecycle.dfy) | Launch requires a matched sending pair and an authentic request. |
+| `onlyComparedKeysStart` | Client | [OnRelease](authority/Execution.dfy), [ExecutionOrigin](composition/Launch.dfy), [NoRelayAuthority](Lifecycle.dfy) | Launch requires a matched sending pair and an authentic request. |
 | `nothingStartsWhileOff` | Client | [OnRelease](authority/Execution.dfy), [OldGate](authority/Execution.dfy) | An explicit local opt-out blocks release of the waiting worker. |
 | `onlyThePersonsOtherDevicesStart` | Conditional | [OnlyAuthorizedDevice](authority/Acquisition.dfy), [OnRelease](authority/Execution.dfy) | A remote start checks the account and a different device. Physical ownership needs the trusted transfer or comparison. |
 | `onlyAFreshRequestStarts` | Client | [OnRelease](authority/Execution.dfy) | The signed time and release time differ by at most five minutes. |

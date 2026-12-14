@@ -1,0 +1,59 @@
+# Combined execution
+
+[ProtocolSecurity](Packet.dfy) is the main composition result. It applies to
+each step of an arbitrary finite execution and every symbolic computation
+of the relay, including computations over the rest of the execution.
+
+An execution has an event at each position, a relay computation for that
+event, and the relevant evidence from the client. Examples of local
+evidence are an approval journal, the current channel ends, the device's
+start policy and a room cursor. The relay gets no access to this evidence.
+The client does not require the service to be honest.
+
+## From an observed decision to a trace
+
+1. [Documents](Documents.dfy) checks the two key lengths and the comparison
+   of displayed fingerprints. It uses equality of authenticated byte strings
+   to recover the same normalized fields for each join request, approval,
+   direct envelope and group post. A digest assumption is restricted to
+   the actual candidate and the intended pair.
+2. [Launch](Launch.dfy) takes a release decision from the watcher generated
+   from TypeScript. It derives the trace condition for a launch, including
+   the exact destination and worker, compared keys, the mode grant, clock,
+   prior requests and capacity. It also rules out a second release of the
+   request after arbitrary subsequent operations.
+3. [Notify](Notify.dfy) reads the client's wake decision. It maps seats,
+   roles, turn counts, controls and recipient selection to a trace event.
+   An accepted notification belongs to the current epoch. After the local
+   read, a replay cannot make this seat eligible again in that lifetime.
+4. [Packet](Packet.dfy) proves that every accepted step satisfies the packet
+   semantics. The result gives trace safety, protection of private keys
+   and invitation secrets, and confidentiality of protected payloads. It
+   also derives the two durable pairing writes and the channel, routing
+   and launch conditions in `Qualified`.
+5. [Reachable](Witness.dfy) builds a ten-event example for each invitation
+   version, from installation through pairing and sending to a remote
+   launch. The records use symbolic identifiers and normalized bytes.
+   These are satisfiability witnesses. Real key generation, signing and
+   client behavior are exercised separately in the process tests.
+
+## Trust boundary
+
+The execution supplies a consistent local snapshot at a decision boundary.
+For example, `Watches` relates compared keys and the committed request log
+to the same trace prefix. The submodels prove preservation under their
+own state transitions. The composition does not reconstruct an operating
+system schedule or read a filesystem from a network transcript.
+
+The cryptographic contract supplies equality of authenticated bytes for a
+genuine tag or signature. The byte proofs justify interpreting that equality
+as agreement on the fields, using a fixed decoder for a given record and
+context. They do not prove the host language's parser on all invalid inputs.
+First contact, private handoff, human comparisons, local time, durable state,
+software distribution and compromised endpoints retain the
+[stated assumptions and limits](../README.md).
+
+Directory, installation, service and observation models run in the same
+Dafny build. Their reference behaviors are separate results. Using a
+server invariant as a premise of client security would exclude precisely
+the malicious service the client must tolerate.

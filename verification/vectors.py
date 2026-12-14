@@ -1,9 +1,11 @@
 """Emit decisions from the Dafny compiler's Python output for the Node replay."""
+import hashlib
 import json
 from itertools import product
 
 import _dafny
-import module_ as m
+import Transcript as m
+import Display as display
 
 policy = m.default__
 bits = (False, True)
@@ -60,3 +62,14 @@ for count in range(3):
 
 for flags in product(bits, repeat=3):
     case("direct", flags, policy.DirectTrust(*flags))
+
+for a in range(256):
+    b = (197*a + 101) % 256
+    raw = bytes([a])*1952 + bytes([b])*1184
+    fingerprint = hashlib.sha256(raw).digest()[:20]
+    ds = display.default__.Accumulate(_dafny.Seq(list(fingerprint))).digits
+    encoded = bytes(display.default__.Spelling(ds)).decode("ascii")
+    case("fingerprint", [a, b], encoded)
+    digest = hashlib.sha256(b"modelhum key code v2\n" + raw).digest()
+    digits = "".join(map(str, display.default__.Code(_dafny.Seq(list(digest)))))
+    case("comparison", [a, b], " ".join(digits[i:i+4] for i in range(0,40,4)))

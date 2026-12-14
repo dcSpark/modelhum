@@ -4,6 +4,14 @@
 The core result is conditional on correct client checks and trusted endpoints. The proof build translates selected TypeScript guards and tests additional client decisions. A proof that every
 production execution implements this model remains open.
 
+Start with [the combined execution](composition/README.md) and
+[ProtocolSecurity](composition/Packet.dfy). The proof relates a client
+decision and its local evidence to a common packet history. See the
+[rule index](claims.md) for each Quint and TLA+ claim,
+[written rules](coverage.md) for the product requirements and
+[impossibility proofs](limits/README.md) for observations that need
+independent evidence.
+
 **Direct channels.** [ThreadInvariant](ChannelRun.dfy) covers arbitrary
 sequences of sends, lost replies, transfers and closure on one consistent
 thread. [ChannelSight](ChannelSight.dfy) derives the available reader or
@@ -350,11 +358,11 @@ bash verification/check.sh
 ```
 
 The [workflow](../.github/workflows/dafny.yml) pins the archive checksum.
-The script verifies each proof family, then verifies and compiles the main trace model. It disallows assumption
+[The assembler](assemble.py) puts every proof into a single Dafny build. It disallows assumption
 statements and verifier attributes. [vectors.py](vectors.py) calls the compiled
-Dafny policies. [replay.mjs](replay.mjs) compares 8,112 cases with the client,
+Dafny policies. [replay.mjs](replay.mjs) compares 8,624 cases with the client,
 including the real invitation fingerprint check. These comparisons are finite.
-[mutations.py](mutations.py) weakens eighteen proof conditions in temporary copies and thirteen TypeScript expressions in memory. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
+[mutations.py](mutations.py) weakens eighteen model conditions, thirteen TypeScript expressions and four links between models in temporary inputs. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
 
 Run one proof during development with
 

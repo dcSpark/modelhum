@@ -1,6 +1,7 @@
 """Require a specific failed proof for each weakened guard in a temporary copy."""
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 cases = [
@@ -89,3 +90,33 @@ for directory, claims in source_tests:
             if f"Changed.dfy({line},0): Error: a postcondition could not be proved" not in log:
                 raise SystemExit(log)
             print(f"{name} rejected TypeScript mutation", flush=True)
+
+# Mutate dependencies at the boundaries of the combined execution.
+# The positive build verifies all modules without any symbol filters.
+assembled = Path(sys.argv[1])
+system = assembled / "Composition.dfy"
+boundaries = [
+    ("PrintedBinding", "a[..20] == b[..20] ==> l.maker.sign+l.maker.box == l.answer.sign+l.answer.box", "true"),
+    ("DecodedRequest", "M.Serialize(M.RequestDoc(packet.original)) == M.Serialize(M.RequestDoc(packet.received))", "true"),
+    ("BeforeExec", "==> StartRequest(m) in s.log.committed", "==> true"),
+    ("Routed", "n.mark.epoch == |view| && G.Valid(n.mark)", "G.Valid(n.mark)"),
+]
+for proof, original, weaker in boundaries:
+    with tempfile.TemporaryDirectory() as tmp:
+        source = system.read_text()
+        assert source.count(original) == 1
+        changed = Path(tmp) / "Weakened.dfy"
+        changed.write_text(source.replace(original, weaker))
+        dependencies = sorted(p for p in assembled.glob("*.dfy") if p != system)
+        result = subprocess.run(
+            ["dafny", "verify", "--cores", "2", "--verification-time-limit", "30",
+             "--filter-symbol=" + proof, *dependencies, str(changed)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        log = result.stdout
+        failed = any(text in log for text in ("postcondition could not be proved",
+                     "precondition for this call could not be proved", "assertion might not hold"))
+        if (result.returncode != 4 or "Weakened.dfy(" not in log or not failed
+                or "timed out" in log or "inconclusive" in log):
+            raise SystemExit(f"Unexpected result for {proof}\n{log}")
+        print(f"{proof} rejected composition mutation",flush=True)

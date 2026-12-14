@@ -117,6 +117,8 @@ lemma PairToLaunch(kind: Kind, r: Recipe) returns (t: Trace)
   ensures Run(t) && |t| == 10
   ensures t[7].Finish? && t[8].Send? && t[9].Launch? && t[8].letter == t[9].letter
   ensures t[8].letter.dest == ExamplePeer(1)
+  ensures t[8].letter == Letter(7,1,ExamplePeer(2),ExamplePeer(1),0,100,Start(1,2,false,3),8)
+  ensures t[9].limits == Limits(true,false,0,0,101)
   ensures t[8].letter.from == t[7].approval.req.newcomer && t[8].letter.dest in t[7].approval.own
   ensures Learn(t,r) != Content(8)
   ensures t[..8] == ExampleTrace(kind,t[7].approval)
@@ -190,7 +192,13 @@ lemma HiddenRetirement(r: Recipe) returns (t: Trace)
 
 lemma PacketExample(kind: Kind) returns (t: Trace, packets: seq<Recipe>)
   ensures PacketRun(t,packets) && |t| == 10 && t[7].Finish? && t[9].Launch?
-  ensures t[5] == PinBeforeSend(t[7].approval)
+  ensures t[5] == PinBeforeSend(t[7].approval) && t[3].Ask? && t[8].Send?
+  ensures t[..8] == ExampleTrace(kind,t[7].approval)
+  ensures t[7].approval.signer == ExamplePeer(1) && t[7].approval.req == Request(42,ExamplePeer(2))
+  ensures t[8].letter == Letter(7,1,ExamplePeer(2),ExamplePeer(1),0,100,Start(1,2,false,3),8)
+  ensures t[8].letter == t[9].letter && t[9].limits == Limits(true,false,0,0,101)
+  ensures Learn(t[..5],packets[5]) == Presented(t[3].line,3) && HeldLine(t[..5],t[7].approval,t[3].line)
+  ensures packets[8] == Published(0)
   ensures t[8].Send? && t[8].letter.from == t[7].approval.req.newcomer && t[8].letter.dest in t[7].approval.own
   ensures t[3].Ask? && t[3].line.kind == kind
 {
