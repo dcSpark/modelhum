@@ -103,7 +103,7 @@ lemma Omit(f: Encoding, h: History, i: nat, who: C.Pair) returns (a: Alternative
     ensures View(yes(n),who) == View(no(n),who)
     ensures h.events[i] !in no(n).events && (h.events[i] in yes(n).events <==> i < n)
   {
-    assert Valid(f,yes(n)) && Valid(f,no(n));
+    PrefixValid(f,yes,n); PrefixValid(f,no,n);
     SameReport(h,i,who,n,yes(n),no(n));
   }
 }

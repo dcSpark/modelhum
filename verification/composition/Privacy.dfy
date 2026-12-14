@@ -370,6 +370,7 @@ lemma LifetimePrivacy(f: Encoding, run: Stream, i: nat, left: nat, right: nat, p
   Includes(f,run,n,later);
   var small := run(n); var big := run(later);
   assert small.events[i] == run(i+1).events[i] && small.events[..i] == run(i+1).events[..i];
+  PrefixValid(f,run,n);
   ProtectedTrial(f,small,i);
   var c := ForSend(small.events,i);
   assert small.events[i] == big.events[i];

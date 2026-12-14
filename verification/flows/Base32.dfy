@@ -156,13 +156,77 @@ lemma PreservesAllFingerprintBits(x: Bytes, y: Bytes)
   UniqueOctets(x,y);
 }
 
+lemma Quotient(x: nat, base: nat, q: nat, r: nat)
+  requires r < base && x == q*base + r
+  ensures x/base == q && x%base == r
+{
+  var d := x/base;
+  assert x == d*base + x%base;
+  if d < q {
+    assert (d+1)*base <= q*base;
+    assert d*base + x%base < (d+1)*base;
+  } else if d > q {
+    assert (q+1)*base <= d*base;
+    assert q*base + r < (q+1)*base;
+  }
+}
+
+lemma CombineDigits(low: nat, high: nat, q: nat, r: nat, z: nat, d: nat)
+  requires low > 0 && high > 0 && r < low && d < high && q == z*high+d
+  ensures d*low+r < low*high
+  ensures q*low+r == z*(low*high)+(d*low+r)
+{
+  assert d+1 <= high;
+  assert d*low+r < (d+1)*low <= high*low;
+  calc {
+    q*low+r;
+    == (z*high+d)*low+r;
+    == (z*high)*low+(d*low+r);
+    == z*(low*high)+(d*low+r);
+  }
+}
+
+lemma DivideDigit(x: nat, base: nat)
+  requires base > 0
+  ensures x == (x/base)*base+x%base && x%base < base
+{}
+
+lemma SplitDigits(x: nat, low: nat, high: nat)
+  requires low > 0 && high > 0
+  ensures x % (low*high) == (x/low % high)*low + x%low
+  ensures (x % (low*high)) % low == x % low
+{
+  var q := x/low;
+  var r := x%low;
+  var d := q%high;
+  var z := q/high;
+  var bits := d*low+r;
+  DivideDigit(x,low);
+  DivideDigit(q,high);
+  CombineDigits(low,high,q,r,z,d);
+  Quotient(x,low*high,z,bits);
+  Quotient(bits,low,d,r);
+}
+
+lemma BufferedOctet(state: nat, octet: nat, keep: nat, discard: nat)
+  requires octet < 256 && keep > 0 && discard > 0 && keep*discard == 256
+  ensures (state*256+octet)%65536 % (256*keep) == state%keep*256 + octet
+{
+  var x := state*256+octet;
+  Quotient(x,256,state,octet);
+  SplitDigits(x,256,keep);
+  SplitDigits(x,256*keep,discard);
+  assert 256*keep*discard == 65536;
+}
+
 lemma Carry0(state: nat, octet: nat)
   requires octet < 256
   ensures var v := (state*256 + octet) % 65536;
     (v / 8 % 32) * 8 + v % 8 == state%1*256+octet
 {
   var v := (state*256 + octet) % 65536;
-  assert v % 256 == state%1*256+octet;
+  BufferedOctet(state,octet,1,256);
+  SplitDigits(v,8,32);
   assert v % 256 == (v / 8 % 32) * 8 + v % 8;
 }
 
@@ -172,7 +236,8 @@ lemma Carry1(state: nat, octet: nat)
     (v / 16 % 32) * 16 + v % 16 == state%2*256+octet
 {
   var v := (state*256 + octet) % 65536;
-  assert v % 512 == state%2*256+octet;
+  BufferedOctet(state,octet,2,128);
+  SplitDigits(v,16,32);
   assert v % 512 == (v / 16 % 32) * 16 + v % 16;
 }
 
@@ -182,7 +247,9 @@ lemma Carry2(state: nat, octet: nat)
     ((v / 32 % 32) * 32 + v / 1 % 32) * 1 + v % 1 == state%4*256+octet
 {
   var v := (state*256 + octet) % 65536;
-  assert v % 1024 == state%4*256+octet;
+  BufferedOctet(state,octet,4,64);
+  SplitDigits(v,32,32);
+  SplitDigits(v,1,32);
   assert v % 1024 == ((v / 32 % 32) * 32 + v / 1 % 32) * 1 + v % 1;
 }
 
@@ -192,7 +259,9 @@ lemma Carry3(state: nat, octet: nat)
     ((v / 64 % 32) * 32 + v / 2 % 32) * 2 + v % 2 == state%8*256+octet
 {
   var v := (state*256 + octet) % 65536;
-  assert v % 2048 == state%8*256+octet;
+  BufferedOctet(state,octet,8,32);
+  SplitDigits(v,64,32);
+  SplitDigits(v,2,32);
   assert v % 2048 == ((v / 64 % 32) * 32 + v / 2 % 32) * 2 + v % 2;
 }
 
@@ -202,6 +271,8 @@ lemma Carry4(state: nat, octet: nat)
     ((v / 128 % 32) * 32 + v / 4 % 32) * 4 + v % 4 == state%16*256+octet
 {
   var v := (state*256 + octet) % 65536;
-  assert v % 4096 == state%16*256+octet;
+  BufferedOctet(state,octet,16,16);
+  SplitDigits(v,128,32);
+  SplitDigits(v,4,32);
   assert v % 4096 == ((v / 128 % 32) * 32 + v / 4 % 32) * 4 + v % 4;
 }

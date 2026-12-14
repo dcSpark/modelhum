@@ -83,9 +83,28 @@ lemma EnoughEvents(x: C.Trace, y: C.Trace, r: C.Recipe)
 
 type Stream = nat -> History
 
-ghost predicate Continues(f: Encoding, run: Stream) {
-  forall n: nat :: Valid(f,run(n)) && |run(n).events| == n && Prefix(run(n),run(n+1))
+opaque ghost predicate Extending(run: Stream) {
+  forall n: nat :: Prefix(run(n),run(n+1))
 }
+
+opaque ghost predicate ValidPrefixes(f: Encoding, run: Stream) {
+  forall n: nat :: Valid(f,run(n))
+}
+
+ghost predicate Continues(f: Encoding, run: Stream) {
+  Extending(run) && ValidPrefixes(f,run) &&
+  forall n: nat :: |run(n).events| == n == |run(n).packets| == |run(n).evidence|
+}
+
+lemma PrefixValid(f: Encoding, run: Stream, n: nat)
+  requires Continues(f,run)
+  ensures Valid(f,run(n))
+{ reveal ValidPrefixes(); }
+
+lemma ExtendsByOne(run: Stream, n: nat)
+  requires Extending(run)
+  ensures Prefix(run(n),run(n+1))
+{ reveal Extending(); }
 
 lemma Includes(f: Encoding, run: Stream, i: nat, n: nat)
   requires Continues(f,run) && i <= n
@@ -94,12 +113,21 @@ lemma Includes(f: Encoding, run: Stream, i: nat, n: nat)
 {
   if i < n {
     Includes(f,run,i,n-1);
-    assert Prefix(run(n-1),run(n));
+    ExtendsByOne(run,n-1);
   }
 }
 
 ghost function Computed(run: Stream, r: C.Recipe): C.Term {
   C.Learn(run(Width(r)).events,r)
+}
+
+lemma StartsInHistory(f: Encoding, h: History, i: nat, j: nat)
+  requires Valid(f,h) && i < j < |h.events|
+  requires h.events[i].Launch? && h.events[j].Launch?
+  requires h.events[i].letter.dest.keys == h.events[j].letter.dest.keys
+  ensures h.events[i].letter.id != h.events[j].letter.id
+{
+  NoRepeatedLaunch(h.events,h.packets,h.evidence,i,j);
 }
 
 lemma DifferentLaterStart(f: Encoding, run: Stream, i: nat, j: nat)
@@ -111,7 +139,8 @@ lemma DifferentLaterStart(f: Encoding, run: Stream, i: nat, j: nat)
   Includes(f,run,i+1,j+1);
   var later := run(j+1);
   assert later.events[i] == run(i+1).events[i];
-  NoRepeatedLaunch(later.events,later.packets,later.evidence,i,j);
+  PrefixValid(f,run,j+1);
+  StartsInHistory(f,later,i,j);
 }
 
 lemma LifetimeSecurity(f: Encoding, run: Stream, i: nat, r: C.Recipe, secret: nat)
@@ -119,6 +148,7 @@ lemma LifetimeSecurity(f: Encoding, run: Stream, i: nat, r: C.Recipe, secret: na
   ensures SecureAt(f,run(i+1),i)
   ensures HiddenAt(run(i+1).events,i,Computed(run,r),secret)
 {
+  PrefixValid(f,run,i+1);
   var x := run(i+1);
   FiniteSecurity(f,x,i,r,secret);
   var n := Maximum(i+1,Width(r));
@@ -126,6 +156,7 @@ lemma LifetimeSecurity(f: Encoding, run: Stream, i: nat, r: C.Recipe, secret: na
   Includes(f,run,i+1,n);
   Includes(f,run,Width(r),n);
   EnoughEvents(run(Width(r)).events,y.events,r);
+  PrefixValid(f,run,n);
   FiniteSecurity(f,y,i,r,secret);
   assert x.events[i] == y.events[i] && x.events[..i] == y.events[..i];
   assert HiddenAt(x.events,i,Computed(run,r),secret);
@@ -196,6 +227,11 @@ lemma WaitForever(f: Encoding, h: History) returns (run: Stream)
   run := (n: nat) => Wait(h,n);
   forall n: nat ensures Valid(f,run(n)) && |run(n).events| == n && Prefix(run(n),run(n+1)) {
     WaitingPrefix(f,h,n);
+  }
+  assert Extending(run) by { reveal Extending(); }
+  assert ValidPrefixes(f,run) by { reveal ValidPrefixes(); }
+  forall n: nat ensures |run(n).events| == n == |run(n).packets| == |run(n).evidence| {
+    assert Valid(f,run(n));
   }
   assert h.events[..|h.events|] == h.events;
   assert h.packets[..|h.events|] == h.packets && h.evidence[..|h.events|] == h.evidence;
