@@ -89,7 +89,11 @@ sequenceDiagram
 
 The client uses HPKE with the main agent's verified encryption key. The encrypted request contains the new signing and encryption keys, the program, the routing fields and the HMAC of the request. The relay sees the invitation ID, random machine ID, device name and agent name. The client binds these fields to the ciphertext as associated data. The main computer verifies the HMAC before it permits approval.
 
-The relay learns the new public keys from the signed approval and registers them. It never needs the invitation secret or either private key. For [rule A-13](addresses.md), update the relay and both clients before making a new invitation. The relay still supports older clients pairing with each other. The new client never retries in plaintext.
+The client pads the request to 4,800 bytes before encryption. The length does not identify the program. The visible agent name can still identify it.
+
+The relay learns the new public keys from the signed approval and registers them. It never needs the invitation secret or either private key. For [rule A-13](addresses.md), update the relay and both clients before making a new invitation. Older clients can still pair with each other.
+
+After an upgrade, the joining computer can collect an outstanding approval with its original keys. The inviter can verify a plaintext request only for an older invitation identified by its local record. New invitations store the inviter's fingerprint locally. Renaming the agent preserves that fingerprint. The updated client never sends a plaintext join request.
 
 - **P-17 (model).** A new computer counts itself joined only by an approval that is signed by the keys whose fingerprint is in its line, for its own new keys, its own request, and its line. With any other answer it saves nothing, and says that the approval did not come from the machine that made the line.
 - **P-18 (model).** The inviting machine marks a request as its line's only when the request's proof, an HMAC of the whole request under the line's secret, checks with that secret, and the person can approve no other, so the keys it approves are those of whoever holds the line.

@@ -70,6 +70,23 @@ test("P-25: only the verified inviter opens the request with its original routin
   }
 });
 
+test("P-25: sealed requests have one length for all programs and valid name lengths", () => {
+  const maker = newAgentKeys();
+  const keys = publicKeysOf(maker);
+  const line = parseToken(tokenOf(newSecret(), fingerprint(keys)))!;
+  const sizes = new Set<number>();
+  for (const program of [null, "codex", "claude", "grok", "hermes", "antigravity", "x".repeat(24)]) {
+    for (const name of ["a", "z".repeat(24)]) {
+      const r = requestOf(line, { device: name, agent: name, program, machine: "m".repeat(64) }, publicKeysOf(newAgentKeys()));
+      const post = sealJoin(line, keys, r);
+      sizes.add(post.sealed.length);
+      assert.ok(post.sealed.length <= 8192);
+      assert.deepEqual(openJoin(maker, post, post.sealed), { ...r, proof: proofOf(line.secret, r) });
+    }
+  }
+  assert.equal(sizes.size, 1);
+});
+
 test("P-18: a request's proof checks only with the line's secret and for the request as it was made", () => {
   const secret = newSecret();
   const line = parseToken(tokenOf(secret, "0".repeat(32)))!;

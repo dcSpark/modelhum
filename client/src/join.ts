@@ -117,6 +117,8 @@ export function checkProof(secret: string, request: JoinRequest, proof: string):
 }
 
 const JOIN_INFO = Buffer.from("modelhum/join-request/v1");
+// A 4800-byte JSON document plus ML-KEM and GCM fits the relay's 8192-character limit.
+const JOIN_BYTES = 4800;
 
 export type JoinRoute = Pick<JoinRequest, "invite" | "machine" | "device" | "agent">;
 
@@ -133,8 +135,11 @@ export function sealJoin(line: Line, offered: PublicKeys, request: JoinRequest):
   const maker = inviterKeys(line, offered);
   if (!maker || request.invite !== line.invite) throw new SealError("The invitation does not match the recipient.");
   const route = routeOf(request);
-  const plain = canonical({ ...requestPart(request), proof: proofOf(line.secret, request) });
-  const sealed = hpkeSeal(raw(maker.box), JOIN_INFO, Buffer.from(canonical(route)), Buffer.from(plain));
+  const payload = Buffer.from(canonical({ ...requestPart(request), proof: proofOf(line.secret, request) }));
+  if (payload.length > JOIN_BYTES) throw new SealError("The join request is too large.");
+  const padded = Buffer.alloc(JOIN_BYTES, " ");
+  payload.copy(padded);
+  const sealed = hpkeSeal(raw(maker.box), JOIN_INFO, Buffer.from(canonical(route)), padded);
   return { ...route, sealed: sealed.toString("base64url") };
 }
 

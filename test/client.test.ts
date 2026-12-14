@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fitDeviceName } from "../client/src/lib.ts";
-import { canonical, fingerprint, parseToken, proofOf, sealJoin, signApproval } from "../client/src/join.ts";
+import { canonical, fingerprint, parseToken, proofOf, sealJoin, signApproval, tokenOf } from "../client/src/join.ts";
 import { isPublicKeys, keyCode, newAgentKeys, publicKeysOf, registration, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import { decideSend } from "../client/src/trust.ts";
 import type { Mailboxes } from "../relay/src/core.ts";
@@ -481,6 +481,85 @@ const tokenIn = (printed: string) => /--invite (hi_[A-Za-z0-9_-]{43}\.[0-9A-HJKM
 /** Everything that the relay keeps on disk, to look for what it should never have seen. */
 const relayFiles = () => ["relay.db", "relay.db-wal", "relay.db-shm"].map((f) => join(relay.root, f)).filter(existsSync).map((f) => readFileSync(f).toString("latin1")).join("");
 
+test("P-25: an upgrade on both computers completes an outstanding legacy request without sending another", async (t) => {
+  const desk = machine("upgrade-desk");
+  const laptop = machine("upgrade-laptop");
+  await desk.ok(["setup", "--email", "upgrade@acme.test"]);
+  const maker = desk.config().agents.main!;
+  const secret = randomBytes(32).toString("base64url");
+  const fp = fingerprint(publicKeysOf(maker.keys));
+  const token = tokenOf(secret, fp);
+  const invite = parseToken(token)!.invite;
+  const post = async (path: string, body: object, auth?: string) => {
+    const response = await fetch(relay.url + path, {
+      method: "POST", body: JSON.stringify(body),
+      headers: { ...PROTOCOL_HEADER, "content-type": "application/json", ...(auth ? { authorization: `Bearer ${auth}` } : {}) },
+    });
+    assert.equal(response.status, 201);
+    return await response.json() as { id: string; expires: number; email: string };
+  };
+  const made = await post("/v1/agents/invites", { id: invite }, maker.token);
+  // v0.48.1 stored the name alone and had no encryption marker in join.json.
+  writeFileSync(join(desk.home, "invites.json"), JSON.stringify({ [invite]: { secret, agent: "main", made: Date.now(), expires: made.expires } }));
+  const keys = newAgentKeys();
+  const request = { invite, machine: "upgrade-id", device: "upgrade-laptop", agent: "main", program: null, keys: publicKeysOf(keys) };
+  const asked = await post("/v1/joins", { ...request, proof: proofOf(secret, request) });
+  const front = lyingRelay();
+  await front.start(relay.url);
+  t.after(() => front.stop());
+  const paths: string[] = [];
+  front.lie({ pre: (q) => { if (q.path.startsWith("/v1/joins")) paths.push(q.path); } });
+  mkdirSync(laptop.home, { recursive: true });
+  const file = join(laptop.home, "join.json");
+  writeFileSync(file, JSON.stringify({ ...request, keys, fingerprint: fp, relay: front.url, join: asked.id, email: asked.email }), { mode: 0o600 });
+  const waiting = await waitingJoin(desk);
+  assert.equal(waiting.verified, true);
+  assert.equal(waiting.keyCode, keyCode(request.keys));
+  await desk.ok(["agents", "approve", asked.id]);
+  await laptop.ok(["setup", "--relay", front.url, "--invite", token]);
+  assert.deepEqual(paths, ["/v1/joins/poll"]);
+  assert.equal(laptop.config().device, request.device);
+  assert.deepEqual(publicKeysOf(laptop.config().agents.main!.keys), request.keys);
+  assert.equal(existsSync(file), false);
+});
+
+test("P-25: the original signing and encryption keys identify a renamed inviter", async () => {
+  const desk = machine("renamed-desk");
+  const laptop = machine("renamed-laptop");
+  await desk.ok(["setup", "--email", "rename@acme.test", "--agent", "claude"]);
+  const { token } = JSON.parse(await desk.ok(["agents", "invite", "--json"]));
+  await desk.ok(["agents", "rename", "claude", "reviewer"]);
+  await desk.ok(["agents", "add", "claude"]);
+  const asking = laptop.start(["setup", "--invite", token]);
+  const waiting = await waitingJoin(desk);
+  assert.equal(waiting.verified, true);
+  await desk.ok(["agents", "approve", waiting.id]);
+  assert.equal((await asking.done).code, 0);
+  const pins = JSON.parse(readFileSync(join(laptop.home, "keys.json"), "utf8")).pins as { address: string; keys: PublicKeys }[];
+  assert.equal(fingerprint(pins.find((p) => p.address.endsWith("/reviewer"))!.keys), parseToken(token)!.fingerprint);
+});
+
+test("P-25: a cancelled invitation clears only the matching pending keys", async () => {
+  const desk = machine("cancel-desk");
+  const laptop = machine("cancel-laptop");
+  await desk.ok(["setup", "--email", "cancel@acme.test"]);
+  const invite = async () => JSON.parse(await desk.ok(["agents", "invite", "--json"]));
+  const first = await invite();
+  const other = await invite();
+  const asking = laptop.start(["setup", "--invite", first.token]);
+  const { id } = await waitingJoin(desk);
+  const file = join(laptop.home, "join.json");
+  await until(() => JSON.parse(readFileSync(file, "utf8")).join === id, "the saved join ID");
+  await asking.stop();
+  const original = readFileSync(file, "utf8");
+  for (const line of [other, first]) {
+    await desk.ok(["agents", "invites", "cancel", line.id]);
+    assert.equal((await laptop.run(["setup", "--invite", line.token])).code, 3);
+    if (line === other) assert.equal(readFileSync(file, "utf8"), original);
+  }
+  assert.equal(existsSync(file), false);
+});
+
 test("P-25: the new computer checks both inviter keys before posting a join", async (t) => {
   const desk = machine("early-desk");
   const laptop = machine("early-laptop");
@@ -504,9 +583,25 @@ test("P-25: the new computer checks both inviter keys before posting a join", as
     assert.deepEqual(sent, ["/v1/joins/keys"]);
     assert.deepEqual(lookup, { invite: id });
     assert.equal(result.code, 3);
-    assert.match(result.stderr, /fingerprint/);
+    assert.match(result.stderr, /fingerprint\.\nNo join request was sent\.\n\nAsk for a new invitation/);
     for (const file of ["config.json", "keys.json", "join.json"]) assert.equal(existsSync(join(laptop.home, file)), false);
   }
+});
+
+test("P-25: missing public keys stop setup and explain how to get a new invitation", async (t) => {
+  const desk = machine("missing-desk");
+  const laptop = machine("missing-laptop");
+  const front = lyingRelay();
+  await front.start(relay.url);
+  t.after(() => front.stop());
+  await desk.ok(["setup", "--email", "missing@acme.test"]);
+  const { token } = JSON.parse(await desk.ok(["agents", "invite", "--json"]));
+  front.lie({ pre: (q) => q.path === "/v1/joins/keys" ? {} : undefined });
+  const result = await laptop.run(["setup", "--relay", front.url, "--invite", token, "--wait", "1"]);
+  assert.equal(result.code, 3);
+  assert.match(result.stderr, /did not return two valid public keys\.\nNo join request was sent\.\n\nAsk for a new invitation/);
+  assert.equal(existsSync(join(laptop.home, "join.json")), false);
+  assert.deepEqual(JSON.parse(await desk.ok(["agents", "joins", "--json"])), { joins: [] });
 });
 
 test("P-25: the inviter refuses a changed envelope and a plaintext replacement", async (t) => {
@@ -528,7 +623,10 @@ test("P-25: the inviter refuses a changed envelope and a plaintext replacement",
     front.lie({ post: (q, a) => q.path === "/v1/joins" && q.method === "GET"
       ? { joins: (a.joins as object[]).map((j) => ({ ...j, ...change })) } : a });
     assert.equal((await waitingJoin(desk)).verified, false);
-    assert.equal((await desk.run(["agents", "approve", waiting.id])).code, 3);
+    assert.match(await desk.ok(["agents", "joins"]), /could not open the request\.\n +Decline it and send a new invitation/);
+    const refused = await desk.run(["agents", "approve", waiting.id]);
+    assert.equal(refused.code, 3);
+    assert.match(refused.stderr, /could not open the join request\.\nNothing was approved\.\n\nDecline this request/);
   }
   front.honest();
   await desk.ok(["agents", "approve", waiting.id]);
@@ -609,7 +707,7 @@ test("A-13: a computer joins only when the person approves it on the machine tha
     // The secret is kept on this machine only, in a file of its own that no command prints.
     const kept = join(hal.home, "invites.json");
     assert.equal(statSync(kept).mode & 0o777, 0o600);
-    assert.deepEqual(Object.keys(JSON.parse(readFileSync(kept, "utf8"))[made.id]), ["secret", "agent", "made", "expires"]);
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(kept, "utf8"))[made.id]), ["secret", "agent", "made", "expires", "fingerprint"]);
     assert.equal(JSON.parse(readFileSync(kept, "utf8"))[made.id].secret, line.secret);
     assert.ok(!(await hal.ok(["logs"])).includes(line.secret), "modelhum logs prints the secret");
     assert.match(await hal.ok(["agents", "invites"]), /^Waiting invites \(1\):\n {2}[0-9a-f]{8} {2}for a device named after its computer, made .*, lasts until used\n\nTo cancel one, run:\n {2}modelhum agents invites cancel <id>\n$/);

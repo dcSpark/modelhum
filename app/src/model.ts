@@ -2652,7 +2652,7 @@ export class AppModel {
     const told = new Set(before.filter((id) => this.state.joins.some((join) => join.id === id)));
     for (const join of this.state.joins) {
       if (join.verified === null || told.has(join.id)) continue;
-      const text = join.verified ? `${join.device} wants to join as ${joinsAs(join)}. Approve it in Modelhum.` : `${join.device} wants to join as ${joinsAs(join)}, and does not match the line you made. Check it in Modelhum.`;
+      const text = join.verified ? `${join.device} wants to join as ${joinsAs(join)}. Approve it in Modelhum.` : `Modelhum could not verify the request from ${join.device}. Decline it in My Devices.`;
       if (await this.backend.notify(text, "devices")) told.add(join.id);
     }
     const now = [...told].sort();
