@@ -681,3 +681,19 @@ boolCheck("RetainOwn",expiryGuard.expression,{
   knownKey:"end.peerKeys", differentKey:"end.peerKeys.sign !== end.owner",
 },"knownKey && differentKey");
 assert.equal(expiryGuard.thenStatement.statements[0].getText(),"end.sent = end.sent.filter(id => idTime(id) > oldest);");
+
+const roomShape = only(fn(seal,"isRoomEnvelope").statements.filter(ts.isReturnStatement),"room envelope");
+boolCheck("RoomShape",roomShape.expression,{
+  idText:'typeof e?.id === "string"', idOK:"MESSAGE_ID.test(e.id)",
+  roomText:'typeof e.room === "string"', roomOK:"THREAD_ID.test(e.room)",
+  isNumber:'typeof e.epoch === "number"', integral:"Number.isSafeInteger(e.epoch)", nonzero:"e.epoch > 0",
+  members:"isDigest(e.membersHash)", sender:"isDigest(e.fromSign)",
+  addressText:'typeof e.from === "string"', addressOK:"FULL_ADDRESS.test(e.from)",
+  none:"e.re === null", reply:'typeof e.re === "string"', replyOK:"MESSAGE_ID.test(e.re)",
+  timeText:'typeof e.at === "string"', timeOK:"AT.test(e.at)",
+}, "idText && idOK && roomText && roomOK && isNumber && integral && nonzero && members && sender && addressText && addressOK && (none || (reply && replyOK)) && timeText && timeOK");
+const sigGate = variable(seal,"roomSignedBy").body.statements[0];
+assert(ts.isIfStatement(sigGate) && sigGate.thenStatement.getText() === "return false;");
+boolCheck("RoomSigGate",sigGate.expression,{
+  header:"isRoomEnvelope(envelope)", body:"isSealedV5(sealed)"
+},"!(header && body)");

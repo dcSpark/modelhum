@@ -1,3 +1,4 @@
+import { FULL_ADDRESS, THREAD_ID } from "./wire-format.ts";
 import { createHash } from "node:crypto";
 import { canonical } from "./join.ts";
 import { AT, isBoxKey, isSignKey, keyHash, MAX_ROOM_MEMBERS, signatureHolds, signWith, signWithSeed, type AgentKeys, type MessageKind } from "./seal.ts";
@@ -99,9 +100,7 @@ export type WakeReason =
   | "pipeline"
   | "not_stage";
 
-const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
 export const ROOM_JOIN_ID = /^rjn_[0-9A-HJKMNP-TV-Z]{26}$/;
-const FULL_ADDRESS = /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?){2}$/;
 const ROOM_MODES = new Set<string>(["direct", "mention", "coordinator", "pipeline"]);
 const MEMBER_ROLES = new Set<string>(["admin", "coordinator", "member"]);
 const MEMBERSHIP_ACTIONS = new Set<string>(["create", "promote", "join", "leave", "remove", "policy", "close"]);
@@ -555,7 +554,7 @@ export function validateEventStreamOrder(params: {
   const epochSeqs: Record<string, number> = {};
 
   for (const event of params.events) {
-    if (!Number.isInteger(event.seq) || event.seq <= prevSeq || event.seq <= params.afterSeq) {
+    if (!Number.isSafeInteger(event.seq) || event.seq <= prevSeq || event.seq <= params.afterSeq) {
       return {
         ok: false,
         reason: `event seq ${event.seq} is not strictly increasing after ${prevSeq}`,
@@ -600,6 +599,7 @@ export function validateEventStreamOrder(params: {
           badSeq: event.seq,
         };
       }
+      if (typeof event.envelope?.from !== "string") return { ok: false, reason: "invalid room sender", badSeq: event.seq };
       if (event.epoch !== activeEpoch || event.envelope.epoch !== activeEpoch) {
         return {
           ok: false,

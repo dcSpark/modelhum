@@ -109,3 +109,83 @@ assert.equal(variable(join,"FINGERPRINT_BYTES").text,"20");
 assert.equal(variable(fn(join,"sealJoin"),"padded").getText(),'Buffer.alloc(JOIN_BYTES, " ")');
 assert.equal(variable(join,"JOIN_INFO").getText(),'Buffer.from("modelhum/join-request/v1")');
 assert.equal(variable(seal,"KEY_INFO").getText(),'Buffer.from("modelhum message key v2")');
+
+function template(call, section, omitLastBreak = false) {
+  assert.equal(call.expression.getText(),"Buffer.from");
+  const literal = one(call.arguments, section);
+  assert(ts.isTemplateExpression(literal));
+  const parts = literal.templateSpans;
+  for (let i=0; i<parts.length; i++) {
+    assert.equal(parts[i].literal.text, omitLastBreak && i+1 === parts.length ? "" : "\n",section);
+  }
+  return { head: literal.head.text, spans: parts.map(x => x.expression) };
+}
+const address = template(variable(seal,"statementBytes").body,"address",true);
+assert.equal(address.head,"modelhum address v1\n");
+assert.deepEqual(address.spans.map(x=>x.getText()),["address","keys.box","at"]);
+output("ghost function AddressRows(address: Bytes, box: Bytes, time: Bytes): Rows { [" +
+  bytes(address.head.slice(0,-1)) + ",address,box,time] }");
+const common = {
+  "e.id":"d.id","e.from":"d.sender",'e.re ?? ""':"d.reply","e.at":"d.sent",
+  "s.nonce":"d.nonce","s.text":"d.payload",
+};
+for (const room of [false,true]) {
+  const version = room ? "5" : "4";
+  const name = room ? "roomEnvelopeBytes" : "envelopeBytes";
+  const header = template(variable(seal,name).body,name);
+  assert.equal(header.head,"modelhum message v"+version+"\n");
+  const signed = variable(seal, room ? "roomSignedBytes" : "signedBytes").body;
+  const concat = room ? signed.statements.at(-1).expression : signed;
+  assert.equal(concat.expression.getText(),"Buffer.concat");
+  const [e,blob] = one(concat.arguments,"concat").elements;
+  assert.equal(e.getText(),name+"(e)");
+  const content = template(blob,"sealed");
+  assert.equal(content.head,"");
+  const fields = { ...common,"s.v":bytes(version), ...(room ? {
+    "e.room":"d.room","e.membersHash":"d.members","e.fromSign":"d.sign","e.epoch":"d.epoch",
+  } : {"e.thread":"d.thread","e.to":"d.recipient","e.toBox":"d.box","s.keyTo":"d.toKey","s.keyFrom":"d.fromKey"}) };
+  if (room) {
+    const slotLines = content.spans.pop();
+    assert.equal(slotLines.expression.name.text,"join");
+    assert.equal(one(slotLines.arguments,"join").text,"\n");
+    const mapping = slotLines.expression.expression;
+    assert.equal(mapping.expression.getText(),"slots.map");
+    const line = one(mapping.arguments,"slot").body;
+    assert.equal(line.head.text,"");
+    assert.deepEqual(line.templateSpans.map(s => [s.expression.getText(),s.literal.text]),[
+      ["slot.box",":"],["slot.wrapped",""],
+    ]);
+    assert.equal(variable(signed,"slots").expression.expression.getText(),"[...s.keys]");
+  }
+  const entries = [bytes(header.head.slice(0,-1)), ...header.spans.concat(content.spans).map(n => {
+    const field = fields[n.getText()];
+    assert(field, n.getText());
+    return field;
+  })];
+  const type = room ? "Group" : "Direct";
+  output("ghost function "+type+"Rows(d: "+type+"): Rows { ["+entries.join(",")+"] }");
+  output("lemma "+type+"Projection(x: "+type+",y: "+type+")\n  requires "+type+"Rows(x) == "+type+"Rows(y)\n  ensures x == y\n{");
+  entries.forEach((_, i)=>output("  assert "+type+"Rows(x)["+i+"] == "+type+"Rows(y)["+i+"];"));
+  output("}");
+}
+
+const docs = [
+  ["Approve",approval.get("kind")],
+  ...[["Members","MembershipBody"],["Invitation","InviteGrantBody"],["Ask","RoomJoinRequestBody"]].map(([tag,name])=>{
+    const shape = one(rooms.statements.filter(n=>ts.isInterfaceDeclaration(n)&&n.name.text===name),name);
+    return [tag,one(shape.members.filter(m=>m.name.getText()==="kind"),name+".kind").type.literal];
+  }),
+];
+output("ghost function KindBytes(k: Domain): Bytes { match k");
+for (const [name, literal] of docs) {
+  assert(ts.isStringLiteral(literal));
+  output("  case "+name+" => "+bytes(literal.text));
+}
+output("}");
+output("ghost function KindName(): Bytes { "+bytes("kind")+" }");
+for (const n of ["signMembership","signInviteGrant","signRoomJoinRequest"]) {
+  assert(fn(rooms,n).getText().includes('Buffer.from(canonical(body), "utf8")'));
+}
+for (const [functionName,kind] of [["verifyMembershipChain","room-membership"],["verifyInviteGrant","room-invite"],["verifyRoomJoinRequest","room-join-request"]]) {
+  assert(fn(rooms,functionName).getText().includes('.kind !== "' + kind + '"'));
+}

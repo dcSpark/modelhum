@@ -1,3 +1,5 @@
+import { FULL_ADDRESS } from "./wire-format.ts";
+export { FULL_ADDRESS } from "./wire-format.ts";
 import { acquire } from "./state-lock.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawnSync } from "node:child_process";
@@ -857,7 +859,6 @@ export async function signAddresses(): Promise<void> {
 }
 
 export const fullAddress = (of: { email: string; device: string; agent: string }) => `${of.email}/${of.device}/${of.agent}`;
-export const FULL_ADDRESS = /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?){2}$/;
 
 export interface Party {
   email: string;

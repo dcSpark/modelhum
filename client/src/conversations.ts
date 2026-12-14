@@ -89,7 +89,7 @@ import { membershipHash, roomFullTrust, validateEventStreamOrder, verifyInviteGr
 import { displayName } from "./display-name.ts";
 import { sessionNotice } from "./start-session.ts";
 import { INVISIBLE } from "./scan.ts";
-import { isSealedV5, keyHash, openRoomMessage, SealError, type MessageKind } from "./seal.ts";
+import { isRoomEnvelope, isSealedV5, keyHash, openRoomMessage, SealError, type MessageKind } from "./seal.ts";
 import { sessionName, shortFolder } from "./sessions.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
@@ -350,7 +350,7 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
     let streamMaxEpoch = 0;
     let tamperFromSeq = Infinity;
     for (const ev of eventsRes.events) {
-      if (!Number.isInteger(ev.seq) || ev.seq <= scanPrevSeq) break;
+      if (!Number.isSafeInteger(ev.seq) || ev.seq <= scanPrevSeq) break;
       scanPrevSeq = ev.seq;
       if (ev.kind === "membership") {
         const expected = verified.byEpoch.get(ev.epoch);
@@ -392,7 +392,7 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
     let prevSeq = 0;
     let activeEpoch = 0;
     for (const event of eventsRes.events) {
-      const seqOk = Number.isInteger(event.seq) && event.seq > prevSeq;
+      const seqOk = Number.isSafeInteger(event.seq) && event.seq > prevSeq;
       if (seqOk) prevSeq = event.seq;
 
       if (event.kind === "membership") {
@@ -411,7 +411,9 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
 
       if (deleted.has(event.id)) continue;
 
-      const { envelope, sealed } = event;
+      const { sealed } = event;
+      const valid = isRoomEnvelope(event.envelope);
+      const envelope = valid ? event.envelope : { ...event.envelope, from: "unknown", re: null, at: "" };
       const epochEntry = activeEpoch >= 1 ? verified.byEpoch.get(activeEpoch) : undefined;
       const sender = epochEntry?.body.members.find((m) => keyHash(m.sign) === envelope.fromSign && m.address.toLowerCase() === envelope.from.toLowerCase());
       const fromSide = addressSide(envelope.from, primary.email, primary.name);
@@ -438,7 +440,9 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
       let mentions: string[] | undefined;
       let kind: MessageKind | undefined;
 
-      if (!seqOk) {
+      if (!valid) {
+        heldReason = "The message envelope is invalid.";
+      } else if (!seqOk) {
         heldReason = "This message appeared out of order in the room event stream.";
       } else if (event.seq >= tamperFromSeq) {
         heldReason = "The relay changed the order of room membership events.";

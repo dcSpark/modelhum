@@ -215,6 +215,21 @@ test("v5 sealing scales to MAX_ROOM_MEMBERS (20) and rejects tampering on every 
   assert.throws(() => openRoomMessage(forged, envelope, eve.keys.sign.public, target.keys.box), SealError);
 });
 
+test("v5 signature verification refuses JSON fields that stringify like valid values", () => {
+  const e: RoomEnvelope = {
+    id: newId("msg"), room: newId("thr"), epoch: 1, re: null, at: T1,
+    membersHash: membersHash([memberOf(ana, "admin"), memberOf(bob, "member")]),
+    from: ana.address, fromSign: keyHash(ana.keys.sign.public),
+  };
+  const sealed = sealRoomMessage({ client: "dev", kind: "message", title: "", body: "ok", mentions: [] }, e, ana.keys, [bob.keys.box.public]);
+  assert(roomSignedBy(sealed, e, ana.keys.sign.public));
+  for (const [key, value] of Object.entries(e)) {
+    const invalid: RoomEnvelope = JSON.parse(JSON.stringify({ ...e, [key]: value === null ? "" : [value] }));
+    assert.equal(roomSignedBy(sealed, invalid, ana.keys.sign.public), false, key);
+    assert.throws(() => openRoomMessage(sealed, invalid, ana.keys.sign.public, bob.keys.box), SealError);
+  }
+});
+
 test("v5 sealing validates payload limits and box keys, and max payload fits relay room limits", () => {
   const envelope: RoomEnvelope = {
     id: newId("msg"),

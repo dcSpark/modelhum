@@ -75,6 +75,7 @@ import {
   invitePublicOf,
   isDigest,
   keyHash,
+  isRoomEnvelope,
   isSealedV5,
   keyCode,
   newId,
@@ -1642,7 +1643,7 @@ export async function syncRoomEvents(
     }
 
     const { envelope, sealed } = event;
-    if (envelope.room !== roomId || envelope.id !== event.id || envelope.epoch !== event.epoch || !isSealedV5(sealed)) {
+    if (!isRoomEnvelope(envelope) || envelope.room !== roomId || envelope.id !== event.id || envelope.epoch !== event.epoch || !isSealedV5(sealed)) {
       throw new Exit(EXIT.refused, `message ${event.id} in channel ${roomId} has an invalid envelope.\nTell the person.`);
     }
     const epochEntry = verified.byEpoch.get(envelope.epoch);

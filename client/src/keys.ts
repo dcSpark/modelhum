@@ -1,3 +1,5 @@
+import { MESSAGE_ID, THREAD_ID } from "./wire-format.ts";
+export { MESSAGE_ID, THREAD_ID } from "./wire-format.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { api, Exit, EXIT, FULL_ADDRESS, fullAddress, home, loadStored, locked, RelayError, requireIdentity, writeAtomic, type Config, type MessageInfo, type Stored } from "./lib.ts";
@@ -135,8 +137,6 @@ export async function keysOfKey(config: Asker, sign: string): Promise<KeyAnswer 
 
 export type FullMessage = MessageInfo & { sealed?: unknown; envelope?: unknown; fromAnswer?: unknown; title?: unknown; body?: unknown };
 
-export const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
-export const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 function envelopeOf(raw: unknown): Envelope | null {
   const e = raw as Partial<Envelope> | null;

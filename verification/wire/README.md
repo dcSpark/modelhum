@@ -32,3 +32,21 @@ or sequence of displayed digits is mathematically collision-free. Their
 resistance to a feasible attacker is an assumption. Replacing the encryption
 key with the signing key or substituting an agent name for the device in the
 TypeScript input must break two independent uniqueness proofs in CI.
+
+## Messages and signatures
+
+[Message](Message.dfy) uses the actual v4 and v5 template expressions and
+the address statement layout from seal.ts. Each field is a normalized line.
+A null reply maps to an empty line. A non-null reply is a nonempty message ID.
+The client validates the JSON types and syntax before accepting a room
+signature, including the positive integer epoch. This matters because a
+JavaScript array can interpolate to the same text as its single element.
+
+[RoomRecipients](Framing.dfy) proves multiset equality even when either
+input list was reordered. [NoRewrap](Framing.dfy) then uses the
+no-duplicate-digest check to give equality of each matched wrapped key.
+[SignedKinds](Domains.dfy) distinguishes byte prefixes across address, direct,
+group and object documents. Address comparisons append the missing final
+line feed to both candidate byte strings. [SignedDocumentRole](Domains.dfy)
+recovers the checked kind of an object including membership, grant and join.
+The proof does not assume distinct keys for each protocol message type.
