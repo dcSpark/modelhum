@@ -188,6 +188,7 @@ lemma HiddenRetirement(r: Recipe) returns (t: Trace)
 
 lemma PacketExample(kind: Kind) returns (t: Trace, packets: seq<Recipe>)
   ensures PacketRun(t,packets) && |t| == 10 && t[7].Finish? && t[9].Launch?
+  ensures t[5] == PinBeforeSend(t[7].approval)
   ensures t[3].Ask? && t[3].line.kind == kind
 {
   t := PairToLaunch(kind,Guess(0));

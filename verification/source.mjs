@@ -163,3 +163,39 @@ for (const [name, condition, binding, spec] of [
   assert(ts.isIfStatement(check) && ts.isThrowStatement(check.thenStatement));
   boolCheck(condition, check.expression, binding, spec);
 }
+
+// Verify the order of successful writes and the await boundaries that make
+// them visible before the next operation. The callees have separate contracts.
+function ordered(scope, names) {
+  const wanted = names.map(n => n.replace(/^await /, ""));
+  const seen = [];
+  for (const s of scope.statements) {
+    let expr = ts.isExpressionStatement(s) ? s.expression :
+      ts.isVariableStatement(s) ? s.declarationList.declarations[0].initializer : undefined;
+    if (!expr) continue;
+    const waits = ts.isAwaitExpression(expr);
+    if (waits) expr = expr.expression;
+    if (ts.isCallExpression(expr) && wanted.includes(expr.expression.getText()))
+      seen.push((waits ? "await " : "") + expr.expression.getText());
+  }
+  assert.deepEqual(seen,names);
+}
+const approve = fn(invites, "approveJoin");
+ordered(approve, ["await changeInvites","await noteAnswered","await updatePins","signApproval","await api"]);
+const finish = fn(invites, "finish");
+ordered(finish, ["forgetPending","checkApproval","await locked"]);
+const critical = only(finish.statements.filter(n => ts.isExpressionStatement(n) &&
+  ts.isAwaitExpression(n.expression)), "finish lock").expression.expression.arguments[0].body;
+ordered(critical, ["updatePinsLocked","await enrollLocked"]);
+ordered(fn(file("lib"), "enrollLocked"), ["saveStored"]);
+
+const legacyChoice = variable(fn(invites,"waitingOf"),"inner").expression.expression;
+assert(ts.isConditionalExpression(legacyChoice));
+assert.deepEqual([legacyChoice.condition.getText(),legacyChoice.whenTrue.getText(),legacyChoice.whenFalse.getText()],
+  ["legacy","raw","openJoin(maker.keys, route, j.sealed)"]);
+const link = fn(invites, "joinWithLine");
+const retry = only(link.statements.filter(n => ts.isIfStatement(n) &&
+  n.expression.getText().includes("first.state")), "retry");
+boolCheck("Retry", retry.expression, { noPoll: "first === null", lost: 'first.state === "gone"' }, "lost || noPoll");
+ordered(retry.thenStatement, ["await fetchInviter","keepPending"]);
+assert.equal(retry.thenStatement.statements.at(-1).getText(), "p = await ask(p, line, asked.chosen, maker);");
