@@ -49,14 +49,19 @@ lemma ExerciseLaunch(t: C.Trace, e: C.Event, r: C.Recipe) returns (w: Evidence)
   w := Launch(packet,gate);
 }
 
+ghost function ExampleEncoding(): Encoding {
+  Encoding((k: C.Pair) => M.Pair(seq(M.SignBytes(),i => k.sign.serial),seq(M.BoxBytes(),i => k.box.serial+1)),
+    (xs: M.Bytes) => xs[..(if |xs| == 0 then 0 else 1)], n => [n], n => [n], n => [n], n => [n], n => [n], (a: C.Address) => [a.device])
+}
+
 lemma ExerciseLookup(t: C.Trace, e: C.Event, r: C.Recipe) returns (w: Evidence)
   requires e.Ask? && C.PacketStep(t,e,r)
-  ensures Transition(t,e,r,w)
+  ensures Transition(t,e,r,w) && Authored(ExampleEncoding(),t,e,w)
 {
   if e.line.kind == C.Legacy {
     w := LocalInput;
   } else {
-    var pair := M.Pair(seq(M.SignBytes(),i=>1),seq(M.BoxBytes(),i=>2));
+    var pair := ExampleEncoding().raw(e.line.maker.keys);
     var hash := seq(32,i=>3);
     var info := Lookup(pair,pair,x => hash,k => e.line.maker.keys);
     forall b <- hash ensures b < 256 {
@@ -90,20 +95,27 @@ lemma ExercisePair(t: C.Trace, packets: seq<C.Recipe>)
   requires t[5] == C.PinBeforeSend(t[7].approval) && t[7].approval.req == t[3].request
   requires C.Learn(t[..5],packets[5]) == C.Presented(t[3].line,3)
   requires C.HeldLine(t[..5],t[7].approval,t[3].line)
+  requires t[7].approval.id == 3 && t[7].approval.own == {C.ExamplePeer(1)}
+  requires t[7].approval.signer == C.ExamplePeer(1) && t[7].approval.req == C.Request(42,C.ExamplePeer(2))
+  ensures Authored(ExampleEncoding(),t[..5],t[5],claim) && Authored(ExampleEncoding(),t[..7],t[7],install)
   ensures Transition(t[..5],t[5],packets[5],claim) && Transition(t[..7],t[7],packets[7],install)
 {
   C.RefineHistory(t,packets,5);
   C.RefineHistory(t,packets,7);
   var a := t[7].approval;
-  var p := M.Pair([2],[3]);
+  var f := ExampleEncoding();
+  var p := Written(f,a.req.newcomer.keys);
   var route := M.Route([42],[9],[2],[1]);
   var req := M.Request(route,M.Unset,p);
-  var answer := M.Approved([3],[42],[1],[2],[1],p,[1],[M.Agent([1],M.Pair([1],[2]))]);
+  var answer := M.Approved([3],[42],[1],[2],[1],p,[1],[Entry(f,a.signer)]);
   var submit := Submission(t[3].line,3,req,req,route,x => a.req);
   var collect := Confirmation(answer,answer,x => a);
   assert C.PacketStep(t[..5],t[5],packets[5]);
   assert C.PacketStep(t[..7],t[7],packets[7]);
   assert t[..5][3] == t[3];
+  assert RequestOf(f,req,a.req);
+  assert RosterOf(f,answer.agents,a.own);
+  assert SignedList(f,answer,a);
   assert AcceptedRequest(t[..5],a,packets[5],submit);
   assert AcceptedConfirmation(t[..7],a,packets[7],collect);
   var ops := C.ExampleWrites(a,t[..5],packets[5],t[..7],packets[7]);
@@ -116,6 +128,7 @@ lemma Reachable(kind: C.Kind, recipe: C.Recipe)
   ensures Execution(t,packets,ws) && Scheduled(t,packets,ws) && |t| == 10 && t[7].Finish? && t[8].Send? && t[9].Launch?
   ensures ws[7].Install? && Persisted(t[7].approval,ws[7].files)
   ensures ws[9].Launch? && W.PairOf(Agent(t[9].letter.from)) in ws[9].gate.owned
+  ensures SourceDocuments(ExampleEncoding(),t,ws)
   ensures C.Learn(t,recipe) != C.Content(8)
   ensures t[..8] == C.ExampleTrace(kind,t[7].approval)
   ensures t[8].letter == t[9].letter && t[8].letter == C.Letter(7,1,C.ExamplePeer(2),C.ExamplePeer(1),0,100,C.Start(1,2,false,3),8)
@@ -135,6 +148,7 @@ lemma Reachable(kind: C.Kind, recipe: C.Recipe)
   ws := [LocalInput,LocalInput,LocalInput,inspect,LocalInput,review,LocalInput,install,send,exec];
   forall i: nat | i < |t|
     ensures Transition(t[..i],t[i],packets[i],ws[i])
+    ensures Authored(ExampleEncoding(),t[..i],t[i],ws[i])
   {
     if i < 8 { assert t[i] == t[..8][i]; }
     assert C.PacketStep(t[..i],t[i],packets[i]);
@@ -165,4 +179,19 @@ lemma Reachable(kind: C.Kind, recipe: C.Recipe)
   ProtocolSecurity(t,packets,ws,8,recipe,42);
   assert t[..8][7] == C.Finish(t[7].approval);
   C.PairedMessage(t,8,t[7].approval,recipe);
+}
+
+lemma EnrolledDevice(kind: C.Kind, r: C.Recipe)
+  returns (t: C.Trace, packets: seq<C.Recipe>, ws: seq<Evidence>)
+  ensures Scheduled(t,packets,ws) && SourceDocuments(ExampleEncoding(),t,ws)
+  ensures Joined(ExampleEncoding(),t,ws,3,5,6,7) && t[3].line.kind == kind
+  ensures C.Learn(t,r) != C.Content(8)
+  ensures kind == C.Encrypted ==> C.Learn(t,r) != C.RequestFields(3)
+{
+  t,packets,ws := Reachable(kind,r);
+  var ask,pin,pub := EnrollmentSecrecy(ExampleEncoding(),t,packets,ws,7,8,r);
+  assert t[ask] == t[..8][ask] && t[pin] == t[..8][pin] && t[pub] == t[..8][pub];
+  assert ask == 0 || ask == 1 || ask == 2 || ask == 3 || ask == 4;
+  assert pin == 4 || pin == 5;
+  assert pub == 6;
 }

@@ -17,28 +17,35 @@ The client does not require the service to be honest.
    to recover the same normalized fields for each join request, approval,
    direct envelope and group post. A digest assumption is restricted to
    the actual candidate and the intended pair.
-2. [Launch](Launch.dfy) takes a release decision from the watcher generated
+2. [Enrollment](Enrollment.dfy) follows a successful installation back to
+   its publication, the inviter's checks and the original request. It links
+   both of the newcomer's public keys, the device, the agent and the invitation
+   across the request and approval. The signed list contains the inviter's
+   keys. Every listed address and pair comes from the approving machine.
+   For an encrypted request, the lookup and the approval use the same
+   inviter keys. [EnrolledDevice](Witness.dfy) instantiates both formats.
+3. [Launch](Launch.dfy) takes a release decision from the watcher generated
    from TypeScript. It derives the trace condition for a launch, including
    the exact destination and worker, compared keys, the mode grant, clock,
    prior requests and capacity. It also rules out a second release of the
    request after arbitrary subsequent operations.
-3. [Notify](Notify.dfy) reads the client's wake decision. It maps seats,
+4. [Notify](Notify.dfy) reads the client's wake decision. It maps seats,
    roles, turn counts, controls and recipient selection to a trace event.
    An accepted notification belongs to the current epoch. After the local
    read, a replay cannot make this seat eligible again in that lifetime.
-4. [Packet](Packet.dfy) proves that every accepted step satisfies the packet
+5. [Packet](Packet.dfy) proves that every accepted step satisfies the packet
    semantics. The result gives trace safety, protection of private keys
    and invitation secrets, and confidentiality of protected payloads. It
    also derives the two durable pairing writes and the channel, routing
    and launch conditions in `Qualified`.
-5. [Schedule](Schedule.dfy) connects each launch to the earlier launches at
+6. [Schedule](Schedule.dfy) connects each launch to the earlier launches at
    the same destination keys. It derives the sender's authorization from
    local comparisons and completed enrollment steps. Between snapshots,
    the watcher can take any sequence of actions. From these transitions
    `NoRepeatedLaunch` proves that two releases must have distinct request
    IDs. `ScheduledRun` then establishes the inputs to
    [ProtocolSecurity](Packet.dfy).
-6. [Reachable](Witness.dfy) builds a ten-event example for each invitation
+7. [Reachable](Witness.dfy) builds a ten-event example for each invitation
    version, from installation through pairing and sending to a remote
    launch. [TwoStarts](TwoStarts.dfy) extends the example with another
    accepted request while the first program is still running. The records
@@ -64,6 +71,15 @@ The cryptographic contract supplies equality of authenticated bytes for a
 genuine tag or signature. The byte proofs justify interpreting that equality
 as agreement on the fields, using a fixed decoder for a given record and
 context. They do not prove the host language's parser on all invalid inputs.
+For `EnrollmentSecrecy`, `SourceDocuments` assigns each symbolic name and key
+a consistent spelling in documents the honest endpoints create. This is
+a contract on the inputs to authentication. It places no equality condition
+on what the relay returns. An approval contains the device and agent.
+The program and machine identifier occur only in the authenticated request.
+The relay assigns the join ID. The proof does not require this ID to be
+unique or to appear in the authenticated request. The example uses short
+symbolic labels for encoded keys.
+
 First contact, private handoff, human comparisons, local time, durable state,
 software distribution and compromised endpoints retain the
 [stated assumptions and limits](../README.md).

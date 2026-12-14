@@ -50,7 +50,7 @@ a human review, separate from Dafny verification.
 | Rule | Scope | Proofs | Result and boundary |
 | --- | --- | --- | --- |
 | `checksBeforeSending` | Client | [NoDowngrade](JoinCodec.dfy), [RouteBinding](JoinCodec.dfy), [FingerprintEquality](flows/DisplayCodes.dfy) | A current invitation requires both keys before an encrypted request. The displayed fingerprint binds the full 20-byte prefix. |
-| `authenticatedPairs` | Conditional | [MutualAuthentication](Protocol.dfy), [PairedTransport](EndToEnd.dfy), [WireAgreement](wire/Pairing.dfy), [ProtocolSecurity](composition/Packet.dfy) | The private handoff, trusted signers, fresh keys and binding fingerprints authenticate both key pairs. |
+| `authenticatedPairs` | Conditional | [EnrollmentAgreement](composition/Enrollment.dfy), [MutualAuthentication](Protocol.dfy), [PairedTransport](EndToEnd.dfy), [WireAgreement](wire/Pairing.dfy), [ProtocolSecurity](composition/Packet.dfy) | The private handoff, trusted signers, fresh keys and binding fingerprints authenticate both key pairs. |
 | `joinedOnlyByTheLinesMachine` | Client | [DeliveredApprovalOrigin](Knowledge.dfy), [CheckedInstall](JoinOwnership.dfy), [MutualAuthentication](Protocol.dfy) | Completion requires an approval for the saved request signed by the invitation’s key. |
 | `approvedOnlyTheLineHolder` | Conditional | [ProofOrigin](Knowledge.dfy), [DeliveredJoinOrigin](Knowledge.dfy), [PinOrigin](Protocol.dfy) | An authentic request originates with a line holder. This does not identify a person if the line was disclosed. |
 | `secretNeverReachesTheRelay` | Client | [NoDerivation](Knowledge.dfy), [PacketSecurity](Transport.dfy) | No relay computation derives the line secret in the private-handoff model. |

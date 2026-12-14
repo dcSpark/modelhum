@@ -171,6 +171,10 @@ lock and disk schedule for the same approved request. It derives both earlier
 writes from successful publication and enrollment and proves secrecy for a
 later paired send. `CompleteExample` constructs matching histories from an
 empty state for each pairing variant.
+[EnrollmentSecrecy](composition/Enrollment.dfy) derives the earlier packet
+indices and links the two signed key records at installation to the request
+and to the inviter's roster. It also proves the secrecy of a later paired
+message and, on an encrypted invitation, of the request itself.
 
 ## Where the guarantees stop
 
@@ -362,7 +366,7 @@ The [workflow](../.github/workflows/dafny.yml) pins the archive checksum.
 statements and verifier attributes. [vectors.py](vectors.py) calls the compiled
 Dafny policies. [replay.mjs](replay.mjs) compares 8,624 cases with the client,
 including the real invitation fingerprint check. These comparisons are finite.
-[mutations.py](mutations.py) weakens eighteen model conditions, thirteen TypeScript expressions and five links between models in temporary inputs. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
+[mutations.py](mutations.py) weakens eighteen model conditions, thirteen TypeScript expressions and six links between models in temporary inputs. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
 
 Run one proof during development with
 

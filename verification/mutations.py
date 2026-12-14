@@ -98,6 +98,7 @@ system = assembled / "Composition.dfy"
 boundaries = [
     ("PrintedBinding", "a[..20] == b[..20] ==> l.maker.sign+l.maker.box == l.answer.sign+l.answer.box", "true"),
     ("DecodedRequest", "M.Serialize(M.RequestDoc(packet.original)) == M.Serialize(M.RequestDoc(packet.received))", "true"),
+    ("SameDocuments", "x.keys == Written(f,p.keys)\n}", "x.keys.sign == Written(f,p.keys).sign\n}"),
     ("BeforeExec", "==> StartRequest(m) in s.log.committed", "==> true"),
     ("RecordRelease", "  W.Apply(a.host,W.Release(q,a.worker))\n}", "  a.host\n}"),
     ("Routed", "n.mark.epoch == |view| && G.Valid(n.mark)", "G.Valid(n.mark)"),
