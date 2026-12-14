@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
-import { idTime, isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./seal.ts";
+import { isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./seal.ts";
 import { FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
 import type { RoomMode } from "./rooms.ts";
 import { emailOf, sameKeys } from "./trust.ts";
@@ -42,8 +42,6 @@ export interface ChannelEnd {
   seat?: string;
   room?: RoomState;
 }
-
-const SENT_KEPT_MS = 31 * 24 * 60 * 60 * 1000;
 
 export const SESSION_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
@@ -172,12 +170,11 @@ export function loadOpened(): OpenedHere[] {
   }
 }
 
-/** Keeps the other end of a channel that a terminal opened, for as long as the relay keeps its messages and a day more. */
+/** The verified destination belongs to the channel even after the relay stops listing it. */
 export function noteOpened(config: Config, sent: { id: string; thread: string; to: string; peerKeys: PublicKeys }): Promise<void> {
   return withLock(join(home(), "opened.lock"), () => {
-    const oldest = Date.now() - SENT_KEPT_MS;
     const kept = loadOpened().filter(
-      (o) => o.at > oldest && !(o.channel === sent.thread && o.owner === config.keys.sign.public),
+      (o) => !(o.channel === sent.thread && o.owner === config.keys.sign.public),
     );
     kept.push({ channel: sent.thread, owner: config.keys.sign.public, peer: sent.to, peerKeys: sent.peerKeys, last: sent.id, at: Date.now() });
     writeAtomic(openedFile(), `${JSON.stringify(kept, null, 2)}\n`);
@@ -189,12 +186,6 @@ export function updateEnds<T>(change: (ends: ChannelEnd[], pending: PendingJoin[
     const ends = loadEnds();
     const joins = rawEnds().filter(isPendingJoin);
     const result = change(ends, joins);
-    const oldest = Date.now() - SENT_KEPT_MS;
-    for (const end of ends) {
-      end.sent = end.sent.filter((id) => idTime(id) > oldest);
-      if (end.connectionId && !end.sent.includes(end.connectionId)) delete end.connectionId;
-      if (end.closingIds) end.closingIds = end.closingIds.filter((id) => idTime(id) > oldest);
-    }
     // A pending join stays until its agent takes the joined end of its channel. On a channel to itself, the end that opened it is the agent's too.
     const pending = joins.filter((join) => !ends.some((end) => end.channel === join.channel && end.owner === join.owner && end.role === "joined"));
     writeAtomic(endsFile(), `${JSON.stringify([...ends, ...pending], null, 2)}\n`);

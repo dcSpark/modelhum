@@ -11,7 +11,8 @@ case "$(dafny --version)" in
   *) echo 'Install Dafny 4.11.0 to run the protocol proofs.' >&2; exit 1 ;;
 esac
 shopt -s nullglob
-if grep -En '(^|[^[:alnum:]_])(assume|expect|include|extern|axiom|admit)([^[:alnum:]_]|$)|\{[[:space:]]*:' *.dfy */*.dfy; then
+forbidden='(^|[^[:alnum:]_])(assume|expect|include|extern|axiom|admit)([^[:alnum:]_]|$)|\{[[:space:]]*:'
+if grep -En "$forbidden" *.dfy */*.dfy; then
   echo 'Review the proof. Assumptions, includes and verifier attributes are prohibited.' >&2
   exit 1
 fi
@@ -27,15 +28,22 @@ CHECK
 for dir in */; do
   proofs=("$dir"*.dfy)
   if (( ${#proofs[@]} )); then
+    if [[ -f "$dir"source.mjs ]]; then
+      generated="$scratch/${dir%/}Client.dfy"
+      node "$dir"source.mjs > "$generated"
+      if grep -En "$forbidden" "$generated"; then exit 1; fi
+      proofs+=("$generated")
+    fi
     echo "Verifying $dir"
     dafny verify --cores 2 --verification-time-limit 30 "${proofs[@]}"
   fi
 done
 node source.mjs > "$scratch/Client.dfy"
+if grep -En "$forbidden" "$scratch/Client.dfy"; then exit 1; fi
 dafny build --cores 2 --verification-time-limit 30 -t:py -o "$scratch/model" *.dfy "$scratch/Client.dfy"
 PYTHONPATH="$scratch/model-py" python3 vectors.py | node replay.mjs
 python3 mutations.py
 cd ..
-node --test test/link-authority.test.ts test/bound-address.test.ts test/pairing-lifetime.test.ts test/lock-ownership.test.ts test/lock-pairing.test.ts test/lock.test.ts test/notice-config-timeout.test.ts test/join.test.ts test/trust.test.ts test/rooms-core.test.ts test/seal.test.ts
+node --test test/local-history.test.ts test/link-authority.test.ts test/bound-address.test.ts test/pairing-lifetime.test.ts test/lock-ownership.test.ts test/lock-pairing.test.ts test/lock.test.ts test/notice-config-timeout.test.ts test/join.test.ts test/trust.test.ts test/rooms-core.test.ts test/seal.test.ts
 node --test --test-name-pattern='^(setup creates an identity|two people connect|A-13|P-24|P-25|Finding |A-22|a local reset)' \
   test/client.test.ts test/rooms-security.test.ts test/put-away.test.ts
