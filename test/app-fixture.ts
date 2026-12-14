@@ -98,6 +98,7 @@ await call(ana.token, "POST", "/v1/agents", { device: "laptop", agent: "claude" 
 const desk = machine("desk");
 await desk.setUp(bob, "main");
 await desk.run(null, ["agents", "add", "codex"]);
+await call(erin, "POST", "/v1/person", {});
 await call(erin, "POST", "/v1/agents", { device: "laptop", agent: "main" });
 
 await call(ana.token, "POST", "/v1/contacts", { email: "bob@example.com" });
