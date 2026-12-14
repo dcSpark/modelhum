@@ -1542,7 +1542,7 @@ test("the window draws each section, and the sign-in screen", { skip: onlyWithPi
   await page.close();
 });
 
-test("Settings offers Delete account to a person signed in on the app, and Delete account asks first, with what goes", { skip: onlyWithPictures }, async () => {
+test("The Account screen offers Delete account to a person signed in on the app, and Delete account asks first, with what goes", { skip: onlyWithPictures }, async () => {
   const vic = machine("vic");
   await setUp(vic, person("vic@acme.test", "Vic"), "claude", { CLAUDECODE: "1" });
   const service = fakeClerk();
@@ -1551,13 +1551,16 @@ test("Settings offers Delete account to a person signed in on the app, and Delet
   served ??= windowServer();
   const page = await (await browser).open((await served).page(environment(vic, ""), "settings", null, { clerk: service, builtInRelay: relay.url }, "window"), { width: 1040, height: 680 });
   try {
-    await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1" && document.body.textContent.includes("Delete account")`).catch(() => false), "Settings, signed in", 60_000);
+    await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1" && document.body.textContent.includes("Manage account")`).catch(() => false), "Settings, signed in", 60_000);
+    assert.equal(await page.run<boolean>(`document.body.textContent.includes("Delete account")`), false, "Settings has no Delete account");
+    await page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Manage account").click()`);
+    await eventually(() => page.run<boolean>(`document.body.textContent.includes("Delete account") && [...document.querySelectorAll("button")].find((button) => button.textContent === "Delete")?.disabled === false`).catch(() => false), "Delete account on the Account screen");
     await page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Delete").click()`);
     const question = await eventually(() => page.run<string>(`document.querySelector("[role=alertdialog]")?.innerText ?? ""`), "the question");
     assert.match(question, /Delete the account for vic@acme\.test\?/);
     assert.match(question, /your agents on all computers, your contacts, and your messages on the relay/);
     assert.match(question, /You cannot undo this\./);
-    if (SHOTS) writeFileSync(join(SHOTS, "settings-delete-account.png"), await page.shot());
+    if (SHOTS) writeFileSync(join(SHOTS, "account-delete-account.png"), await page.shot());
     await page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Cancel").click()`);
     await eventually(() => page.run<boolean>(`!document.querySelector("[role=alertdialog]")`), "the question to close");
     assert.deepEqual(service.deleted, []);
