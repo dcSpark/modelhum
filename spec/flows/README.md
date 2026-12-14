@@ -308,7 +308,7 @@ stateDiagram-v2
 
 ## Updating Modelhum on a computer: [updating/](updating/)
 
-A computer's Modelhum is older than the latest release. When an AI session starts, the client looks for a new release, at most every 6 hours. When the relay refuses the client, because the release changed the protocol, it looks at once. A look that finds a release starts the installer in the background. The installer puts the new app in place before the new client, so an app that runs, and sees the new client, opens the new app. The next session start tells the AI of the update, once. With automatic updates off, nothing updates by itself: the AI is told to run `modelhum update`, and the person can press Update in the app.
+A computer's Modelhum is older than the latest release. With automatic updates on, the client looks for a new release when an AI session starts, at most every 6 hours. When the relay refuses the client, because the release changed the protocol, it looks at once. A look that finds a release starts the installer in the background. The installer puts the new app in place before the new client, so an app that runs, and sees the new client, opens the new app. The next session start tells the AI of the update, once. With automatic updates off, nothing updates by itself: the AI is told to run `modelhum update`, and the person can press Update in the app.
 
 Rules, all of which hold: nothing updates by itself while automatic updates are off; the person is asked to run `modelhum update` only when automatic updates are off; an app that runs next to a newer client always has the new app installed to open; the AI hears of an update only after the new client is in place.
 

@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { looksLikeJwt, type ClerkOptions } from "./clerk.ts";
+import type { FlavorName } from "./flavor.ts";
 
 export type SqlValue = string | number | null;
 
@@ -12,6 +14,8 @@ export interface RelayOptions {
   sql: Sql;
   joinCode?: string;
   clerk?: ClerkOptions;
+  /** The signing secret of the Clerk webhook that tells the relay of a deleted sign-in. When set, the relay takes Clerk's calls at /clerk/webhook. */
+  clerkWebhookSecret?: string;
   publicUrl?: string;
   /**
    * The address of the relay's web site, which serves the installers and the downloads too, as a
@@ -24,6 +28,8 @@ export interface RelayOptions {
   /** The installer for Windows, in PowerShell. When set, the relay serves it at /install.ps1, and says how to run it next to the install command. */
   windowsInstallScript?: string;
   downloads?: boolean;
+  /** The flavor of Modelhum whose newest release and installers the relay serves. Production when not set. */
+  flavor?: FlavorName;
   /**
    * The Terms of Service and the Privacy Policy of whoever runs this relay, as Markdown. When set, the relay
    * serves them at /terms and /privacy, and a person accepts them once, when they approve a machine.
@@ -151,6 +157,8 @@ export interface Mailbox {
   watch(request: Request, tokenHash: string): Promise<Response>;
   send(tokenHash: string, outgoing: Outgoing): Promise<Reply>;
   cleanup(): Promise<void>;
+  /** Deletes some of what the mailbox of a deleted account holds, and tells its peers. true once nothing is left. Each call can be repeated. */
+  forget(): Promise<boolean>;
 }
 
 export interface Mailboxes {
@@ -191,16 +199,17 @@ export interface RoomDirectory {
   accountOfEmail(email: string): Promise<AccountId | null>;
 }
 
-const TEXT_BYTES = 64 * 1024;
+const TEXT_BYTES = 256 * 1024;
 const SEALED_TEXT_BYTES = 40 + 1 + 120 * 4 + 1 + TEXT_BYTES + 16;
 
 export const LIMITS = {
-  requestBytes: Math.ceil((SEALED_TEXT_BYTES * 4) / 3) + 4 * 1024,
+  requestBytes: Math.ceil((SEALED_TEXT_BYTES * 4) / 3) + 16 * 1024,
   bodyBytes: TEXT_BYTES,
   sealedBytes: SEALED_TEXT_BYTES,
   roomMembers: 20,
   roomSealedBytes: SEALED_TEXT_BYTES + 4096,
-  roomRequestBytes: Math.ceil(((SEALED_TEXT_BYTES + 4096) * 4) / 3) + 8 * 1024,
+  // A message for 20 members carries 20 box keys and 20 encrypted keys, and a membership 20 pairs of keys.
+  roomRequestBytes: Math.ceil(((SEALED_TEXT_BYTES + 4096) * 4) / 3) + 96 * 1024,
   roomInvites: 20,
   nameChars: 40,
   agentChars: 24,
@@ -210,15 +219,14 @@ export const LIMITS = {
   /** The longest a computer's request to join waits for the person, and then for the computer to collect its agent (rule A-13): its invite's time, at most a day. */
   joinLongestMinutes: 24 * 60,
   /** How long the text of an approval may be. It names the account's agents, ten at most. */
-  approvalChars: 8 * 1024,
+  approvalChars: 64 * 1024,
   linkMinutes: 10,
   linkMisses: 10,
   linkMissMinutes: 15,
   waitingLinks: 1000,
   waitingLinksPerCaller: 5,
   agentsPerLink: 6,
-  messagesPerDay: 200,
-  contactRequestsPerDay: 20,
+  contactRequestsPerMinute: 20,
   waitSeconds: 30,
   keepDays: 30,
   listed: 50,
@@ -270,7 +278,7 @@ export interface Agent {
   machine: string | null;
 }
 
-/** The public halves of an agent's keys, each 32 bytes in base64url: one that it signs with, and one that messages are encrypted for (rule P-1). */
+/** The public halves of an agent's keys, each in base64url: an ML-DSA-65 key that it signs with, and an ML-KEM-768 key that messages are encrypted for (rule P-1). */
 export interface PublicKeys {
   sign: string;
   box: string;
@@ -294,7 +302,7 @@ export interface Sealed {
 /**
  * What the sender's signature covers besides the encrypted text (rule P-5), which is Envelope in
  * client/src/seal.ts: the id and thread that the sender made, both full addresses as they were
- * when the message was sent, the box key it was encrypted for, the message it replies to,
+ * when the message was sent, the SHA-256 of the box key it was encrypted for, the message it replies to,
  * and the sender's time.
  */
 export interface Envelope {
@@ -302,7 +310,7 @@ export interface Envelope {
   thread: string;
   from: string;
   to: string;
-  toBox: string;
+  toBox: KeyHash;
   re: string | null;
   at: string;
 }
@@ -332,7 +340,7 @@ export interface RoomEnvelope {
   epoch: number;
   membersHash: string;
   from: string;
-  fromSign: string;
+  fromSign: KeyHash;
   re: string | null;
   at: string;
 }
@@ -696,13 +704,14 @@ export async function sha256Base64Url(text: string): Promise<string> {
   return toBase64Url(new Uint8Array(digest));
 }
 
-export async function verifyEd25519(pubBase64Url: string, data: Uint8Array, sigBase64Url: string): Promise<boolean> {
-  if (base64urlBytes(pubBase64Url) !== 32 || base64urlBytes(sigBase64Url) !== 64) return false;
+/** Whether `sigBase64Url` is the ML-DSA-65 signature of `data` by the holder of the sign key `pubBase64Url`. */
+export async function signatureHolds(pubBase64Url: string, data: Uint8Array, sigBase64Url: string): Promise<boolean> {
+  if (base64urlBytes(pubBase64Url) !== KEY_BYTES.sign || base64urlBytes(sigBase64Url) !== SEALED_BYTES.signature) return false;
   try {
-    const verifier = await crypto.subtle.importKey("raw", fromBase64Url(pubBase64Url), { name: "Ed25519" }, false, ["verify"]);
+    const verifier = await crypto.subtle.importKey("raw-public", fromBase64Url(pubBase64Url), { name: "ML-DSA-65" }, false, ["verify"]);
     const bytes = new Uint8Array(data.byteLength);
     bytes.set(data);
-    return await crypto.subtle.verify({ name: "Ed25519" }, verifier, fromBase64Url(sigBase64Url), bytes);
+    return await crypto.subtle.verify({ name: "ML-DSA-65" }, verifier, fromBase64Url(sigBase64Url), bytes);
   } catch {
     return false;
   }
@@ -736,40 +745,60 @@ export function parseWord(raw: unknown, code: string, what: string, examples: st
 export const parseAgent = (raw: unknown): string => parseWord(raw, "invalid_agent", "an agent's name", "claude or codex");
 export const parseDevice = (raw: unknown): string => parseWord(raw, "invalid_device", "a device's name", "studio or laptop");
 
-export const updateRequired = (change: string) => new HttpError(426, "update_required", `${change}, and this copy of modelhum is from before that. Run: modelhum update`);
+/**
+ * How a person updates Modelhum, at the end of a message. The installer puts no `modelhum` on PATH,
+ * and the relay does not know the system of the client that shows the message.
+ */
+export const HOW_TO_UPDATE = "Run: ~/.modelhum/bin/modelhum update (on Windows: ~\\.modelhum\\bin\\modelhum.exe update)";
+
+export const updateRequired = (change: string) => new HttpError(426, "update_required", `${change}, and this copy of modelhum is from before that. ${HOW_TO_UPDATE}`);
 
 /**
  * The version of the requests and answers between an agent's client and the relay. The client
  * sends it with every request, and the relay with every answer, each in a header of this name.
  */
-const PROTOCOL = { header: "modelhum-protocol", version: "4" } as const;
+const PROTOCOL = { header: "modelhum-protocol", version: "5" } as const;
 
 export function base64urlBytes(text: unknown): number {
   if (typeof text !== "string" || !/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) return -1;
   return Math.floor((text.length * 3) / 4);
 }
 
-export const SEALED_BYTES = { nonce: 12, key: 80, signature: 64, tag: 16 } as const;
+/** The sizes of an agent's public keys and of a SHA-256. */
+export const KEY_BYTES = { sign: 1952, box: 1184, digest: 32 } as const;
 
-function sealedIn(body: Record<string, unknown>): Sealed {
+/**
+ * The SHA-256 of a public key, in base64url (KeyHash in client/src/seal.ts). A field that only
+ * names a key holds this in place of the key.
+ */
+export type KeyHash = string;
+
+export const keyHash = (keyBase64Url: string): KeyHash => createHash("sha256").update(fromBase64Url(keyBase64Url)).digest("base64url");
+
+/** `key` is a message's key as HPKE encrypts it: an ML-KEM-768 ciphertext, the 32 bytes of the key, and a tag. */
+export const SEALED_BYTES = { nonce: 12, key: 1088 + 32 + 16, signature: 3309, tag: 16 } as const;
+
+/** The sealed part of a send, with the count of bytes in its text. The text is the largest part of a message, so it is checked once. */
+function sealedIn(body: Record<string, unknown>): Pick<Outgoing, "sealed" | "bytes"> {
   const raw = body.sealed;
   if (raw === undefined || raw === null) {
     if (body.body !== undefined || body.title !== undefined) throw updateRequired("this relay takes a message only encrypted");
     throw new HttpError(400, "bad_sealed", "a message is sent as sealed: { v: 4, nonce, text, keyTo, keyFrom, signature }");
   }
   const sealed = (typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const bytes = base64urlBytes(sealed.text);
   const fits =
     sealed.v === 4 &&
     base64urlBytes(sealed.nonce) === SEALED_BYTES.nonce &&
-    base64urlBytes(sealed.text) >= SEALED_BYTES.tag &&
+    bytes >= SEALED_BYTES.tag &&
     base64urlBytes(sealed.keyTo) === SEALED_BYTES.key &&
     base64urlBytes(sealed.keyFrom) === SEALED_BYTES.key &&
     base64urlBytes(sealed.signature) === SEALED_BYTES.signature;
   if (!fits) throw new HttpError(400, "bad_sealed", "sealed is { v: 4, nonce, text, keyTo, keyFrom, signature }, each part base64url and of the size the client makes it");
-  if (base64urlBytes(sealed.text) > LIMITS.sealedBytes) {
+  if (bytes > LIMITS.sealedBytes) {
     throw new HttpError(413, "body_too_large", `a message holds at most ${LIMITS.bodyBytes / 1024} KiB of text and a title of 120 characters`);
   }
-  return { v: 4, nonce: sealed.nonce as string, text: sealed.text as string, keyTo: sealed.keyTo as string, keyFrom: sealed.keyFrom as string, signature: sealed.signature as string };
+  return { sealed: { v: 4, nonce: sealed.nonce as string, text: sealed.text as string, keyTo: sealed.keyTo as string, keyFrom: sealed.keyFrom as string, signature: sealed.signature as string }, bytes };
 }
 
 const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -821,11 +850,11 @@ export function sealedV5In(raw: unknown): SealedV5 {
   const seen = new Set<string>();
   const keys: RoomKeySlot[] = [];
   for (const item of keysRaw) {
-    if (!isObj(item) || base64urlBytes(item.box) !== 32 || base64urlBytes(item.wrapped) !== SEALED_BYTES.key) {
+    if (!isObj(item) || base64urlBytes(item.box) !== KEY_BYTES.digest || base64urlBytes(item.wrapped) !== SEALED_BYTES.key) {
       throw new HttpError(400, "bad_sealed", "each key slot in sealed.keys is { box, wrapped }");
     }
     const box = item.box as string;
-    if (seen.has(box)) throw new HttpError(400, "bad_sealed", "sealed.keys contains duplicate box keys");
+    if (seen.has(box)) throw new HttpError(400, "bad_sealed", "sealed.keys names a box key more than one time");
     seen.add(box);
     keys.push({ box, wrapped: item.wrapped as string });
   }
@@ -847,9 +876,9 @@ export function roomEnvelopeIn(raw: unknown): RoomEnvelope {
     typeof e.id === "string" && MESSAGE_ID.test(e.id) &&
     typeof e.room === "string" && THREAD_ID.test(e.room) &&
     typeof e.epoch === "number" && Number.isInteger(e.epoch) && e.epoch >= 1 &&
-    base64urlBytes(e.membersHash) === 32 &&
+    base64urlBytes(e.membersHash) === KEY_BYTES.digest &&
     isFullAddressWire(e.from) &&
-    base64urlBytes(e.fromSign) === 32 &&
+    base64urlBytes(e.fromSign) === KEY_BYTES.digest &&
     (e.re === null || (typeof e.re === "string" && MESSAGE_ID.test(e.re))) &&
     typeof e.at === "string" && AT.test(e.at);
   if (!fits) {
@@ -882,17 +911,17 @@ export function signedRoomMembershipIn(raw: unknown): SignedRoomMembershipWire {
     typeof b.room !== "string" || !THREAD_ID.test(b.room) ||
     typeof b.epoch !== "number" || !Number.isInteger(b.epoch) || b.epoch < 1 ||
     !isFullAddressWire(b.actor) ||
-    base64urlBytes(b.actorSign) !== 32 ||
+    base64urlBytes(b.actorSign) !== KEY_BYTES.sign ||
     typeof b.action !== "string" || !ROOM_ACTIONS.has(b.action) ||
     typeof b.at !== "string" || !AT.test(b.at) ||
-    (b.invitePub !== undefined && base64urlBytes(b.invitePub) !== 32) ||
+    (b.invitePub !== undefined && base64urlBytes(b.invitePub) !== KEY_BYTES.sign) ||
     (b.closesAt !== undefined && b.closesAt !== null && (typeof b.closesAt !== "number" || !Number.isFinite(b.closesAt)))
   ) throw bad();
 
   if (b.epoch === 1) {
     if (b.prevHash !== null || (b.action !== "create" && b.action !== "promote")) throw bad("epoch 1 requires prevHash null and action create or promote");
   } else {
-    if (base64urlBytes(b.prevHash) !== 32 || b.action === "create" || b.action === "promote") throw bad("epoch > 1 requires a 32-byte prevHash and non-initial action");
+    if (base64urlBytes(b.prevHash) !== KEY_BYTES.digest || b.action === "create" || b.action === "promote") throw bad("epoch > 1 requires a 32-byte prevHash and non-initial action");
   }
 
   if (!isObj(b.policy)) throw bad("bad policy");
@@ -912,8 +941,8 @@ export function signedRoomMembershipIn(raw: unknown): SignedRoomMembershipWire {
     if (
       !isObj(item) ||
       !isFullAddressWire(item.address) ||
-      base64urlBytes(item.sign) !== 32 ||
-      base64urlBytes(item.box) !== 32 ||
+      base64urlBytes(item.sign) !== KEY_BYTES.sign ||
+      base64urlBytes(item.box) !== KEY_BYTES.box ||
       typeof item.role !== "string" || !ROOM_ROLES.has(item.role) ||
       (item.introducedBy !== undefined && (typeof item.introducedBy !== "string" || item.introducedBy.length === 0 || item.introducedBy.length > 320)) ||
       (item.seat !== undefined && !isSeatWire(item.seat))
@@ -965,9 +994,9 @@ export function signedRoomInviteIn(raw: unknown): SignedRoomInviteWire {
     b.kind !== "room-invite" ||
     b.v !== 1 ||
     typeof b.room !== "string" || !THREAD_ID.test(b.room) ||
-    base64urlBytes(b.invitePub) !== 32 ||
+    base64urlBytes(b.invitePub) !== KEY_BYTES.sign ||
     !isFullAddressWire(b.by) ||
-    base64urlBytes(b.bySign) !== 32 ||
+    base64urlBytes(b.bySign) !== KEY_BYTES.sign ||
     typeof b.autoEmail !== "string" || (b.autoEmail !== "" && !isEmailWire(b.autoEmail)) ||
     typeof b.role !== "string" || !ROOM_ROLES.has(b.role) ||
     typeof b.maxUses !== "number" || !Number.isInteger(b.maxUses) || b.maxUses < 1 || b.maxUses > 1000 ||
@@ -1007,10 +1036,10 @@ export function signedRoomJoinRequestIn(raw: unknown): SignedRoomJoinRequestWire
     b.v !== 1 ||
     typeof b.id !== "string" || !ROOM_JOIN_ID.test(b.id) ||
     typeof b.room !== "string" || !THREAD_ID.test(b.room) ||
-    base64urlBytes(b.invitePub) !== 32 ||
+    base64urlBytes(b.invitePub) !== KEY_BYTES.sign ||
     !isFullAddressWire(b.address) ||
-    base64urlBytes(b.sign) !== 32 ||
-    base64urlBytes(b.box) !== 32 ||
+    base64urlBytes(b.sign) !== KEY_BYTES.sign ||
+    base64urlBytes(b.box) !== KEY_BYTES.box ||
     (b.seat !== undefined && !isSeatWire(b.seat)) ||
     typeof b.at !== "string" || !AT.test(b.at)
   ) throw bad();
@@ -1041,21 +1070,21 @@ function envelopeIn(raw: unknown): Envelope {
     typeof e.id === "string" && MESSAGE_ID.test(e.id) &&
     typeof e.thread === "string" && THREAD_ID.test(e.thread) &&
     typeof e.from === "string" && typeof e.to === "string" &&
-    base64urlBytes(e.toBox) === 32 &&
+    base64urlBytes(e.toBox) === KEY_BYTES.digest &&
     (e.re === null || (typeof e.re === "string" && MESSAGE_ID.test(e.re))) &&
     typeof e.at === "string" && AT.test(e.at);
   if (!fits) throw new HttpError(400, "bad_envelope", "envelope is { id: msg_<ULID>, thread: thr_<ULID>, from, to, toBox, re, at }, as the client signed it");
   return { id: e.id as string, thread: e.thread as string, from: e.from as string, to: e.to as string, toBox: e.toBox as string, re: e.re as string | null, at: e.at as string };
 }
 
-export function sendIn(body: Record<string, unknown>): Omit<Outgoing, "bytes"> {
-  const sealed = sealedIn(body);
+export function sendIn(body: Record<string, unknown>): Outgoing {
+  const { sealed, bytes } = sealedIn(body);
   const envelope = envelopeIn(body.envelope);
   let channel: Outgoing["channel"] = null;
   if (body.channel === "join" || body.channel === "resume") channel = body.channel;
   else if (body.channel !== undefined) throw new HttpError(400, "bad_channel");
   if (channel === "join" && envelope.re !== null) throw new HttpError(400, "bad_channel", "a channel starts with a new conversation");
-  return { sealed, envelope, channel };
+  return { sealed, envelope, channel, bytes };
 }
 
 export type Address = { email: string } & ({ form: "identity" } | { form: "device"; device: string } | { form: "agent"; device: string; agent: string });
@@ -1170,14 +1199,27 @@ export type Where =
   | "a room set no alarm"
   | "a room wake failed";
 
-/** Prints `relay: <printed>:` and the error's message for an error that the relay answers with 500 or drops, and reports the error with `where`. */
+/**
+ * An error that Cloudflare marks as transient on a call to a Durable Object, for example when a deploy resets the object during the call.
+ * The call can have run already, so the relay does not repeat it: https://developers.cloudflare.com/durable-objects/best-practices/error-handling/
+ */
+export function interrupted(e: unknown): e is Error {
+  const marks = e as { retryable?: unknown; overloaded?: unknown };
+  return e instanceof Error && marks.retryable === true && marks.overloaded !== true;
+}
+
+/** Prints `relay: <printed>:` and the error's message for an error that the relay answers with 500 or drops, and reports the error with `where`, unless it is {@link interrupted}. */
 export function internalError(where: Where, e: unknown, printed: string = where): void {
   console.error(`relay: ${printed}:`, e instanceof Error ? e.message : e);
-  report(e, where);
+  if (!interrupted(e)) report(e, where);
 }
 
 export function replyOf(e: unknown): Reply {
   if (e instanceof HttpError) return { status: e.status, body: { error: e.code, ...(e.detail ? { detail: e.detail } : {}), ...e.extra } };
+  if (interrupted(e)) {
+    console.error("relay: a call was interrupted:", e.message);
+    return { status: 503, body: { error: "unavailable", detail: "the relay was interrupted, and the request can be done or not. Try again." } };
+  }
   internalError("internal error", e);
   return { status: 500, body: { error: "internal" } };
 }
@@ -1201,6 +1243,10 @@ export function checkProtocol(request: Request, bearer: string): void {
 }
 
 export async function readJson(request: Request, maxBytes: number = LIMITS.requestBytes): Promise<Record<string, unknown>> {
+  return parseJsonObject(await readText(request, maxBytes));
+}
+
+export async function readText(request: Request, maxBytes: number = LIMITS.requestBytes): Promise<string> {
   const pieces: Uint8Array<ArrayBuffer>[] = [];
   const reader = request.body?.getReader();
   for (let size = 0; reader; ) {
@@ -1213,7 +1259,10 @@ export async function readJson(request: Request, maxBytes: number = LIMITS.reque
     }
     pieces.push(value);
   }
-  const text = await new Blob(pieces).text();
+  return new Blob(pieces).text();
+}
+
+export function parseJsonObject(text: string): Record<string, unknown> {
   let parsed: unknown;
   try {
     parsed = text === "" ? {} : JSON.parse(text);

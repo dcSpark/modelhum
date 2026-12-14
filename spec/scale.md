@@ -34,12 +34,39 @@ Several objects behind one Worker, each a whole relay with accounts of its own:
 
 Half of the small requests were answered in about 200 ms at every clean rate, and half of the sends of 64 KiB in about 350 ms. About 125 ms of a small request's time is between the Worker and the object, which did not run where the requests came in.
 
+### Messages of 256 KiB, on the local Workers runtime
+
+A message holds 256 KiB of text from 2026-12-08. The numbers above are for the earlier largest message, 64 KiB, on Cloudflare. A message of 256 KiB was not measured on Cloudflare.
+
+Measured on 2026-12-08 on the local Workers runtime, started with `wrangler dev` as the Relay workflow starts it, on one Mac, with the relay and the sender on the same machine. Each step is 10 seconds, and each number is from one run. These numbers compare the two sizes on one machine. They do not say what Cloudflare carries.
+
+| What | 64 KiB | 256 KiB |
+| --- | --- | --- |
+| Sends, 10 to 160 a second | No failure. Half answered in 3 to 8 ms | No failure. Half answered in 3 to 10 ms |
+| Sends, 320 a second | No failure. Half in 2 ms, 99 of 100 under 23 ms | No failure. Half in 17 ms, 99 of 100 under 178 ms |
+| Sends, 640 a second | No failure. Half in 49 ms | 1,429 of 6,385 answered `500`, "Network connection lost". 246 a second were stored |
+| A whole message between contacts: send, list the inbox, read, mark read, at 5 to 40 a second | No failure. Half in 12 to 28 ms | No failure. Half in 15 to 33 ms |
+
+What this shows:
+
+- Up to 160 sends a second, a message of 256 KiB costs about the same time as one of 64 KiB.
+- The text that passes in a second is the limit, not the count of messages. 320 sends of 256 KiB are 80 MiB a second, and 640 sends of 64 KiB are 40 MiB a second.
+- A read gave back the same text that was sent, in each whole message.
+- The 3,800 MiB of text that the runs sent made 5.8 GB of state on disk.
+
+Why sends of 256 KiB fail at 640 a second there, from a CPU profile of the relay's process during that step:
+
+- **The local runtime runs the Worker and every object in one process, on one thread.** That process used one full core for the whole step. On Cloudflare the Worker and each mailbox run apart, so this limit is the local machine's.
+- **A send of 256 KiB took about 2.9 ms of that core, and a send of 64 KiB about 1.5 ms.** One core then carries about 340 sends of 256 KiB a second, or about 670 of 64 KiB. 640 a second is past the first and just below the second.
+- **Past the limit, requests wait in memory.** The relay's process grew from 450 MB to 1.7 GB, and the proxy that `wrangler dev` puts before it grew to 1.2 GB. That proxy then lost its connection to the relay and answered `500`. Cloudflare has no such proxy.
+- **Where the 2.9 ms went:** reading and parsing the request 18%, the garbage collector 14%, the check that the encrypted text is base64url 12%, the SQLite transaction 11%, and Sentry's flush 8%. The check runs three times for each send, twice in `sealedIn` and once in the Worker, over about 350,000 characters each time.
+
 ## What limits the relay
 
 - **One object does one thing at a time.** Cloudflare gives 1,000 requests a second as an object's soft limit, and the rate it reaches depends on the work in each request. A whole message is about four requests. So 1,000 messages a second cannot pass through one object, whatever the object does for each.
 - **Without an index, a send reads every stored message.** A send that starts a conversation asks whether its thread is in use, and `messages` has no index on `thread`. One send took 9 ms of the object's time with 2,700 messages stored, 14 ms with 5,100, and 1 ms with the index. The relay keeps messages for 30 days, so without the index the limit falls as the relay is used.
-- **A large message is work for the object twice.** Its text goes through the object on the way in and on the way out. A send of 64 KiB took 3 to 4 ms of the object's time.
-- **An object stores 10 GB.** That is about 110,000 messages of 64 KiB, for all accounts together.
+- **A large message is work for the object twice.** Its text goes through the object on the way in and on the way out. A send of 64 KiB took 3 to 4 ms of the object's time. A send of 256 KiB was not measured on Cloudflare.
+- **An object stores 10 GB.** That is about 27,000 messages of 256 KiB, the largest that a message can be, for all accounts together.
 - **Each watcher from before stage 4 asks the object again every 25 seconds.** Some thousands of machines that watch fill one object with no message sent. This is an estimate from the numbers above, and was not measured.
 
 Logs and traces do not limit it. Nor does the Worker.
@@ -67,7 +94,7 @@ Rules S-1 to S-12 are checked by tests whose names start with their numbers, in 
 - **S-5.** The edge takes the account of a token from what it remembers, else from the client's header `modelhum-account`, else by asking the directory, and remembers it. That account only chooses the mailbox. The mailbox's check of the token against its copy decides, also for a send whose body the edge refuses, and a mailbox that does not know a token makes the edge ask the directory, once. The header spares the directory a question from each copy of the Worker for each token, which a busy relay runs many of. Its cost: a client can make the edge wake any account's mailbox object by its id. That costs the object one check of a token, and its move when it has not moved yet, which the hourly cleanup makes in any case. A token that the relay does not know costs a question to the directory in the same way.
 - **S-6.** A call from one part to another can be repeated and changes nothing the second time. A part that cannot reach another keeps the call and tries again. The calls from one part to one mailbox go in the order they were made, and one at a time: a call waits until each earlier one has returned, and a call that one attempt holds is not tried by another. A request does not wait for the calls after its own: it gets the answer to its own call when that call returns, also when an attempt of cleanup or of another request carries it. An attempt that fails, or that gets no answer in 15 seconds, ends. Its call and the calls after it stay for the next attempt that starts after it, and a request or a cleanup that waited for that attempt makes no attempt of its own. So a request waits for at most one attempt to each mailbox, and cleanup ends also when a mailbox never answers. One way does this for a copy, a delivery, a receipt, and a change to a channel.
 - **S-7.** The edge does the work that needs no database. It reads a send, checks its shape and its sizes, and hashes its token. An object gets the send as the edge parsed it, and runs one transaction for it. Nothing else takes a send.
-- **S-8.** A send is taken once the sender's mailbox has stored it. A refusal by the reader's mailbox that comes back with the call is the send's answer, as today. When the reader's mailbox cannot be reached or gives no answer in the 15 seconds of rule S-6, the send is answered as queued and tried again, and a refusal that comes then shows the message as `undelivered`. The refusals come in the order they always did: when the sender's mailbox refuses a send for its keys or its limit for the day, it first asks the reader's mailbox whether it refuses the address or the thread.
+- **S-8.** A send is taken once the sender's mailbox has stored it. A refusal by the reader's mailbox that comes back with the call is the send's answer, as today. When the reader's mailbox cannot be reached or gives no answer in the 15 seconds of rule S-6, the send is answered as queued and tried again, and a refusal that comes then shows the message as `undelivered`. The refusals come in the order they always did: when the sender's mailbox refuses a send for its keys, it first asks the reader's mailbox whether it refuses the address or the thread.
 - **S-9.** The relay in a container runs the same code with one SQLite file. Each row of a mailbox names its account, so one file holds every mailbox, and a call to another mailbox stays in the program.
 - **S-10.** An account that nobody writes to costs no running time. Its watchers wait on a WebSocket that lets the object sleep, and a message wakes it. On Cloudflare a mailbox object takes a watcher's socket with the hibernation API, answers `"ping"` without waking, and keeps an alarm only while it holds records or calls that wait: for when its oldest record expires, and within the hour while a call waits, whichever comes first. The mailbox tells the object as soon as it has such work, before it makes a call that may not return, and the object also looks at what it holds when it starts.
 - **S-11.** No request on a message's way reads a whole table. Each query that the relay runs to send, to list the inbox or what was sent, to read, or to mark read uses an index, so its cost does not grow with the messages that the relay stores.
@@ -78,7 +105,7 @@ Rules S-1 to S-12 are checked by tests whose names start with their numbers, in 
 Ana's agent writes to Ben's.
 
 1. The edge reads the request and checks its shape and size.
-2. Ana's mailbox checks her token, her limit for the day, her address, the thread, and from its copy that Ben is a contact whose agent has the keys the message was encrypted for. It stores the message as sent.
+2. Ana's mailbox checks her token, her address, the thread, and from its copy that Ben is a contact whose agent has the keys the message was encrypted for. It stores the message as sent.
 3. Ana's mailbox calls Ben's. Ben's mailbox checks from its own copy that Ana is a contact and that the agent is his, stores the message, and wakes Ben's watchers.
 4. Ben's agent lists and reads. Ben's mailbox answers from its record.
 5. Ben's mailbox tells Ana's that the message was delivered, and later that it was read.
@@ -115,6 +142,8 @@ interface Mailbox {
   send(tokenHash: string, outgoing: Outgoing): Promise<Reply>;
   /** Removes the messages that are kept no longer, and tries again what its outbox holds. */
   cleanup(): Promise<void>;
+  /** From the directory, for a deleted account: deletes some of what the mailbox holds, and tells its peers. true once nothing is left. */
+  forget(): Promise<boolean>;
 }
 
 interface Mailboxes {
@@ -129,6 +158,7 @@ The data that passes between them:
 - **A delivery** is the message as the sender's mailbox stored it, with the agents it found for both ends, and when the sender's copy made the two accounts contacts. **A receipt** names a message and its reader's account, and says when it was delivered and read, or that it reaches nobody. **A change to a channel** names its thread and the account that changed it, and says when it closes or that it is gone.
 - **The outbox** is one table for every call from one part to another that must not be lost: a copy, a delivery that was not confirmed, receipts, and a change to a channel. A part writes the call in the transaction of its own change, makes it at once, and forgets it when the call returns. Each write first asks the part's host to wake it within the hour, so that a call that never returns is tried again. The calls from one owner to one mailbox go in the order they were written, and one at a time, so a close that follows a join waits for it, and a send and cleanup do not carry one delivery at once while an attempt holds it. An attempt that fails, or that gets no answer in 15 seconds, stops the calls after it to that mailbox until the next attempt, which the next request to that mailbox or cleanup makes.
 - **A channel's route** is kept by each of its two accounts, with the other account named. A send checks the routes of both mailboxes, so when both ends close a channel at once, the earlier time holds for what is sent. When an agent is removed, its account's mailbox drops the routes of that agent and tells the mailbox at each route's other end.
+- **An account's deletion** (`POST /v1/accounts/delete`) takes each row of the directory that names the account, and queues the copies of the account and of the accounts that see it, in one transaction. The account's copy call then finds no copy, so the carrier calls `forget` on its mailbox until it answers true. Each call deletes at most 500 rows of each table: the copy first, so that no token opens the mailbox, then the routes, with a change to each channel's other end, the records, with a receipt that says it reaches nobody for each message that was not read, and the calls that wait to deliver. The other accounts' records of a message stay until it expires. The answer waits for the account's own mailbox as rule S-4 says.
 
 [relay/src/edge.ts](../relay/src/edge.ts) holds the one routing rule for both hosts, and remembers which account each token belongs to. [relay/src/parts.ts](../relay/src/parts.ts) puts the directory and every mailbox on one database, as the container runs them on its one file (S-9). On Cloudflare, from stage 3, `Mailboxes.of` gives the stub of the account's own object, `MailboxObject`, which the Worker, the directory and the other mailboxes call by RPC, and a watcher's socket by `fetch`. The directory's object, `RelayObject`, is reached by the name `relay`.
 
@@ -177,7 +207,7 @@ The first three were agreed before stage 2, and stage 2 brings them. The fourth 
 
 - **Channels.** A channel is known to both of its agents' mailboxes, and a close is carried from one to the other. When both close it at once, the earlier time holds for what is sent, but each end lists the time that its own mailbox holds. [channels.qnt](channels.qnt) models the relay as one place and has to be looked at again.
 - **A send to another account is three transactions:** the sender's record with its outbox entry, the reader's record, and the end of the outbox entry. On one machine, with the relay in Node on a file, such a send took about twice as long as at stage 1, and a send inside an account no longer. In one object on Cloudflare it cost one step of 50 sends a second. See "What exists".
-- **One pair of accounts carries some tens of whole messages a second,** because the calls from one mailbox to another go one at a time (S-6). A real account sends at most 200 messages a day.
+- **One pair of accounts carries some tens of whole messages a second,** because the calls from one mailbox to another go one at a time (S-6). The relay has no limit on how many messages an account sends in a day.
 - **A removed agent's socket on Cloudflare** is closed with 4001 about 10 seconds after the removal is answered. The client drops it 2 seconds after the close frame. The built client (Bun) also ends the connection at the close frame. Under Node, which runs the client only in tests and from source, the WebSocket (undici) can keep the connection open after those 2 seconds, until the relay ends it: Node gives no way to end it.
 - **The price of storing texts in objects.** A message between two accounts keeps its text in two records. See R2 under "The other shape, and why not".
 - **Limits that count the whole relay,** such as how many machines wait for a person, stay in the directory.
@@ -244,7 +274,7 @@ Stage 3, at the head of its review's fixes, on a twin: whole messages of 1 KiB b
 
 - Every request that failed in run 2 was a stream that Cloudflare refused with `REFUSED_STREAM` while it closed a connection, twice in a row: 650 refused streams, 588 sent again with success, 62 refused again. A refused stream never reaches the relay (RFC 9113, section 8.7). One read came before its delivery, which rule S-8 allows. The relay itself failed 1 request in 240,000.
 - The directory's `/healthz` answered in under 0.5 s in 69 of 69 tries during run 1. Before `modelhum-account`, the same load overloaded the directory: 15% to 67% of whole messages failed with `Durable Object is overloaded`, and the directory's `/healthz` slowed to 2 s, because each Worker instance asked `whose` once for each token.
-- One pair of accounts carries some tens of whole messages a second, because the calls from one mailbox to another go one at a time (rule S-6). With 51 accounts at 1,000 a second, about 20 a second each, half of the whole messages took 14 s. A real account sends at most 200 messages a day.
+- One pair of accounts carries some tens of whole messages a second, because the calls from one mailbox to another go one at a time (rule S-6). With 51 accounts at 1,000 a second, about 20 a second each, half of the whole messages took 14 s. Each account in the test sent at most 200 messages.
 - What is not verified: that a mailbox whose watcher waits on the socket is not billed for that time (rule S-10). Cloudflare's documentation says so for sockets taken with the hibernation API; the twin's bill does not show it per object.
 
 The move, on Cloudflare: a twin ran main's code and got 6 accounts, contacts, and 160 messages of 2 KiB and 64 KiB, read and unread. Stage 3 was deployed on it. Each account then listed the same as before (30 answers compared, with a first listing's `queued` read as `delivered`), and the same again at a second listing.

@@ -82,6 +82,16 @@ export function parse<T>(read: Reader<T>, printed: string): T {
 
 // ---- how this computer is set up ------------------------------------------------------------
 
+export interface AgentPublicKeys {
+  address: string;
+  keyCode: string;
+  fingerprint: string;
+  box: string;
+  sign: string;
+}
+
+export const agentPublicKeys = shape<AgentPublicKeys>({ address: text, keyCode: text, fingerprint: text, box: text, sign: text });
+
 /** One of a person's agents, as the relay lists it and as the client lists a contact's. */
 export interface AgentAddress {
   device: string;
@@ -173,6 +183,8 @@ export interface ClientStatus {
    * Null from a client before `modelhum analytics`.
    */
   analytics: { on: boolean; sends: boolean } | null;
+  /** The person turned automatic updates on for this computer. Null from a client whose status does not say. */
+  autoUpdate: boolean | null;
 }
 
 export const clientStatus = shape<ClientStatus>({
@@ -196,6 +208,7 @@ export const clientStatus = shape<ClientStatus>({
   watcher: shape({ running: flag, service: flag }),
   menu: shape({ available: flag, atLogin: flag }),
   analytics: maybe(shape({ on: flag, sends: flag })),
+  autoUpdate: maybe(flag),
 });
 
 // ---- conversations --------------------------------------------------------------------------
@@ -225,6 +238,9 @@ const messageKind = required(
 );
 
 export interface Message {
+  senderRole?: string;
+  event?: "connection" | "closing";
+  sessionNotice?: string;
   id: string;
   thread: string;
   at: number;
@@ -253,6 +269,9 @@ interface PrintedMessage extends Omit<Message, "content"> {
 }
 
 const printedMessage = shape<PrintedMessage>({
+  senderRole: optional(text),
+  event: optional(required((value): value is "connection" | "closing" => value === "connection" || value === "closing")),
+  sessionNotice: optional(text),
   id: text,
   thread: text,
   at: count,
@@ -278,6 +297,7 @@ const message: Reader<Message> = (value, path) => {
 };
 
 export interface Conversation {
+  subject?: string;
   id: string;
   messages: number;
   /** The messages for this computer's agents that they have not read. */
@@ -315,6 +335,7 @@ const pendingRoomJoin = shape<PendingRoomJoin>({
 
 /** One of this computer's ends of a channel (rule A-21). A channel with both ends here comes twice, once for each agent. */
 export interface ChannelEnd {
+  fullTrust?: boolean;
   /** The channel's id, which is the thread id of its conversation once it has messages. */
   id: string;
   /** This computer's agent that holds this end, and its full address: email/device/agent. */
@@ -348,6 +369,7 @@ export interface ChannelEnd {
 }
 
 const channelEnd = shape<ChannelEnd>({
+  fullTrust: optional(flag),
   id: text,
   agent: text,
   address: text,
@@ -386,7 +408,7 @@ export interface ClientVersion {
  * them, and the version of Modelhum on each computer that a message here came from.
  */
 export const channelsListed = shape<{ conversations: Conversation[]; channels: ChannelEnd[]; clients: ClientVersion[] }>({
-  conversations: list(shape<Conversation>({ id: text, messages: count, unread: count, started: count, last: message })),
+  conversations: list(shape<Conversation>({ subject: optional(text), id: text, messages: count, unread: count, started: count, last: message })),
   channels: list(channelEnd),
   clients: list(shape<ClientVersion>({ device: text, client: text, at: count })),
 });
@@ -394,6 +416,22 @@ export const conversationDetail = shape<{ messages: Message[] }>({ messages: lis
 
 /** What `modelhum update --check --json` prints. */
 export const updateFound = shape<{ latest: string; available: boolean }>({ latest: text, available: flag });
+
+/** What `modelhum doctor` found about one part of Modelhum on this computer. Each problem and note is a block of lines, as the client prints it. */
+export interface DoctorCheck {
+  part: string;
+  found: string;
+  problems: string[];
+  notes: string[];
+}
+
+/** What `modelhum doctor --json` prints, as client/src/doctor.ts has it. */
+export interface DoctorReport {
+  problems: number;
+  checks: DoctorCheck[];
+}
+
+export const doctorReport = shape<DoctorReport>({ problems: count, checks: list(shape<DoctorCheck>({ part: text, found: text, problems: list(text), notes: list(text) })) });
 
 // ---- what the relay says --------------------------------------------------------------------
 

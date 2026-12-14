@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 
 use serde::Serialize;
 
-use crate::{logs, place, telemetry};
+use crate::{flavor, logs, place, telemetry};
 
 #[derive(Serialize)]
 pub struct Output {
@@ -50,7 +50,7 @@ fn command_for(named: Option<String>, home: &Path) -> Vec<String> {
     if let Some(named) = named {
         return named.split('\n').map(str::to_string).collect();
     }
-    let program = if cfg!(windows) { "modelhum.exe" } else { "modelhum" };
+    let program = if cfg!(windows) { format!("{}.exe", flavor::COMMAND) } else { flavor::COMMAND.to_string() };
     let installed: PathBuf = home.join("bin").join(program);
     vec![installed.to_string_lossy().into_owned()]
 }
@@ -128,12 +128,13 @@ pub fn run(args: &[String], input: Option<&str>, only_files: bool) -> Output {
 #[cfg(test)]
 mod tests {
     use super::{command_for, is_agent_variable};
+    use crate::flavor;
     use std::path::Path;
 
     #[test]
     fn the_client_is_the_one_in_modelhum_home_unless_a_test_names_another() {
         let home = Path::new("/tmp/custom home/.modelhum");
-        let program = if cfg!(windows) { "modelhum.exe" } else { "modelhum" };
+        let program = if cfg!(windows) { format!("{}.exe", flavor::COMMAND) } else { flavor::COMMAND.to_string() };
         assert_eq!(command_for(None, home), vec![home.join("bin").join(program).to_string_lossy().into_owned()]);
         assert_eq!(command_for(Some("/tmp/override".into()), home), vec!["/tmp/override".to_string()]);
         assert_eq!(command_for(Some("node\nclient/src/modelhum.ts".into()), home), vec!["node".to_string(), "client/src/modelhum.ts".to_string()]);

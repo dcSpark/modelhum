@@ -1,15 +1,15 @@
 // Histories of the model spec/joining.qnt, run against the client's decisions about a computer
 // that joins the person's account (client/src/join.ts).
 //
-// The model proves rules P-17 to P-22 about its own verify, approvable, statementFor,
+// The model proves rules P-17 to P-22, P-24 and P-25 about its own verify, approvable, statementFor,
 // checkApproval and pinsOf. That says something about the client only while the client decides
 // the same. So this test has Quint make random histories of the model, with a relay that lies in
 // every way the model knows, and at each step gives the client's functions the same inputs, with
-// real Ed25519 and X25519 keys, real secrets, real HMAC proofs and real signatures. What the model
+// real ML-DSA and ML-KEM keys, real secrets, real HMAC proofs and real signatures. What the model
 // decides for those inputs, Quint works out from the model's own definitions. The client has to
 // decide the same: whether a proof checks, whether a request is shown and can be approved, what
 // the statement says and which agents it lists, whether an approval is taken and, when not, for
-// which reason, and what the new computer pins. Each time the new computer waits, every approval
+// which reason, and what both computers pin. Each time the new computer waits, every approval
 // that the model's relay could hand it then is checked, not only the one the history picked. And
 // the relay has to get the secret in no bytes but those in which the model says it reads it (P-19).
 //
@@ -25,7 +25,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { approvable, checkApproval, fingerprint, inviteId, listedAgents, parseToken, pinsOf, proofOf, requestOf, shows, signApproval, statementFor, tokenOf, verify, type ApprovalCheck, type ApprovalStatement, type JoinRequest, type KnownAgent, type WaitingJoin } from "../client/src/join.ts";
+import { inviterKeys, sealJoin, openJoin, approvable, approvedAgent, checkApproval, fingerprint, inviteId, listedAgents, parseToken, pinsOf, proofOf, requestOf, shows, signApproval, statementFor, tokenOf, verify, type ApprovalCheck, type ApprovalStatement, type JoinRequest, type KnownAgent, type WaitingJoin } from "../client/src/join.ts";
 import { newAgentKeys, signWith, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import type { Pins } from "../client/src/trust.ts";
 
@@ -33,7 +33,7 @@ const QUINT = (process.env.QUINT ?? "quint").split(" ");
 const HISTORIES = Number(process.env.MODELHUM_MODEL_HISTORIES ?? 20000);
 const SEED = process.env.MODELHUM_MODEL_SEED ?? "0x6a6f696e";
 // The model has no history longer than this.
-const STEPS = 8;
+const STEPS = 10;
 const SPEC = join(import.meta.dirname, "../spec/joining.qnt");
 const quint = (args: string[]) => spawnSync(QUINT[0]!, [...QUINT.slice(1), ...args], { encoding: "utf8", maxBuffer: 1 << 26 });
 /** The same, in the background, so that several run at once. */
@@ -59,6 +59,9 @@ interface Statement { join: number; invite: number; keys: Keys; agents: Entry[] 
 interface Approval { statement: Statement; signedBy: number; signer: Keys; signerAddress: string }
 interface State {
   held: number;
+  prepared: Statement;
+  inviterPins: Entry[];
+  sealedFor: Keys[];
   answered: number[];
   signed: Statement[];
   status: string;
@@ -78,6 +81,7 @@ interface Decisions {
   line: { secret: number; fp: number };
   maker: Keys;
   makerFp: number;
+  offers: { keys: Keys; accepted: boolean }[];
   relays: Keys;
   joins: number[];
   secrets: { secret: number; invite: number }[];
@@ -138,7 +142,8 @@ function histories(dir: string): { file: string; name: string }[] {
     const n = Math.min(BATCH, HISTORIES - batch * BATCH);
     const out = join(dir, String(batch));
     mkdirSync(out);
-    const run = quint(["run", SPEC, "--mbt", `--max-steps=${STEPS}`, `--max-samples=${n}`, `--n-traces=${n}`, `--seed=${seedOf(batch)}`, `--out-itf=${join(out, "h.itf.json")}`]);
+    const step = batch % 2 === 0 ? "step" : "secureStep";
+    const run = quint(["run", SPEC, "--mbt", `--step=${step}`, `--max-steps=${STEPS}`, `--max-samples=${n}`, `--n-traces=${n}`, `--seed=${seedOf(batch)}`, `--out-itf=${join(out, "h.itf.json")}`]);
     assert.equal(run.status, 0, run.stdout + run.stderr);
     for (const file of readdirSync(out).filter((f) => f.endsWith(".itf.json"))) files.push({ file: join(out, file), name: `history ${file.replace(/^h|\.itf\.json$/g, "")} of seed ${seedOf(batch)}` });
   }
@@ -149,7 +154,7 @@ function histories(dir: string): { file: string; name: string }[] {
 async function endingIn(invariant: string): Promise<State[]> {
   const dir = mkdtempSync(join(tmpdir(), "modelhum-model-"));
   try {
-    const run = await quintAside(["run", SPEC, "--mbt", `--max-steps=${STEPS}`, "--max-samples=100000", `--invariant=${invariant}`, `--seed=${SEED}`, `--out-itf=${join(dir, "h.itf.json")}`]);
+    const run = await quintAside(["run", SPEC, "--mbt", "--step=sampleJoin", `--max-steps=${STEPS}`, "--max-samples=100000", `--invariant=${invariant}`, `--seed=${SEED}`, `--out-itf=${join(dir, "h.itf.json")}`]);
     assert.equal(run.status, 1, `the model gave no history in which ${invariant} breaks (seed ${SEED})\n${run.output}`);
     return readHistory(join(dir, "h.itf.json"));
   } finally {
@@ -157,7 +162,7 @@ async function endingIn(invariant: string): Promise<State[]> {
   }
 }
 
-// The new computer joins in some 1 of 10,000 random histories, so histories end in each way it does.
+// Sample successful traces separately so the replay always exercises both sets of pins.
 const ENDINGS = [
   // The relay never has the line.
   'status != "joined" or relayHasTheLine',
@@ -230,6 +235,7 @@ ${inputs.waits.map((x, i) => `  pure val wait${i} = waiting(${qnt(x.join)}, ${qn
 
   var out: {
     line: Line, maker: Keys, makerFp: int, relays: Keys, joins: Set[int], secrets: Set[{ secret: int, invite: int }],
+    offers: Set[{ keys: Keys, accepted: bool }],
     own: Set[Entry], known: Set[Entry], listed: Set[Entry], inviteRead: Set[int],
     asks: Set[Asked], answers: Set[Answered], waits: Set[Waiting],
   }
@@ -237,6 +243,7 @@ ${inputs.waits.map((x, i) => `  pure val wait${i} = waiting(${qnt(x.join)}, ${qn
   action decide = out' = {
     line: LINE, maker: INVITER, makerFp: fingerprint(INVITER), relays: RELAYS, joins: JOINS,
     secrets: Set(SECRET, EARLIER_SECRET).map(s => { secret: s, invite: inviteId(s) }),
+    offers: SIGNERS.map(k => { keys: k, accepted: inviterKeys(LINE, k) != NO_KEYS }),
     own: OWN_AGENTS, known: KNOWN_AGENTS, listed: listedAgents(OWN_AGENTS, KNOWN_AGENTS), inviteRead: readOfInvite(LINE.secret),
     asks: Set(${inputs.asks.map((_, i) => `ask${i}`).join(", ")}),
     answers: Set(${inputs.answers.map((_, i) => `answer${i}`).join(", ")}).flatten(),
@@ -308,8 +315,8 @@ type Model = ReturnType<typeof decide>;
 const EMAIL = "ana@acme.test";
 /** The names that every request asks with. The model leaves them out: the proof covers them as it covers the keys. */
 const ASK = { machine: "machine-new", device: "grok-vm", agent: "grok", program: "grok" };
-/** The model's addresses: a and b on the inviting machine, c on a third. */
-const ADDRESS: Record<string, string> = { a: `${EMAIL}/studio/claude`, b: `${EMAIL}/studio/codex`, c: `${EMAIL}/laptop/claude` };
+/** The model's addresses: a and b on the inviting machine, c on a third, n on the new computer. */
+const ADDRESS: Record<string, string> = { a: `${EMAIL}/studio/claude`, b: `${EMAIL}/studio/codex`, c: `${EMAIL}/laptop/claude`, n: `${EMAIL}/${ASK.device}/${ASK.agent}` };
 const labelOf = (address: string | null) => Object.keys(ADDRESS).find((label) => ADDRESS[label] === address) ?? assert.fail(`no address of the model is ${address}`);
 const AT = "2026-11-20T10:00:00Z";
 /** The new agent's token, which the relay gives with an approval and no signature covers. */
@@ -320,7 +327,7 @@ function once<T>(made: Map<number, T>, n: number, make: () => T): T {
   return made.get(n)!;
 }
 // Each number that is a key in the model is a pair of real keys, made once. The model's keys
-// { sign: s, box: b } are the Ed25519 key of s with the X25519 key of b, so that the relay can
+// { sign: s, box: b } are the sign key of s with the box key of b, so that the relay can
 // name one agent's signing key with its own box key, as in the model.
 const pairs = new Map<number, AgentKeys>();
 const pairOf = (n: number) => once(pairs, n, newAgentKeys);
@@ -332,7 +339,7 @@ function modelKeys(k: PublicKeys): Keys {
 // Each secret is 16 random bytes, made once. The model's 0, a value made without the secret, is
 // a key that the relay makes and that no line has.
 const secrets = new Map<number, string>();
-const secretOf = (n: number) => once(secrets, n, () => randomBytes(16).toString("base64url"));
+const secretOf = (n: number) => once(secrets, n, () => randomBytes(32).toString("base64url"));
 const joinId = (n: number) => `join_${String(n).padStart(26, "0")}`;
 const joinNumber = (id: string) => Number(id.slice("join_".length));
 
@@ -407,7 +414,8 @@ const kindOf = (m: Checked) => {
 /**
  * Replays one history on the client. `checkedWaits` holds the waits whose every approval was
  * checked in an earlier history: the client's inputs for them are the same, as each model value
- * is the same real one, and statements, proofs and Ed25519 signatures are made the same each time.
+ * is the same real one, statements and proofs are made the same each time, and a signature that
+ * is made again holds as the first one did.
  */
 function replay(states: State[], d: Model, w: World, checkedWaits: Set<string>, tally: Tally): void {
   const first = states[0]!;
@@ -456,6 +464,8 @@ function replay(states: State[], d: Model, w: World, checkedWaits: Set<string>, 
   assert.equal(keyOf(first.relayRead), keyOf(d.inviteRead), "the history's relay starts with other than readOfInvite");
   for (const s of d.secrets) assert.equal(holdsSecret(heard[0]!, secretOf(s.secret)), first.relayRead.includes(s.secret), `the invite holds the secret ${s.secret} otherwise than the model says`);
   let pins: Pins = [];
+  let inviterPins: Pins = [];
+  let pending: { request: WaitingJoin; statement: Statement; text: string } | undefined;
 
   for (let i = 1; i < states.length; i++) {
     const [before, after] = [states[i - 1]!, states[i]!];
@@ -475,7 +485,12 @@ function replay(states: State[], d: Model, w: World, checkedWaits: Set<string>, 
           assert.equal(proof, w.proof(m.proof), "the client proves another request, or with another secret, than the model");
           assert.equal(keyOf(after.relayRead), keyOf([...new Set([...before.relayRead, ...m.read])]), "the history's relay read other than readOfRequest");
           // What setup --invite posts to the relay.
-          got.push(JSON.stringify({ ...request, proof }));
+          const body = sealJoin(w.line, realKeys(d.maker), request);
+          assert.deepEqual(openJoin(pairOf(d.maker.box), body, body.sealed), { ...request, proof });
+          assert.equal(keyOf(after.sealedFor), keyOf([d.maker]));
+          const wire = JSON.stringify(body);
+          for (const field of [request.keys.sign, request.keys.box, proof]) assert.ok(!wire.includes(field));
+          got.push(wire);
           break;
         }
 
@@ -499,9 +514,8 @@ function replay(states: State[], d: Model, w: World, checkedWaits: Set<string>, 
             seen(VERIFIED[m.verify]!);
             if (picks.approve) {
               assert.ok(m.approvable, "the history approves what the model does not let the person approve");
-              assert.equal(keyOf(after.signed.filter((st) => !before.signed.some((b) => keyOf(b) === keyOf(st)))), keyOf([m.statement]), "the history signs another statement than statementFor");
-              // What modelhum agents approve posts to the relay.
-              got.push(JSON.stringify({ id: shown.id, statement: text, signature: sign(m.statement, text) }));
+              assert.equal(keyOf(after.prepared), keyOf(m.statement), "the history prepares another statement than statementFor");
+              pending = { request: shown, statement: m.statement, text };
               seen("approves");
             } else {
               assert.ok(m.shows, "the history declines what the model does not show");
@@ -509,6 +523,20 @@ function replay(states: State[], d: Model, w: World, checkedWaits: Set<string>, 
               seen("declines");
             }
           }
+          break;
+        }
+
+        case "saveInviterPin": {
+          assert.ok(pending);
+          inviterPins = pinsOf(inviterPins, EMAIL, [approvedAgent(EMAIL, pending.request)]);
+          break;
+        }
+
+        case "publishApproval": {
+          assert.ok(pending);
+          const { request, statement, text } = pending;
+          assert.equal(keyOf(after.signed.filter((st) => !before.signed.some((b) => keyOf(b) === keyOf(st)))), keyOf([statement]));
+          got.push(JSON.stringify({ id: request.id, statement: text, signature: sign(statement, text) }));
           break;
         }
 
@@ -545,7 +573,8 @@ function replay(states: State[], d: Model, w: World, checkedWaits: Set<string>, 
           assert.fail(`a step that this test does not know: ${action}`);
       }
 
-      // What the computers have afterwards: the new computer's pins are the model's.
+      assert.equal(keyOf(w.pinned(inviterPins)), keyOf(after.inviterPins), "the inviter pins other keys than the model");
+      for (const pin of [...inviterPins, ...pins]) assert.equal(pin.comparison, "matched");
       assert.equal(keyOf(w.pinned(pins)), keyOf(after.pins), "the client pins other keys than the model");
       whileWaiting(after);
 
@@ -564,7 +593,7 @@ function replay(states: State[], d: Model, w: World, checkedWaits: Set<string>, 
   }
 }
 
-test("P-17 to P-22: the client decides each step of the joining model's histories as the model does (spec/joining.qnt)", { skip, timeout: 10 * 60 * 1000 }, async (t) => {
+test("P-17 to P-22, P-24 and P-25: the client decides each step of the joining model's histories as the model does (spec/joining.qnt)", { skip, timeout: 10 * 60 * 1000 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "modelhum-model-"));
   try {
     const files = histories(dir);
@@ -577,6 +606,10 @@ test("P-17 to P-22: the client decides each step of the joining model's historie
     };
     const d = decide(each);
     const w = worldOf(d);
+    for (const offer of d.offers) {
+      const keys = realKeys(offer.keys);
+      assert.deepEqual(inviterKeys(w.line, keys), offer.accepted ? keys : null);
+    }
     const checkedWaits = new Set<string>();
     const [taken, could] = [new Map<Outcome, number>(), new Map<Outcome, number>()];
     let [runs, steps] = [0, 0];

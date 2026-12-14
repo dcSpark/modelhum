@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { onPath, tomlTables } from "../client/src/codex.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
-import { BIN, BIN_ARGS, fakeShell, messageId, relayAndMachines, until } from "./harness.ts";
+import { BIN, BIN_ARGS, commandOn, fakeShell, messageId, relayAndMachines, until } from "./harness.ts";
 import { testRelease } from "./release.ts";
 
 const REPO = join(import.meta.dirname, "..");
@@ -15,8 +15,10 @@ const PLUGIN = join(REPO, "plugins", "modelhum");
 const SKILLS: Record<string, string> = {
   modelhum: "skill/SKILL.md",
   "create-channel-here": "skill/create-channel-here.SKILL.md",
+  "create-full-trust-channel-here": "skill/create-full-trust-channel-here.SKILL.md",
   "connect-to-channel": "skill/connect-to-channel.SKILL.md",
   "disconnect-from-channel-here": "skill/disconnect-from-channel-here.SKILL.md",
+  "start-session-on-device": "skill/start-session-on-device.SKILL.md",
 };
 const ICONS: Record<string, string> = {
   "assets/logo.png": "app/src-tauri/icons/128x128@2x.png",
@@ -33,7 +35,7 @@ const sha256 = (data: string | Buffer) => createHash("sha256").update(data).dige
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.21.4", files: "abea5d3a91ce7d55fe75251f22e0be2c49e5895bc799cbf03fdc6d93d4eb3fa1" };
+const RELEASED = { version: "0.21.15", files: "103d958fb25c72e65542bee0fb5f4e9254bec8f1414dc5df81342bef35f00b70" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -131,7 +133,9 @@ test("the release's archive holds the marketplace and the plugin as they are in 
   const manifest = json(join(unpacked, "plugins", "modelhum", ".codex-plugin", "plugin.json"));
   assert.deepEqual(manifest, json(join(PLUGIN, ".codex-plugin", "plugin.json")));
   for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(unpacked, "plugins", "modelhum", "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
-  assert.deepEqual(readdirSync(join(unpacked, "plugins", "modelhum")).sort(), [".codex-plugin", "assets", "hooks", "skills"]);
+  assert.deepEqual(json(join(unpacked, "plugins", "modelhum", ".mcp.json")), json(join(PLUGIN, ".mcp.json")));
+  assert.ok(statSync(join(unpacked, "plugins", "modelhum", "hooks", "mcp.sh")).mode & 0o100);
+  assert.deepEqual(readdirSync(join(unpacked, "plugins", "modelhum")).sort(), [".codex-plugin", ".mcp.json", "assets", "hooks", "skills"]);
   assert.deepEqual(readdirSync(join(unpacked, "plugins")).sort(), ["claude-code", "modelhum"]);
   assert.deepEqual(readdirSync(unpacked).sort(), [".agents", ".claude-plugin", "plugins"]);
   assert.equal(readdirSync(unpacked).some((name) => name.startsWith("._")), false, "no files of macOS's own");
@@ -233,6 +237,50 @@ esac
 }
 
 const NO_CODEX = "/usr/bin:/bin";
+
+/**
+ * Starts the plugin's MCP server as Codex does: the server in the file that the manifest names, in
+ * its folder under the plugin, with only Codex's own variables and the ones that the server lists.
+ */
+function startServer(env: Record<string, string>, input: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const file = json(join(PLUGIN, ".codex-plugin", "plugin.json")).mcpServers as string;
+  const server = json(join(PLUGIN, file)).mcpServers.modelhum as { cwd: string; command: string; args: string[]; env_vars: string[] };
+  const passed = Object.fromEntries(["HOME", "PATH", ...server.env_vars].flatMap((name) => (env[name] === undefined ? [] : [[name, env[name]]])));
+  return new Promise((resolve) => {
+    const child = spawn(server.command, server.args, { cwd: join(PLUGIN, server.cwd), env: passed });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
+    child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
+}
+
+test("the plugin's MCP server is the client's modelhum mcp, as Codex, and without a client it says so", { skip: onWindows }, async () => {
+  const empty = mkdtempSync(join(root, "no-client-"));
+  const missing = await startServer({ HOME: empty, PATH: NO_CODEX }, "");
+  assert.deepEqual([missing.code, missing.stdout], [1, ""]);
+  assert.match(missing.stderr, /^modelhum: the Modelhum MCP server did not start, because the modelhum client is not installed\.\n\nTo install it, run:\n/);
+
+  const cora = machine("cora");
+  await cora.ok(["setup", "--email", "cora@acme.test"]);
+  const quoted = [BIN, ...BIN_ARGS].map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
+  write(join(cora.home, "bin", "modelhum"), `#!/bin/sh\nexport MODELHUM_SENTRY_DSN=off MODELHUM_AUTO_UPDATE=off MODELHUM_SERVICE_DRY_RUN=1 NODE_NO_WARNINGS=1\nexec ${quoted} "$@"\n`);
+  chmodSync(join(cora.home, "bin", "modelhum"), 0o755);
+  const requests = [
+    { jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "codex", version: "1" } } },
+    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "agents_add", arguments: {} } },
+  ];
+  const served = await startServer({ HOME: cora.userHome, PATH: NO_CODEX, MODELHUM_HOME: cora.home }, requests.map((r) => `${JSON.stringify(r)}\n`).join(""));
+  assert.equal(served.code, 0, served.stderr);
+  const answers = served.stdout.trim().split("\n").map((line) => JSON.parse(line) as { id: number; result: Record<string, any> });
+  assert.equal(answers.find((a) => a.id === 0)!.result.serverInfo.name, "modelhum");
+  const added = answers.find((a) => a.id === 1)!.result;
+  assert.equal(added.isError, false, added.content[0].text);
+  assert.match(added.content[0].text, /^Added the agent cora@acme\.test\/cora\/codex\.\nCommands run from Codex on this machine now act as it\./);
+});
 
 const config = (who: Machine) => join(who.userHome, ".codex", "config.toml");
 const write = (file: string, text: string) => {
@@ -348,7 +396,8 @@ test("modelhum plugin: install and update add the plugin to Codex with Codex's c
   assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
   const none = await ida.run(["plugin", "install"], undefined, { PATH: codex.path });
   assert.equal(none.code, 3);
-  assert.match(none.stderr, /^modelhum: this machine has no copy of the Modelhum plugin for Codex\.\nThe installer of a newer Modelhum puts one in \S+plugin\.\n\nTo get it, run:\n {2}modelhum update\n$/);
+  assert.match(none.stderr, /^modelhum: this machine has no copy of the Modelhum plugin for Codex\.\nThe installer of a newer Modelhum puts one in \S+plugin\.\n\nTo get it, run:\n/);
+  assert.ok(none.stderr.endsWith(`\n\nTo get it, run:\n  ${commandOn(ida)} update\n`), none.stderr);
 
   placePlugin(ida);
   rmSync(join(ida.userHome, ".codex"), { recursive: true });
@@ -509,7 +558,7 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
   const before = await lia.ok(["notices", "on", "--only", "codex"], undefined, dry);
   assert.match(before, /^Codex: notices are on in \S+hooks\.json\.\n.*\n\nReview the two Modelhum hooks and trust the ones you want to use\.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n- In a Codex terminal session, enter:\n {2}\/hooks\n\nTo get these hooks and the Modelhum skills as one Codex plugin instead, run:\n {2}modelhum plugin install --only codex\n\n/s);
   assert.equal(modelhumHooks(), 2);
-  assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: null });
+  assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: null, twice: false });
 
   write(config(lia), '[plugins."modelhum@modelhum"]\nenabled = false\n');
   assert.equal(await lia.ok(["notices", "status", "--only", "codex"], undefined, dry), "Codex: on.\nWatcher: not running.\n");
@@ -519,6 +568,7 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
     await lia.ok(["notices", "status", "--only", "codex"], undefined, dry),
     `Codex: on, through the plugin modelhum@modelhum and through ${hooksFile}, so each hook runs twice.\n\nTo take the hooks out of ${hooksFile}, run:\n  modelhum notices on --only codex\n\nWatcher: not running.\n`,
   );
+  assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: "modelhum@modelhum", twice: true });
 
   const on = await lia.ok(["notices", "on", "--only", "codex"], undefined, dry);
   assert.match(
@@ -529,7 +579,7 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
   );
   assert.equal(modelhumHooks(), 0);
   assert.equal(await lia.ok(["notices", "status", "--only", "codex"], undefined, dry), "Codex: on, through the plugin modelhum@modelhum.\nWatcher: not running.\n");
-  assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: "modelhum@modelhum" });
+  assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: "modelhum@modelhum", twice: false });
   assert.match(await lia.ok(["status"]), /\nNotices in sessions: (?:Claude Code \w+, )?Codex on \(plugin modelhum@modelhum\)\.\n/);
 
   assert.match(await lia.ok(["notices", "on", "--only", "codex"], undefined, dry), /^Codex: notices come from the plugin modelhum@modelhum\.\nSessions hear/);
@@ -585,7 +635,7 @@ function release(withPlugin: boolean, opener = "create-channel-here"): string {
   const asset = `modelhum-${process.platform}-${process.arch}`;
   writeFileSync(join(folder, asset), '#!/bin/sh\nif [ "$1" = version ]; then echo 9.8.7; exit 0; fi\nprintf \'%s\\n\' "$*" >> "${MODELHUM_HOME:-$HOME/.modelhum}/client-calls.log"\necho "The client ran: $*"\n', { mode: 0o755 });
   for (const [name, source] of Object.entries(SKILLS)) {
-    if (opener !== "create-channel-here" && name === "disconnect-from-channel-here") continue;
+    if (opener !== "create-channel-here" && (name === "create-full-trust-channel-here" || name === "disconnect-from-channel-here" || name === "start-session-on-device")) continue;
     const named = name === "create-channel-here" ? opener : name;
     writeFileSync(join(folder, named === "modelhum" ? "SKILL.md" : `${named}.SKILL.md`), readFileSync(join(REPO, source)));
   }
@@ -707,7 +757,7 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
   for (const folder of [".claude", ".grok", ".openclaw", ".hermes", ".gemini/config"]) {
     for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(local, folder, "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"), `${folder} ${name}`);
   }
-  assert.match(run.out, /\nInstalled the skills modelhum create-channel-here connect-to-channel disconnect-from-channel-here in: ~\/\.claude\/skills ~\/\.grok\/skills ~\/\.openclaw\/skills ~\/\.hermes\/skills ~\/\.gemini\/config\/skills\nRemoved the Modelhum skills that an earlier install put in ~\/\.agents\/skills\.\nCodex gets them from the Modelhum plugin now\.\n/);
+  assert.match(run.out, /\nInstalled the skills modelhum create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device in: ~\/\.claude\/skills ~\/\.grok\/skills ~\/\.openclaw\/skills ~\/\.hermes\/skills ~\/\.gemini\/config\/skills\nRemoved the Modelhum skills that an earlier install put in ~\/\.agents\/skills\.\nCodex gets them from the Modelhum plugin now\.\n/);
   assert.deepEqual(readdirSync(shared).sort(), ["find-skills", "open-channel"]);
   for (const old of olds) {
     assert.deepEqual(readdirSync(join(shared, old)), ["notes.txt"]);
@@ -726,7 +776,7 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
 
   const muse = mkdtempSync(join(root, "muse-"));
   mkdirSync(join(muse, ".config", "muse"), { recursive: true });
-  assert.match((await install(muse, release(false))).out, /\nInstalled the skills modelhum create-channel-here connect-to-channel disconnect-from-channel-here in: ~\/\.agents\/skills\n/);
+  assert.match((await install(muse, release(false))).out, /\nInstalled the skills modelhum create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device in: ~\/\.agents\/skills\n/);
   const sandbox = mkdtempSync(join(root, "muse-harness-"));
   await install(sandbox, release(false), ["--harness", "muse"]);
   assert.equal(readFileSync(join(sandbox, ".agents", "skills", "modelhum", "SKILL.md"), "utf8"), readFileSync(join(REPO, "skill", "SKILL.md"), "utf8"));

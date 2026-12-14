@@ -37,8 +37,9 @@
 }
 
 .how-guides {
+  background: var(--raised);
   border: 1px solid var(--border);
-  border-radius: calc(var(--radius) * 1.25);
+  border-radius: calc(var(--radius) * 1.4);
   overflow: hidden;
 }
 
@@ -57,7 +58,7 @@
 }
 
 .how-guide:hover {
-  background: var(--raised);
+  background: var(--background);
 }
 
 .how-guide-icon {
@@ -66,8 +67,8 @@
   flex: none;
   width: 34px;
   height: 34px;
-  border-radius: 8px;
-  background: var(--raised);
+  border-radius: 7px;
+  background: var(--sunken);
   border: 1px solid var(--border);
   color: var(--text-secondary);
 }
@@ -148,7 +149,7 @@
   flex: 1;
   height: 3px;
   border-radius: 2px;
-  background: hsl(0 0% 44%);
+  background: var(--border-strong);
 }
 
 .how-bar.past::before {
@@ -157,7 +158,7 @@
 
 .how-bar.now::before {
   height: 4px;
-  background: var(--accent);
+  background: var(--brand);
 }
 
 .how-column {
@@ -222,14 +223,14 @@
   gap: 8px;
   padding: 8px 16px;
   border-radius: var(--radius);
-  background: var(--accent);
-  color: hsl(187 100% 10%);
+  background: var(--primary);
+  color: var(--primary-text);
   font-weight: 600;
   white-space: nowrap;
 }
 
 .how-next:hover {
-  background: hsl(187 100% 55%);
+  background: var(--primary-hover);
 }
 
 /* ---- the screen of a step: one chat or page, as the person sees it then ---- */
@@ -250,7 +251,7 @@
 
 .how-frame {
   overflow: hidden;
-  background: var(--sunken);
+  background: var(--raised);
   border: 1px solid var(--border);
   border-radius: 10px;
 }
@@ -260,6 +261,7 @@
   align-items: center;
   gap: 8px;
   padding: 8px 11px;
+  background: var(--sunken);
   border-bottom: 1px solid var(--divider);
   font-size: 12.5px;
   white-space: nowrap;
@@ -393,7 +395,7 @@
   flex-direction: column;
   gap: 8px;
   padding: 16px 18px;
-  background: hsl(0 0% 10%);
+  background: var(--background);
 }
 
 .how-page.center {
@@ -433,8 +435,8 @@
 .how-page-button.primary,
 .how-small.primary {
   background: transparent;
-  border-color: var(--brand);
-  color: hsl(0 90% 72%);
+  border-color: var(--primary);
+  color: var(--primary);
   font-weight: 600;
 }
 
@@ -450,7 +452,7 @@
   padding: 6px 10px;
   text-align: left;
   background: var(--raised);
-  border: 1px solid var(--divider);
+  border: 1px solid var(--border);
   border-radius: 8px;
 }
 
@@ -461,8 +463,8 @@
   width: 16px;
   height: 16px;
   border-radius: 4px;
-  background: var(--accent);
-  color: var(--background);
+  background: var(--primary);
+  color: var(--primary-text);
 }
 
 .how-address {

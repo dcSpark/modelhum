@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { relayAndMachines, sleep, until } from "./harness.ts";
+import { commandOn, relayAndMachines, sleep, until } from "./harness.ts";
 import { testRelease } from "./release.ts";
 
 const tag = "v9.9.9";
@@ -22,6 +22,7 @@ const updated = (machine: { home: string }) => until(() => /Updated Modelhum fro
 
 test("an AI session start updates an old computer in the background, once, and a later session start tells the AI", async () => {
   const kim = old.machine("kim");
+  await kim.ok(["update", "--auto", "on"], undefined, on);
   assert.equal(await kim.ok(["notice", "hook"], hook(), on), "", "the session start says nothing while the update runs");
   await updated(kim);
   assert.match(client(kim), /9\.9\.9/);
@@ -42,26 +43,42 @@ test("an AI session start updates an old computer in the background, once, and a
   assert.match(report, /\n## update\.log \(last \d+ of \d+ lines\)\n[\s\S]*Updated Modelhum from 0\.7\.0 to 9\.9\.9\./);
 });
 
-test("with automatic updates off, nothing updates by itself, and turning them on again starts a look", async () => {
+const autoUpdate = async (machine: { ok: (args: string[], stdin?: string, extra?: Record<string, string>) => Promise<string> }) => (JSON.parse(await machine.ok(["status", "--json"], undefined, on)) as { autoUpdate: boolean }).autoUpdate;
+
+test("automatic updates are off until the person turns them on: nothing updates by itself, and turning them on starts a look", async () => {
   const lee = old.machine("lee");
-  assert.equal(await lee.ok(["update", "--auto", "off"], undefined, on), "Automatic updates are off on this computer.\n\nTo update, run:\n  modelhum update\n");
   assert.equal(await lee.ok(["notice", "hook"], hook(), on), "");
   await sleep(1500);
   assert.equal(client(lee), "");
   assert.equal(looks(lee), 0);
   assert.match(await lee.ok(["logs"], undefined, { ...on, CLAUDECODE: "1" }), /\nupdates: off\n/);
+  assert.equal(await autoUpdate(lee), false);
 
   assert.equal(
     await lee.ok(["update", "--auto", "on"], undefined, on),
     "Automatic updates are on.\nThis computer looks for a new release when an AI session starts, at most every 6 hours, and at once when the relay refuses it.\n",
   );
+  assert.equal(await autoUpdate(lee), true);
   await lee.ok(["notice", "hook"], hook(), on);
   await updated(lee);
+  assert.equal(await lee.ok(["update", "--auto", "off"], undefined, on), `Automatic updates are off on this computer.\n\nTo update, run:\n  ${commandOn(lee)} update\n`);
+  assert.equal(await autoUpdate(lee), false);
   assert.equal((await lee.run(["update", "--auto", "maybe"])).stderr, "modelhum: usage: modelhum update [--check] [--json]\n       modelhum update --auto on|off\n");
+});
+
+test("a computer that updated itself before automatic updates were off by default no longer does", async () => {
+  const noa = old.machine("noa");
+  mkdirSync(noa.home, { recursive: true });
+  writeFileSync(join(noa.home, "auto-update.json"), JSON.stringify({ off: false, lookedAt: 0, running: null, updated: null }));
+  assert.equal(await noa.ok(["notice", "hook"], hook(), on), "");
+  await sleep(1500);
+  assert.equal(looks(noa), 0);
+  assert.equal(await autoUpdate(noa), false);
 });
 
 test("session starts at the same moment start one update", async () => {
   const max = old.machine("max");
+  await max.ok(["update", "--auto", "on"], undefined, on);
   await Promise.all([1, 2, 3, 4].map(() => max.ok(["notice", "hook"], hook(), on)));
   await updated(max);
   await sleep(500);
@@ -79,7 +96,7 @@ const body = async (request: IncomingMessage) => {
 };
 const nextProtocol = createServer(async (request, response) => {
   if (refusing && request.headers.authorization) {
-    response.writeHead(426, { "content-type": "application/json", "modelhum-protocol": "5" });
+    response.writeHead(426, { "content-type": "application/json", "modelhum-protocol": "6" });
     return response.end(JSON.stringify({ error: "update_required", detail: "This relay needs a newer modelhum." }));
   }
   const sent = await body(request);
@@ -103,20 +120,20 @@ test("when the relay refuses this client as too old, the command says so, and th
   const bea = cutOff.machine("bea");
   await ada.ok(["setup", "--email", "ada@acme.test", "--name", "Ada"], undefined, via());
   await bea.ok(["setup", "--email", "bea@acme.test", "--name", "Bea"], undefined, via());
-  await bea.ok(["update", "--auto", "off"], undefined, via());
+  await ada.ok(["update", "--auto", "on"], undefined, via());
   refusing = true;
 
   const refused = await ada.run(["inbox"], undefined, via());
   assert.equal(refused.code, 2);
   assert.equal(
     refused.stderr,
-    "modelhum: this computer's Modelhum is out of date, and the relay no longer accepts it.\nIt is updating now, in the background.\n\nTry again in a minute.\nTo see how the update goes, run:\n  modelhum logs\n",
+    `modelhum: this computer's Modelhum is out of date, and the relay no longer accepts it.\nIt is updating now, in the background.\n\nTry again in a minute.\nTo see how the update goes, run:\n  ${commandOn(ada)} logs\n`,
   );
   await updated(ada);
 
   const off = await bea.run(["inbox"], undefined, via());
   assert.equal(off.code, 2);
-  assert.equal(off.stderr, "modelhum: this computer's Modelhum is out of date, and the relay no longer accepts it.\n\nTo update it, run:\n  modelhum update\n");
+  assert.equal(off.stderr, `modelhum: this computer's Modelhum is out of date, and the relay no longer accepts it.\n\nTo update it, run:\n  ${commandOn(bea)} update\n`);
   await sleep(1000);
   assert.equal(looks(bea), 0);
 });

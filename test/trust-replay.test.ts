@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { newAgentKeys, newId, publicKeysOf, sealMessage, signStatement, type AgentKeys, type Envelope } from "../client/src/seal.ts";
+import { keyHash, newAgentKeys, newId, publicKeysOf, sealMessage, signStatement, type AgentKeys, type Envelope } from "../client/src/seal.ts";
 import { decideCompared, decideOpen, decideSend, decideTrust, type KeyAnswer, type Pins, type Reader, type Received } from "../client/src/trust.ts";
 import { readItfStates } from "./itf.ts";
 
@@ -116,8 +116,8 @@ function step(pins: Pins, before: State, after: State): Pins {
       if (m.key === 0) {
         received = { form: "plain", content: { title: "", body: "text with no signature" }, relaySays };
       } else {
-        const envelope: Envelope = { id: MESSAGE[m.id]!, thread: THREAD[m.thread]!, from: addressOf("a"), to: me.address, toBox: me.keys.box.public, re: null, at: atOf(0) };
-        received = { form: "sealed", sealed: sealMessage({ title: "", body: "text" }, envelope, keys.get(m.key)!, "dev"), envelope, relaySays, fromAnswer: answerFor(picks.s, said) };
+        const envelope: Envelope = { id: MESSAGE[m.id]!, thread: THREAD[m.thread]!, from: addressOf("a"), to: me.address, toBox: keyHash(me.keys.box.public), re: null, at: atOf(0) };
+        received = { form: "sealed", sealed: sealMessage({ title: "", body: "text" }, envelope, keys.get(m.key)!, me.keys.box.public, "dev"), envelope, relaySays, fromAnswer: answerFor(picks.s, said) };
       }
       let decided = decideOpen(pins, me, received, { plainAllowed: picks.plainAllowed });
       if (decided.do === "look up") decided = decideOpen(pins, me, received, { plainAllowed: picks.plainAllowed, incumbent: null });

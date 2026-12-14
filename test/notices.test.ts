@@ -122,23 +122,36 @@ async function longPollsDuring(during: () => Promise<void>): Promise<number> {
   return polls;
 }
 
-async function hearsWithinSeconds(t: TestContext, { reader, sender, asker }: Record<"reader" | "sender" | "asker", Machine>): Promise<void> {
+async function hearsWithinSeconds(t: TestContext, { reader, sender, asker }: Record<"reader" | "sender" | "asker", Machine>, local = server): Promise<void> {
+  const arrivals = new Map<string, number>();
+  const received = (request: IncomingMessage) => {
+    if (request.method === "POST") arrivals.set(request.url!.split("?")[0]!, performance.now());
+  };
+  local.on("request", received);
+  t.after(() => { local.off("request", received); });
+  const since = (path: string, fallback: number) => {
+    const at = arrivals.get(path);
+    if (!process.env.MODELHUM_TEST_RELAY) assert.ok(at !== undefined, path);
+    return performance.now() - (at ?? fallback);
+  };
   const readerEmail = reader.config().email;
   const before = notificationsOf(reader.notifications);
-  const started = Date.now();
+  const started = performance.now();
   const id = messageId(await sender.ok(["send", "--to", readerEmail, "--new-agent"], "it is done"));
   await until(() => watchState(reader.home).unread.some((i) => i.id === id), "the new message in the watcher's state");
-  assert.ok(Date.now() - started < 5000, "long before the next poll would have found it");
+  assert.ok(since("/v1/messages", started) < 5000, "long before the next poll would have found it");
 
   await reader.ok(["read", id]);
   await until(() => !watchState(reader.home).unread.some((i) => i.id === id), "the read message to leave the watcher's state", 4000);
 
-  const asked = Date.now();
+  const asked = performance.now();
   await asker.ok(["contacts", "add", readerEmail]);
   t.after(() => reader.ok(["contacts", "decline", asker.config().email]));
   await until(() => watchState(reader.home).requests === 1, "the contact request in the watcher's state", 4000);
-  assert.ok(Date.now() - asked < 4000);
+  assert.ok(since("/v1/contacts", asked) < 4000);
   const from = `${sender.config().email}/${sender.config().device}/main`;
+  // The watcher writes its state first and tells the person next.
+  await until(() => notificationsOf(reader.notifications).slice(before.length).includes("contact request"), "the notification of the contact request", 2000);
   assert.equal(notificationsOf(reader.notifications).slice(before.length), `1 new message from "${from}". Connect an AI session to it in Modelhum\n1 new contact request\n`);
 }
 
@@ -190,7 +203,7 @@ test("on a relay without the socket, a running watcher learns of the same within
   await until(() => existsSync(join(wren.home, "watch.json")) && Date.now() - watchState(wren.home).heartbeat < 5000, "the watcher's first answer");
   if (withoutSocket.relay.longPolls() !== null) await until(() => withoutSocket.relay.longPolls() === 1, "the watcher's long-poll");
 
-  await hearsWithinSeconds(t, { reader: wren, sender: xavi, asker: yara });
+  await hearsWithinSeconds(t, { reader: wren, sender: xavi, asker: yara }, withoutSocket.server);
   assert.equal(withoutSocket.relay.sockets() ?? 0, 0);
 });
 

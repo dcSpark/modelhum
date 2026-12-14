@@ -9,14 +9,17 @@ import { BIN, BIN_ARGS, relayAndMachines } from "./harness.ts";
 const chrome = findChrome();
 const skip = process.env.MODELHUM_TEST_RELAY ? "needs the tests' own relay" : chrome === null ? "no Chrome on this machine" : !windowBuilt() ? "the window is not built: (cd app && npm ci && npm run build)" : false;
 
-const { machine } = relayAndMachines();
 let browser: Promise<Browser> | null = null;
 let served: Promise<WindowServer> | null = null;
 after(async () => {
-  await (await browser)?.close();
-  await (await served)?.close();
+  try {
+    await (await browser)?.close();
+  } finally {
+    await (await served)?.close();
+  }
 });
 
+const { machine } = relayAndMachines();
 /** Finds the model behind the window from React's root, and opens Settings with a list of hooks that is not a list. */
 const BREAK_SETTINGS = `(() => {
   const root = document.getElementById("root");

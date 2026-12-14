@@ -1,7 +1,7 @@
 import {
-  base64urlBytes, canonicalJson, DAY, HttpError, internalError, json, LIMITS, parseAddress, parseRoomRoute, pathOf, readJson, replyOf,
+  base64urlBytes, canonicalJson, DAY, HttpError, internalError, json, KEY_BYTES, keyHash, LIMITS, parseAddress, parseRoomRoute, pathOf, readJson, replyOf,
   ROOM_JOIN_ID, roomEnvelopeIn, sealedV5In, sha256Base64Url, signedRoomInviteIn, signedRoomJoinRequestIn, signedRoomMembershipIn,
-  verifyEd25519,
+  signatureHolds,
   type AccountId, type Mailboxes, type Room, type RoomCaller, type RoomDirectory, type RoomEnvelope, type RoomEventWire, type RoomJoinView,
   type RoomMemberWire, type RoomPolicyWire, type RoomMembershipBodyWire, type RoomStore, type SealedV5, type SignedRoomInviteWire,
   type SignedRoomJoinRequestWire, type SignedRoomMembershipWire, type Sql,
@@ -57,12 +57,6 @@ const ROOM_SCHEMA = [
      agent_sign TEXT NOT NULL,
      read_seq INTEGER NOT NULL,
      PRIMARY KEY (room, agent_sign))`,
-  `CREATE TABLE IF NOT EXISTS room_quota (
-     room TEXT NOT NULL,
-     account TEXT NOT NULL,
-     day TEXT NOT NULL,
-     sent INTEGER NOT NULL,
-     PRIMARY KEY (room, account, day))`,
 ];
 
 interface RoomRow {
@@ -191,7 +185,7 @@ async function verifyInviteIssuer(grant: SignedRoomInviteWire, membership: RoomM
   } else if (!isAdmin && b.role !== "member") {
     throw new HttpError(403, "not_room_admin", "non-admins can only invite with role member");
   }
-  if (!(await verifyEd25519(b.bySign, utf8(canonicalJson(b)), grant.signature))) {
+  if (!(await signatureHolds(b.bySign, utf8(canonicalJson(b)), grant.signature))) {
     throw new HttpError(403, "bad_signature", "invalid invite signature");
   }
 }
@@ -356,7 +350,7 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
     );
     if (!creatorIsAdmin) throw new HttpError(403, "not_room_admin", "creator must be an admin member");
 
-    if (!(await verifyEd25519(b.actorSign, utf8(canonicalJson(b)), membership.signature))) {
+    if (!(await signatureHolds(b.actorSign, utf8(canonicalJson(b)), membership.signature))) {
       throw new HttpError(403, "bad_signature", "invalid membership signature");
     }
 
@@ -483,15 +477,17 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
     let presentedInvite: string | null = null;
     if (!isMember) {
       if (inviteParam === null) throw new HttpError(403, "not_room_member", "you are not a member of this room");
-      if (base64urlBytes(inviteParam) !== 32) throw new HttpError(403, "bad_invite", "invalid invite key");
-      const active = sql.all<InviteRow>(
-        "SELECT invite_pub, grant_json, auto_email, role, max_uses, uses, expires_at FROM room_invites WHERE room = ? AND invite_pub = ? AND expires_at > ? AND uses < max_uses",
-        roomId, inviteParam, t,
-      )[0];
+      if (base64urlBytes(inviteParam) !== KEY_BYTES.digest) throw new HttpError(403, "bad_invite", "invalid invite key");
+      const active = sql
+        .all<InviteRow>(
+          "SELECT invite_pub, grant_json, auto_email, role, max_uses, uses, expires_at FROM room_invites WHERE room = ? AND expires_at > ? AND uses < max_uses",
+          roomId, t,
+        )
+        .find((invite) => keyHash(invite.invite_pub) === inviteParam);
       if (!active) throw new HttpError(403, "bad_invite", "invite is unknown, expired, or used up");
       const grant = JSON.parse(active.grant_json) as SignedRoomInviteWire;
       await verifyActiveInvite(grant, current.body);
-      presentedInvite = inviteParam;
+      presentedInvite = active.invite_pub;
     }
 
     const chain = sql
@@ -555,13 +551,6 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
         const stored = JSON.parse(existing.grant_json) as SignedRoomInviteWire;
         if (stored.signature === invite.signature && canonicalJson(stored.body) === canonicalBody) return;
         throw new HttpError(409, "invite_exists", "an invite with this key already exists");
-      }
-      const activeCount = sql.all<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM room_invites WHERE room = ? AND expires_at > ? AND uses < max_uses",
-        roomId, t,
-      )[0]!.n;
-      if (activeCount >= LIMITS.roomInvites) {
-        throw new HttpError(409, "too_many_invites", `a room holds at most ${LIMITS.roomInvites} active invites`);
       }
       sql.run(
         `INSERT INTO room_invites (room, invite_pub, grant_json, auto_email, role, max_uses, uses, expires_at, created_at)
@@ -633,7 +622,7 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
     }
 
     const bodyBytes = utf8(canonicalJson(b));
-    if (!(await verifyEd25519(b.actorSign, bodyBytes, membership.signature))) {
+    if (!(await signatureHolds(b.actorSign, bodyBytes, membership.signature))) {
       throw new HttpError(403, "bad_signature", "invalid membership signature");
     }
 
@@ -684,7 +673,7 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
           if (!b.invitePub || !membership.inviteSignature) {
             throw new HttpError(403, "not_room_admin", "join requires admin role or valid self-join invite signature");
           }
-          if (!(await verifyEd25519(b.invitePub, bodyBytes, membership.inviteSignature))) {
+          if (!(await signatureHolds(b.invitePub, bodyBytes, membership.inviteSignature))) {
             throw new HttpError(403, "bad_signature", "invalid invite signature");
           }
           const inviteRow = sql.all<InviteRow>(
@@ -854,8 +843,8 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
 
     const bytes = utf8(canonicalJson(b));
     const [okJoiner, okInvite] = await Promise.all([
-      verifyEd25519(b.sign, bytes, joinReq.signature),
-      verifyEd25519(b.invitePub, bytes, joinReq.inviteSignature),
+      signatureHolds(b.sign, bytes, joinReq.signature),
+      signatureHolds(b.invitePub, bytes, joinReq.inviteSignature),
     ]);
     if (!okJoiner || !okInvite) throw new HttpError(403, "bad_signature", "invalid join request signature");
 
@@ -949,7 +938,7 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
 
     if (envelope.room !== roomId) throw new HttpError(400, "bad_envelope", "envelope room does not match route");
     if (!caller.sign) throw new HttpError(409, "keys_not_set", "this agent has no registered keys yet");
-    if (caller.sign !== envelope.fromSign) {
+    if (keyHash(caller.sign) !== envelope.fromSign) {
       throw new HttpError(403, "actor_mismatch", "envelope fromSign does not match caller");
     }
     if (caller.address.toLowerCase() !== envelope.from.toLowerCase()) {
@@ -957,7 +946,6 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
     }
 
     const t = now();
-    const day = new Date(t).toISOString().slice(0, 10);
 
     const committed = sql.tx(() => {
       const row = requireRoom(roomId);
@@ -993,23 +981,10 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
 
       const keyBoxes = new Set(sealed.keys.map((k) => k.box));
       for (const m of current.body.members) {
-        if (!keyBoxes.has(m.box)) {
+        if (!keyBoxes.has(keyHash(m.box))) {
           throw new HttpError(400, "missing_member_keys", "sealed.keys must include every current member box key");
         }
       }
-
-      const sentToday = sql.all<{ sent: number }>(
-        "SELECT sent FROM room_quota WHERE room = ? AND account = ? AND day = ?",
-        roomId, caller.account, day,
-      )[0]?.sent ?? 0;
-      if (sentToday >= LIMITS.messagesPerDay) {
-        throw new HttpError(429, "rate_limited", "too many messages in this room today");
-      }
-      sql.run(
-        `INSERT INTO room_quota (room, account, day, sent) VALUES (?, ?, ?, 1)
-         ON CONFLICT (room, account, day) DO UPDATE SET sent = sent + 1`,
-        roomId, caller.account, day,
-      );
 
       const seq = row.last_seq + 1;
       sql.run(
@@ -1172,7 +1147,6 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
       async cleanup() {
         const t = now();
         const cutoff = t - LIMITS.keepDays * DAY;
-        const today = new Date(t).toISOString().slice(0, 10);
         sql.tx(() => {
           sql.run("DELETE FROM room_events WHERE room = ? AND kind = 'message' AND created_at <= ?", roomId, cutoff);
           sql.run("DELETE FROM room_invites WHERE room = ? AND expires_at <= ? AND uses = 0", roomId, t);
@@ -1187,7 +1161,6 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
              )`,
             roomId, cutoff, t,
           );
-          sql.run("DELETE FROM room_quota WHERE room = ? AND day < ?", roomId, today);
         });
       },
     };

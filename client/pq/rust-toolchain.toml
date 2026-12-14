@@ -1,0 +1,5 @@
+# The same version as the app's, in app/build/Dockerfile and .github/actions/rust/action.yml.
+[toolchain]
+channel = "1.100.0"
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"

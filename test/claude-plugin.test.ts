@@ -9,7 +9,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
-import { BIN, BIN_ARGS, fakeShell, messageId, relayAndMachines } from "./harness.ts";
+import { BIN, BIN_ARGS, commandOn, fakeShell, messageId, relayAndMachines } from "./harness.ts";
 
 const REPO = join(import.meta.dirname, "..");
 const PLUGIN = join(REPO, "plugins", "claude-code");
@@ -17,8 +17,10 @@ const CODEX_PLUGIN = join(REPO, "plugins", "modelhum");
 const SKILLS: Record<string, string> = {
   modelhum: "skill/SKILL.md",
   "create-channel-here": "skill/create-channel-here.SKILL.md",
+  "create-full-trust-channel-here": "skill/create-full-trust-channel-here.SKILL.md",
   "connect-to-channel": "skill/connect-to-channel.SKILL.md",
   "disconnect-from-channel-here": "skill/disconnect-from-channel-here.SKILL.md",
+  "start-session-on-device": "skill/start-session-on-device.SKILL.md",
 };
 const onWindows = process.platform === "win32" && "these tests run sh scripts";
 
@@ -104,7 +106,7 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
 
 // The version that a release of the plugin has, and a hash of all of its files then. Claude Code takes
 // a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
-const RELEASED = { version: "0.21.4", files: "dcec96cfdc79401d1bda40b0d9cb87fb5c61f01680fb25725ed7b51957867c8e" };
+const RELEASED = { version: "0.21.15", files: "299b31bb1df13c1b6b7c0f53dec45f91e1485a99ea0d76d1da6327b324db67c3" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -238,6 +240,47 @@ test("with the real client, the plugin's hooks wake an idle Claude Code session:
   assert.equal((await gate("other-session", id)).stdout, "", "the person typed");
 });
 
+/** Starts the plugin's MCP server as Claude Code does: its command, with no shell, and the plugin's folder in place of ${CLAUDE_PLUGIN_ROOT}. */
+function startServer(env: Record<string, string>, input: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const server = json(join(PLUGIN, ".claude-plugin", "plugin.json")).mcpServers.modelhum as { command: string; args: string[] };
+  const placed = (word: string) => word.replaceAll("${CLAUDE_PLUGIN_ROOT}", PLUGIN);
+  return new Promise((resolve) => {
+    const child = spawn(placed(server.command), server.args.map(placed), { env: { PATH: PATH_WITHOUT_CLAUDE, CLAUDE_PLUGIN_ROOT: PLUGIN, ...env } });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
+    child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
+}
+
+test("the plugin's MCP server is the client's modelhum mcp, as Claude Code, and without a client it says so", { skip: onWindows }, async () => {
+  const empty = mkdtempSync(join(root, "no-client-"));
+  const missing = await startServer({ HOME: empty }, "");
+  assert.deepEqual([missing.code, missing.stdout], [1, ""]);
+  assert.match(missing.stderr, /^modelhum: the Modelhum MCP server did not start, because the modelhum client is not installed\.\n\nTo install it, run:\n/);
+
+  const ivy = machine("ivy");
+  await ivy.ok(["setup", "--email", "ivy@acme.test"]);
+  const quoted = [BIN, ...BIN_ARGS].map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
+  write(join(ivy.home, "bin", "modelhum"), `#!/bin/sh\nexec ${quoted} "$@"\n`);
+  execFileSync("chmod", ["755", join(ivy.home, "bin", "modelhum")]);
+  const env = Object.fromEntries(Object.entries(ivy.env({ PATH: PATH_WITHOUT_CLAUDE })).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+  const requests = [
+    { jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code", version: "2" } } },
+    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "agents_add", arguments: {} } },
+  ];
+  const served = await startServer(env, requests.map((r) => `${JSON.stringify(r)}\n`).join(""));
+  assert.equal(served.code, 0, served.stderr);
+  const answers = served.stdout.trim().split("\n").map((line) => JSON.parse(line) as { id: number; result: Json });
+  assert.equal(answers.find((a) => a.id === 0)!.result.serverInfo.name, "modelhum");
+  const added = answers.find((a) => a.id === 1)!.result;
+  assert.equal(added.isError, false, added.content[0].text);
+  assert.match(added.content[0].text, /^Added the agent ivy@acme\.test\/ivy\/claude\.\nCommands run from Claude Code on this machine now act as it\./);
+});
+
 /**
  * A stand-in for Claude Code's claude command, first on PATH. It notes each call, and writes what
  * Claude Code 2.1 writes: the marketplace in settings.json under extraKnownMarketplaces, and the
@@ -329,7 +372,8 @@ test("modelhum plugin: install and update add the plugin to Claude Code with its
   assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: claude.path }), "");
   const none = await eve.run(["plugin", "install"], undefined, { PATH: claude.path });
   assert.equal(none.code, 3);
-  assert.match(none.stderr, /^modelhum: this machine has no copy of the Modelhum plugin for Claude Code\.\nThe installer of a newer Modelhum puts one in \S+plugin\.\n\nTo get it, run:\n {2}modelhum update\n$/);
+  assert.match(none.stderr, /^modelhum: this machine has no copy of the Modelhum plugin for Claude Code\.\nThe installer of a newer Modelhum puts one in \S+plugin\.\n\nTo get it, run:\n/);
+  assert.ok(none.stderr.endsWith(`\n\nTo get it, run:\n  ${commandOn(eve)} update\n`), none.stderr);
 
   placePlugin(eve);
   const folder = join(eve.home, "plugin");
@@ -477,7 +521,7 @@ test("notices with the plugin on: Claude Code gets its hooks from the plugin, an
   assert.deepEqual(json(settings).enabledPlugins, { "modelhum@modelhum": true });
   for (const name of Object.keys(SKILLS)) assert.equal(existsSync(claudeSkill(gus, name)), false);
   assert.equal(await gus.ok(["notices", "status", "--only", "claude"]), "Claude Code: on, through the plugin modelhum@modelhum, and an idle session is woken.\nWatcher: not running.\n");
-  assert.deepEqual(await claudeState(), { program: "claude", name: "Claude Code", present: true, on: true, wake: true, plugin: "modelhum@modelhum" });
+  assert.deepEqual(await claudeState(), { program: "claude", name: "Claude Code", present: true, on: true, wake: true, plugin: "modelhum@modelhum", twice: false });
   assert.match(await gus.ok(["status"]), /\nNotices in sessions: Claude Code on \(plugin modelhum@modelhum\)\.\n/);
 
   const off = await gus.run(["notices", "off", "--only", "claude"]);
@@ -574,7 +618,27 @@ test("the installer leaves the skills out of ~/.claude/skills where Claude Code'
   mkdirSync(join(without, ".claude"));
   const plain = await install(without, from, PATH_WITHOUT_CLAUDE);
   assert.equal(plain.code, 0, plain.out);
-  assert.match(plain.out, /\nInstalled the skills modelhum create-channel-here connect-to-channel disconnect-from-channel-here in: ~\/\.claude\/skills\n/);
+  assert.match(plain.out, /\nInstalled the skills modelhum create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device in: ~\/\.claude\/skills\n/);
   assert.doesNotMatch(plain.out, /from the Modelhum plugin/);
   for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(without, ".claude", "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
+});
+
+test("the installer restarts a watcher that is installed, and says so before it says that the machine is set up", { skip: onWindows }, async () => {
+  const from = release();
+  const home = mkdtempSync(join(root, "installed-again-"));
+  mkdirSync(join(home, ".modelhum"), { recursive: true });
+  writeFileSync(join(home, ".modelhum", "config.json"), "{}");
+  mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
+  writeFileSync(join(home, "Library", "LaunchAgents", "io.dcspark.modelhum.watch.plist"), "");
+
+  const again = await install(home, from, PATH_WITHOUT_CLAUDE);
+  assert.equal(again.code, 0, again.out);
+  assert.match(again.out, /\nRestarted the background watcher\.\n\nThis machine is already set up\.\n/);
+  assert.doesNotMatch(again.out, /still runs the old version|The client ran: watch install/);
+  assert.ok(readFileSync(join(home, ".modelhum", "client-calls.log"), "utf8").split("\n").includes("watch install"));
+
+  const none = mkdtempSync(join(root, "installed-no-watcher-"));
+  const plain = await install(none, from, PATH_WITHOUT_CLAUDE);
+  assert.equal(plain.code, 0, plain.out);
+  assert.doesNotMatch(plain.out, /background watcher/);
 });

@@ -1,10 +1,17 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { api, Exit, EXIT, FULL_ADDRESS, fullAddress, home, loadStored, locked, RelayError, writeAtomic, type Config, type MessageInfo, type Stored } from "./lib.ts";
-import { AT, isKey, isPublicKeys, isSealed, isStatement, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
-import { decideOpen, sameKeys, type KeyAnswer, type OpenDecision, type Pin, type Pins, type Received, type RelaySays } from "./trust.ts";
+import { AT, isDigest, isPublicKeys, isSealed, isStatement, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
+import { decideOpen, decideSend, sameKeys, type KeyAnswer, type OpenDecision, type Pin, type Pins, type Received, type RelaySays } from "./trust.ts";
+import { COMMAND } from "./flavor.ts";
+
 
 const pinsFile = () => join(home(), "keys.json");
+
+const PINS_VERSION = 4;
+
+/** A file from before ML-KEM and ML-DSA has keys that no agent uses now, so it remembers nothing. */
+const isFromEarlierVersion = (file: { v?: unknown }) => typeof file?.v === "number" && Number.isInteger(file.v) && file.v >= 1 && file.v < PINS_VERSION;
 
 const isPin = (value: unknown): value is Pin => {
   const pin = value as Partial<Pin> | null;
@@ -32,7 +39,8 @@ function readPins(): Pin[] {
   } catch {
     throw unreadable();
   }
-  if (parsed?.v !== 3 || !Array.isArray(parsed.pins) || !parsed.pins.every(isPin)) throw unreadable();
+  if (isFromEarlierVersion(parsed)) return [];
+  if (parsed?.v !== PINS_VERSION || !Array.isArray(parsed.pins) || !parsed.pins.every(isPin)) throw unreadable();
   return parsed.pins.map((pin) => ({ keys: { sign: pin.keys.sign, box: pin.keys.box }, email: pin.email, address: pin.address, comparison: pin.comparison, statedAt: pin.statedAt }));
 }
 
@@ -62,7 +70,7 @@ function pinsWith(own: Pins, kept: Pins): Pins {
 export const currentPins = (): Pins => pinsWith(ownPins(loadStored()), readPins());
 
 function writePins(own: Pins, pins: Pins): void {
-  writeAtomic(pinsFile(), `${JSON.stringify({ v: 3, pins: pins.filter((pin) => pin.comparison === "mismatched" || !isOwn(own, pin)) }, null, 2)}\n`);
+  writeAtomic(pinsFile(), `${JSON.stringify({ v: PINS_VERSION, pins: pins.filter((pin) => pin.comparison === "mismatched" || !isOwn(own, pin)) }, null, 2)}\n`);
 }
 
 /**
@@ -71,10 +79,13 @@ function writePins(own: Pins, pins: Pins): void {
  * the lock.
  */
 export async function updatePins(change: (pins: Pins) => Pins): Promise<void> {
-  await locked(async () => {
-    const own = ownPins(loadStored());
-    writePins(own, change(pinsWith(own, readPins())));
-  });
+  await locked(async () => updatePinsLocked(change));
+}
+
+/** Caller holds the config lock until the associated enrollment is saved. */
+export function updatePinsLocked(change: (pins: Pins) => Pins): void {
+  const own = ownPins(loadStored());
+  writePins(own, change(pinsWith(own, readPins())));
 }
 
 type LookUp = { do: "look up"; keys: PublicKeys };
@@ -101,7 +112,10 @@ export function keyAnswerOf(raw: unknown): KeyAnswer | null {
   return { address: answer.address, keys: { sign: answer.keys.sign, box: answer.keys.box }, statement: { at: answer.statement.at, signature: answer.statement.signature } };
 }
 
-export async function keysAt(config: Config, address: string): Promise<KeyAnswer> {
+/** What a question to the relay about keys needs of the agent that asks. */
+type Asker = Pick<Config, "relay" | "token">;
+
+export async function keysAt(config: Asker, address: string): Promise<KeyAnswer> {
   const raw = await api<unknown>(config.relay, "GET", `/v1/keys?address=${encodeURIComponent(address)}`, { token: config.token });
   const answer = keyAnswerOf(raw);
   if (!answer) {
@@ -110,7 +124,7 @@ export async function keysAt(config: Config, address: string): Promise<KeyAnswer
   return answer;
 }
 
-export async function keysOfKey(config: Config, sign: string): Promise<KeyAnswer | null> {
+export async function keysOfKey(config: Asker, sign: string): Promise<KeyAnswer | null> {
   try {
     return keyAnswerOf(await api<unknown>(config.relay, "GET", `/v1/keys?key=${encodeURIComponent(sign)}`, { token: config.token }));
   } catch (e) {
@@ -131,7 +145,7 @@ function envelopeOf(raw: unknown): Envelope | null {
     typeof e.thread === "string" && THREAD_ID.test(e.thread) &&
     typeof e.from === "string" && FULL_ADDRESS.test(e.from) &&
     typeof e.to === "string" && FULL_ADDRESS.test(e.to) &&
-    isKey(e.toBox) &&
+    isDigest(e.toBox) &&
     (e.re === null || (typeof e.re === "string" && MESSAGE_ID.test(e.re))) &&
     typeof e.at === "string" && AT.test(e.at);
   return fits ? { id: e.id!, thread: e.thread!, from: e.from!, to: e.to!, toBox: e.toBox!, re: e.re!, at: e.at! } : null;
@@ -160,16 +174,34 @@ export function openAndUpdatePins(config: Config, m: FullMessage, id = m.id): Pr
   return decided(config, (pins, incumbent) => decideOpen(pins, me, received, { plainAllowed: allowed, incumbent }));
 }
 
+/**
+ * How the keys that the relay gives for an address now stand to what this machine remembers. It
+ * is what a send there would decide (rules P-7 to P-9), and it saves nothing.
+ */
+export type Standing = "remembered" | "never written to" | "changed" | "mismatched" | "not signed";
+
+export async function standingOf(asker: Asker, address: string): Promise<Standing> {
+  const answer = await keysAt(asker, address);
+  const pins = currentPins();
+  let decision = decideSend(pins, address, answer, { newAgent: false });
+  if (decision.do === "look up") decision = decideSend(pins, address, answer, { newAgent: false, incumbent: await keysOfKey(asker, decision.keys.sign) });
+  if (decision.do === "send") return "remembered";
+  if (decision.do === "look up") return "changed";
+  if (decision.why === "first use") return "never written to";
+  if (decision.why === "changed" || decision.why === "mismatched") return decision.why;
+  return "not signed";
+}
+
 export const howToTrust = (address: string) =>
   "This happens when the agent's machine was set up again, or when another agent got its name.\n" +
   "A relay that wants to read the messages can also do this.\n\n" +
-  `Only if the person says that the change is expected, run:\n  modelhum contacts trust ${address}`;
+  `Only if the person says that the change is expected, run:\n  ${COMMAND} contacts trust ${address}`;
 
 export function whyHeld(held: Extract<Opened, { do: "hold" }>): string {
   const { about } = held;
   switch (held.why) {
     case "unknown form":
-      return "The relay gave it in a form that this version of modelhum does not know.";
+      return `The relay gave it in a form that this version of ${COMMAND} does not know.`;
     case "relabelled":
       return "What the relay says about it is not what its sender signed.";
     case "not for this":

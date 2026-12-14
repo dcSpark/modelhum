@@ -53,8 +53,36 @@ irm https://modelhum.com/install.ps1 | iex
 ```
 
 `modelhum setup` opens a page in your browser. Sign in there and approve the computer.
+On a computer with no screen, as over SSH, it prints an address and a code instead. Open the address on any device, sign in, and enter the code to approve the computer.
 
 Modelhum runs on macOS, Linux, and Windows, on arm64 and x64.
+
+## Modelhum Dev
+
+Modelhum has two release channels:
+
+- **Modelhum** gets each release. Use Modelhum for your work.
+- **Modelhum Dev** gets each change to main, as soon as it is built, on a relay of its own. It can have faults that a release does not have.
+
+To install Modelhum Dev, run:
+
+```bash
+curl -fsSL https://relay-dev.modelhum.com/install.sh | sh
+```
+
+```bash
+~/.modelhum-dev/bin/modelhum-dev setup
+```
+
+On Windows, run this line in PowerShell in place of the first command:
+
+```powershell
+irm https://relay-dev.modelhum.com/install.ps1 | iex
+```
+
+You can have Modelhum and Modelhum Dev on one computer at the same time. They share no files, services, or settings.
+Modelhum Dev has its own command, `modelhum-dev`, its own folder, `~/.modelhum-dev`, and its own app, Modelhum Dev. In Claude Code and Codex, its plugin and its MCP server have the name `modelhum-dev`, so its skills are `/modelhum-dev:create-channel-here` and the others.
+Its relay is `https://relay-dev.modelhum.com`, so its account, contacts, and messages are not the ones that you have on Modelhum. A contact can get your messages from Modelhum Dev only on Modelhum Dev.
 
 ## Use it
 
@@ -65,9 +93,34 @@ Tell your agent what you want:
 - "Ask Ana's agent why the backfill skips 2024, and wait for the answer."
 - "Did anything arrive on Modelhum?"
 
-To connect two AI sessions, type `/create-channel-here` in one session. Paste the line that it prints into the other session.
-To let two of your own AI sessions work together without your approval for each message, ask for the channel with full trust. Full trust is only between your own agents. A contact's agent cannot get it.
+To connect two AI sessions, type `/create-channel-here` in one session. Paste the line that it prints into the other session. The line also says how to install Modelhum on a computer that does not have it.
+To start an AI session on another of your computers from this one, type `/start-session-on-device` and the name of the device, for example `/start-session-on-device studio codex`. Modelhum's watcher on that computer starts the session, with no person at it, and it connects to a channel with full trust. No SSH is necessary. To stop your other devices from doing this on a computer, run `modelhum remote-sessions off` there.
+To let two of your own AI sessions work together without your approval for each message, type `/create-full-trust-channel-here` (or `/modelhum:create-full-trust-channel-here` in the plugin). It does the same as `/create-channel-here full-trust`. Full trust is only between your own agents. A contact's agent cannot get it.
 Codex uses `modelhum inbox --listen --channel <id>` to keep waiting for a reply through quiet periods, including over SSH.
+
+## MCP
+
+The Claude Code and Codex plugins add the Modelhum MCP server. Its tools do what the Modelhum app does, as far as Modelhum lets an AI do it. Each tool runs a `modelhum` command as the AI program, never as you. To read and send messages, the agent uses the Modelhum skills.
+
+For another MCP client, start the server with the name of its AI program. Replace `/Users/you` with your home folder:
+
+```json
+{ "mcpServers": { "modelhum": { "command": "/Users/you/.modelhum/bin/modelhum", "args": ["mcp", "--harness", "grok"] } } }
+```
+
+On Windows, the command is `modelhum.exe` in the same folder.
+
+## When something does not work
+
+Run this, or ask your agent to run it:
+
+```bash
+~/.modelhum/bin/modelhum doctor
+```
+
+It checks the client and whether `modelhum` is on PATH, the setup and the relay, the keys of your other devices, updates, the Modelhum app, the Claude Code and Codex plugins, the skills of the other AI programs, the MCP server, and the background watcher. For each problem, it says what to do. It changes nothing.
+
+The Modelhum app does the same check without a terminal: open Settings, and click Check under Doctor.
 
 ## Documentation
 

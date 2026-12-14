@@ -34,6 +34,7 @@ import {
   type ValidatableRoomEvent,
 } from "../client/src/rooms.ts";
 import {
+  keyHash,
   atOf,
   newAgentKeys,
   newId,
@@ -769,7 +770,7 @@ function replayStep(real: RealRoom, before: ModelState, after: ModelState, where
         epoch: staleEpoch,
         membersHash: membersHash(staleEntry.body.members),
         from: sender.address,
-        fromSign: sender.keys.sign.public,
+        fromSign: keyHash(sender.keys.sign.public),
         re: null,
         at: nextTimestamp(real),
       };
@@ -1005,7 +1006,7 @@ function replayStep(real: RealRoom, before: ModelState, after: ModelState, where
           epoch: current.epoch,
           membersHash: membersHash(current.members),
           from: sender.address,
-          fromSign: sender.keys.sign.public,
+          fromSign: keyHash(sender.keys.sign.public),
         },
       };
       const streamCheck = validateEventStreamOrder({

@@ -281,7 +281,7 @@ async function step(world: World, codes: Map<number, Code>, links: Map<number, {
     // The agent that makes a code has keys, which sign the approval of the machine that joins with it.
     case "invite": {
       await keyed(world, p.maker);
-      const secret = randomBytes(16).toString("base64url");
+      const secret = randomBytes(32).toString("base64url");
       const answer = await call("/v1/agents/invites", tokens.get(p.maker)!, { id: inviteId(secret), ...(p.device === "" ? {} : { device: p.device }), ...(p.picked && p.device === "" ? { minutes: null } : {}) });
       const made = p.device === "" ? after.invites.find((x) => !before.invites.some((y) => y.n === x.n)) : after.invites.find((x) => x.device === p.device);
       if (answer.status === 201) codes.set(made!.n, { secret, id: inviteId(secret) });

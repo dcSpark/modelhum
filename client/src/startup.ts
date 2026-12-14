@@ -16,6 +16,7 @@ import { closeSync, existsSync, mkdirSync, openSync, rmSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { Exit, EXIT, unmarked, writeAtomic } from "./lib.ts";
+import { COMMAND, FLAVOR } from "./flavor.ts";
 
 /** Something that starts at login. */
 export interface AtLogin {
@@ -32,10 +33,7 @@ export interface AtLogin {
   uninstall(): boolean;
 }
 
-const WATCH_LABEL = "io.dcspark.modelhum.watch";
-const WATCH_UNIT = "modelhum-watch.service";
-const APP_LABEL = "io.dcspark.modelhum.menu";
-const APP_ENTRY = "io.dcspark.modelhum.desktop";
+const { watchLabel: WATCH_LABEL, watchUnit: WATCH_UNIT, appLabel: APP_LABEL, appEntry: APP_ENTRY } = FLAVOR;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const dry = () => Boolean(process.env.MODELHUM_SERVICE_DRY_RUN);
@@ -170,7 +168,7 @@ function systemdUnit(command: string[]): string {
   const quote = (part: string) => `"${part.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
   const env = process.env.MODELHUM_HOME ? `Environment=${quote(`MODELHUM_HOME=${process.env.MODELHUM_HOME}`)}\n` : "";
   return `[Unit]
-Description=Modelhum watcher: learns about new messages and shows a notification
+Description=${FLAVOR.app} watcher: learns about new messages and shows a notification
 After=network-online.target
 
 [Service]
@@ -290,17 +288,17 @@ export function watcherAtLogin(command: string[], log: string, stop: () => void)
     // cmd sends what it prints to the log. cmd /s /c takes the line between the outer quotes as it is.
     const home = process.env.MODELHUM_HOME ? `set "MODELHUM_HOME=${process.env.MODELHUM_HOME}" && ` : "";
     const line = `conhost.exe --headless cmd.exe /d /s /c "${home}${watch.map(windowsQuote).join(" ")} >> ${windowsQuote(log)} 2>&1"`;
-    return runValue("ModelhumWatch", line, apart, stop);
+    return runValue(FLAVOR.watchRunValue, line, apart, stop);
   }
-  throw new Exit(EXIT.refused, "the background watcher works only on macOS, Linux and Windows.\nOn other systems, keep modelhum watch open in a terminal.");
+  throw new Exit(EXIT.refused, `the background watcher works only on macOS, Linux and Windows.\nOn other systems, keep ${COMMAND} watch open in a terminal.`);
 }
 
 /** The Modelhum app, opened at login in the tray only. `program` is the app's program on this machine. */
 export function appAtLogin(program: string): AtLogin {
   const background = [program, "--background"];
   if (platform() === "darwin") return launchd(APP_LABEL, () => launchdPlist(APP_LABEL, background, "  <key>ProcessType</key>\n  <string>Interactive</string>\n"));
-  if (platform() === "win32") return runValue("Modelhum", windowsAppLine(background, process.env.MODELHUM_HOME), () => startApart(background));
-  return autostart(APP_ENTRY, "Modelhum", background);
+  if (platform() === "win32") return runValue(FLAVOR.appRunValue, windowsAppLine(background, process.env.MODELHUM_HOME), () => startApart(background));
+  return autostart(APP_ENTRY, FLAVOR.app, background);
 }
 
 /**

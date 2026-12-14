@@ -1,0 +1,132 @@
+name: Dev
+
+# For each push to main: builds Modelhum Dev for each system, signs and tests it, deploys the dev
+# relay at the commit, puts the files on R2 under a tag of their own, and points "dev/latest" at
+# that tag. Installed Modelhum Dev clients update to it. Production does not change: Release
+# gives production a release, for a tag. See RELEASING.md.
+#
+# A build of main has the version <next>-dev.<run number>, where <next> is the newest release tag
+# with its minor number one higher: after v0.43.0, v0.44.0-dev.57. It is not a git tag and has no
+# GitHub release. Its files are only on R2, and for 14 days in the run.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push replaces a build that has not finished. "dev/latest" moves last, so a build that
+# stops leaves Modelhum Dev on the build before it.
+concurrency:
+  group: dev
+  cancel-in-progress: true
+
+env:
+  # GitHub Actions does not pass this to build.yml, which this workflow calls. It sets its own.
+  MODELHUM_SENTRY_DSN: "off"
+
+jobs:
+  version:
+    name: Name the build
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: version
+        env:
+          RUN: ${{ github.run_number }}
+        run: |
+          newest=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          newest="${newest:-v0.0.0}"
+          major=$(echo "${newest#v}" | cut -d. -f1)
+          minor=$(echo "${newest#v}" | cut -d. -f2)
+          version="$major.$((minor + 1)).0-dev.$RUN"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "::notice::This build is Modelhum Dev $version. The newest release is $newest."
+
+  # Each target as Release builds them. See build.yml.
+  build:
+    name: Build
+    needs: version
+    uses: ./.github/workflows/build.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      ref: ${{ github.sha }}
+      version: ${{ needs.version.outputs.version }}
+      relay: https://relay-dev.modelhum.com
+      client-dsn: ${{ vars.MODELHUM_CLIENT_SENTRY_DSN }}
+      app-dsn: ${{ vars.MODELHUM_APP_SENTRY_DSN }}
+      sign: true
+      client-tests: true
+      keep-days: 14
+      flavors: '["dev"]'
+      targets: >-
+        [{"target":"darwin-arm64","runner":"macos-latest","native":true},
+         {"target":"darwin-x64","runner":"macos-latest","native":false},
+         {"target":"linux-x64","runner":"ubuntu-latest","native":true},
+         {"target":"linux-arm64","runner":"ubuntu-24.04-arm","native":true},
+         {"target":"windows-x64","runner":"ubuntu-latest","native":false},
+         {"target":"windows-arm64","runner":"ubuntu-latest","native":false}]
+
+  pack:
+    name: Pack the build
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/own-home
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/files
+          pattern: modelhum-dev-*
+          merge-multiple: true
+      - name: Add the skills, the plugin, the installers, and checksums
+        env:
+          FILES: ${{ runner.temp }}/files
+        run: |
+          cp install.sh install.ps1 "$FILES/"
+          MODELHUM_FLAVOR=dev sh build-plugin.sh --release "$FILES"
+          cd "$FILES"
+          sha256sum -- * > checksums.txt
+          cat checksums.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/files
+          retention-days: 14
+          if-no-files-found: error
+
+  relay:
+    name: Deploy the dev relay
+    needs: pack
+    uses: ./.github/workflows/relay-deploy.yml
+    secrets: inherit
+    permissions:
+      contents: read
+    with:
+      flavor: dev
+      ref: ${{ github.sha }}
+
+  downloads:
+    name: Put the build on R2
+    needs: [version, pack, relay]
+    uses: ./.github/workflows/downloads.yml
+    secrets: inherit
+    with:
+      tag: v${{ needs.version.outputs.version }}
+      flavor: dev
+      from-run: true

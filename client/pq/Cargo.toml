@@ -1,0 +1,21 @@
+[package]
+name = "modelhum-pq"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "ML-KEM-768 and ML-DSA-65 from libcrux, for the Modelhum client to call as WebAssembly."
+license = "MIT OR Apache-2.0"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["mlkem768"] }
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

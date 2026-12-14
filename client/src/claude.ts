@@ -11,6 +11,7 @@ import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:f
 import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
 import { MARKETPLACE, onPath, PLUGIN } from "./codex.ts";
+import { FLAVOR, SKILLS, skillFolder } from "./flavor.ts";
 
 export const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 // The profile that CLAUDE_CONFIG_DIR selects has its own skills, so another profile's stay as they are.
@@ -64,30 +65,34 @@ export const claudePluginOn = (): string | null => {
 };
 
 // open-channel is a skill of earlier versions, which a loose copy may still have.
-const SKILL_NAMES = ["modelhum", "create-channel-here", "connect-to-channel", "disconnect-from-channel-here", "open-channel"];
+const SKILL_NAMES = [...SKILLS.map(({ name }) => name), "open-channel"].map((name) => skillFolder(FLAVOR, name));
 
-export function tidyClaudeSkills(): string | null {
-  if (!claudePluginOn()) return null;
-  let dropped = false;
-  for (const name of SKILL_NAMES) {
-    const folder = join(claudeSkills(), name);
-    const file = join(folder, "SKILL.md");
+/** The Modelhum skills that are files in Claude Code's skills folder, each a SKILL.md whose front matter has a Modelhum skill's name. */
+export function claudeSkillFiles(): string[] {
+  return SKILL_NAMES.flatMap((name) => {
+    const file = join(claudeSkills(), name, "SKILL.md");
     let text: string;
     try {
       text = readFileSync(file, "utf8");
     } catch {
-      continue;
+      return [];
     }
-    if (!new RegExp(`^---\\r?\\n(?:.*\\r?\\n)*?name:\\s*["']?${name}["']?\\s*\\r?\\n`).test(text)) continue;
+    return new RegExp(`^---\\r?\\n(?:.*\\r?\\n)*?name:\\s*["']?${name}["']?\\s*\\r?\\n`).test(text) ? [file] : [];
+  });
+}
+
+export function tidyClaudeSkills(): string | null {
+  if (!claudePluginOn()) return null;
+  const files = claudeSkillFiles();
+  for (const file of files) {
     rmSync(file, { force: true });
-    dropped = true;
     try {
-      if (readdirSync(folder).length === 0) rmdirSync(folder);
+      if (readdirSync(dirname(file)).length === 0) rmdirSync(dirname(file));
     } catch {
       // Another file stays in the folder, or the folder is gone.
     }
   }
-  return dropped ? claudeSkills() : null;
+  return files.length > 0 ? claudeSkills() : null;
 }
 
 /**

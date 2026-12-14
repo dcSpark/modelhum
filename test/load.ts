@@ -4,7 +4,7 @@ import http from "node:http";
 import http2 from "node:http2";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { LIMITS, SEALED_BYTES } from "../relay/src/core.ts";
+import { KEY_BYTES, keyHash, SEALED_BYTES } from "../relay/src/core.ts";
 
 export type Mode = "healthz" | "unknown-token" | "send" | "cycle";
 
@@ -60,7 +60,7 @@ interface Account {
   reader?: Account;
 }
 
-const PROTOCOL = { "modelhum-protocol": "4" };
+const PROTOCOL = { "modelhum-protocol": "5" };
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 export const ulid = (): string => Array.from(randomBytes(26), (b) => CROCKFORD[b & 31]).join("");
@@ -71,18 +71,19 @@ export function messageBody(from: string, to: string, toBox: string, text: strin
   const id = `msg_${ulid()}`;
   const json = JSON.stringify({
     sealed: { v: 4, nonce: b64(SEALED_BYTES.nonce), text, keyTo: b64(SEALED_BYTES.key), keyFrom: b64(SEALED_BYTES.key), signature: b64(SEALED_BYTES.signature) },
-    envelope: { id, thread, from, to, toBox, re, at: at() },
+    envelope: { id, thread, from, to, toBox: keyHash(toBox), re, at: at() },
   });
   return { id, thread, json };
 }
 
 export function keysBody(): { box: string; json: string } {
-  const keys = { sign: b64(32), box: b64(32) };
-  return { box: keys.box, json: JSON.stringify({ keys, statement: { at: at(), signature: b64(64) } }) };
+  const keys = { sign: b64(KEY_BYTES.sign), box: b64(KEY_BYTES.box) };
+  return { box: keys.box, json: JSON.stringify({ keys, statement: { at: at(), signature: b64(SEALED_BYTES.signature) } }) };
 }
 
 let refusedStreams = 0;
 const REQUEST_TIMEOUT_MS = 30_000;
+const SENDS_PER_ACCOUNT = 200;
 
 function client(base: URL): { call: Call; close: () => void } {
   if (base.protocol !== "https:") {
@@ -233,11 +234,11 @@ export async function runLoad(options: LoadOptions): Promise<Step[]> {
       const keys = keysBody();
       const set = await call("POST", "/v1/agents/keys", headers, keys.json);
       if (set.status !== 200) throw new Error(`keys ${i}: ${set.status} ${set.text.slice(0, 200)}`);
-      return { headers, email, address: `${email}/lt/a`, box: keys.box, left: LIMITS.messagesPerDay };
+      return { headers, email, address: `${email}/lt/a`, box: keys.box, left: SENDS_PER_ACCOUNT };
     };
     const accounts: Account[] = [];
     if (options.mode === "send" || options.mode === "cycle") {
-      const sends = Math.ceil(options.ratesPerSecond.reduce((sum, rate) => sum + Math.ceil(rate * options.seconds), 0) / LIMITS.messagesPerDay) + 1;
+      const sends = Math.ceil(options.ratesPerSecond.reduce((sum, rate) => sum + Math.ceil(rate * options.seconds), 0) / SENDS_PER_ACCOUNT) + 1;
       const needed = options.between === "contacts" ? sends + (sends % 2) : sends;
       let next = 0;
       await Promise.all(Array.from({ length: Math.min(16, needed) }, async () => {
@@ -268,7 +269,7 @@ export async function runLoad(options: LoadOptions): Promise<Step[]> {
           return candidate;
         }
       }
-      throw new Error("every account has sent its messages for the day");
+      throw new Error("every account has sent its share of the messages");
     };
 
     const expected = { healthz: 200, "unknown-token": 401, send: 201, cycle: 201 }[options.mode];

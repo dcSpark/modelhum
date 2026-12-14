@@ -1,11 +1,12 @@
-import { createVerifier, TokenError, type Person } from "./clerk.ts";
+import { createVerifier, TokenError, webhookHolds, type Person } from "./clerk.ts";
 import {
   answerWithin, AT, agentHashOf, agentsView, agentView, base64urlBytes, bearerOf, CALL_DEADLINE_MS, checkProtocol, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, FIRST_AGENT, fullAddress,
-  HttpError, internalError, json, keysOf, LIMITS, NoAnswer, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, olderRelayLeft, sha256Hex, signsIn,
+  HOW_TO_UPDATE, HttpError, internalError, json, parseJsonObject, readText, KEY_BYTES, keysOf, LIMITS, NoAnswer, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, SEALED_BYTES, signatureHolds, olderRelayLeft, sha256Hex, signsIn,
   updateRequired, type AccountFacts, type AccountId, type Agent, type Directory, type FormerAgent, type Copy, type Mailboxes, type OwnAgent, type PublicAgent,
   type PublicKeys, type RelayOptions, type RoomDirectory, type Sql, type SqlValue, type Statement,
 } from "./core.ts";
 import { DOWNLOAD_PREFIX } from "./downloads.ts";
+import { clientOf } from "./flavor.ts";
 import { giveRecordsOwners } from "./mailbox.ts";
 import { installPrompts, landingHtml, landingText, linkHtml, PROCESSOR_HINTS, visitorOf, type PageFacts } from "./page.ts";
 
@@ -24,9 +25,8 @@ const INVITES_TABLE = `CREATE TABLE IF NOT EXISTS agent_invites (
      code_hash TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT, expires_at INTEGER, made_at INTEGER NOT NULL, maker TEXT NOT NULL)`;
 
 // A computer's request to join an account with an invite (rule A-13), which the invite's maker
-// approves or declines. sign and box are the public keys that the computer made for its agent,
-// and proof the HMAC of the request under the invite's secret, which only the maker's machine
-// can check. state is waiting, approved, or declined. An approved one holds what the computer
+// approves or declines. For encrypted invitations the existing proof column holds the sealed
+// request until approval. Legacy rows hold public keys and a proof. An approved row holds what the computer
 // collects once: the statement and signature of the approval, the signer's address and keys
 // as JSON, the new agent's id, and its token, which is kept only until then.
 const JOINS_TABLE = `CREATE TABLE IF NOT EXISTS join_requests (
@@ -61,6 +61,23 @@ const SCHEMA = [
      owner TEXT NOT NULL, peer TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (owner, peer))`,
 ];
 
+/** Each column of the directory that names an account, with its table. An account's deletion takes each row that names it. */
+const CLERK_WEBHOOK = "/clerk/webhook";
+
+const ACCOUNT_COLUMNS = [
+  ["agents", "account"],
+  ["former_agents", "account"],
+  ["agent_invites", "account"],
+  ["join_requests", "account"],
+  ["link_requests", "account"],
+  ["link_misses", "account"],
+  ["contact_requests", "from_account"],
+  ["contacts", "owner"],
+  ["contacts", "peer"],
+  ["copy_versions", "account"],
+  ["accounts", "id"],
+] as const;
+
 const OWN_COPY_TRIES = 3;
 
 export const INSTALLER_DOWNLOADS_LINE = 'DOWNLOADS="${MODELHUM_DOWNLOADS:-}"';
@@ -69,12 +86,17 @@ export const INSTALLER_RELAY_LINE = 'RELAY="${MODELHUM_RELAY:-}"';
 
 export const INSTALLER_SIGN_IN_LINE = 'SIGN_IN_RELAY="${MODELHUM_SIGN_IN_RELAY:-}"';
 
-/** The same two lines of install.ps1, the installer for Windows. */
+/** The flavor that the installer installs, which a relay serves as its own. */
+export const INSTALLER_FLAVOR_LINE = 'FLAVOR="${MODELHUM_FLAVOR:-production}"';
+
+/** The same lines of install.ps1, the installer for Windows. */
 export const WINDOWS_INSTALLER_DOWNLOADS_LINE = '$Downloads = if ($env:MODELHUM_DOWNLOADS) { $env:MODELHUM_DOWNLOADS } else { "" }';
 
 export const WINDOWS_INSTALLER_RELAY_LINE = '$Relay = if ($env:MODELHUM_RELAY) { $env:MODELHUM_RELAY } else { "" }';
 
 export const WINDOWS_INSTALLER_SIGN_IN_LINE = '$SignInRelay = if ($env:MODELHUM_SIGN_IN_RELAY) { $env:MODELHUM_SIGN_IN_RELAY } else { "" }';
+
+export const WINDOWS_INSTALLER_FLAVOR_LINE = '$Flavor = if ($env:MODELHUM_FLAVOR) { $env:MODELHUM_FLAVOR } else { "production" }';
 
 interface Account {
   id: string;
@@ -164,25 +186,12 @@ function base64url(bytes: Uint8Array): string {
   return btoa(s).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
-function fromBase64url(text: string): Uint8Array<ArrayBuffer> {
-  const plain = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
-  const bytes = new Uint8Array(plain.length);
-  for (let i = 0; i < plain.length; i++) bytes[i] = plain.charCodeAt(i);
-  return bytes;
-}
-
-/** Whether `signature` is the Ed25519 signature of the text by the holder of the sign key `key`, each in base64url. */
-async function ed25519Holds(key: string, text: string, signature: string): Promise<boolean> {
-  try {
-    const verifier = await crypto.subtle.importKey("raw", fromBase64url(key), { name: "Ed25519" }, false, ["verify"]);
-    return await crypto.subtle.verify({ name: "Ed25519" }, verifier, fromBase64url(signature), new TextEncoder().encode(text));
-  } catch {
-    return false;
-  }
-}
-
 /** An invite's id: the SHA-256 of the secret that its maker's client made, in lower-case hex (rule A-13). */
 const INVITE_ID = /^[0-9a-f]{64}$/;
+// Scope encrypted and legacy requests separately without changing the durable table layout.
+const HPKE_PREFIX = "hpke:";
+const encryptedId = (id: string) => HPKE_PREFIX + id;
+const publicId = (key: string) => key.startsWith(HPKE_PREFIX) ? key.slice(HPKE_PREFIX.length) : key;
 
 /** A computer's request to join an account. */
 const JOIN_ID = /^join_[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -231,16 +240,16 @@ function deviceIn(body: Record<string, unknown>): string {
 
 function parseKeys(raw: unknown): PublicKeys {
   const keys = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
-  if (base64urlBytes(keys.sign) !== 32 || base64urlBytes(keys.box) !== 32) {
-    throw new HttpError(400, "bad_keys", "keys are { sign, box }, each a public key of 32 bytes in base64url");
+  if (base64urlBytes(keys.sign) !== KEY_BYTES.sign || base64urlBytes(keys.box) !== KEY_BYTES.box) {
+    throw new HttpError(400, "bad_keys", "keys are { sign, box }, an ML-DSA-65 public key and an ML-KEM-768 public key, each in base64url");
   }
   return { sign: keys.sign as string, box: keys.box as string };
 }
 
 function statementIn(raw: unknown): Statement {
   const s = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
-  if (typeof s.at !== "string" || !AT.test(s.at) || base64urlBytes(s.signature) !== 64) {
-    throw new HttpError(400, "bad_statement", "statement is { at, signature }: the time it was signed, and an Ed25519 signature of 64 bytes in base64url");
+  if (typeof s.at !== "string" || !AT.test(s.at) || base64urlBytes(s.signature) !== SEALED_BYTES.signature) {
+    throw new HttpError(400, "bad_statement", "statement is { at, signature }: the time it was signed, and an ML-DSA-65 signature in base64url");
   }
   return { at: s.at, signature: s.signature as string };
 }
@@ -307,6 +316,10 @@ export function prepareDirectory(sql: Sql, steps = Infinity): boolean {
   for (const column of ["sign_key", "box_key", "machine"]) {
     if (!has(`SELECT ${column} FROM agents LIMIT 1`)) sql.run(`ALTER TABLE agents ADD COLUMN ${column} TEXT`);
   }
+  // Keys from before ML-DSA-65 and ML-KEM-768 have other sizes, and no client can use them. An
+  // agent whose keys are gone gives its new ones when its machine is up to date.
+  const chars = (bytes: number) => Math.ceil((bytes * 4) / 3);
+  sql.run("UPDATE agents SET sign_key = NULL, box_key = NULL, statement = NULL WHERE length(sign_key) <> ? OR length(box_key) <> ?", chars(KEY_BYTES.sign), chars(KEY_BYTES.box));
   for (const [column, type] of [["verified_at", "INTEGER"], ["clerk_sub", "TEXT"], ["terms_at", "INTEGER"]] as const) {
     if (!has(`SELECT ${column} FROM accounts LIMIT 1`)) sql.run(`ALTER TABLE accounts ADD COLUMN ${column} ${type}`);
   }
@@ -350,10 +363,32 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     lastCleanup = t;
   }
 
+  /** The copy calls to each mailbox that have not ended. The outbox stops waiting for a call at its deadline, but the call can still arrive later. */
+  const copying = new Map<AccountId, Set<Promise<unknown>>>();
+
+  async function sendCopy(target: AccountId, copy: Copy): Promise<void> {
+    const sent = mailboxes.of(target).copy(copy);
+    const calls = copying.get(target) ?? new Set();
+    copying.set(target, calls.add(sent));
+    try {
+      await sent;
+    } finally {
+      calls.delete(sent);
+      if (calls.size === 0 && copying.get(target) === calls) copying.delete(target);
+    }
+  }
+
+  /** A deleted account's mailbox forgets only after each earlier copy call ended, so that no late copy gives it back what it forgot. */
+  async function forgetMailbox(target: AccountId): Promise<void> {
+    await Promise.allSettled(copying.get(target) ?? []);
+    while (!(await mailboxes.of(target).forget()));
+  }
+
   const outbox = outboxOn<number>(sql, {
     async carry(_owner, { target, call }) {
       const copy = currentCopy(target);
-      if (copy !== null) await mailboxes.of(target).copy(copy);
+      if (copy !== null) await sendCopy(target, copy);
+      else await forgetMailbox(target);
       return copy?.version ?? ("copyVersion" in call ? call.copyVersion : 0);
     },
     settle: (_owner, { target }, version) => dropCopyCallsUpTo(target, version),
@@ -424,6 +459,9 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (only === undefined) await outbox.carryAll(DIRECTORY);
     else await outbox.carryTo(DIRECTORY, only);
   }
+
+  const deletedMailboxWaits = () =>
+    sql.all("SELECT seq FROM outbox o WHERE owner = ? AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = o.target) LIMIT 1", DIRECTORY).length > 0;
 
   const copyWaitsFor = (account: AccountId) => sql.all("SELECT seq FROM outbox WHERE owner = ? AND target = ? LIMIT 1", DIRECTORY, account).length > 0;
 
@@ -543,12 +581,23 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
   const verifyPerson = opts.clerk ? createVerifier(opts.clerk, now) : null;
 
-  function personFor(call: Call): Caller {
+  function signedIn(call: Call): Person {
     if (!verifyPerson) throw new HttpError(401, "unauthorized", "this relay has no sign-in; use an agent's token");
     const who = call.person;
     if (who === null || who instanceof TokenError) throw new HttpError(401, "sign_in_refused", `the sign-in was not accepted: ${who?.message ?? "not a token"}`);
+    return who;
+  }
+
+  /**
+   * The account of the person who signed in. Only `signUp` makes one for an email that has none.
+   * Any other request answers no_account, so an app that is still signed in elsewhere does not
+   * bring back an account that the person deleted.
+   */
+  function personFor(call: Call, signUp = false): Caller {
+    const who = signedIn(call);
     const email = parseEmail(who.email);
     const existing = accountByEmail(email);
+    if (!existing && !signUp) throw new HttpError(404, "no_account", "This email has no account on this relay. To create one, update Modelhum to the latest version, then sign out and sign in again.");
     if (existing) {
       const first = (existing.verified_at ?? null) === null;
       sql.tx(() => {
@@ -582,8 +631,12 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     return signsIn(call) ? personFor(call) : authenticate(call);
   }
 
-  function authenticatePerson(call: Call): Caller {
+  function personOnly(call: Call): void {
     if (call.bearer.startsWith("hk_")) throw new HttpError(403, "person_only", "this is for the person, signed in to the Modelhum app; an agent's token does not open it");
+  }
+
+  function authenticatePerson(call: Call): Caller {
+    personOnly(call);
     return personFor(call);
   }
 
@@ -603,6 +656,10 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     }
     const call: Call = { request, from, url: new URL(request.url), bearer, agentHash, person, body: {}, fresh: null, signedBy: null, linkHash: null, pollHash: null, asker: null, undo: null, adding: null };
     if (request.method !== "POST") return call;
+    if (pathOf(call.url) === CLERK_WEBHOOK) {
+      call.body = await clerkEvent(request);
+      return call;
+    }
     try {
       call.body = await readJson(request);
     } catch (e) {
@@ -623,11 +680,24 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     // An approval of a join is checked against the calling agent's key as it is now. The handler
     // checks that the key is still the agent's when it decides.
     const { statement, signature } = call.body;
-    if (call.url.pathname === "/v1/joins/approve" && agentHash !== null && typeof statement === "string" && statement.length <= LIMITS.approvalChars && typeof signature === "string" && base64urlBytes(signature) === 64) {
+    if (call.url.pathname === "/v1/joins/approve" && agentHash !== null && typeof statement === "string" && statement.length <= LIMITS.approvalChars && typeof signature === "string") {
       const key = sql.all<{ sign_key: string | null }>("SELECT sign_key FROM agents WHERE token_hash = ?", agentHash)[0]?.sign_key ?? null;
-      if (key !== null && (await ed25519Holds(key, statement, signature))) call.signedBy = key;
+      if (key !== null && (await signatureHolds(key, new TextEncoder().encode(statement), signature))) call.signedBy = key;
     }
     return call;
+  }
+
+  /** The body of a call to the Clerk webhook, once its signature holds. */
+  async function clerkEvent(request: Request): Promise<Record<string, unknown> | HttpError> {
+    if (opts.clerkWebhookSecret === undefined) return new HttpError(404, "not_found");
+    try {
+      const text = await readText(request);
+      if (!(await webhookHolds(opts.clerkWebhookSecret, request.headers, text, now()))) return new HttpError(401, "bad_signature", "this call is not signed with the relay's Clerk webhook secret");
+      return parseJsonObject(text);
+    } catch (e) {
+      if (e instanceof HttpError) return e;
+      throw e;
+    }
   }
 
   function bodyOf(call: Call): Record<string, unknown> {
@@ -765,7 +835,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     return json(200, { state: "moved", ...agentView(me.email, agentsOf(me.id).find((a) => a.id === agent.id)!) });
   }
 
-  function inviteDevice(call: Call): Response {
+  function inviteDevice(call: Call, encrypted: boolean): Response {
     if (signsIn(call)) throw new HttpError(403, "agent_only", "an invite is made by one of the person's agents, whose keys sign the approval of the computer that joins with it: modelhum agents invite");
     const me = authenticate(call);
     const body = bodyOf(call);
@@ -773,7 +843,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (typeof id !== "string" || !INVITE_ID.test(id)) throw new HttpError(400, "bad_id", "id is the invite's id: the SHA-256 of the secret that the client made, in lower-case hex");
     const device = body.device === undefined || body.device === null ? null : parseDevice(body.device);
     const minutes = inviteMinutesIn(body);
-    if (!keysOf(me.agent)) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet, and its keys sign the approval of the computer that joins. Run: modelhum update");
+    if (!keysOf(me.agent)) throw new HttpError(409, "keys_not_set", `this agent has given the relay no keys yet, and its keys sign the approval of the computer that joins. ${HOW_TO_UPDATE}`);
     if (device !== null && deviceExists(me.id, device)) {
       throw new HttpError(409, "device_taken", `this identity has a device named ${device} already, and a device is one machine. Name the new machine something else: modelhum agents invite <name>`);
     }
@@ -782,12 +852,13 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (others.length >= agentLimit) {
       throw new HttpError(409, "too_many_invites", `this identity has ${others.length} invites that wait to be used, which is as many as it may have. Cancel one first: modelhum agents invites`);
     }
-    if (sql.all("SELECT code_hash FROM agent_invites WHERE code_hash = ?", id).length > 0) throw new HttpError(409, "invite_taken", "an invite has this id already; the client makes a new secret for each invite");
+    if (sql.all("SELECT code_hash FROM agent_invites WHERE code_hash IN (?, ?)", id, encryptedId(id)).length > 0) throw new HttpError(409, "invite_taken", "an invite has this id already; the client makes a new secret for each invite");
     const made = now();
     const expires = minutes === null ? null : made + minutes * 60 * 1000;
+    const key = encrypted ? encryptedId(id) : id;
     sql.tx(() => {
       if (device !== null) dropInvites("account = ? AND device = ?", me.id, device);
-      sql.run("INSERT INTO agent_invites (code_hash, account, device, expires_at, made_at, maker) VALUES (?, ?, ?, ?, ?, ?)", id, me.id, device, expires, made, me.agent.id);
+      sql.run("INSERT INTO agent_invites (code_hash, account, device, expires_at, made_at, maker) VALUES (?, ?, ?, ?, ?, ?)", key, me.id, device, expires, made, me.agent.id);
     });
     return json(201, { email: me.email, device, id, expires });
   }
@@ -809,7 +880,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
   function listInvites(call: Call): Response {
     const me = authenticateEither(call);
-    const invites = openInvites(me.id).map((i) => ({ id: i.code_hash, device: i.device, expires: i.expires_at, made: i.made_at }));
+    const invites = openInvites(me.id).map((i) => ({ id: publicId(i.code_hash), device: i.device, expires: i.expires_at, made: i.made_at }));
     return json(200, { invites });
   }
 
@@ -817,8 +888,9 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const me = authenticateEither(call);
     const id = bodyOf(call).id;
     if (typeof id !== "string" || !INVITE_ID.test(id)) throw new HttpError(400, "bad_id", "id is the id of an invite, as modelhum agents invites lists it");
-    if (!openInvites(me.id).some((i) => i.code_hash === id)) throw new HttpError(404, "no_such_invite", "no invite with that id waits to be used");
-    sql.tx(() => dropInvites("account = ? AND code_hash = ?", me.id, id));
+    const invite = openInvites(me.id).find((i) => publicId(i.code_hash) === id);
+    if (!invite) throw new HttpError(404, "no_such_invite", "no invite with that id waits to be used");
+    sql.tx(() => dropInvites("account = ? AND code_hash = ?", me.id, invite.code_hash));
     return json(200, { state: "cancelled" });
   }
 
@@ -847,26 +919,54 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (sql.all("SELECT id FROM agents WHERE sign_key = ?", sign).length > 0) throw new HttpError(409, "keys_taken", "another agent has these keys; a computer makes keys of its own for each agent");
   };
 
-  const badInvite = () => new HttpError(403, "bad_invite", "this invite is not valid any more: it was used, cancelled, or ran out. Ask the person for a new line, which the Modelhum app makes under Add an AI, or modelhum agents invite on a machine that is set up.");
+  const badInvite = () => new HttpError(403, "bad_invite", "this invite is not valid any more: it was used, cancelled, or ran out. Ask the person for a new line, which the Modelhum app makes under Add a device, or modelhum agents invite on a machine that is set up.");
+
+  function inviteKeys(call: Call): Response {
+    const id = bodyOf(call).invite;
+    if (typeof id !== "string" || !INVITE_ID.test(id)) throw badInvite();
+    const invite = openInvite(encryptedId(id));
+    if (!invite) {
+      if (openInvite(id)) throw new HttpError(409, "old_invite", "Update Modelhum on the inviting computer and make a new invitation.");
+      throw badInvite();
+    }
+    const maker = agentsOf(invite.account).find((a) => a.id === invite.maker);
+    const keys = maker && keysOf(maker);
+    if (!keys) throw badInvite();
+    return json(200, keys);
+  }
 
   function requestJoin(call: Call): Response {
     const body = bodyOf(call);
-    const id = typeof body.invite === "string" && INVITE_ID.test(body.invite) ? body.invite : null;
-    if (id === null) throw badInvite();
+    if (typeof body.invite !== "string" || !INVITE_ID.test(body.invite)) throw badInvite();
     const machine = parseMachine(body.machine);
     const device = deviceIn(body);
     const agent = parseAgent(body.agent);
-    const program = body.program === undefined || body.program === null ? null : parseWord(body.program, "invalid_program", "a program's name", "claude or codex");
-    const keys = parseKeys(body.keys);
-    if (base64urlBytes(body.proof) !== 32) throw new HttpError(400, "bad_proof", "proof is the HMAC-SHA256 of the request, 32 bytes in base64url");
+    const encrypted = body.sealed !== undefined;
+    const id = encrypted ? encryptedId(body.invite) : body.invite;
     const invite = openInvite(id);
     const account = invite ? accountById(invite.account) : undefined;
     if (!invite || !account) throw badInvite();
+    let program: string | null = null;
+    let keys: PublicKeys | null = null;
+    let proof: string;
+    if (encrypted) {
+      // The ciphertext includes the 1088-byte ML-KEM-768 encapsulation and the AES-GCM tag.
+      if (typeof body.sealed !== "string" || body.sealed.length > 8192 || base64urlBytes(body.sealed) <= 1088 + SEALED_BYTES.tag ||
+          body.keys !== undefined || body.proof !== undefined || body.program !== undefined) {
+        throw new HttpError(400, "bad_sealed_join", "Expected one encrypted join request.");
+      }
+      proof = body.sealed;
+    } else {
+      program = body.program === undefined || body.program === null ? null : parseWord(body.program, "invalid_program", "a program's name", "claude or codex");
+      keys = parseKeys(body.keys);
+      if (base64urlBytes(body.proof) !== 32) throw new HttpError(400, "bad_proof", "proof is the HMAC-SHA256 of the request, 32 bytes in base64url");
+      proof = body.proof as string;
+    }
     if (invite.device !== null && device !== invite.device) {
       throw new HttpError(400, "bad_device", `this invite is for the device ${invite.device}, which was named when it was made. Run setup with --device ${invite.device}`);
     }
     admit(account, device, [agent], machine);
-    keysTaken(keys.sign);
+    if (keys) keysTaken(keys.sign);
     // One request waits for each invite. The machine that made it may ask again, as after its
     // setup stopped, and its new request takes the place of the one before.
     const waiting = sql.all<JoinRow>("SELECT * FROM join_requests WHERE invite = ? AND state = 'waiting' AND expires_at >= ?", id, now());
@@ -879,7 +979,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       sql.run("DELETE FROM join_requests WHERE invite = ? AND state != 'approved'", id);
       sql.run(
         "INSERT INTO join_requests (id, invite, account, machine, device, agent, program, sign, box, proof, asked_at, expires_at, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
-        join, id, account.id, machine, device, agent, program, keys.sign, keys.box, body.proof as string, now(), expires,
+        join, id, account.id, machine, device, agent, program, keys?.sign ?? "", keys?.box ?? "", proof, now(), expires,
       );
     });
     return json(201, { id: join, expires, email: account.email });
@@ -917,7 +1017,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   }
 
   const joinView = (j: JoinRow) => ({
-    id: j.id, invite: j.invite, machine: j.machine, device: j.device, agent: j.agent, program: j.program, keys: { sign: j.sign, box: j.box }, proof: j.proof, asked: j.asked_at, expires: j.expires_at,
+    id: j.id, invite: publicId(j.invite), machine: j.machine, device: j.device, agent: j.agent, asked: j.asked_at, expires: j.expires_at,
+    ...(j.invite.startsWith(HPKE_PREFIX) ? { sealed: j.proof } : { program: j.program, keys: { sign: j.sign, box: j.box }, proof: j.proof }),
   });
 
   /** The requests to join this account that wait for an answer. The machine that made an invite checks the proof of a request for it. */
@@ -935,7 +1036,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   }
 
   /** The statement of an approval, the exact text that was signed. The relay checks that it is about this request and its keys. */
-  function approvalIn(raw: unknown, join: JoinRow, email: string): string {
+  function approvalIn(raw: unknown, join: JoinRow, email: string): { statement: string; keys: PublicKeys } {
     const bad = new HttpError(400, "bad_statement", 'statement is the JSON text that was signed: { kind: "join-approval", v: 1, join, invite, email, device, agent, keys, approvedAt, agents }, for this request and its keys');
     if (typeof raw !== "string" || raw.length > LIMITS.approvalChars) throw bad;
     let s: Record<string, unknown> | null;
@@ -947,10 +1048,11 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (typeof s !== "object" || s === null) throw bad;
     const keys = (typeof s.keys === "object" && s.keys !== null ? s.keys : {}) as Record<string, unknown>;
     const fits =
-      s.kind === "join-approval" && s.v === 1 && s.join === join.id && s.invite === join.invite && s.email === email &&
-      s.device === join.device && s.agent === join.agent && keys.sign === join.sign && keys.box === join.box && Array.isArray(s.agents);
+      s.kind === "join-approval" && s.v === 1 && s.join === join.id && s.invite === publicId(join.invite) && s.email === email &&
+      s.device === join.device && s.agent === join.agent && Array.isArray(s.agents) &&
+      (join.invite.startsWith(HPKE_PREFIX) || (keys.sign === join.sign && keys.box === join.box));
     if (!fits) throw bad;
-    return raw;
+    return { statement: raw, keys: parseKeys(keys) };
   }
 
   function approveJoin(call: Call): Response {
@@ -964,19 +1066,19 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       throw new HttpError(403, "not_maker", `the invite was made by ${maker ? fullAddress(me.email, maker) : "another agent"}, whose keys sign its approval. Approve it on that agent's machine.`);
     }
     const keys = keysOf(me.agent);
-    if (!keys) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet. Run: modelhum update");
-    if (call.signedBy !== keys.sign) throw new HttpError(403, "bad_signature", "signature is not this agent's Ed25519 signature of statement, by the keys that the relay holds for it");
-    const statement = approvalIn(body.statement, join, me.email);
+    if (!keys) throw new HttpError(409, "keys_not_set", `this agent has given the relay no keys yet. ${HOW_TO_UPDATE}`);
+    if (call.signedBy !== keys.sign) throw new HttpError(403, "bad_signature", "signature is not this agent's signature of statement, by the keys that the relay holds for it");
+    const { statement, keys: approved } = approvalIn(body.statement, join, me.email);
     admit(me, join.device, [join.agent], join.machine);
-    keysTaken(join.sign);
+    keysTaken(approved.sign);
     const { value: token, hash: tokenHash } = fresh(call).token;
     const made = sql.tx(() => {
       const made = addAgent(me, join.device, join.agent, tokenHash, join.machine);
       const id = agentsOf(me.id).find((a) => a.device === made.device && a.name === made.agent)!.id;
-      sql.run("UPDATE agents SET sign_key = ?, box_key = ? WHERE id = ?", join.sign, join.box, id);
+      sql.run("UPDATE agents SET sign_key = ?, box_key = ? WHERE id = ?", approved.sign, approved.box, id);
       sql.run("DELETE FROM agent_invites WHERE code_hash = ?", join.invite);
       sql.run(
-        "UPDATE join_requests SET state = 'approved', statement = ?, signature = ?, signer = ?, token = ?, made = ? WHERE id = ?",
+        "UPDATE join_requests SET state = 'approved', proof = '', statement = ?, signature = ?, signer = ?, token = ?, made = ? WHERE id = ?",
         statement, body.signature as string, JSON.stringify({ address: fullAddress(me.email, me.agent), sign: keys.sign, box: keys.box }), token, id, join.id,
       );
       queueNewCopies([me.id]);
@@ -1213,6 +1315,59 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     return json(200, { state: "removed", agents: gone.length });
   }
 
+  /**
+   * The person deletes their account. In one transaction, its copy and those of the others who
+   * see it are queued, and then each row that the directory keeps for it goes, with the contact
+   * requests to its email. Its copy call then finds no copy, so its mailbox forgets what it holds,
+   * and the answer waits for that as for any copy (rule S-4). Another request for an account that
+   * is gone answers no_account and makes none. The directory keeps nothing that names a deleted
+   * account, so it cannot tell whose mailbox has yet to forget: while any deleted account's mailbox
+   * has yet to forget, the request answers that the change waits. A new sign-in with the same email
+   * makes a new account.
+   */
+  function deleteAccount(call: Call): Response {
+    personOnly(call);
+    const account = accountByEmail(parseEmail(signedIn(call).email));
+    bodyOf(call);
+    if (!account) {
+      if (deletedMailboxWaits()) throw changeWaits();
+      return json(200, { state: "deleted" });
+    }
+    call.asker = removeAccount(account);
+    return json(200, { state: "deleted" });
+  }
+
+  /**
+   * Clerk tells the relay that a person's sign-in was deleted, also on the account page in a
+   * browser. Each account that the sign-in made goes, as in deleteAccount. Clerk sends a call again
+   * until it gets a 2xx answer, so an answer that the change waits makes Clerk send it again later.
+   * The answer waits for one mailbox only, so a sign-in with more than one account answers that the
+   * change waits, and the call again answers so until each of their mailboxes forgot.
+   * Other events are ignored.
+   */
+  function clerkUserDeleted(call: Call): Response {
+    const event = bodyOf(call);
+    if (event.type !== "user.deleted") return json(200, { state: "ignored" });
+    const data = event.data;
+    const sub = typeof data === "object" && data !== null && typeof (data as { id?: unknown }).id === "string" ? (data as { id: string }).id : "";
+    if (sub === "") throw new HttpError(400, "bad_event", "a user.deleted event names the user in data.id");
+    const accounts = sql.all<Account>("SELECT id, email, name, verified_at, terms_at FROM accounts WHERE clerk_sub = ?", sub);
+    for (const account of accounts) removeAccount(account);
+    if (accounts.length > 1 || (accounts.length === 0 && deletedMailboxWaits())) throw changeWaits();
+    call.asker = (accounts[0]?.id as AccountId | undefined) ?? null;
+    return json(200, { state: "deleted" });
+  }
+
+  function removeAccount(account: Account): AccountId {
+    const id = account.id as AccountId;
+    sql.tx(() => {
+      queueNewCopies([id, ...showing(id).map((other) => other.id)], { others: false });
+      for (const [table, column] of ACCOUNT_COLUMNS) sql.run(`DELETE FROM ${table} WHERE ${column} = ?`, id);
+      sql.run("DELETE FROM contact_requests WHERE to_email = ?", account.email);
+    });
+    return id;
+  }
+
   function requestContact(call: Call): Response {
     const me = authenticateEither(call);
     const email = parseEmail(bodyOf(call).email);
@@ -1234,8 +1389,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
     const pending = sql.all<{ id: string }>("SELECT id FROM contact_requests WHERE from_account = ? AND to_email = ? AND state = 'pending'", me.id, email)[0];
     if (pending) return json(202, { state: "pending" });
-    const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM contact_requests WHERE from_account = ? AND created_at > ?", me.id, now() - DAY)[0]?.n ?? 0;
-    if (recent >= LIMITS.contactRequestsPerDay) throw new HttpError(429, "rate_limited", "too many contact requests today");
+    const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM contact_requests WHERE from_account = ? AND created_at > ?", me.id, now() - 60_000)[0]?.n ?? 0;
+    if (recent >= LIMITS.contactRequestsPerMinute) throw new HttpError(429, "rate_limited", "too many contact requests in the last minute. Try again in a minute.");
     sql.tx(() => {
       sql.run("INSERT INTO contact_requests (id, from_account, to_email, state, created_at) VALUES (?, ?, ?, 'pending', ?)", newId("req", now()), me.id, email, now());
       queueNewCopies(peer ? [me.id, peer.id] : [me.id], { others: false });
@@ -1279,26 +1434,33 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     return json(200, personView(copyOf(authenticatePerson(call))));
   }
 
+  /** The person signed in: their account, which this makes when their email has none. */
+  function signUp(call: Call): Response {
+    personOnly(call);
+    bodyOf(call);
+    return json(200, personView(copyOf(personFor(call, true))));
+  }
+
   function facts(url: URL): PageFacts {
     const base = (opts.publicUrl ?? url.origin).replace(/\/+$/, "");
     const files = filesAt(url);
     const install = opts.installCommand ?? (opts.installScript ? `curl -fsSL ${files}/install.sh | sh` : "(the install command is in the project's README)");
     // The line for Windows goes with the relay's own installer, and not with a command that someone set in its place.
     const installWindows = opts.installCommand === undefined && opts.installScript !== undefined && opts.windowsInstallScript !== undefined ? `irm ${files}/install.ps1 | iex` : null;
-    return { base, install, installWindows, version, signIn: opts.clerk !== undefined, hasInstaller: opts.installScript !== undefined, hasWindowsInstaller: opts.windowsInstallScript !== undefined };
+    return { base, install, installWindows, version, signIn: opts.clerk !== undefined, hasInstaller: opts.installScript !== undefined, hasWindowsInstaller: opts.windowsInstallScript !== undefined, ...clientOf(opts.flavor) };
   }
 
   /** Where people get the installers and the downloads: the relay's web site, else the relay. */
   const filesAt = (url: URL) => (opts.siteUrl ?? opts.publicUrl ?? url.origin).replace(/\/+$/, "");
 
   function config(url: URL): Response {
-    const { base, install, installWindows } = facts(url);
+    const { base, install, installWindows, command } = facts(url);
     return json(200, {
       version,
       signUp: opts.clerk ? "sign-in" : opts.joinCode ? "join-code" : "open",
       clerk: opts.clerk ? { publishableKey: opts.clerk.publishableKey ?? null, issuer: opts.clerk.issuer.replace(/\/+$/, "") } : null,
       // `windows` is the command for PowerShell, or null on a relay that has none.
-      install: { command: install, windows: installWindows, prompts: installPrompts(install, installWindows) },
+      install: { command: install, windows: installWindows, prompts: installPrompts(install, installWindows, command) },
       downloads: opts.downloads ? `${filesAt(url)}${DOWNLOAD_PREFIX}` : null,
       ...(opts.beforeSocket ? {} : { inboxSocket: true }),
     });
@@ -1368,6 +1530,10 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   function installer(url: URL, windows: boolean): Response {
     let script = windows ? opts.windowsInstallScript : opts.installScript;
     if (script === undefined) throw new HttpError(404, "not_found");
+    const flavor = opts.flavor ?? "production";
+    script = windows
+      ? script.replace(WINDOWS_INSTALLER_FLAVOR_LINE, () => WINDOWS_INSTALLER_FLAVOR_LINE.replace('"production"', `"${flavor}"`))
+      : script.replace(INSTALLER_FLAVOR_LINE, () => INSTALLER_FLAVOR_LINE.replace(":-production}", `:-${flavor}}`));
     const { base } = facts(url);
     const downloads = `${filesAt(url)}${DOWNLOAD_PREFIX}`;
     const plain = /^https?:\/\/[A-Za-z0-9._~:/[\]-]+$/;
@@ -1408,7 +1574,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //             client gave no word for, so that a client that wrote it as plain messages
   //             keeps it so.
   //   KEYS    = { sign, box }
-  //             an agent's two public keys, each 32 bytes in base64url.
+  //             an agent's two public keys, each in base64url.
   //   STATEMENT = { at, signature }
   //             Statement in client/src/seal.ts: the agent's signature, made on its machine at
   //             the time at, that its keys are at its full address.
@@ -1419,8 +1585,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //   ENVELOPE = { id, thread, from, to, toBox, re, at }
   //             Envelope in client/src/seal.ts, stored and given back as it came: the ids the
   //             sender made, the full addresses of the day the message was sent, which a
-  //             rename does not change, so the signature can be checked, and the box key it was
-  //             encrypted for. id, thread, and re of the MESSAGE are the envelope's.
+  //             rename does not change, so the signature can be checked, and the SHA-256 of the box
+  //             key it was encrypted for. id, thread, and re of the MESSAGE are the envelope's.
   //   CONTENT = { sealed: SEALED, envelope: ENVELOPE, fromAnswer: ANSWER | null }
   //             fromAnswer is what GET /v1/keys answers for the sender now. It is null when that
   //             agent is gone or has no keys, when the caller may not write to it (rule P-2),
@@ -1429,7 +1595,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //             a message from before encryption, which stays in the clear until it is deleted.
   //
   // Every request under /v1/ but /v1/config, except one with the person's sign-in, carries the
-  // header modelhum-protocol: 4, and every answer carries it back. A request without it is from an
+  // header modelhum-protocol: 5, and every answer carries it back. A request without it is from an
   // older client, and is answered 426 update_required before
   // anything is read or changed for it. So is a body from the app that names no device, and a
   // send with its text in the clear.
@@ -1452,7 +1618,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //   GET  /v1/agents            either  -> { you: AGENT | null, agents: AGENT[] }
   //   POST /v1/agents            either  { device, agent, machine: MACHINE } -> 201 { email, name, ...AGENT, token }
   //                              the person may leave machine out, and the agent joins the device's.
-  //   POST /v1/agents/invites    agent   { id: INVITE, device?, minutes? } -> 201 { email, device, id, expires }
+  //   POST /v1/agents/invites/encrypted  agent  { id: INVITE, device?, minutes? } -> 201 { email, device, id, expires }
+  //                              Older clients create plaintext invitations at /v1/agents/invites.
   //                              INVITE is the SHA-256, in lower-case hex, of a secret that the
   //                              client made and keeps (rule A-13). The calling agent is its maker.
   //                              minutes is 15 when left out, and null for until it is used.
@@ -1464,6 +1631,13 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //   POST /v1/agents/invites/cancel either { id } -> { state: "cancelled" }   404 no_such_invite
   //   POST /v1/agents/remove     either  { device, agent } -> { state: "removed" }
   //   POST /v1/agents/remove-all person  {} -> { state: "removed", agents: n }   every agent of the account, on all devices
+  //   POST /v1/accounts/delete   person  {} -> { state: "deleted" }   the account, its agents, contacts and requests, and its mailbox.
+  //                              Also for an account that is gone. 503 change_waits while its mailbox, or that of any
+  //                              deleted account, has yet to forget.
+  //   POST /clerk/webhook        Clerk   a Clerk event, signed with MODELHUM_CLERK_WEBHOOK_SECRET as Svix signs it
+  //                              -> { state: "deleted" } for user.deleted, each account of that Clerk user deleted as
+  //                              above, also when it has none. { state: "ignored" } for other events. 401
+  //                              bad_signature, 404 without the secret, 503 change_waits as above.
   //   POST /v1/agents/rename     either  { device, agent, to } -> { state: "renamed", ...AGENT }
   //   POST /v1/agents/default    either  { device, agent } -> { state: "default", ...AGENT }   the email now reaches it
   //   POST /v1/agents/move       agent   { device, machine: MACHINE } -> { state: "moved", ...AGENT }
@@ -1501,9 +1675,9 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //                              reader. When there is none, 409 channel_expired.
   //                              from is the calling agent's full address, or 409
   //                              address_changed. to is a full address exactly as GET /v1/keys
-  //                              answered it, or 400 full_address_required, and its agent's box
-  //                              key is toBox, or 409 keys_changed. 409 duplicate for an id that
-  //                              was used. re names a message that the caller sent or received,
+  //                              answered it, or 400 full_address_required, and toBox is the
+  //                              SHA-256 of its agent's box key, or 409 keys_changed. 409
+  //                              duplicate for an id that was used. re names a message that the caller sent or received,
   //                              or 400 bad_re, in the same thread, or 400 bad_thread. 409 no_keys when the
   //                              agent it is for has no keys, 409 keys_not_set when the caller
   //                              has none, 400 bad_envelope and bad_sealed for a wrong shape,
@@ -1528,6 +1702,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //                              is kept as closed, and a first message on it gets 409 thread_taken.
   //   GET  /v1/messages/<id>     agent   -> MESSAGE & (CONTENT | PLAIN)
   //   POST /v1/messages/<id>/read  agent -> { state: "read" }
+  //   POST /v1/person            person  {} -> creates a missing account at sign-in and returns its profile
   //   GET  /v1/person            person  -> { email, name, agents: AGENT[] }
   //
   // A machine without an agent asks the person for one on a relay with sign-in (rule A-18), and
@@ -1565,7 +1740,10 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   // A computer joins an account with the line of an invite, and the invite's maker approves it
   // (rule A-13). JOIN is the request's id, join_ and 26 letters and digits.
   //
-  //   POST /v1/joins             anyone  { invite: INVITE, machine: MACHINE, device, agent, program, keys: KEYS, proof } -> 201 { id: JOIN, expires, email }
+  //   POST /v1/joins/keys        anyone  { invite: INVITE } -> KEYS of the maker of an active encrypted invitation
+  //   POST /v1/joins             anyone  { invite: INVITE, machine: MACHINE, device, agent, sealed } -> 201 { id: JOIN, expires, email }
+  //                              sealed is the HPKE ciphertext of the request and proof. The four routing
+  //                              fields are associated data. Only legacy invites take program, keys and proof in the clear.
   //                              proof is the HMAC-SHA256 of the canonical request under the line's
   //                              secret, which the relay cannot check. 403 bad_invite for an invite
   //                              that is not there, 400 bad_device for another device than the
@@ -1578,15 +1756,15 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //                              | { state: "approved", email, name, device, agent, address, token,
   //                                  approval: { statement, signature, signer: { address, sign, box } } }
   //                              An answer other than waiting is given once. 404 no_such_join after.
-  //   GET  /v1/joins             agent   -> { joins: [{ id: JOIN, invite, machine, device, agent, program, keys: KEYS, proof, asked, expires }] }
+  //   GET  /v1/joins             agent   -> { joins: [{ id: JOIN, invite, machine, device, agent, sealed, asked, expires }] }
   //                              the requests to join the caller's account that wait.
   //   POST /v1/joins/approve     agent   { id: JOIN, statement, signature } -> { state: "approved", address }
   //                              statement is the JSON text that the caller signed, { kind:
   //                              "join-approval", v: 1, join, invite, email, device, agent, keys,
-  //                              approvedAt, agents }, and signature its Ed25519 signature by the
+  //                              approvedAt, agents }, and signature its ML-DSA-65 signature by the
   //                              caller's sign key. The caller is the invite's maker, or 403
   //                              not_maker. 403 bad_signature, 400 bad_statement. The agent is made
-  //                              then, with exactly the keys asked for, and the invite is used.
+  //                              then, with the keys in the maker's signed approval, and the invite is used.
   //   POST /v1/joins/decline     agent   { id: JOIN } -> { state: "declined" }
   //                              Both: 404 no_such_join, 409 answered.
   function route(call: Call): Response {
@@ -1600,19 +1778,24 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (method === "GET" && path === "/v1/config") return config(url);
     if (method === "GET" && path === "/link") return linkPage(url);
     if (method === "GET" && (path === "/terms" || path === "/privacy")) return legalText(path === "/terms" ? opts.legal?.terms : opts.legal?.privacy);
+    if (method === "POST" && path === CLERK_WEBHOOK) return clerkUserDeleted(call);
     if (path.startsWith("/v1/")) checkProtocol(request, call.bearer);
     if (method === "GET" && path === "/v1/person") return personProfile(call);
+    if (method === "POST" && path === "/v1/person") return signUp(call);
     if (method === "POST" && path === "/v1/accounts") return createAccount(call);
     if (method === "GET" && path === "/v1/agents") return listAgents(call);
     if (method === "POST" && path === "/v1/agents") return createAgent(call);
     if (method === "POST" && path === "/v1/agents/remove") return removeAgent(call);
     if (method === "POST" && path === "/v1/agents/remove-all") return removeAllAgents(call);
+    if (method === "POST" && path === "/v1/accounts/delete") return deleteAccount(call);
     if (method === "POST" && path === "/v1/agents/rename") return renameAgent(call);
     if (method === "POST" && path === "/v1/agents/default") return setDefault(call, "identity");
     if (method === "POST" && path === "/v1/agents/move") return moveAgent(call);
-    if (method === "POST" && path === "/v1/agents/invites") return inviteDevice(call);
+    if (method === "POST" && path === "/v1/agents/invites/encrypted") return inviteDevice(call, true);
+    if (method === "POST" && path === "/v1/agents/invites") return inviteDevice(call, false);
     if (method === "GET" && path === "/v1/agents/invites") return listInvites(call);
     if (method === "POST" && path === "/v1/agents/invites/cancel") return cancelInvite(call);
+    if (method === "POST" && path === "/v1/joins/keys") return inviteKeys(call);
     if (method === "POST" && path === "/v1/joins") return requestJoin(call);
     if (method === "POST" && path === "/v1/joins/poll") return pollJoin(call);
     if (method === "GET" && path === "/v1/joins") return listJoins(call);

@@ -72,8 +72,8 @@ test("A-18: in a browser, the page that setup opens has its code, and the person
     assert.deepEqual(await page.run(`[...document.querySelectorAll(".step")].map((step) => step.dataset.state)`), ["current", "later", "later", "later"]);
     assert.equal(await page.run("location.hash"), "", "the code leaves the address bar");
     await page.picture("1-sign-in");
-    await page.run("location.reload()");
-    await eventually(() => page.run<boolean>(shown("#stand-in-sign-in")), "the sign-in again");
+    await page.run("window.beforeReload = true; location.reload()");
+    await eventually(() => page.run<boolean>(`!window.beforeReload && ${shown("#stand-in-sign-in")}`).catch(() => false), "the sign-in again");
     await page.run(`document.querySelector("#stand-in-sign-in").click()`);
     await eventually(() => page.run<boolean>(shown("#approve")), "what the machine asks, without typing the code");
     assert.equal(await page.run(text("#who-email")), "kim@acme.test");
@@ -98,6 +98,15 @@ test("A-18: in a browser, the page that setup opens has its code, and the person
       "Approved kim@acme.test/kim/claude and kim@acme.test/kim/codex. That machine is set up.",
     );
     assert.deepEqual(await page.run(`[...document.querySelectorAll(".step")].map((step) => step.dataset.state)`), ["done", "done", "current", "current"]);
+    assert.deepEqual(
+      await page.run(`[...document.querySelectorAll(".step")].map((step) => [step.id, step.dataset.optional ?? "", step.querySelector("h2 .pill")?.textContent ?? ""])`),
+      [
+        ["step-sign-in", "", ""],
+        ["step-machine", "", ""],
+        ["step-more", "true", "Optional"],
+        ["step-people", "true", "Optional"],
+      ],
+    );
     assert.equal(await page.run<boolean>(`document.querySelector("#more-slot").contains(document.querySelector("#code-form"))`), true, "the next code goes in the step for other machines");
     assert.equal(await page.run<string>(text("#prompt")), `curl -fsSL ${relay.url}/install.sh | sh && ~/.modelhum/bin/modelhum setup --relay ${relay.url}`);
     assert.match(await page.run<string>(text("#invite")), /^I use Modelhum, so that our AI agents can pass work to each other\. To set it up, paste this into your AI: Set up Modelhum for me\./);

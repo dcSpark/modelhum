@@ -90,3 +90,10 @@ declare module "cloudflare:workers" {
     get(key: string): Promise<R2ObjectBody | null>;
   }
 }
+
+// ML-DSA in Web Crypto, from "Modern Algorithms in the Web Cryptography API"
+// (https://wicg.github.io/webcrypto-modern-algos/). Node 26 has it, and Workers have it with the
+// compatibility flag webcrypto_modern_algorithms. TypeScript's own types do not have it yet.
+interface SubtleCrypto {
+  importKey(format: "raw-public", keyData: BufferSource, algorithm: { name: "ML-DSA-65" }, extractable: boolean, keyUsages: readonly KeyUsage[]): Promise<CryptoKey>;
+}

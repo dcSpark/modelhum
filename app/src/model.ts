@@ -10,10 +10,12 @@
 // Nothing here draws, and nothing here knows the program around the window: that is Backend. So
 // the tests run this file as it is, in Node, with a stand-in for that program.
 
+import { displayName } from "../../client/src/display-name.ts";
 import { CODEX_HOOK_REVIEW } from "../../client/src/codex-hook-review.ts";
 import type { AppEvent, Backend, Launch, Output, Platform, Tray, TrayDot, TrayRow } from "./backend.ts";
 import { ClerkSignIn } from "./signin.ts";
 import {
+  agentPublicKeys,
   channelInvite,
   clientStatus,
   contactList,
@@ -28,6 +30,7 @@ import {
   resetDone,
   Unreadable,
   updateFound,
+  doctorReport,
   waitingCodes,
   type AgentAddress,
   type ClientStatus,
@@ -35,6 +38,7 @@ import {
   type ChannelEnd,
   type ClientVersion,
   type Conversation,
+  type DoctorReport,
   type Hook,
   type InviteCode,
   type JoinRequest,
@@ -47,6 +51,7 @@ import {
   type Side,
   type WaitingCode,
 } from "./types.ts";
+import { COMMAND, FLAVOR, flavorNamed, type Flavor } from "../../client/src/flavor.ts";
 
 // ---- words ----------------------------------------------------------------------------------
 
@@ -82,7 +87,7 @@ export function here(platform: Platform, capital = false): string {
 }
 
 /** What a person types to run the client, as the installer puts it. */
-export const CLIENT = "~/.modelhum/bin/modelhum";
+export const CLIENT = `~/${FLAVOR.home}/bin/${COMMAND}`;
 
 /**
  * Whether the version `version` of Modelhum is older than `than`. A build from source ("dev")
@@ -114,7 +119,7 @@ export function versionSaid(version: string | null, mine: string | null, platfor
   const label = `Modelhum ${version}`;
   const older = mine !== null && isOlder(version, mine);
   if (!older) return { label, words: label, older, help: `The newest message from this computer came from Modelhum ${version}.` };
-  return { label, words: `${label}, older`, older, help: `${here(platform, true)} has Modelhum ${mine}. To update that computer, run modelhum update there.` };
+  return { label, words: `${label}, older`, older, help: `${here(platform, true)} has Modelhum ${mine}. To update that computer, run ${CLIENT} update there (on Windows: ~\\${FLAVOR.home}\\bin\\${COMMAND}.exe update).` };
 }
 
 // ---- what the client says when it gives no answer --------------------------------------------
@@ -133,11 +138,11 @@ export type ClientProblem =
 export function problemText(problem: ClientProblem, platform: Platform): string {
   switch (problem.kind) {
     case "notInstalled":
-      return `The modelhum client is not installed on ${here(platform)}. Open My Devices for the install command.`;
+      return `The ${COMMAND} client is not installed on ${here(platform)}. Open My Devices for the install command.`;
     case "refused":
       return problem.said;
     case "unreadable":
-      return `This app could not read what the modelhum client on ${here(platform)} answered: ${problem.what}. The app and the client are probably of different versions. Updating Modelhum brings both to the same one.`;
+      return `This app could not read what the ${COMMAND} client on ${here(platform)} answered: ${problem.what}. The app and the client are probably of different versions. Updating Modelhum brings both to the same one.`;
   }
 }
 
@@ -145,15 +150,28 @@ export function problemText(problem: ClientProblem, platform: Platform): string 
 export function complaint(result: Output, platform: Platform): string {
   if (!result.launched) return problemText({ kind: "notInstalled" }, platform);
   let line = (result.err === "" ? result.out : result.err).trim();
-  if (line.startsWith("modelhum: ")) line = line.slice("modelhum: ".length);
+  if (line.startsWith(`${COMMAND}: `)) line = line.slice(`${COMMAND}: `.length);
   return line.slice(0, 1).toUpperCase() + line.slice(1);
 }
 
 // ---- what the window shows --------------------------------------------------------------------
 
-/** What the window shows. The sidebar lists each of them but the FAQ, which Welcome opens. */
-export type Section = "welcome" | "how" | "faq" | "channels" | "devices" | "people" | "settings";
-export const SECTIONS: { id: Exclude<Section, "faq">; title: string }[] = [
+/** What the window shows. */
+export type Section = "welcome" | "how" | "faq" | "channels" | "devices" | "people" | "settings" | "doctor" | "account";
+
+/**
+ * The screens that another screen opens, as a view pushed on a navigation stack, each with the
+ * screen that its Back control goes to. The sidebar does not list them, and marks the screen that
+ * they go back to.
+ */
+const BACK_TO = { faq: "welcome", doctor: "settings", account: "settings" } as const satisfies Partial<Record<Section, Section>>;
+const pushed = (section: Section): section is keyof typeof BACK_TO => Object.hasOwn(BACK_TO, section);
+/** A screen that the sidebar lists. */
+export type Listed = Exclude<Section, keyof typeof BACK_TO>;
+/** The screen that a pushed screen goes back to, and null for a screen that the sidebar lists. */
+export const backTo = (section: Section): Listed | null => (pushed(section) ? BACK_TO[section] : null);
+
+export const SECTIONS: { id: Listed; title: string }[] = [
   { id: "welcome", title: "Welcome" },
   { id: "how", title: "How To Use It" },
   { id: "channels", title: "Channels" },
@@ -232,6 +250,12 @@ export function stepTitle(step: OnboardingStep, platform: Platform): string {
   }
 }
 
+export function stepOptional(step: OnboardingStep): boolean {
+  return step === "otherComputers" || step === "people";
+}
+
+export type SetupPhase = "preparing" | "finishing" | "browser";
+
 /** Where the app stands with a newer release. */
 export type UpdateState =
   /** Nobody has looked yet. */
@@ -245,6 +269,28 @@ export type UpdateState =
   /** The app was updated, and reopens. */
   | { kind: "installed"; latest: string }
   | { kind: "failed"; why: string };
+
+/** What the doctor of the modelhum client found on this computer, as the Doctor screen shows it. */
+export type DoctorState = { kind: "unknown" } | { kind: "checking" } | { kind: "done"; report: DoctorReport } | { kind: "failed"; why: string };
+
+/** A line of a block that the doctor prints: text, a choice, or a command to type, which can belong to the choice above it. */
+export type DoctorLine = { kind: "text" | "choice"; text: string } | { kind: "command"; text: string; underChoice: boolean };
+
+/**
+ * A block that the doctor prints, as its paragraphs. In the client's terminal format, a line that
+ * starts with two spaces is a command to type, and one that starts with "- " is a choice.
+ */
+export function doctorParagraphs(block: string): DoctorLine[][] {
+  return block.split(/\n{2,}/).map((paragraph) => {
+    let underChoice = false;
+    return paragraph.split("\n").map((line): DoctorLine => {
+      if (line.startsWith("  ")) return { kind: "command", text: line.trim(), underChoice };
+      if (!line.startsWith("- ")) return { kind: "text", text: line };
+      underChoice = true;
+      return { kind: "choice", text: line.slice(2) };
+    });
+  });
+}
 
 /** The feedback form while it is open: what the person typed, and where its send stands. */
 export interface FeedbackForm {
@@ -348,7 +394,7 @@ export interface MenuList {
 const MENU_ROWS = 3;
 
 export function menuList(channels: ChannelList, waiting: Person[], asking: JoinRequest[], update: UpdateState, now: number): MenuList {
-  const open = channels.groups.flatMap((group) => group.items).filter((channel): channel is ChannelItem & { state: TrayDot } => channel.state !== "closed");
+  const open = openChannels(channels);
   return {
     channels: open.slice(0, MENU_ROWS).map((channel) => menuChannel(channel, now)),
     moreChannels: Math.max(0, open.length - MENU_ROWS),
@@ -396,7 +442,7 @@ function menuChannel(channel: ChannelItem & { state: TrayDot }, now: number): Me
     ? channel.members.some((m) => m.side.device !== opener.device || !m.side.own || !opener.own)
     : joiner !== null && (joiner.device !== opener.device || !joiner.own || !opener.own);
   const last = channel.conversation?.last ?? null;
-  const pending = channel.pendingJoins.length;
+  const pending = approvalsHere(channel);
   const detail =
     pending > 0
       ? `${pending} join request${pending === 1 ? "" : "s"} waiting · Approve in Modelhum…`
@@ -423,8 +469,6 @@ function menuChannel(channel: ChannelItem & { state: TrayDot }, now: number): Me
 }
 
 function groupActivity(channel: ChannelItem, last: Message): string {
-  const unread = channel.conversation?.unread ?? 0;
-  if (unread > 0) return `${unread} unread`;
   if (last.kind === "fyi") return "FYI";
   if (last.mentions && last.mentions.length > 0) {
     return last.mentions.includes("all") ? "To all" : `Waits for ${formatMentions(last.mentions, channel)}`;
@@ -514,6 +558,7 @@ export interface ChannelMember {
 
 /** A channel as Channels shows it: this computer's ends of it as one, with its conversation. */
 export interface ChannelItem {
+  fullTrust: boolean;
   id: string;
   /** The end that opened the channel, and the one that joined it, which is null while it waits. */
   opener: ChannelSide;
@@ -629,6 +674,7 @@ function channelItem(ends: ChannelEnd[], conversation: Conversation | null, prog
   const held = holder !== null;
   return {
     id: mine.id,
+    fullTrust: ends.some((end) => end.fullTrust),
     opener,
     joiner,
     openedHere,
@@ -680,7 +726,9 @@ export const channelComputers = (channel: ChannelItem): string => {
   return channel.joiner ? `${sideComputer(channel.opener)} ↔ ${sideComputer(channel.joiner)}` : sideComputer(channel.opener);
 };
 /** A session as Channels names it: its name, else the last part of its folder. */
-export const sideSession = (side: ChannelSide): string | null => side.session ?? (side.folder === null ? null : (side.folder.split(/[\\/]/).filter(Boolean).pop() ?? side.folder));
+export function sideSession(side: ChannelSide): string | null {
+  return displayName(side.session) ?? displayName(side.folder?.split(/[\\/]/).filter(Boolean).pop() ?? side.folder);
+}
 /**
  * ["Fix the relay", "Review notes"]: the sessions that hold a channel whose ends are all on this
  * computer, opener first, or the one that waits. Null when an end is on another computer, for a
@@ -715,10 +763,43 @@ export const channelsIn = (list: ChannelList, state: ChannelState): ChannelItem[
 export const channelListEmpty = (list: ChannelList): boolean => list.groups.every((group) => group.items.length === 0);
 export const findChannel = (list: ChannelList, id: string | null): ChannelItem | null => list.groups.flatMap((group) => group.items).find((item) => item.id === id) ?? null;
 
-/** What is on show before the person picks: the first channel that is not closed, else the newest closed channel. */
-export function firstShown(list: ChannelList): string | null {
-  return list.groups.filter((group) => group.state !== "closed").flatMap((group) => group.items)[0]?.id ?? channelsIn(list, "closed")[0]?.id ?? null;
+export function channelTitle(channel: ChannelItem): string {
+  return displayName(channel.conversation?.subject) ?? displayName(channel.opener.session) ?? displayName(channel.joiner?.session) ??
+    sideSession(channel.opener) ?? (channel.joiner && sideSession(channel.joiner)) ?? channelNames(channel);
 }
+
+export function approvalsHere(channel: ChannelItem): number {
+  return channel.state !== "closed" && channel.members.some((member) => member.side.here && member.role === "admin")
+    ? channel.pendingJoins.length : 0;
+}
+
+export function openChannels(list: ChannelList) {
+  return list.groups.flatMap((group) => group.items)
+    .filter((channel): channel is ChannelItem & { state: TrayDot } => channel.state !== "closed")
+    .sort((a, b) => lastActivity(b) - lastActivity(a) || (b.conversation?.last.id ?? b.id).localeCompare(a.conversation?.last.id ?? a.id));
+}
+
+export function firstShown(list: ChannelList): string | null {
+  return openChannels(list)[0]?.id ?? null;
+}
+
+export function messageSender(message: Message, channel: ChannelItem): string {
+  if (isGroupChannel(channel) || message.mentions !== undefined) return messageRoute(message, channel);
+  return sessionSender(message, channel) ?? sideName(message.from, message);
+}
+
+function sessionSender(message: Message, channel?: ChannelItem | null): string | null {
+  if (!channel || !message.senderRole) return null;
+  const sides = channel.members.map((member) => member.side).filter((side) => side.address === message.from.address);
+  const sender = sides.find((side) => side.role === message.senderRole);
+  if (!sender || sides.length < 2) return null;
+  const name = sideSession(sender);
+  const unique = name && sides.every((side) => side === sender || sideSession(side) !== name);
+  return sideAI(sender) + " · " + (unique ? name : sender.role === "opened" ? "Session 1" : "Session 2");
+}
+
+const labelPrefix = "modelhum.channel.";
+export const channelLabelKey = (id: string) => labelPrefix + id;
 
 /** "in 5m", "in 2h", "in 30 days". */
 export function fromNow(at: number, now: number = Date.now()): string {
@@ -728,8 +809,6 @@ export function fromNow(at: number, now: number = Date.now()): string {
   const days = Math.round(seconds / 86_400);
   return days === 1 ? "in 1 day" : `in ${days} days`;
 }
-
-export const messageCount = (count: number): string => (count === 1 ? "1 message" : `${count} messages`);
 
 /** Whether a side of a message is one of the person's own agents. */
 export function isOwn(side: Side, message: Message): boolean {
@@ -774,12 +853,13 @@ export function formatMentions(mentions: string[], channel?: ChannelItem | null)
 /** Who sent a message and who it targets: "from → to" for 1:1, or mentions / all / FYI for group messages. */
 export function messageRoute(message: Message, channel?: ChannelItem | null): string {
   const isRoomMessage = message.mentions !== undefined || message.kind !== undefined || message.seq !== undefined;
-  if (!isRoomMessage) return `${sideName(message.from, message)} → ${sideName(message.to, message)}`;
+  const session = sessionSender(message, channel);
+  if (!isRoomMessage) return `${session ?? sideName(message.from, message)} → ${sideName(message.to, message)}`;
   const fromMember = channel?.members.find((member) => member.side.address.toLowerCase() === message.from.address.toLowerCase());
-  const from =
+  const from = session ?? (
     fromMember && !fromMember.side.own && fromMember.side.person
       ? fromMember.side.person
-      : sideName(message.from, message);
+      : sideName(message.from, message));
   const mentions = message.mentions ?? [];
   const targets = mentions.length > 0 ? formatMentions(mentions, channel) : null;
   if (message.kind === "fyi") return targets ? `${from} → ${targets} (FYI)` : `${from} (FYI)`;
@@ -811,54 +891,34 @@ export function linkCode(typed: string): string | null {
 /** A relay's address as one word for sh: as it is when it is plain, else in quotes. */
 export const shellAddress = (relay: string): string => (/^[a-z0-9.:/_~-]+$/i.test(relay) ? relay : `'${relay.replaceAll("'", "'\\''")}'`);
 
-/** The same for PowerShell, where a quote in a quoted string is written twice. */
-const powershellAddress = (relay: string): string => (/^[a-z0-9.:/_~-]+$/i.test(relay) ? relay : `'${relay.replaceAll("'", "''")}'`);
-
-/**
- * What a person pastes into a terminal on another computer: the installer, then setup at this
- * relay, which opens the relay's page there. An install command that the relay does not know is
- * shown as it is.
- */
-export const setupCommand = (install: string, relay: string): string => (install.startsWith("(") ? install : `${install} && ${CLIENT} setup --relay ${shellAddress(relay)}`);
-
-/** The same for a terminal on Windows, which is PowerShell. */
-export const windowsSetupCommand = (install: string, relay: string): string => `${install}; & "$env:USERPROFILE\\.modelhum\\bin\\modelhum.exe" setup --relay ${powershellAddress(relay)}`;
-
-/**
- * The Windows installer with an invite, from the relay's command for PowerShell. A script piped
- * into iex takes no arguments, so it is made a script block that does. Null on a relay that has
- * no installer for Windows. `agent` and `device` are names (rule A-11), or null to leave them to
- * the client.
- */
-export function windowsJoinCommand(windows: string | null, token: string, agent: string | null = null, device: string | null = null): string | null {
-  const address = windows?.match(/^irm (\S+) \| iex$/)?.[1];
-  const names = `${agent ? ` -AiName ${agent}` : ""}${device ? ` -ComputerName ${device}` : ""}`;
-  return address ? `& ([scriptblock]::Create((irm ${address}))) -Join ${token} -Harness PROGRAM${names}` : null;
-}
-
-/**
- * The line that adds an AI wherever it runs: the installer, which gives the AI the skill and
- * then joins with the invite token (rule A-13). A computer that is set up as the person needs no
- * invite, and the client cancels it. One that is not asks to join, and becomes another of the
- * person's devices once the person approves it on this computer, whose agent the token names by
- * the fingerprint of its keys. It is one line for every program: the AI puts its own program in
- * --harness, which names its agent unless the line names it, and which the installer needs for
- * those that cannot tell Modelhum which program they are. An AI on Windows has the installer for
- * PowerShell. The line names the email that the AI's address goes under, so a person with two
- * can see which one the invite is for. `agent` and `device` are names (rule A-11), or null to
- * leave them to the client.
- */
-export function addAILine(install: { command: string; windows: string | null }, token: string, relay: string, email: string | null, agent: string | null = null, device: string | null = null): string {
+/** All formats carry the same secret and the fingerprint of the inviting agent's two public keys (A-13). */
+function inviteCommands(install: { command: string; windows: string | null }, token: string, relay: string, program: string, agent: string | null, device: string | null) {
   const piped = install.command.endsWith("| sh");
   const names = `${agent ? ` ${piped ? "--ai-name" : "--agent"} ${agent}` : ""}${device ? ` ${piped ? "--computer-name" : "--device"} ${device}` : ""}`;
-  const command = piped
-    ? `${install.command} -s -- --join ${token} --harness PROGRAM${names}`
-    : `${install.command} && ${CLIENT} setup --relay ${shellAddress(relay)} --invite ${token} --harness PROGRAM${names}`;
+  const shell = piped
+    ? `${install.command} -s -- --join ${token} --harness ${program}${names}`
+    : `${install.command} && ${CLIENT} setup --relay ${shellAddress(relay)} --invite ${token} --harness ${program}${names}`;
+  // A script piped to iex cannot take arguments. Invoke it as a PowerShell script block.
+  const address = install.windows?.match(/^irm (\S+) \| iex$/)?.[1];
+  const windows = address
+    ? `& ([scriptblock]::Create((irm ${address}))) -Join ${token} -Harness ${program}${agent ? ` -AiName ${agent}` : ""}${device ? ` -ComputerName ${device}` : ""}`
+    : null;
+  return { shell, windows };
+}
+
+export function addAILine(install: { command: string; windows: string | null }, token: string, relay: string, email: string | null, agent: string | null = null, device: string | null = null): string {
+  const { shell: command, windows } = inviteCommands(install, token, relay, "PROGRAM", agent, device);
   const ids = PROGRAMS.map((program) => program.id);
-  const windows = windowsJoinCommand(install.windows, token, agent, device);
   const onWindows = windows === null ? "" : ` On Windows, run this in PowerShell instead: \`${windows}\`.`;
   return `Modelhum lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address${email ? ` under ${email}` : ""} with the invite in this command, with PROGRAM replaced by the program you run in (${ids.slice(0, -1).join(", ")}, or ${ids.at(-1)}): \`${command}\`.${onWindows} It may wait for me to approve this computer. Let it finish, and tell me what it prints.`;
 }
+
+/** By the client's installed path, because an AI's shell and a new terminal do not always have its folder on PATH. */
+export const addAgentCommand = (program: string): string => `${CLIENT} agents add ${program}`;
+
+/** What the person pastes into a chat of the program on a computer that is set up, so that the AI adds itself. */
+export const addAgentPrompt = (program: string): string =>
+  `${FLAVOR.app} is set up on this computer. Add yourself to it as one of my AI agents. Run this command in your shell: \`${addAgentCommand(program)}\`. Then tell me what the command printed.`;
 
 /** A name as it goes into the line: without spaces around it, in small letters. */
 export const typedName = (typed: string): string => typed.trim().toLowerCase();
@@ -902,10 +962,10 @@ export function codeSummary(code: WaitingCode): string {
 /**
  * The person's sign-in adds and removes their agents and contacts, and approves machines. An
  * agent can change the relay address this computer uses, and any program can start the app with
- * --do, so the sign-in goes only to the relay the app was built for and only in a run a person
- * is at. Returns why not, or null when it may be used.
+ * --do, so the sign-in goes only to the relays built into the app (namedRelays) and only in a run
+ * a person is at. Returns why not, or null when it may be used.
  */
-export function refusesSignIn(relay: string, launch: Launch): string | null {
+export function refusesSignIn(relay: string, launch: Launch, flavor: Flavor = FLAVOR): string | null {
   const place = (address: string) => {
     try {
       const url = new URL(address);
@@ -914,10 +974,56 @@ export function refusesSignIn(relay: string, launch: Launch): string | null {
       return { place: address, host: address };
     }
   };
-  const [uses, built] = [place(relay), place(launch.builtInRelay)];
-  if (uses.place !== built.place) return `This app signs people in only at ${built.host}. ${here(launch.platform, true)} uses ${uses.host}.`;
+  const uses = place(relay);
+  const built = namedRelays(flavor, launch.builtInRelay).map(({ address }) => place(address));
+  if (!built.some(({ place }) => place === uses.place)) {
+    return `This app signs people in only at ${built.map(({ host }) => host).join(" and ")}. ${here(launch.platform, true)} uses ${uses.host}.`;
+  }
   if (launch.mode === "do" || launch.mode === "picture") return "A run with --do or for a picture does not use the person's sign-in.";
   return null;
+}
+
+/** Validates and normalizes a self-hosted relay address typed by the person. */
+export function parseRelayUrl(raw: string): { ok: true; url: string } | { ok: false; problem: string } {
+  const trimmed = raw.trim();
+  if (trimmed === "") return { ok: false, problem: "Enter a relay address." };
+  if (!/^https?:\/\//i.test(trimmed)) return { ok: false, problem: "Start the address with https:// or http://." };
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, problem: "Enter a valid web address, such as https://relay.example.com." };
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return { ok: false, problem: "Start the address with https:// or http://." };
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    return { ok: false, problem: "Leave out a username or password." };
+  }
+  if (parsed.search !== "" || parsed.hash !== "") {
+    return { ok: false, problem: "Leave out ? or # from the relay address." };
+  }
+  if (parsed.hostname === "") {
+    return { ok: false, problem: "Enter a valid web address, such as https://relay.example.com." };
+  }
+  const path = parsed.pathname.replace(/\/+$/, "");
+  return { ok: true, url: `${parsed.origin}${path}` };
+}
+
+export function relayHostOf(address: string): string {
+  try {
+    return new URL(address).host || address;
+  } catch {
+    return address;
+  }
+}
+
+export function sameRelay(a: string, b: string): boolean {
+  const normalized = (value: string) => {
+    const parsed = parseRelayUrl(value);
+    return parsed.ok ? parsed.url : value.trim().replace(/\/+$/, "");
+  };
+  return normalized(a) === normalized(b);
 }
 
 /** What the relay said was wrong. `code` is its short name for it, such as agent_taken. */
@@ -940,13 +1046,13 @@ function answered<T>(read: Reader<T>, body: string): T {
   }
 }
 
-/** Extracts the `modelhum connect-to-channel ... --join ...` line from JSON or text client output. */
+/** Extracts the `<command> connect-to-channel ... --join ...` line, with the comment that ends it, from JSON or text client output. */
 export function parseInviteLine(printed: string): string | null {
   try {
     const parsed = parse(channelInvite, printed).line.trim();
     if (parsed !== "") return parsed;
   } catch {}
-  const match = /^\s*(modelhum connect-to-channel\s+\S+\s+thr_[0-9A-Z]{26}\s+--join\s+\S+(?:\s+--full-trust)?)\s*$/m.exec(printed);
+  const match = new RegExp(String.raw`^\s*(${COMMAND} connect-to-channel\s+\S+\s+thr_[0-9A-Z]{26}\s+--join\s+\S+(?:\s+--full-trust)?(?:[ \t]+#.*\S)?)\s*$`, "m").exec(printed);
   return match?.[1] ?? null;
 }
 
@@ -991,8 +1097,9 @@ export interface State {
   /** Modelhum is set to open at login, and is switched off in Login Items in macOS's settings. */
   loginItemOff: boolean;
   update: UpdateState;
-  /** Whether the client is setting this computer up, and waits for the person to approve it in the browser. */
-  settingUp: boolean;
+  doctor: DoctorState;
+  /** What the app is doing to set this computer up. */
+  settingUp: SetupPhase | null;
   /** A request shown for the signed-in person to approve here. */
   approval: PendingApproval | null;
   /** What the person last approved for another computer, which that computer picks up by itself. */
@@ -1021,8 +1128,12 @@ export interface State {
   joinsProblem: string | null;
   /** Whether Restore to factory settings is under way. */
   resetting: boolean;
+  /** Whether the app is checking or switching to another relay. */
+  switchingRelay: boolean;
   /** Whether the removal of all of the account's agents is under way. */
   startingFresh: boolean;
+  /** Whether the deletion of the person's account is under way. */
+  deletingAccount: boolean;
   /**
    * Whether the setup screen fills the window. It does from the start on a computer that is not
    * set up, and stays until the person presses Done, also once the computer is set up.
@@ -1034,11 +1145,30 @@ export interface State {
   feedback: FeedbackForm | null;
 }
 
-const DEFAULT_RELAY = "https://relay.modelhum.com";
+const DEFAULT_RELAY = FLAVOR.relay;
+
+export interface NamedRelay {
+  label: string;
+  pill: string;
+  address: string;
+}
+
+/**
+ * The relays that the person picks by name, the built-in one first. Modelhum Dev also offers
+ * production's relay, as the default one, so that a person can try a build of main there.
+ */
+export function namedRelays(flavor: Flavor, builtIn: string): NamedRelay[] {
+  if (flavor.name === "production") return [{ label: "Default relay", pill: "Default", address: builtIn }];
+  const production = flavorNamed("production").relay;
+  return [
+    { label: `${flavor.app.replace(/^Modelhum /, "")} relay`, pill: flavor.app.replace(/^Modelhum /, ""), address: builtIn },
+    ...(sameRelay(production, builtIn) ? [] : [{ label: "Default relay", pill: "Default", address: production }]),
+  ];
+}
 
 export class AppModel {
   readonly backend: Backend;
-  launch: Launch = { version: "dev", builtInRelay: DEFAULT_RELAY, platform: "macos", mode: "window", section: null, action: null, relay: null, personToken: null, canSendFeedback: false };
+  launch: Launch = { version: "dev", builtInRelay: DEFAULT_RELAY, platform: "macos", mode: "window", section: null, action: null, relay: null, personToken: null, canSendFeedback: false, canUsePasskeys: false };
   state: State = {
     section: "channels",
     relay: DEFAULT_RELAY,
@@ -1064,7 +1194,8 @@ export class AppModel {
     noticesOff: false,
     loginItemOff: false,
     update: { kind: "unknown" },
-    settingUp: false,
+    doctor: { kind: "unknown" },
+    settingUp: null,
     approval: null,
     approvedElsewhere: null,
     addingDevice: false,
@@ -1078,7 +1209,9 @@ export class AppModel {
     joins: [],
     joinsProblem: null,
     resetting: false,
+    switchingRelay: false,
     startingFresh: false,
+    deletingAccount: false,
     onboarding: false,
     signInRefused: null,
     feedback: null,
@@ -1093,8 +1226,11 @@ export class AppModel {
   private pluginReviewShown = false;
   /** Whether this app opened the installed one, after it saw that the client was updated. */
   private reopening = false;
+  /** Whether the relay deleted the person's account in this run, so that no request as the person makes a new one there. */
+  private accountGone = false;
   /** Whether the problem on show came from loading, which the next good load clears. One that came from something the person did stays until they have seen it. */
   private loadingFailed = false;
+  private session = 0;
   /** The last problem each section showed and when, and when the app last refreshed, for app-state.json. */
   private lastProblems: Record<string, { message: string; at: string }> = {};
   private lastRefresh: string | null = null;
@@ -1117,8 +1253,7 @@ export class AppModel {
   /** Changes what the app knows, and tells the views. */
   set(change: Partial<State>): void {
     const before = this.state;
-    // The names typed in Add an AI are for one AI, so closing it clears them.
-    this.state = { ...before, ...change, ...(change.addingAI === false ? { aiLineAgent: "", aiLineDevice: "" } : {}) };
+    this.state = { ...before, ...change, ...(change.addingAI === false || change.addingDevice === false ? { aiLineAgent: "", aiLineDevice: "" } : {}) };
     const now = this.state;
     if (now.channelsProblem !== before.channelsProblem) this.noted(now.channelsProblem, "channels");
     if (now.joinsProblem !== before.joinsProblem) this.noted(now.joinsProblem, "devices");
@@ -1153,6 +1288,19 @@ export class AppModel {
     return this.launch.platform;
   }
 
+  get builtInRelay(): string {
+    return this.launch.builtInRelay.replace(/\/+$/, "");
+  }
+
+  get isCustomRelay(): boolean {
+    return !sameRelay(this.state.relay, this.builtInRelay);
+  }
+
+  /** The relays that the person picks by name: see namedRelays. */
+  get namedRelays(): NamedRelay[] {
+    return namedRelays(FLAVOR, this.builtInRelay);
+  }
+
   // ---- what follows from what the app knows ----
 
   /** Whether this relay knows people by sign-in. */
@@ -1164,9 +1312,30 @@ export class AppModel {
     return this.relayHasSignIn && this.state.signInRefused === null && this.clerk !== null;
   }
 
+  /** The person can delete their account only signed in to the sign-in service in this app, since their account there goes too. */
+  get deletionConfirmation(): string | null {
+    if (!this.clerk?.signedIn || !this.state.email || this.setUpForAnother) return null;
+    return JSON.stringify([this.session, this.state.email, this.state.relay]);
+  }
+
+  get canDeleteAccount(): boolean {
+    return this.deletionConfirmation !== null;
+  }
+
+  get checkingAccount(): boolean {
+    return this.state.signedIn && !this.state.email && !this.loadingFailed && !this.state.problem;
+  }
+
+  get accountHidden(): boolean {
+    const { config, signedIn, email } = this.state;
+    if (signedIn) return !email || this.setUpForAnother !== null;
+    if (this.state.status?.setUp && !this.onSetupRelay) return true;
+    return config?.signUp !== "open" && config?.signUp !== "join-code";
+  }
+
   /** What this computer's agents have not read, as the client counts it. */
   get unread(): number {
-    return this.state.status?.unread ?? 0;
+    return this.accountHidden ? 0 : this.state.status?.unread ?? 0;
   }
 
   /** The contact requests that wait for the person. */
@@ -1179,22 +1348,20 @@ export class AppModel {
     return this.state.joins.filter((join) => join.verified !== null);
   }
 
-  /** External join requests waiting on open group channels. */
   get roomJoinsWaiting(): number {
-    return this.channelList.groups.flatMap((group) => group.items).reduce((sum, channel) => sum + (channel.state === "closed" ? 0 : channel.pendingJoins.length), 0);
+    return this.channelList.groups.flatMap((group) => group.items).reduce((sum, channel) => sum + approvalsHere(channel), 0);
   }
 
-  /** What the tray shows: the number of unread messages, channel join requests, contact requests and computers asking to join that wait here, and who is signed in. */
   get tray(): Tray {
-    const { unread, waiting } = this;
-    const joining = this.joinsToAnswer.length;
-    const roomJoins = this.roomJoinsWaiting;
-    const email = this.state.email;
-    const messages = unread === 0 ? "No unread messages" : `${unread} unread message${unread === 1 ? "" : "s"}`;
+    const hidden = this.accountHidden;
+    const waiting = hidden ? 0 : this.waiting;
+    const joining = hidden ? 0 : this.joinsToAnswer.length;
+    const roomJoins = hidden ? 0 : this.roomJoinsWaiting;
+    const email = hidden ? null : this.state.email;
     const roomJoinText = roomJoins > 0 ? `${roomJoins} channel join request${roomJoins === 1 ? "" : "s"} waiting` : null;
     const requests = waiting > 0 ? `${waiting} contact request${waiting === 1 ? "" : "s"} waiting` : null;
     const joins = joining > 0 ? `${joining} computer${joining === 1 ? "" : "s"} asking to join` : null;
-    const count = unread + roomJoins + waiting + joining;
+    const count = roomJoins + waiting + joining;
     const list = this.menuList;
     // A row's id says what its click does. "show:" ones open the window, on what they name.
     // The channels are one group. Each has a row that opens it, with its dot, and a grey row under it.
@@ -1217,7 +1384,7 @@ export class AppModel {
     const update: TrayRow = list.update !== null ? { id: "update", text: list.update } : { id: "show:settings:check-updates", text: "Check for Updates…" };
     return {
       title: count > 0 ? String(count) : "",
-      tooltip: count > 0 ? `Modelhum: ${[unread > 0 ? messages : null, roomJoinText, joins, requests].filter(Boolean).join(", ")}` : "Modelhum",
+      tooltip: count > 0 ? `${FLAVOR.app}: ${[roomJoinText, joins, requests].filter(Boolean).join(", ")}` : FLAVOR.app,
       // Who is signed in, then what waits.
       groups: [
         ...(email ? [[{ id: null, text: email }]] : []),
@@ -1233,6 +1400,7 @@ export class AppModel {
 
   /** What the tray's menu lists of what waits for the person, made from what the app already knows. */
   get menuList(): MenuList {
+    if (this.accountHidden) return menuList({ groups: [] }, [], [], this.state.update, Date.now());
     return menuList(this.channelList, this.state.people.incoming, this.state.joins, this.state.update, Date.now());
   }
 
@@ -1295,6 +1463,7 @@ export class AppModel {
    * known to the relay and not here.
    */
   get agentRows(): AgentRow[] {
+    if (this.accountHidden) return [];
     const local: AgentRow[] = (this.state.status?.agents ?? []).map((agent) => ({ ...agent }));
     const known = new Set(local.map((agent) => agent.address));
     const elsewhere = this.state.accountAgents
@@ -1329,7 +1498,6 @@ export class AppModel {
     return names.map((name) => ({ name, thisComputer: name === mine, agents: byDevice.get(name) ?? [] }));
   }
 
-  /** The sheet on show in Devices. Another computer's request comes first, also when its code was entered in Add device. */
   get devicesSheet(): DevicesSheet | null {
     if (this.state.approval?.thisComputer === false) return "approve";
     if (this.state.addingDevice) return "addDevice";
@@ -1375,8 +1543,10 @@ export class AppModel {
   async start(): Promise<void> {
     this.launch = await this.backend.launch();
     const launch = this.launch;
+    const saved = launch.relay === null ? await this.backend.savedRelay().catch(() => null) : null;
+    const savedUrl = saved ? parseRelayUrl(saved) : null;
     this.set({
-      relay: (launch.relay ?? launch.builtInRelay).replace(/\/+$/, ""),
+      relay: (launch.relay ?? (savedUrl?.ok ? savedUrl.url : null) ?? launch.builtInRelay).replace(/\/+$/, ""),
       signedIn: launch.personToken !== null,
       ...(isSection(launch.section) ? { section: launch.section } : {}),
     });
@@ -1390,8 +1560,14 @@ export class AppModel {
     this.set({ onboarding: status ? !status.setUp : clientProblem?.kind === "notInstalled" });
     if (launch.relay === null && status?.relay) this.set({ relay: status.relay.replace(/\/+$/, "") });
     await this.loadSignIn();
-    this.set({ loaded: true });
-    await this.refreshState();
+    this.set({ loaded: true, ...(this.willAutoSetUp() ? { settingUp: "preparing" as const } : {}) });
+    try {
+      // A token given from outside is a sign-in that starts with this run.
+      if (launch.personToken !== null) await this.signUp();
+      await this.refreshState();
+    } finally {
+      if (this.state.settingUp === "preparing") this.set({ settingUp: null });
+    }
     if (!isSection(launch.section) && !this.startDone) this.set({ section: "welcome" });
     if (launch.mode === "window" || launch.mode === "background") {
       this.timer = setInterval(() => void this.refresh(), 20_000);
@@ -1435,6 +1611,100 @@ export class AppModel {
     }
   }
 
+  /**
+   * Switches between the default relay and a self-hosted relay URL. Verifies `/v1/config` on the
+   * target relay before changing local setup. Returns null on success, or an explanation when the
+   * address is invalid, unreachable, or local setup could not be reset.
+   */
+  async setRelay(target: string | null): Promise<string | null> {
+    let next: string;
+    if (target === null) {
+      next = this.builtInRelay;
+    } else {
+      const parsed = parseRelayUrl(target);
+      if (!parsed.ok) return parsed.problem;
+      next = parsed.url;
+    }
+    const isCustom = !sameRelay(next, this.builtInRelay);
+    const changing = !sameRelay(next, this.state.relay);
+    this.set({ switchingRelay: true });
+    try {
+      let config: RelayConfig;
+      try {
+        const answer = await this.backend.http({ method: "GET", url: `${next}/v1/config`, headers: {} });
+        if (answer.status >= 400) return `The relay at ${relayHostOf(next)} answered with HTTP ${answer.status}.`;
+        config = answered(relayConfig, answer.body);
+      } catch (problem) {
+        return problem instanceof RelayProblem ? problem.message : `Could not reach a Modelhum relay at ${relayHostOf(next)}.`;
+      }
+
+      let notice = this.state.notice;
+      if (changing && this.state.status?.setUp === true) {
+        const owner = this.signOutConfirmation;
+        const reset = await this.json(resetDone, ["reset", "--yes", "--json"]);
+        if (!reset.ok) return problemText(reset.why, this.platform);
+        notice = await this.removeKeptDevices(owner, reset.value);
+        if (this.clerk) await this.clerk.signOut();
+      }
+
+      await this.backend.saveRelay(isCustom ? next : null);
+      if (changing) {
+        this.session++;
+        this.launch = { ...this.launch, personToken: null };
+      }
+      this.clerk = null;
+      this.signInLoad = null;
+      this.setUpAfterSignIn = false;
+      this.showedSetUpUnasked = false;
+      const key = config.clerk?.publishableKey;
+      const signInRefused = this.launch.personToken === null && key ? refusesSignIn(next, this.launch) : null;
+      if (this.launch.personToken === null && key && signInRefused === null) {
+        this.clerk = new ClerkSignIn(this.backend, key);
+        this.clerk.changed = () => void this.sessionChanged();
+      }
+      this.set({
+        relay: next,
+        config,
+        signInRefused,
+        problem: null,
+        update: { kind: "unknown" },
+        ...(changing
+          ? {
+              notice,
+              signedIn: this.launch.personToken !== null,
+              signingIn: false,
+              email: null,
+              name: null,
+              accountAgents: [],
+              people: { contacts: [], incoming: [], outgoing: [] },
+              conversations: [],
+              channels: [],
+              clients: [],
+              messages: [],
+              selectedThread: null,
+              channelsProblem: null,
+              approval: null,
+              approvedElsewhere: null,
+              addingDevice: false,
+              addingAI: false,
+              aiCode: null,
+              waitingCodes: [],
+              joins: [],
+              joinsProblem: null,
+              onboarding: this.state.status?.setUp === true ? true : this.state.onboarding,
+            }
+          : {}),
+      });
+      if (this.clerk) {
+        await this.loadSignIn();
+      }
+      await this.refreshState();
+      return null;
+    } finally {
+      this.set({ switchingRelay: false });
+    }
+  }
+
   /** Stops looking again every 20 seconds. */
   stop(): void {
     if (this.timer !== null) clearInterval(this.timer);
@@ -1471,12 +1741,52 @@ export class AppModel {
   /** Called when a sign-in finishes, and when the person signs out. */
   async sessionChanged(): Promise<void> {
     this.syncSession();
-    await this.refresh();
+    if (this.willAutoSetUp()) this.set({ settingUp: "preparing" });
+    try {
+      if (this.state.signedIn) await this.signUp();
+      await this.refresh();
+    } finally {
+      if (this.state.settingUp === "preparing") this.set({ settingUp: null });
+    }
+  }
+
+  /**
+   * Makes the person's account on the relay when their email has none. Only a sign-in that the
+   * person finishes does this. Other requests do not, so an app that is still signed in on another
+   * computer does not bring back an account that the person deleted.
+   */
+  private async signUp(): Promise<void> {
+    try {
+      await this.request("/v1/person", "POST", {});
+    } catch (problem) {
+      // Relays through v0.46.0 create the account on the profile read that follows.
+      if (problem instanceof RelayProblem && problem.code === "not_found") return;
+      this.set({ problem: said(problem) });
+    }
   }
 
   private syncSession(): void {
+    this.session++;
     const signedIn = this.launch.personToken !== null || this.clerk?.signedIn === true;
-    this.set({ signedIn, ...(signedIn ? { signingIn: false } : { email: null, accountAgents: [], approval: null }) });
+    this.set({
+      signedIn,
+      email: null,
+      name: null,
+      accountAgents: [],
+      people: { contacts: [], incoming: [], outgoing: [] },
+      addingDevice: false,
+      addingAI: false,
+      aiCode: null,
+      waitingCodes: [],
+      feedback: null,
+      joins: [],
+      channels: [],
+      conversations: [],
+      clients: [],
+      messages: [],
+      selectedThread: null,
+      ...(signedIn ? { signingIn: false } : { approval: null, ...(this.state.settingUp === "preparing" ? { settingUp: null } : {}) }),
+    });
   }
 
   /** Signs the person out. A token given from outside is not their sign-in any more either, for the rest of this run. */
@@ -1532,39 +1842,62 @@ export class AppModel {
     this.set({ noticesOff: await this.backend.noticesOff(), loginItemOff: await this.backend.loginItemOff() });
     const status = this.state.status;
     if (this.state.signedIn) {
+      const session = this.session;
+      let profileLoaded = false;
       try {
         const profile = answered(personProfile, await this.request("/v1/person", "GET"));
+        if (session !== this.session) return;
+        this.set({ email: profile.email, name: profile.name, accountAgents: profile.agents });
+        profileLoaded = true;
         const people = answered(contactList, await this.request("/v1/contacts", "GET"));
-        this.set({ email: profile.email, name: profile.name, accountAgents: profile.agents, people });
+        if (session !== this.session) return;
+        this.set({ people });
         if (this.loadingFailed) {
           this.loadingFailed = false;
           this.set({ problem: null });
         }
       } catch (problem) {
+        if (session !== this.session && this.state.signedIn) return;
+        if (session === this.session && !profileLoaded) this.set({ email: null, name: null, accountAgents: [] });
         if (this.state.problem === null) {
           this.loadingFailed = true;
           this.set({ problem: said(problem) });
         }
       }
+    } else if (this.accountHidden) {
+      this.set({ email: null, name: null, people: { contacts: [], incoming: [], outgoing: [] } });
     } else if (status) {
-      // Without sign-in, the client on this computer is the only source.
       this.set({ email: status.email, name: status.name, people: { contacts: status.contacts, incoming: status.incoming, outgoing: status.outgoing } });
     }
     await this.loadChannels();
     await this.loadJoins();
     this.lastRefresh = new Date().toISOString();
     this.saveState();
-    if (this.state.signedIn && (this.setUpAfterSignIn || this.showsSetUpUnasked())) {
+    if (this.willAutoSetUp()) {
       this.setUpAfterSignIn = false;
       this.showedSetUpUnasked = true;
       await this.setUpHere();
     }
   }
 
+  private willAutoSetUp(): boolean {
+    return this.state.signedIn && (this.setUpAfterSignIn || this.showsSetUpUnasked());
+  }
+
   /** A signed-in person on a computer that is not set up sees what it asks for at once, with no button to press first. A run that does one action does only that. */
   private showsSetUpUnasked(): boolean {
     const status = this.state.status;
-    return !this.showedSetUpUnasked && this.launch.action === null && this.state.onboarding && this.relayHasSignIn && status !== null && !status.setUp && this.state.approval === null;
+    return (
+      !this.showedSetUpUnasked &&
+      this.launch.action === null &&
+      this.state.onboarding &&
+      this.relayHasSignIn &&
+      status !== null &&
+      !status.setUp &&
+      this.state.approval === null &&
+      this.state.settingUp !== "finishing" &&
+      this.state.settingUp !== "browser"
+    );
   }
 
   // ---- what the app keeps for a look into a problem ----
@@ -1591,6 +1924,20 @@ export class AppModel {
         lastProblems: this.lastProblems,
       })
       .catch(() => {});
+  }
+
+  /**
+   * Has the client's doctor check that Modelhum works on this computer, unless a check runs now.
+   * The client exits 3 when it finds a problem, with its report all the same.
+   */
+  async checkThisComputer(): Promise<void> {
+    if (this.state.doctor.kind === "checking") return;
+    this.set({ doctor: { kind: "checking" } });
+    const checked = await this.json(doctorReport, ["doctor", "--json"], [0, 3]);
+    if (checked.ok) return this.set({ doctor: { kind: "done", report: checked.value } });
+    // A client from before doctor refuses it in these words.
+    const tooOld = checked.why.kind === "refused" && checked.why.said.startsWith('Unknown command "doctor"');
+    this.set({ doctor: { kind: "failed", why: tooOld ? `The ${COMMAND} client on ${here(this.platform)} is too old for this check. To use it, update Modelhum.` : problemText(checked.why, this.platform) } });
   }
 
   /** Has the client write `modelhum logs` into a file, which Settings then points to. */
@@ -1632,8 +1979,10 @@ export class AppModel {
    * cannot give them, what was on show stays, with the reason.
    */
   async loadChannels(): Promise<void> {
-    if (!this.hasAgentHere) return this.set({ conversations: [], channels: [], clients: [], messages: [], selectedThread: null, channelsProblem: null });
+    if (this.accountHidden || !this.hasAgentHere) return this.set({ conversations: [], channels: [], clients: [], messages: [], selectedThread: null, channelsProblem: null });
+    const session = this.session;
     const listed = await this.json(channelsListed, ["channels", "--json"]);
+    if (session !== this.session || this.accountHidden) return;
     if (!listed.ok) return this.set({ channelsProblem: problemText(listed.why, this.platform) });
     this.set({ conversations: listed.value.conversations, channels: listed.value.channels, clients: listed.value.clients, channelsProblem: null });
     // The first in the list is on show until the person picks another or closes it, and once the one on show is gone.
@@ -1720,7 +2069,7 @@ export class AppModel {
     const line = parseInviteLine(result.out);
     await this.loadChannels();
     if (line === null) {
-      this.set({ problem: "The modelhum client did not print a channel invite line." });
+      this.set({ problem: `The ${COMMAND} client did not print a channel invite line.` });
       return null;
     }
     return line;
@@ -1744,6 +2093,7 @@ export class AppModel {
 
   private async putAway(action: "mark-read" | "delete", target: string): Promise<void> {
     const result = await this.backend.client(["channels", action, target, "--json"]);
+    if (result.code === 0 && action === "delete" && typeof window !== "undefined") window.localStorage.removeItem(channelLabelKey(target));
     if (result.code !== 0) this.set({ problem: complaint(result, this.platform) });
     await this.refresh();
   }
@@ -1758,60 +2108,216 @@ export class AppModel {
    * person signed in is the one this computer was set up for. Then the person is signed out.
    * When the client cannot reset, nothing changes, and the person is told why.
    */
-  async factoryReset(): Promise<void> {
+  async factoryReset(confirmation?: string): Promise<void> {
+    if (this.state.resetting) return;
     this.set({ resetting: true });
     try {
-      // Whose computer this was, before the client forgets it.
-      const status = this.state.status;
-      const setUpFor = status?.setUp === true ? (status.email?.toLowerCase() ?? null) : null;
-      const reset = await this.json(resetDone, ["reset", "--yes", "--json"]);
-      if (!reset.ok) {
-        this.set({ problem: problemText(reset.why, this.platform) });
-        return await this.refresh();
-      }
-      let notice = reset.value.kept;
-      if (reset.value.relay === "kept" && this.state.signedIn && setUpFor !== null && this.state.email?.toLowerCase() === setUpFor) {
-        let removed = true;
-        for (const device of reset.value.devices) {
-          try {
-            await this.request("/v1/devices/remove", "POST", { device });
-          } catch {
-            removed = false;
-          }
-        }
-        if (removed) notice = null;
-      }
-      // A token given from outside is not the person's sign-in any more either.
-      this.launch = { ...this.launch, personToken: null };
-      this.setUpAfterSignIn = false;
-      this.set({
-        notice,
-        email: null,
-        name: null,
-        accountAgents: [],
-        people: { contacts: [], incoming: [], outgoing: [] },
-        conversations: [],
-        channels: [],
-        clients: [],
-        messages: [],
-        selectedThread: null,
-        channelsProblem: null,
-        approval: null,
-        approvedElsewhere: null,
-        addingDevice: false,
-        addingAI: false,
-        aiCode: null,
-        waitingCodes: [],
-        joins: [],
-        joinsProblem: null,
-        exportedLogs: null,
-        section: "channels",
-        onboarding: true,
-      });
-      if (this.clerk) await this.clerk.signOut();
-      await this.sessionChanged();
+      const owner = confirmation ?? this.signOutConfirmation;
+      if (owner !== null && (!(await this.checkAccounts(owner)) || owner !== this.signOutConfirmation)) return;
+      if (!(await this.forgetThisComputer(owner))) return;
+      await this.finishReset();
     } finally {
       this.set({ resetting: false });
+    }
+  }
+
+  private async finishReset(): Promise<void> {
+    await this.backend.saveRelay(null);
+    this.set({ exportedLogs: null });
+    await this.signOut();
+  }
+
+  get localResetConfirmation(): string | null {
+    const { signedIn, email, status, relay } = this.state;
+    if (!status?.setUp || (signedIn && !this.setUpForAnother)) return null;
+    return JSON.stringify([this.session, signedIn, email, relay, status.relay, status.email, status.device]);
+  }
+
+  async resetLocalAndSignOut(confirmation: string): Promise<void> {
+    if (this.state.resetting || confirmation !== this.localResetConfirmation) return;
+    this.set({ resetting: true });
+    try {
+      await this.readStatus();
+      if (confirmation !== this.localResetConfirmation) {
+        this.set({ problem: "The setup changed. Check this computer and try again." });
+        return;
+      }
+      if (await this.forgetThisComputer(null, "local")) await this.finishReset();
+    } finally {
+      this.set({ resetting: false });
+    }
+  }
+
+  get onSetupRelay(): boolean {
+    const relay = this.state.status?.relay;
+    return !!relay && sameRelay(relay, this.state.relay);
+  }
+
+  get setUpForAnother(): string | null {
+    const { status, signedIn, email } = this.state;
+    if (!signedIn || !email || !status?.setUp || !status.email) return null;
+    return this.onSetupRelay && status.email.toLowerCase() === email.toLowerCase() ? null : status.email;
+  }
+
+  /** A confirmation belongs to one sign-in and one local setup. */
+  private get setupConfirmation(): string | null {
+    const { signedIn, email, status, relay } = this.state;
+    if (!signedIn || !email || !status?.setUp || !status.email || !this.onSetupRelay) return null;
+    return JSON.stringify([this.session, relay, email, status.email, status.device]);
+  }
+
+  get signOutConfirmation(): string | null {
+    return this.setUpForAnother === null ? this.setupConfirmation : null;
+  }
+
+  private async checkAccounts(expected: string): Promise<boolean> {
+    const session = this.session;
+    await this.readStatus();
+    if (session !== this.session) return false;
+    if (this.setupConfirmation === expected) {
+      try {
+        const profile = answered(personProfile, await this.request("/v1/person", "GET"));
+        if (session !== this.session) return false;
+        this.set({ email: profile.email, name: profile.name, accountAgents: profile.agents });
+        if (this.setupConfirmation === expected) return true;
+      } catch (problem) {
+        this.set({ problem: said(problem) });
+        return false;
+      }
+    }
+    const client = this.state.clientProblem;
+    this.set({ problem: client ? problemText(client, this.platform) : "The account or computer changed. Check the setup and try again." });
+    return false;
+  }
+
+  async setUpForSignedIn(): Promise<void> {
+    const expected = this.setupConfirmation;
+    if (!expected || !this.setUpForAnother || this.state.resetting) return;
+    const session = this.session;
+    this.set({ resetting: true });
+    try {
+      if (!(await this.checkAccounts(expected)) || this.setupConfirmation !== expected) return;
+      if (!(await this.forgetThisComputer(null, "switch")) || session !== this.session) return;
+      this.showedSetUpUnasked = true;
+      await this.refresh();
+      if (session === this.session) await this.setUpHere();
+    } finally {
+      this.set({ resetting: false });
+    }
+  }
+
+  async signOutHere(confirmation = this.signOutConfirmation): Promise<void> {
+    if (!this.state.signedIn || this.state.resetting) return;
+    if (confirmation !== null) {
+      if (confirmation === this.signOutConfirmation) await this.factoryReset(confirmation);
+      return;
+    }
+    if (this.state.status?.setUp === false || this.setUpForAnother !== null) return this.signOut();
+    this.set({ problem: "Could not check the account on this computer. Try again." });
+  }
+
+  private async removeKeptDevices(owner: string | null, reset: ReturnType<typeof resetDone>): Promise<string | null> {
+    if (reset.relay !== "kept" || owner === null) return reset.kept;
+    let notice = null;
+    for (const device of reset.devices) {
+      if (owner !== this.signOutConfirmation) return reset.kept;
+      try {
+        await this.request("/v1/devices/remove", "POST", { device });
+      } catch {
+        notice = reset.kept;
+      }
+    }
+    return notice;
+  }
+
+  private async forgetThisComputer(owner: string | null, mode: "restore" | "switch" | "local" = "restore"): Promise<boolean> {
+    const reset = await this.json(resetDone, ["reset", "--yes", ...(mode === "local" ? ["--local-only"] : []), "--json"]);
+    if (!reset.ok) {
+      this.set({ problem: problemText(reset.why, this.platform) });
+      await this.readStatus();
+      return false;
+    }
+    if (typeof window !== "undefined") {
+      for (const key of Object.keys(window.localStorage)) if (key.startsWith(labelPrefix)) window.localStorage.removeItem(key);
+    }
+    const notice = mode === "restore" ? await this.removeKeptDevices(owner, reset.value) : null;
+    this.setUpAfterSignIn = false;
+    this.set({
+      notice,
+      conversations: [],
+      channels: [],
+      clients: [],
+      messages: [],
+      selectedThread: null,
+      channelsProblem: null,
+      settingUp: null,
+      approval: null,
+      approvedElsewhere: null,
+      addingDevice: false,
+      addingAI: false,
+      aiCode: null,
+      waitingCodes: [],
+      joins: [],
+      joinsProblem: null,
+      doctor: { kind: "unknown" },
+      section: "channels",
+      onboarding: true,
+    });
+    return true;
+  }
+
+  /**
+   * Deletes the person's account, as they confirmed it. First the relay deletes what it keeps for
+   * the account, and when it does not, nothing changes. A change that waits is the relay's to
+   * finish. From then on the app asks the relay nothing as the person. This computer goes back to
+   * how the installer left it, as Restore to factory settings does, and then the account at the
+   * sign-in service goes.
+   */
+  async deleteAccount(confirmation = this.deletionConfirmation): Promise<void> {
+    if (!confirmation || confirmation !== this.deletionConfirmation || this.state.deletingAccount || this.state.resetting) return;
+    const clerk = this.clerk;
+    const clerkSession = clerk?.sessionId ?? null;
+    if (!clerk || clerkSession === null) return;
+    const session = this.session;
+    this.set({ deletingAccount: true });
+    try {
+      try {
+        await this.request("/v1/accounts/delete", "POST", {});
+      } catch (problem) {
+        if (!(problem instanceof RelayProblem && problem.code === "change_waits")) throw problem;
+      }
+      if (session !== this.session || clerk.sessionId !== clerkSession) {
+        this.set({ problem: "The relay deleted your account, but the sign-in changed before the sign-in service deleted your sign-in.\n\nSign in to that account, and delete it again." });
+        return;
+      }
+      this.accountGone = true;
+      const forgot = await this.forgetThisComputer(null);
+      const resetProblem = forgot ? null : this.state.problem;
+      let signInKept: string | null = null;
+      try {
+        await clerk.deleteUser(clerkSession);
+      } catch (problem) {
+        signInKept = said(problem);
+        await clerk.signOut();
+      }
+      if (forgot) {
+        await this.backend.saveRelay(null);
+        this.set({ exportedLogs: null });
+      }
+      this.launch = { ...this.launch, personToken: null };
+      this.set({
+        notice: null,
+        problem:
+          signInKept !== null
+            ? `The relay deleted your account, but the sign-in service did not delete your sign-in.\n\n${signInKept}\n\nSign in, and delete your account again.`
+            : resetProblem,
+      });
+      await this.sessionChanged();
+    } catch (problem) {
+      this.set({ problem: said(problem) });
+    } finally {
+      this.accountGone = false;
+      this.set({ deletingAccount: false });
     }
   }
 
@@ -1905,16 +2411,21 @@ export class AppModel {
       }
       return this.setUpInBrowser();
     }
-    if (this.state.status?.asking == null) {
-      // The client makes the request and stops waiting at once. status --json names it then.
-      const made = await this.backend.client(["setup", "--relay", this.state.relay, "--no-browser", "--wait", "0"]);
-      await this.readStatus();
+    this.set({ settingUp: "preparing" });
+    try {
       if (this.state.status?.asking == null) {
-        this.set({ problem: made.code === 0 ? `${here(this.platform, true)} is set up already.` : complaint(made, this.platform) });
-        return this.refresh();
+        const made = await this.backend.client(["setup", "--relay", this.state.relay, "--no-browser", "--wait", "0"]);
+        await this.readStatus();
+        if (this.state.status?.asking == null) {
+          this.set({ problem: made.code === 0 ? `${here(this.platform, true)} is set up already.` : complaint(made, this.platform) });
+          await this.refresh();
+          return;
+        }
       }
+      await this.reviewWaitingRequest();
+    } finally {
+      if (this.state.settingUp === "preparing") this.set({ settingUp: null });
     }
-    await this.reviewWaitingRequest();
   }
 
   /** Shows this computer's waiting request for the person to approve here: what the relay says it asks for. */
@@ -1966,27 +2477,37 @@ export class AppModel {
   async answerHere(approve: boolean): Promise<void> {
     const pending = this.state.approval;
     if (!pending) return;
+    let answered = false;
     try {
       const body = approve
         ? { code: pending.code, approve: true, address: pending.request.address, agents: pending.request.agents.map((asked) => asked.agent).filter((agent) => pending.ticked.includes(agent)), analytics: pending.analytics, ...(pending.request.terms === true ? { terms: true } : {}) }
         : { code: pending.code, approve: false };
       await this.request("/v1/links/answer", "POST", body);
-      this.set({ approval: null });
-      if (!pending.thisComputer) {
-        this.set({
-          approvedElsewhere: approve
-            ? `Approved ${pending.request.address}. That computer finishes setting up by itself, or when its setup runs again, within 10 minutes.`
-            : "Declined. That computer gets no agent.",
-        });
-      }
+      answered = true;
+      if (pending.thisComputer && approve) this.set({ approval: null, settingUp: "finishing" });
     } catch (problem) {
       if (problem instanceof RelayProblem && problem.code === "address_changed") {
-        // Another machine took the name meanwhile. The person sees the new address before approving.
         await this.review(pending.code, pending.thisComputer);
       }
       this.set({ problem: said(problem) });
     }
-    await this.refresh();
+    try {
+      await this.refresh();
+    } finally {
+      if (answered) {
+        if (!pending.thisComputer) {
+          this.set({
+            approval: null,
+            approvedElsewhere: approve
+              ? `Approved ${pending.request.address}. That computer finishes setting up by itself, or when its setup runs again, within 10 minutes.`
+              : "Declined. That computer gets no agent.",
+          });
+        } else if (!approve) {
+          this.set({ approval: null });
+        }
+      }
+      if (this.state.settingUp === "finishing") this.set({ settingUp: null });
+    }
   }
 
   /**
@@ -1995,11 +2516,15 @@ export class AppModel {
    * to ten minutes.
    */
   async setUpInBrowser(): Promise<void> {
-    this.set({ settingUp: true });
-    const result = await this.backend.client(["setup", "--relay", this.state.relay, "--wait", "600"]);
-    this.set({ settingUp: false });
-    if (result.code !== 0) this.set({ problem: complaint(result, this.platform) });
-    await this.refresh();
+    this.set({ settingUp: "browser" });
+    try {
+      const result = await this.backend.client(["setup", "--relay", this.state.relay, "--wait", "600"]);
+      if (result.code !== 0) this.set({ problem: complaint(result, this.platform) });
+      this.set({ settingUp: "finishing" });
+      await this.refresh();
+    } finally {
+      this.set({ settingUp: null });
+    }
   }
 
   /** Opens the page for this computer's request that waits, with its code in it. */
@@ -2034,13 +2559,13 @@ export class AppModel {
    * computer the AI runs on. The one it replaces is cancelled, so that it does not wait on.
    */
   async makeAICode(): Promise<void> {
-    const old = this.state.aiCode?.id;
-    if (old) await this.cancelCode(old);
-    this.set({ aiCode: null });
-    if (!this.hasAgentHere) return;
-    const minutes = this.state.aiCodeMinutes;
+    if (this.state.makingAICode || !this.hasAgentHere) return;
     this.set({ makingAICode: true });
+    const old = this.state.aiCode?.id;
     try {
+      if (old) await this.cancelCode(old);
+      this.set({ aiCode: null });
+      const minutes = this.state.aiCodeMinutes;
       const made = await this.json(inviteCode, ["agents", "invite", "--expires", minutes === null ? "never" : `${minutes}m`, "--json"]);
       if (made.ok) this.set({ aiCode: made.value });
       else this.set({ problem: problemText(made.why, this.platform) });
@@ -2080,7 +2605,12 @@ export class AppModel {
     await this.loadWaitingCodes();
   }
 
-  /** The line on show in Add an AI, with the names typed there that are names, once its invite is made. */
+  terminalInvites(program: string) {
+    const { aiCode, config, relay, aiLineAgent, aiLineDevice } = this.state;
+    if (!aiCode || !config?.install || !programName(program)) return null;
+    return inviteCommands(config.install, aiCode.token, relay, program, goodName(aiLineAgent), goodName(aiLineDevice));
+  }
+
   get aiLine(): string | null {
     const { aiCode, config } = this.state;
     return aiCode && config?.install ? addAILine(config.install, aiCode.token, this.state.relay, this.state.email, goodName(this.state.aiLineAgent), goodName(this.state.aiLineDevice)) : null;
@@ -2095,8 +2625,10 @@ export class AppModel {
    * stays, with the reason.
    */
   async loadJoins(): Promise<void> {
-    if (!this.hasAgentHere) return this.set({ joins: [], joinsProblem: null });
+    if (this.accountHidden || !this.hasAgentHere) return this.set({ joins: [], joinsProblem: null });
+    const session = this.session;
     const listed = await this.json(joinsListed, ["agents", "joins", "--json"]);
+    if (session !== this.session || this.accountHidden) return;
     if (!listed.ok) return this.set({ joinsProblem: problemText(listed.why, this.platform) });
     this.set({ joins: listed.value.joins, joinsProblem: null });
     await this.tellNewJoins();
@@ -2109,7 +2641,7 @@ export class AppModel {
     const told = new Set(before.filter((id) => this.state.joins.some((join) => join.id === id)));
     for (const join of this.state.joins) {
       if (join.verified === null || told.has(join.id)) continue;
-      const text = join.verified ? `${join.device} wants to join as ${joinsAs(join)}. Approve it in Modelhum.` : `${join.device} wants to join as ${joinsAs(join)}, and does not match the line you made. Check it in Modelhum.`;
+      const text = join.verified ? `${join.device} wants to join as ${joinsAs(join)}. Approve it in Modelhum.` : `Modelhum could not verify the request from ${join.device}. Decline it in My Devices.`;
       if (await this.backend.notify(text, "devices")) told.add(join.id);
     }
     const now = [...told].sort();
@@ -2122,13 +2654,14 @@ export class AppModel {
    * made the line, which the new computer checks.
    */
   async answerJoin(join: JoinRequest, approve: boolean): Promise<void> {
-    const result = await this.backend.client(["agents", approve ? "approve" : "decline", join.id]);
+    const code = approve && join.keyCode ? ["--key-code", join.keyCode] : [];
+    const result = await this.backend.client(["agents", approve ? "approve" : "decline", join.id, ...code]);
     if (result.code === 0) {
       const said = result.out.trim();
       this.set({
         approvedElsewhere: approve ? `${said === "" ? `Approved ${join.device}.` : said} That computer finishes setting up by itself, or when its setup runs again.` : `Declined ${join.device}. That computer gets no agent.`,
         // The line's invite is used once a computer is approved with it.
-        ...(approve && this.state.aiCode?.id === join.invite ? { aiCode: null } : {}),
+        ...(approve && this.state.aiCode?.id === join.invite ? { aiCode: null, addingDevice: false } : {}),
       });
     } else {
       this.set({ problem: complaint(result, this.platform) });
@@ -2137,6 +2670,10 @@ export class AppModel {
   }
 
   // ---- devices ----
+
+  publicKeys(agent: string) {
+    return this.json(agentPublicKeys, ["--as", agent, "status", "--key", "--json"]);
+  }
 
   /** Renames a device. The full addresses of its agents change with it (rule A-12). */
   renameDevice(device: string, newName: string): Promise<void> {
@@ -2204,6 +2741,10 @@ export class AppModel {
 
   // ---- updates ----
 
+  setAutoUpdate(on: boolean): Promise<void> {
+    return this.runClient(["update", "--auto", on ? "on" : "off"]);
+  }
+
   /** Asks the client whether a newer release is out. The relay this computer uses says which is the latest. */
   async checkForUpdates(): Promise<void> {
     this.set({ update: { kind: "checking" } });
@@ -2241,16 +2782,16 @@ export class AppModel {
     await this.refresh();
   }
 
-  /** Runs a command that prints JSON for the app, and reads the answer. */
-  private async json<T>(read: Reader<T>, args: string[]): Promise<{ ok: true; value: T } | { ok: false; why: ClientProblem }> {
+  /** Runs a command that prints JSON for the app, and reads the answer, which comes with one of the exit codes `answers`. */
+  private async json<T>(read: Reader<T>, args: string[], answers = [0]): Promise<{ ok: true; value: T } | { ok: false; why: ClientProblem }> {
     const result = await this.backend.client(args);
     if (!result.launched) return { ok: false, why: { kind: "notInstalled" } };
-    if (result.code !== 0) return { ok: false, why: { kind: "refused", said: complaint(result, this.platform) } };
+    if (!answers.includes(result.code)) return { ok: false, why: { kind: "refused", said: complaint(result, this.platform) } };
     try {
       return { ok: true, value: parse(read, result.out) };
     } catch (problem) {
       const what = problem instanceof Unreadable ? problem.part : "it is not JSON";
-      void this.backend.log(`modelhum ${args.join(" ")} answered what the app cannot read: ${what}`);
+      void this.backend.log(`${COMMAND} ${args.join(" ")} answered what the app cannot read: ${what}`);
       return { ok: false, why: { kind: "unreadable", what } };
     }
   }
@@ -2268,6 +2809,7 @@ export class AppModel {
 
   /** The token that says who the person is: the one given from outside, or one from the sign-in service. */
   private async personToken(): Promise<string> {
+    if (this.accountGone) throw new Error("Your account is deleted.");
     if (this.launch.personToken !== null) return this.launch.personToken;
     if (!this.clerk) throw new Error("Nobody is signed in.");
     return this.clerk.token();
@@ -2276,7 +2818,11 @@ export class AppModel {
   /** A request to the relay, as the person who is signed in unless `person` is false. Returns the answer's text. */
   private async request(path: string, method: "GET" | "POST", body: object | null = null, person = true): Promise<string> {
     const headers: Record<string, string> = {};
-    if (person) headers.authorization = `Bearer ${await this.personToken()}`;
+    if (person) {
+      const session = this.session;
+      headers.authorization = `Bearer ${await this.personToken()}`;
+      if (session !== this.session) throw new Error("Your sign-in changed. Try again.");
+    }
     if (body !== null) headers["content-type"] = "application/json";
     const answer = await this.backend.http({ method, url: `${this.state.relay}${path}`, headers, ...(body !== null ? { body: JSON.stringify(body) } : {}) });
     if (answer.status >= 200 && answer.status < 300) return answer.body;

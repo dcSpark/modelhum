@@ -16,7 +16,7 @@ use sentry::{ClientInitGuard, ClientOptions, Envelope, TransactionContext, Trans
 use serde::Deserialize;
 
 use crate::scrub::{Places, Scrub};
-use crate::{client, logs, net, place};
+use crate::{client, flavor, logs, net, place};
 
 const BUILT_IN: Option<&str> = option_env!("MODELHUM_APP_SENTRY_DSN");
 const EXIT_FLUSH: Duration = Duration::from_millis(500);
@@ -36,9 +36,9 @@ const TRACE_RATES: [(&str, f32); 6] =
 const CLIENT_COMMANDS: &str = "agents analytics app channels close-channel connect-to-channel contacts create-channel-here default devices help inbox logs notice notices plugin read reset send setup status update version watch";
 // The words of the relay's routes, as ROUTE_WORDS in client/src/telemetry.ts has them, and those that only the app asks.
 const RELAY_WORDS: &str =
-    "accept accounts agents answer approve cancel channels close config contacts decline default devices inbox invites joins keys links look me messages move person poll read remove rename sent";
+    "accept accounts agents answer approve cancel channels close config contacts decline default delete devices inbox invites joins keys links look me messages move person poll read remove rename sent";
 // The words of the paths of Clerk's Frontend API that app/src/signin.ts asks.
-const CLERK_WORDS: &str = "attempt_first_factor attempt_verification client environment prepare_first_factor prepare_verification remove sessions sign_ins sign_ups tokens touch";
+const CLERK_WORDS: &str = "attempt_first_factor attempt_verification client environment me passkeys prepare_first_factor prepare_verification remove sessions sign_ins sign_ups tokens touch";
 
 /// Whether the person lets Modelhum send analytics from this computer, by `<home>/analytics.json`:
 /// on with `{"off": false}`, off with no file and with anything else, also a file that cannot be
@@ -94,7 +94,7 @@ fn chosen(mode: &str, address: Option<Dsn>) -> Option<ClientOptions> {
 }
 
 fn release() -> String {
-    format!("modelhum-app@{}", place::version())
+    format!("{}-app@{}", flavor::COMMAND, place::version())
 }
 
 fn environment() -> &'static str {
@@ -315,6 +315,8 @@ fn method(method: &str) -> &'static str {
     match method {
         "GET" => "GET",
         "POST" => "POST",
+        "PATCH" => "PATCH",
+        "DELETE" => "DELETE",
         _ => "other",
     }
 }
@@ -569,6 +571,8 @@ mod tests {
         assert_eq!(super::route("/v1/contacts/accept", super::RELAY_WORDS), "/v1/contacts/accept");
         assert_eq!(super::route("/v1/channels/ch_01J8ZZ/messages?after=ana%40acme.test", super::RELAY_WORDS), "/v1/channels/:id/messages");
         assert_eq!(super::route("/client/sessions/sess_2abc/tokens", super::CLERK_WORDS), "/client/sessions/:id/tokens");
+        assert_eq!(super::route("/me", super::CLERK_WORDS), "/me");
+        assert_eq!(super::route("/v1/accounts/delete", super::RELAY_WORDS), "/v1/accounts/delete");
     }
 
     #[test]

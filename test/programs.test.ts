@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { FLAVOR } from "../client/src/flavor.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { relayAndMachines, until } from "./harness.ts";
 
@@ -20,6 +21,7 @@ async function answer(email: string, code: string, approve = true, ticked?: stri
     assert.equal(response.status, 200, `${path}: ${await response.clone().text()}`);
     return (await response.json()) as { address: string; agents: { agent: string }[] };
   };
+  await ask("/v1/person", {});
   const seen = await ask("/v1/links/look", { code });
   await ask("/v1/links/answer", approve ? { code, approve, address: seen.address, agents: ticked ?? seen.agents.map((a) => a.agent) } : { code, approve });
 }
@@ -43,7 +45,7 @@ const write = (file: string, text: string) => {
 };
 
 const skillOf = (who: Machine, folder: string, name = "modelhum") => join(who.userHome, folder, "skills", name, "SKILL.md");
-const CHANNEL_SKILLS = ["create-channel-here", "connect-to-channel", "disconnect-from-channel-here"];
+const CHANNEL_SKILLS = ["create-channel-here", "create-full-trust-channel-here", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device"];
 
 test("A-18: a setup that stopped waiting finishes when the machine's status is looked at, once the person approved", { skip }, async () => {
   const kit = machine("kit");
@@ -118,6 +120,7 @@ test("A-19: an agent that belongs to no program is any program's until it has it
   const code = await until(() => CODE_SHOWN.exec(asking.output().stdout)?.[1], "the code");
   const person = signedIn(Date.now, "ned@acme.test", { name: "Ned" });
   const ask = (path: string, body: object) => fetch(`${relay.url}${path}`, { method: "POST", headers: { authorization: `Bearer ${person}`, "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json() as Promise<{ address: string }>);
+  await ask("/v1/person", {});
   const seen = await ask("/v1/links/look", { code });
   await ask("/v1/links/answer", { code, approve: true, address: seen.address, agents: ["helper"] });
   assert.equal((await asking.done).code, 0);
@@ -170,4 +173,19 @@ test("A-20: each program that gets an agent gets the Modelhum skills, from the c
   withPrograms(uma, ".claude", ".codex");
   assert.match(await setUp(uma, "uma@acme.test"), /\nClaude Code has no Modelhum skill, and this machine has no copy of it\.\nTo install it, run the Modelhum install command again\.\n/);
   assert.equal(existsSync(join(uma.userHome, ".agents")), false);
+});
+
+const ACCOUNT_PAGE = "https://accounts.modelhum.com/user";
+
+test("account opens Clerk's account page, and only prints it where it cannot open a browser", async () => {
+  const una = machine("una");
+  const elsewhere = await una.run(["account"]);
+  assert.deepEqual([elsewhere.code, elsewhere.stdout + elsewhere.stderr], [3, `${FLAVOR.command}: This computer uses the relay ${relay.url}, and Modelhum does not know its account page.\n\nTo change your sign-in or delete your account there, ask whoever runs that relay.\n`]);
+  assert.equal(existsSync(una.env({}).MODELHUM_OPEN_FILE!), false, "a relay of its own opens no page");
+  const opened = await una.run(["account"], undefined, { MODELHUM_RELAY: FLAVOR.relay });
+  assert.deepEqual([opened.code, opened.stdout], [0, `The account page is open in the browser:\n  ${ACCOUNT_PAGE}\n`]);
+  assert.equal(readFileSync(una.env({}).MODELHUM_OPEN_FILE!, "utf8"), `${ACCOUNT_PAGE}\n`);
+  const printed = await una.run(["account"], undefined, { MODELHUM_RELAY: FLAVOR.relay, SSH_CONNECTION: "10.0.0.1 22 10.0.0.2 22" });
+  assert.deepEqual([printed.code, printed.stdout], [0, `To change your sign-in or delete your account, open this page in a browser:\n  ${ACCOUNT_PAGE}\n`]);
+  assert.equal(readFileSync(una.env({}).MODELHUM_OPEN_FILE!, "utf8"), `${ACCOUNT_PAGE}\n`, "nothing more was opened");
 });

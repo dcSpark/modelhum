@@ -214,6 +214,7 @@ export function movedFirst(mailboxes: Mailboxes, moved: (account: AccountId) => 
         watch: first(box.watch),
         send: first(box.send),
         cleanup: first(box.cleanup),
+        forget: first(box.forget),
       };
     },
   };

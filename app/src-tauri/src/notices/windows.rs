@@ -6,20 +6,21 @@ use windows::core::{Interface, HSTRING};
 use windows::Data::Xml::Dom::{IXmlNode, XmlDocument};
 use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
 
-use crate::place;
+use crate::{flavor, place};
 
 fn toast(text: &str, section: &str) -> windows::core::Result<()> {
     let page = XmlDocument::new()?;
     page.LoadXml(&HSTRING::from(format!(
-        "<toast launch=\"{}://{section}\" activationType=\"protocol\"><visual><binding template=\"ToastGeneric\"><text>Modelhum</text><text></text></binding></visual></toast>",
-        place::SCHEME
+        "<toast launch=\"{}://{section}\" activationType=\"protocol\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text></text></binding></visual></toast>",
+        place::SCHEME,
+        flavor::APP
     )))?;
     // The text goes in as text, never as markup.
     let line = page.GetElementsByTagName(&HSTRING::from("text"))?.Item(1)?;
     let words: IXmlNode = page.CreateTextNode(&HSTRING::from(text))?.cast()?;
     line.AppendChild(&words)?;
     let notice = ToastNotification::CreateToastNotification(&page)?;
-    ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(place::IDENTIFIER))?.Show(&notice)
+    ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(flavor::IDENTIFIER))?.Show(&notice)
 }
 
 pub fn show(text: &str, section: Option<&str>) -> Result<String, String> {

@@ -6,6 +6,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { CLEANUP_INTERVAL_MS, LIMITS, pathOf, SOCKET_PATH, type RelayOptions, type Sql, type SqlValue } from "./core.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
 import { createEdge, type Edge } from "./edge.ts";
+import { latestKey } from "./flavor.ts";
 import { createParts, type Parts } from "./parts.ts";
 import { answerUpgrade, handshakeKey } from "./websocket.ts";
 
@@ -93,7 +94,7 @@ export function serve(options: RelayOptions, files?: FileStore): { server: Serve
       }
       const hasBody = req.method !== "GET" && req.method !== "HEAD";
       if (files) {
-        const download = await serveDownload(requestOf(req), files);
+        const download = await serveDownload(requestOf(req), files, latestKey(options.flavor));
         if (download) {
           res.writeHead(download.status, Object.fromEntries(download.headers));
           if (download.body) for await (const piece of download.body) res.write(piece);

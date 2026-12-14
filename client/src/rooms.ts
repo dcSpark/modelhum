@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { canonical } from "./join.ts";
-import { AT, ed25519Verifies, isKey, MAX_ROOM_MEMBERS, signWith, signWithSeed, type AgentKeys, type MessageKind } from "./seal.ts";
+import { AT, isBoxKey, isSignKey, keyHash, MAX_ROOM_MEMBERS, signatureHolds, signWith, signWithSeed, type AgentKeys, type MessageKind } from "./seal.ts";
 import { emailOf } from "./trust.ts";
 
 export { canonical };
@@ -162,9 +162,9 @@ export function verifyInviteGrant(grant: SignedInviteGrant, atMembership: Member
     b.v !== 1 ||
     b.room !== atMembership.room ||
     !THREAD_ID.test(b.room) ||
-    !isKey(b.invitePub) ||
+    !isSignKey(b.invitePub) ||
     !isFullAddress(b.by) ||
-    !isKey(b.bySign) ||
+    !isSignKey(b.bySign) ||
     typeof b.autoEmail !== "string" ||
     !isRole(b.role) ||
     typeof b.maxUses !== "number" || !Number.isInteger(b.maxUses) || b.maxUses < 1 ||
@@ -187,7 +187,7 @@ export function verifyInviteGrant(grant: SignedInviteGrant, atMembership: Member
     return false;
   }
 
-  return ed25519Verifies(b.bySign, Buffer.from(canonical(b), "utf8"), grant.signature);
+  return signatureHolds(b.bySign, Buffer.from(canonical(b), "utf8"), grant.signature);
 }
 
 export function signRoomJoinRequest(body: RoomJoinRequestBody, joinerKeys: AgentKeys, inviteSeed: string): SignedRoomJoinRequest {
@@ -208,16 +208,16 @@ export function verifyRoomJoinRequest(req: SignedRoomJoinRequest, grant: SignedI
     b.v !== 1 ||
     typeof b.id !== "string" || !ROOM_JOIN_ID.test(b.id) ||
     b.room !== grant.body.room || !THREAD_ID.test(b.room) ||
-    b.invitePub !== grant.body.invitePub || !isKey(b.invitePub) ||
+    b.invitePub !== grant.body.invitePub || !isSignKey(b.invitePub) ||
     !isFullAddress(b.address) ||
-    !isKey(b.sign) ||
-    !isKey(b.box) ||
+    !isSignKey(b.sign) ||
+    !isBoxKey(b.box) ||
     (b.seat !== undefined && !isSeat(b.seat)) ||
     typeof b.at !== "string" || !AT.test(b.at)
   ) return false;
 
   const bytes = Buffer.from(canonical(b), "utf8");
-  return ed25519Verifies(b.sign, bytes, req.signature) && ed25519Verifies(grant.body.invitePub, bytes, req.inviteSignature);
+  return signatureHolds(b.sign, bytes, req.signature) && signatureHolds(grant.body.invitePub, bytes, req.inviteSignature);
 }
 
 function validPolicy(policy: unknown): policy is RoomPolicy {
@@ -236,7 +236,7 @@ function validMembers(members: unknown): string | null {
   for (const item of members) {
     if (!isObj(item)) return "invalid member entry";
     if (!isFullAddress(item.address)) return "invalid member address";
-    if (!isKey(item.sign) || !isKey(item.box)) return "invalid member keys";
+    if (!isSignKey(item.sign) || !isBoxKey(item.box)) return "invalid member keys";
     if (!isRole(item.role)) return "invalid member role";
     if (item.introducedBy !== undefined && typeof item.introducedBy !== "string") return "invalid introducedBy";
     if (item.seat !== undefined && !isSeat(item.seat)) return "invalid member seat";
@@ -304,7 +304,7 @@ export function verifyMembershipChain(chain: readonly SignedMembership[], grants
     else if (body.room !== room) return fail(`epoch ${expectedEpoch}: room id mismatch`);
 
     if (body.epoch !== expectedEpoch) return fail(`epoch ${expectedEpoch}: non-sequential epoch`);
-    if (!isFullAddress(body.actor) || !isKey(body.actorSign)) return fail(`epoch ${expectedEpoch}: bad actor`);
+    if (!isFullAddress(body.actor) || !isSignKey(body.actorSign)) return fail(`epoch ${expectedEpoch}: bad actor`);
     if (typeof body.action !== "string" || !MEMBERSHIP_ACTIONS.has(body.action)) return fail(`epoch ${expectedEpoch}: bad action`);
     if (typeof body.at !== "string" || !AT.test(body.at)) return fail(`epoch ${expectedEpoch}: bad timestamp`);
     if (!validPolicy(body.policy)) return fail(`epoch ${expectedEpoch}: invalid policy`);
@@ -320,7 +320,7 @@ export function verifyMembershipChain(chain: readonly SignedMembership[], grants
     }
 
     const bodyBytes = Buffer.from(canonical(body), "utf8");
-    if (!ed25519Verifies(body.actorSign, bodyBytes, signed.signature)) {
+    if (!signatureHolds(body.actorSign, bodyBytes, signed.signature)) {
       return fail(`epoch ${expectedEpoch}: invalid actor signature`);
     }
 
@@ -366,10 +366,10 @@ export function verifyMembershipChain(chain: readonly SignedMembership[], grants
           }
 
           if (!isAdminSign(prior.members, body.actorSign)) {
-            if (!isKey(body.invitePub) || typeof signed.inviteSignature !== "string") {
+            if (!isSignKey(body.invitePub) || typeof signed.inviteSignature !== "string") {
               return fail(`epoch ${expectedEpoch}: unauthorized join`);
             }
-            if (!ed25519Verifies(body.invitePub, bodyBytes, signed.inviteSignature)) {
+            if (!signatureHolds(body.invitePub, bodyBytes, signed.inviteSignature)) {
               return fail(`epoch ${expectedEpoch}: invalid invite signature`);
             }
             const actorEmail = emailOf(body.actor).toLowerCase();
@@ -626,7 +626,7 @@ export function validateEventStreamOrder(params: {
         };
       }
       const senderIsMember = epochEntry.body.members.some(
-        (m) => m.sign === event.envelope.fromSign && m.address.toLowerCase() === event.envelope.from.toLowerCase(),
+        (m) => keyHash(m.sign) === event.envelope.fromSign && m.address.toLowerCase() === event.envelope.from.toLowerCase(),
       );
       if (!senderIsMember) {
         return {

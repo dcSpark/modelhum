@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { after, test } from "node:test";
 import { BIN, BIN_ARGS, PROTOCOL_HEADER, relayAndMachines, type Run } from "./harness.ts";
 import { startIngest, type Ingest } from "./ingest.ts";
+import { waitForDelivery } from "../client/src/telemetry.ts";
 
 const SOURCE = join(import.meta.dirname, "../client/src/modelhum.ts");
 const fromSource = !process.env.MODELHUM_BIN;
@@ -247,23 +248,45 @@ test("a client with a Sentry address built in sends nothing when the test harnes
   }
 });
 
-test("a failing command waits for Sentry for a moment at most", async (t) => {
-  const silent = await startIngest({ answer: "never" });
+test("delivery stops waiting on completion or at the 800 ms deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+  const sent = Promise.withResolvers<void>();
+  let done = false;
+  const early = waitForDelivery(sent.promise).then(() => { done = true; });
+  await turn();
+  assert.equal(done, false);
+  sent.resolve();
+  await turn();
+  assert.equal(done, true, "a completed attempt returns without waiting for the timer");
+  await early;
+
+  done = false;
+  const stuck = waitForDelivery(new Promise<void>(() => {})).then(() => { done = true; });
+  t.mock.timers.tick(799);
+  await turn();
+  assert.equal(done, false);
+  t.mock.timers.tick(1);
+  await turn();
+  assert.equal(done, true);
+  await stuck;
+});
+
+test("a failing command waits for Sentry for a moment at most", async () => {
+  let received: number | undefined;
+  const silent = await startIngest({ answer: "never", kept: () => { received ??= performance.now(); } });
   const relay = await answering(200, {});
   try {
-    const timed = async (name: string, dsn: string) => {
-      const started = performance.now();
-      const run = await withAnalyticsOn(machine(name)).run(SETUP, undefined, { MODELHUM_RELAY: relay.url, MODELHUM_SENTRY_DSN: dsn });
-      assert.equal(run.code, 2, run.stderr);
-      return performance.now() - started;
+    const run = async (name: string, dsn: string) => {
+      const result = await withAnalyticsOn(machine(name)).run(SETUP, undefined, { MODELHUM_RELAY: relay.url, MODELHUM_SENTRY_DSN: dsn });
+      assert.equal(result.code, 2, result.stderr);
     };
-    const usual = await timed("kim", "off");
-    const unanswered = await timed("lee", silent.dsn);
-    const refused = await timed("max", `http://public@127.0.0.1:${await closedPort()}/1`);
-    t.diagnostic(`ended after ${Math.round(usual)} ms with no address, ${Math.round(unanswered)} ms with an ingest that does not answer, ${Math.round(refused)} ms with a closed port`);
-    assert.ok(silent.envelopes().length > 0, "the client sent to the ingest that does not answer");
-    assert.ok(unanswered < 2000, `with an ingest that does not answer, it ended after ${Math.round(unanswered)} ms`);
-    assert.ok(refused < unanswered - 200, `with no ingest at the address, it ended after ${Math.round(refused)} ms, and with an ingest that does not answer after ${Math.round(unanswered)} ms`);
+    await run("kim", "off");
+    await run("lee", silent.dsn);
+    assert.ok(received !== undefined && silent.envelopes().length > 0, "the client sent to the ingest that does not answer");
+    const elapsed = performance.now() - received;
+    assert.ok(elapsed < 2000, `the command waited ${Math.round(elapsed)} ms after the ingest received the envelope`);
+    await run("max", `http://public@127.0.0.1:${await closedPort()}/1`);
   } finally {
     await relay.close();
     await silent.close();

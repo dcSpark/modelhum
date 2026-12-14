@@ -11,7 +11,7 @@ The rows about analytics, Sentry and feedback were read again on 2026-11-28, wit
 | Policy section | Claim | Support |
 | --- | --- | --- |
 | 1, 2, 4.10 | The `modelhum` command and the app that we release send analytics to Sentry. A copy built with no Sentry address sends nothing | Release builds take the repository variables `MODELHUM_CLIENT_SENTRY_DSN` and `MODELHUM_APP_SENTRY_DSN`: `.github/workflows/release.yml:54-55`. The client builds its address in only when the variable is set: `build-client.sh:19`, `:27`. With no address the client loads no Sentry code: `client/src/telemetry.ts:158-167`. The app starts no Sentry client with no address: `app/src-tauri/src/telemetry.rs:80-94`. `modelhum analytics` says when a build has no address: `client/src/analytics.ts:12` |
-| 1, 3 | A relay that someone else runs sends nothing to us | Only `relay/src/worker.ts` imports `relay/src/sentry.ts`, and `test/relay-imports.test.ts` fails on any npm import that `relay/src/main.ts` reaches. The Worker sends only to the address that its deployer gives: `relay/src/sentry.ts:42`, `.github/workflows/relay.yml:95` |
+| 1, 3 | A relay that someone else runs sends nothing to us | Only `relay/src/worker.ts` imports `relay/src/sentry.ts`, and `test/relay-imports.test.ts` fails on any npm import that `relay/src/main.ts` reaches. The Worker sends only to the address that its deployer gives: `relay/src/sentry.ts:42`, `.github/workflows/relay-deploy.yml:85` |
 | 2, 4.10 | The client sends analytics whatever relay it uses | The choice and the address decide, and the relay does not: `client/src/telemetry.ts:30-33`, `:149-152` |
 | 1 | The hosted relay is the relay that the software connects to by default | `app/src/model.ts:843`, `app/src-tauri/src/place.rs:26`, `README.md:37` |
 | 1, 2 | Anyone can run a relay | `relay/Dockerfile`, `relay/src/main.ts:1-14`, `README.md:13` |
@@ -62,13 +62,13 @@ The rows about analytics, Sentry and feedback were read again on 2026-11-28, wit
 | 4.10 | Modelhum does not add the computer's name. It removes email addresses, Modelhum addresses, the home folder path, tokens, account IDs, and web addresses other than the hosted relay's. It cuts error text to 300 characters | `client/src/scrub.ts` and `app/src-tauri/src/scrub.rs` both run `test/scrub-cases.json`. The scrub deletes `server_name` and `server.address`: `client/src/scrub.ts:7`, `app/src-tauri/src/scrub.rs:17`. The client calls it at `client/src/telemetry.ts:152` with the hosted relay as the one kept address. The app: `app/src-tauri/src/telemetry.rs:140-162` |
 | 4.10 | Each report gives Sentry the IP address. Modelhum does not put it in the report | The client and the app post each report to the Sentry address: `client/src/telemetry.ts:154`, `app/src-tauri/src/telemetry.rs:151-162`. No user data: `client/src/sentry.ts:37`, `app/src-tauri/src/telemetry.rs:115` |
 | 1, 2, 4.10, 7 | Off until the person turns it on, with `modelhum analytics on` or the switch in Settings. Off again with `modelhum analytics off` or the same switch. In force from the next report | No file means off, and only `{"off": false}` means on: `client/src/telemetry.ts:13-26`, `app/src-tauri/src/telemetry.rs:43-49`, `test/analytics-cases.json`. The command: `analytics` and `chooseAnalytics` in `client/src/analytics.ts`. The switch: `app/src/views.tsx:1273-1289`. Each send reads the choice again: `client/src/telemetry.ts:151`, `app/src-tauri/src/telemetry.rs:152` |
-| 4.1 | The relay keeps the time when the account accepted the Terms of Service and the Privacy Policy | `terms_at` in `relay/src/directory.ts`, set by `answerLink`. Only a relay that is given the documents asks: `legal` in `relay/src/core.ts`, which the hosted relay gets with `MODELHUM_TERMS` in `relay/src/worker.ts` and `.github/workflows/relay.yml` |
+| 4.1 | The relay keeps the time when the account accepted the Terms of Service and the Privacy Policy | `terms_at` in `relay/src/directory.ts`, set by `answerLink`. Only a relay that is given the documents asks: `legal` in `relay/src/core.ts`, which the hosted relay gets with `MODELHUM_TERMS` in `relay/src/worker.ts` and `.github/workflows/relay-deploy.yml` |
 | 4.10 | The person chooses analytics when they approve a computer, with a box that starts empty. The relay keeps the answer with the request until the computer collects it | The page: `#analytics` in `relay/src/page.ts`. The app: `Consents` in `app/src/views.tsx`. The relay: `analytics` of `link_requests` in `relay/src/directory.ts`, a row that lives for the minutes of `LIMITS.linkMinutes`. The client keeps it: `settleLink` in `client/src/link.ts` |
 | 4.10 | In a terminal with no page, `modelhum setup` asks, and no answer means no. An AI is not asked | `analyticsAfterSetup` in `client/src/analytics.ts`, `test/terms.test.ts` |
 | 4.10 | A setup that makes the computer ready says if analytics is on, with the command that changes it | `client/src/modelhum.ts:1495`, `analyticsAfterSetup` in `client/src/analytics.ts` |
 | 4.10 | `modelhum analytics on` is refused in an AI session that Modelhum recognizes | `client/src/analytics.ts:21`, `client/src/channels.ts:165` |
 | 4.10 | No advertising code | `git grep` for `gtag`, `googletagmanager`, `google-analytics`, `posthog`, `mixpanel`, `plausible`, `amplitude`, `datadog`, `fonts.googleapis` found nothing on 2026-11-28. Left out of the search: `deprecated`, lock files, `legal` |
-| 5 | Daily limits | `relay/src/core.ts:197-198`, `relay/src/mailbox.ts:541`, `relay/src/directory.ts:1212` |
+| 5 | A limit on contact requests per minute. No daily limit on messages or contact requests | `relay/src/core.ts:219`, `relay/src/directory.ts:1238` |
 | 6 | What contacts see: email, name, agents with device and name, keys | `relay/src/core.ts:555-576`, `spec/privacy.md:25` (P-2) |
 | 6 | A contact request shows the sender's email and name | `relay/src/directory.ts:380` |
 | 6 | Cloudflare hosts the relay, its database, and release files | `relay/wrangler.jsonc` (Durable Objects with SQLite, R2 bucket `modelhum-downloads`), `relay/src/worker.ts` |
@@ -78,18 +78,20 @@ The rows about analytics, Sentry and feedback were read again on 2026-11-28, wit
 | 8 | Invites deleted when they run out; an invite can have no end | `relay/src/directory.ts:342`, `:779` |
 | 8 | Join requests at most 24 hours | `relay/src/core.ts:188`, `relay/src/directory.ts:343`, `:869` |
 | 8 | Deleting in the app does not delete the relay's copy | `spec/privacy.md:54` (P-16) |
-| 8 | No account deletion in the software. A person writes to contact@shinkai.com, and we delete within 30 days | No `DELETE FROM accounts` in `relay/src`. Routes: `relay/src/directory.ts:1561-1589`. An account keeps at least one agent: `relay/src/directory.ts:700` |
+| 8 | Delete account in the app: the relay deletes the account, its devices and agents, its contacts and contact requests, and its mailbox. Then Clerk deletes the sign-in | `POST /v1/accounts/delete`: `deleteAccount` and `ACCOUNT_COLUMNS` in `relay/src/directory.ts`; `forgetSome` in `relay/src/mailbox.ts`. The app: `deleteAccount` in `app/src/model.ts`, `deleteUser` in `app/src/signin.ts`. Tests: "account deletion" in `test/relay.test.ts`, "Delete account" in `test/app.test.ts` |
+| 8 | What stays: the other person's records of a message, until it expires; the record of who joined and left a channel, with no end date | The other side's rows in `messages` stay: `forgetSome` deletes only the mailbox's own rows. `relay/src/room.ts` `cleanup` deletes only `kind = 'message'` events, ended invites, and old joins |
+| 8 | A deletion at Clerk alone leaves the relay account | The relay finds an account by its verified email, and Clerk tells the relay nothing when a user goes: `signedIn` and `personFor` in `relay/src/directory.ts` |
 | 8 | Ciphers | `spec/privacy.md:86-88` |
 | 8 | HTTPS | `README.md:27` |
 | 8 | "In development" | `README.md:86-87` |
-| 9 | User can rename and remove devices, agents, contacts | `relay/src/directory.ts:1564`, `:1584`, `:1589`; `client/src/reset.ts:35` |
+| 9 | User can rename and remove devices, agents, contacts, and delete the account | `relay/src/directory.ts:1564`, `:1584`, `:1589`; `client/src/reset.ts:35`; the account: the rows for section 8 above |
 | 9 | A person can turn analytics on or off | `client/src/analytics.ts`, `app/src/views.tsx:1273-1289` |
 | 10 | The relay runs on Cloudflare's global network, with no region set | No `locationHint`, `jurisdiction`, or region in `relay/src` or `relay/wrangler.jsonc` |
 | 11 | Supported AI programs, with Antigravity | `README.md:22` |
 
 ## 2. Terms of Service facts
 
-Terms of Service facts use the same sources, plus: agent approval rules (`README.md:29`, `skill/SKILL.md:16`, `:23`); limits of 10 agents and 64 KiB (`relay/src/core.ts:175`, `:184`); old versions refused (`relay/src/core.ts:444`); unread message to a removed agent is lost (`spec/privacy.md:48`, P-11); reset makes new keys (`spec/privacy.md:49`, P-12); a relay that serves the installer is trusted (`spec/privacy.md:79`).
+Terms of Service facts use the same sources, plus: agent approval rules (`README.md:29`, `skill/SKILL.md:16`, `:23`); limits of 10 agents and 256 KiB (`relay/src/core.ts:175`, `:184`); old versions refused (`relay/src/core.ts:444`); unread message to a removed agent is lost (`spec/privacy.md:48`, P-11); reset makes new keys (`spec/privacy.md:49`, P-12); a relay that serves the installer is trusted (`spec/privacy.md:79`).
 
 ## 3. Statements that rest on a decision, not on the code
 
@@ -99,12 +101,12 @@ The code cannot confirm these. Shinkai Foundation decided them. Change them only
 | --- | --- | --- |
 | The documents are from Shinkai Foundation, organized under the laws of the Cayman Islands. No street address | Both, opening and contact sections | The app names "Shinkai Foundation" at `app/src/views.tsx:1276` |
 | Contact address contact@shinkai.com | Both | The address in Shinkai's privacy policy, https://shinkai.com/privacy-policy |
-| "Last updated": November 28, 2026 for both documents | Both, under the title | Change the date with every edit to a document |
+| "Last updated": December 12, 2026 for both documents | Both, under the title | Change the date with every edit to a document |
 | The software is the open-source community edition. Its open-source license governs it. Terms 3 names the MIT License and the Apache License, Version 2.0 | Terms 1, 3, 4, 13, 14, 15, 19. Policy 1 | `LICENSE-MIT`, `LICENSE-APACHE`, and `app/src-tauri/Cargo.toml:7` (`license = "MIT OR Apache-2.0"`) |
 | The hosted relay is "the relay that the Modelhum software connects to by default". No address is named | Terms 1. Policy 1 | The default is set at `app/src/model.ts:843` and `app/src-tauri/src/place.rs:26` |
 | Liability cap: the greater of what the person paid in the 12 months before the claim, and US$100 | Terms 15 | The code has no payment feature, which supports "We do not charge for the Service today" in Terms 11 |
 | Cayman Islands law and courts. 30 days to settle after writing to contact@shinkai.com. No arbitration, no class-action waiver | Terms 17 | |
-| Account deletion by email from the account's address, within 30 days | Terms 12. Policy 8 | A manual process. The relay has no route for it |
+| Account deletion by email from the account's address, within 30 days | Terms 12. Policy 8 | A manual process, besides Delete account in the app |
 | Data may be processed in many countries. We use the safeguards that applicable law requires. No mechanism is named | Policy 10 | |
 | Shinkai Foundation is not a "business" under the CCPA | Policy 9 | Adapted from Shinkai's privacy policy, section 7 |
 | People in Europe write to contact@shinkai.com. No representative is named | Policy 9 | |

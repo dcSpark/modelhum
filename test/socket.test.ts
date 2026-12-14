@@ -9,7 +9,7 @@ import { serve, sqliteSql } from "../relay/src/node.ts";
 import { openSocket } from "../relay/src/websocket.ts";
 import { b64, keysBody, messageBody } from "./load.ts";
 
-const PROTOCOL = { "modelhum-protocol": "4" };
+const PROTOCOL = { "modelhum-protocol": "5" };
 
 // TypeScript's DOM library types the browser's WebSocket, whose constructor takes no headers. Node's WebSocket is undici's, which takes them.
 const NodeWebSocket = WebSocket as unknown as typeof UndiciWebSocket;
@@ -195,7 +195,7 @@ async function raw(token: string | null, { halfOpen = false } = {}): Promise<Raw
   client.on("data", (chunk: Buffer) => (got = Buffer.concat([got, chunk])));
   client.write(
     `GET /v1/inbox/socket HTTP/1.1\r\nHost: relay\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n` +
-      `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}\r\nmodelhum-protocol: 4\r\n${token ? `Authorization: Bearer ${token}\r\n` : ""}\r\n`,
+      `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}\r\nmodelhum-protocol: 5\r\n${token ? `Authorization: Bearer ${token}\r\n` : ""}\r\n`,
   );
   await until(() => got.includes("\r\n\r\n"), "the handshake");
   assert.match(got.toString("latin1"), /^HTTP\/1\.1 101 /);
@@ -280,7 +280,7 @@ test("S-12: a request to the socket's address that is no WebSocket handshake ope
   const { id } = (await call("GET", "/v1/me", ana.token)) as { id: string };
   const answer = await new Promise<string>((resolve) => {
     const client = connect(port, "127.0.0.1", () =>
-      client.write(`GET /v1/inbox/socket HTTP/1.1\r\nHost: relay\r\nConnection: close\r\nUpgrade: websocket\r\nmodelhum-protocol: 4\r\nAuthorization: Bearer ${ana.token}\r\n\r\n`),
+      client.write(`GET /v1/inbox/socket HTTP/1.1\r\nHost: relay\r\nConnection: close\r\nUpgrade: websocket\r\nmodelhum-protocol: 5\r\nAuthorization: Bearer ${ana.token}\r\n\r\n`),
     );
     let got = "";
     client.on("data", (chunk) => (got += chunk));

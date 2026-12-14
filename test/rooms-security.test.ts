@@ -20,6 +20,7 @@ import {
   type SignedMembership,
 } from "../client/src/rooms.ts";
 import {
+  keyHash,
   atOf,
   newAgentKeys,
   newId,
@@ -718,7 +719,7 @@ test("Finding 3: departed member posting under superseded epoch is refused by in
     epoch: 3,
     membersHash: membersHash(membersE3),
     from: "team-3@sec.test/f3-team/grok",
-    fromSign: grokCfg.keys.sign.public,
+    fromSign: keyHash(grokCfg.keys.sign.public),
     re: null,
     at: atOf(Date.now()),
   };
@@ -997,7 +998,7 @@ test("Finding 4: removed/departed member's invites are revoked on relay and chai
   const e4 = signMembership(e4Body, ana1.keys);
   assert.equal((await rawReq(upstream, "POST", `/v1/rooms/${room}/membership`, ana1.token, { membership: e4 })).status, 200);
 
-  const bobPeek = await rawReq(upstream, "GET", `/v1/rooms/${room}?invite=${encodeURIComponent(bobOldInv.public)}`, bob1.token);
+  const bobPeek = await rawReq(upstream, "GET", `/v1/rooms/${room}?invite=${keyHash(bobOldInv.public)}`, bob1.token);
   assert.equal(bobPeek.status, 403);
 
   const bobJoinReq = signRoomJoinRequest(
@@ -1091,7 +1092,7 @@ test("Finding 4: removed/departed member's invites are revoked on relay and chai
   assert.ok(roomAfterAnaLeft.invites.some((g) => g.body.invitePub === anaInv.public), "consumed historical grant stays in invites");
   assert.equal(verifyMembershipChain(roomAfterAnaLeft.chain, roomAfterAnaLeft.invites).ok, true);
 
-  const ana3Peek = await rawReq(upstream, "GET", `/v1/rooms/${room}?invite=${encodeURIComponent(anaInv.public)}`, ana3.token);
+  const ana3Peek = await rawReq(upstream, "GET", `/v1/rooms/${room}?invite=${keyHash(anaInv.public)}`, ana3.token);
   assert.deepEqual([ana3Peek.status, ana3Peek.body.error], [403, "invite_revoked"]);
 
   const ana3LateJoinBody: MembershipBody = {
