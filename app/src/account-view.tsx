@@ -5,6 +5,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { FLAVOR } from "../../client/src/flavor.ts";
 import type { IconName } from "./icons.ts";
+import { here } from "./model.ts";
 import { canRemove, ConfirmFirst, type Account, type Email, type SignedInDevice } from "./signin.ts";
 import { Card, Icon, Menu, Page, Pill, Question, Sheet, Spinner, useModel, when } from "./ui.tsx";
 
@@ -20,7 +21,7 @@ interface Ask {
 }
 
 export function AccountPage() {
-  const { model } = useModel();
+  const { model, state } = useModel();
   const clerk = model.clerk;
   const signedIn = clerk?.signedIn === true;
   const [account, setAccount] = useState<Account | null>(null);
@@ -37,6 +38,7 @@ export function AccountPage() {
   const [first, setFirst] = useState<string | null>(null);
   const [last, setLast] = useState<string | null>(null);
   const [newEmail, setNewEmail] = useState("");
+  const [deleting, setDeleting] = useState<string | null>(null);
 
   useEffect(() => {
     if (!signedIn) model.set({ section: "settings" });
@@ -328,6 +330,28 @@ export function AccountPage() {
           </div>
         ))}
       </Card>
+
+      {model.canDeleteAccount && (
+        <Card>
+          <div className="row" style={{ gap: 12 }}>
+            <span className="label fill">Delete account</span>
+            {state.deletingAccount && <Spinner />}
+            <button type="button" className="button quiet danger-text" disabled={busy || state.deletingAccount} onClick={() => setDeleting(model.deletionConfirmation)}>
+              Delete
+            </button>
+          </div>
+        </Card>
+      )}
+
+      {deleting && deleting === model.deletionConfirmation && (
+        <Question
+          title={`Delete the account for ${state.email}?`}
+          text={`This deletes your account, your agents on all computers, your contacts, and your messages on the relay. It also removes your Modelhum keys and conversations from ${here(model.platform)}. You cannot undo this.`}
+          confirm={{ title: "Delete account", run: () => void model.deleteAccount(deleting) }}
+          danger
+          close={() => setDeleting(null)}
+        />
+      )}
 
       {asking && <Question title={asking.title} text={asking.text} danger confirm={{ title: asking.confirm, run: () => void work(asking.run) }} close={() => setAsking(null)} />}
 
