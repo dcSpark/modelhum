@@ -1,6 +1,6 @@
 # Combined execution
 
-[ProtocolSecurity](Packet.dfy) is the main composition result. It applies to
+[ScheduledSecurity](Schedule.dfy) is the main composition result. It applies to
 each step of an arbitrary finite execution and every symbolic computation
 of the relay, including computations over the rest of the execution.
 
@@ -31,19 +31,34 @@ The client does not require the service to be honest.
    and invitation secrets, and confidentiality of protected payloads. It
    also derives the two durable pairing writes and the channel, routing
    and launch conditions in `Qualified`.
-5. [Reachable](Witness.dfy) builds a ten-event example for each invitation
+5. [Schedule](Schedule.dfy) connects each launch to the earlier launches at
+   the same destination keys. It derives the sender's authorization from
+   local comparisons and completed enrollment steps. Between snapshots,
+   the watcher can take any sequence of actions. From these transitions
+   `NoRepeatedLaunch` proves that two releases must have distinct request
+   IDs. `ScheduledRun` then establishes the inputs to
+   [ProtocolSecurity](Packet.dfy).
+6. [Reachable](Witness.dfy) builds a ten-event example for each invitation
    version, from installation through pairing and sending to a remote
-   launch. The records use symbolic identifiers and normalized bytes.
+   launch. [TwoStarts](TwoStarts.dfy) extends the example with another
+   accepted request while the first program is still running. The records
+   use symbolic identifiers and normalized bytes.
    These are satisfiability witnesses. Real key generation, signing and
    client behavior are exercised separately in the process tests.
 
 ## Trust boundary
 
-The execution supplies a consistent local snapshot at a decision boundary.
-For example, `Watches` relates compared keys and the committed request log
-to the same trace prefix. The submodels prove preservation under their
-own state transitions. The composition does not reconstruct an operating
-system schedule or read a filesystem from a network transcript.
+The execution supplies consistent local snapshots at decision boundaries.
+For the watcher, `Connected` requires each later state to be reachable from
+each earlier release on the same destination keys. The client assigns fresh
+IDs to signed requests. Reuse of an ID denotes the same request. This still
+allows delivery of a request any number of times. `CompareRecord` ties
+each applicable local comparison or enrollment to the packet history.
+Neither input requires a unique launch. The proof derives uniqueness from
+the worker's final check, a durable journal and the monotone local clock.
+The other submodels prove preservation under their own state transitions.
+The proof does not reconstruct an operating system schedule or read a
+filesystem from a network transcript.
 
 The cryptographic contract supplies equality of authenticated bytes for a
 genuine tag or signature. The byte proofs justify interpreting that equality

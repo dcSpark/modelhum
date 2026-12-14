@@ -98,7 +98,7 @@ a human review, separate from Dafny verification.
 | `nothingStartsWhileOff` | Client | [OnRelease](authority/Execution.dfy), [OldGate](authority/Execution.dfy) | An explicit local opt-out blocks release of the waiting worker. |
 | `onlyThePersonsOtherDevicesStart` | Conditional | [OnlyAuthorizedDevice](authority/Acquisition.dfy), [OnRelease](authority/Execution.dfy) | A remote start checks the account and a different device. Physical ownership needs the trusted transfer or comparison. |
 | `onlyAFreshRequestStarts` | Client | [OnRelease](authority/Execution.dfy) | The signed time and release time differ by at most five minutes. |
-| `aRequestStartsOnce` | Client | [NoReplay](authority/Execution.dfy), [CannotReplay](Reservations.dfy) | Replaying the same signed request cannot release another worker under durable state and the clock assumptions. |
+| `aRequestStartsOnce` | Client | [NoRepeatedLaunch](composition/Schedule.dfy), [NoReplay](authority/Execution.dfy), [CannotReplay](Reservations.dfy) | Replaying the same signed request cannot release another worker under durable state and the clock assumptions. |
 | `aModeOnlyWhereThePersonAllowedIt` | Conditional | [OnlyAuthorizedDevice](authority/Acquisition.dfy), [AcquireStep](authority/Acquisition.dfy) | Wider modes require an explicit local human grant and a trustworthy caller marker. |
 | `withinTheLimits` | Client | [Schedules](authority/Execution.dfy), [OnRelease](authority/Execution.dfy) | One setup counts outstanding reservations toward the limits of three concurrent sessions and ten starts per hour. |
 | `signInAloneGivesNoTrust` | Client | [LoginCannotCompare](Trust.dfy), [AcquireStep](authority/Acquisition.dfy) | A login or directory report introduces no comparison. |

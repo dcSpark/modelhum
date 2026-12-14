@@ -6,6 +6,8 @@ lemma ExerciseLaunch(t: C.Trace, e: C.Event, r: C.Recipe) returns (w: Evidence)
   requires C.PacketStep(t,e,r)
   ensures Transition(t,e,r,w) && w.Launch?
   ensures W.PairOf(Agent(e.letter.from)) in w.gate.owned
+  ensures |w.gate.decisions| == 1 && w.gate.decisions[0].FromLine?
+  ensures w.gate.host.log.answered.Keys == {StartRequest(e.letter)}
 {
   var m := e.letter;
   var here := Agent(m.dest);
@@ -111,10 +113,17 @@ lemma ExercisePair(t: C.Trace, packets: seq<C.Recipe>)
 
 lemma Reachable(kind: C.Kind, recipe: C.Recipe)
   returns (t: C.Trace, packets: seq<C.Recipe>, ws: seq<Evidence>)
-  ensures Execution(t,packets,ws) && |t| == 10 && t[7].Finish? && t[8].Send? && t[9].Launch?
+  ensures Execution(t,packets,ws) && Scheduled(t,packets,ws) && |t| == 10 && t[7].Finish? && t[8].Send? && t[9].Launch?
   ensures ws[7].Install? && Persisted(t[7].approval,ws[7].files)
   ensures ws[9].Launch? && W.PairOf(Agent(t[9].letter.from)) in ws[9].gate.owned
   ensures C.Learn(t,recipe) != C.Content(8)
+  ensures t[..8] == C.ExampleTrace(kind,t[7].approval)
+  ensures t[8].letter == t[9].letter && t[8].letter == C.Letter(7,1,C.ExamplePeer(2),C.ExamplePeer(1),0,100,C.Start(1,2,false,3),8)
+  ensures t[8].letter.dest in t[7].approval.own
+  ensures t[9].limits == C.Limits(true,false,0,0,101)
+  ensures |ws[9].gate.decisions| == 1 && ws[9].gate.decisions[0].FromLine?
+  ensures ws[9].gate.host.log.answered.Keys == {StartRequest(t[9].letter)}
+  ensures t[7].approval.signer == C.ExamplePeer(1) && t[7].approval.req == C.Request(42,C.ExamplePeer(2))
 {
   t,packets := C.PacketExample(kind);
   assert t[3] == t[..8][3] && t[3].request == t[7].approval.req;
@@ -132,6 +141,26 @@ lemma Reachable(kind: C.Kind, recipe: C.Recipe)
     assert i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7 || i == 8 || i == 9;
   }
   assert Execution(t,packets,ws);
+  var a := t[7].approval;
+  var m := t[9].letter;
+  var prior := t[..9];
+  assert prior[5] == C.PinBeforeSend(a);
+  assert C.PinBeforeSend(a) in prior && a.signer == m.dest && a.req.newcomer == m.from;
+  forall event <- exec.gate.decisions
+    ensures (event.CompareDevice? || event.FromLine?) && event.device == Agent(m.from) ==>
+      (!event.CompareDevice? && (exists approval: C.Approval ::
+        C.PinBeforeSend(approval) in prior && approval.signer == m.dest && approval.req.newcomer == m.from))
+  {
+    assert event == exec.gate.decisions[0];
+  }
+  assert CompareRecord(prior,m,exec.gate);
+  assert AtGate(prior,m,t[9].limits,exec.gate);
+  forall j: nat | j < 9 ensures !t[j].Launch? {
+    if j < 8 { assert t[j] == t[..8][j]; }
+    assert j == 0 || j == 1 || j == 2 || j == 3 || j == 4 || j == 5 || j == 6 || j == 7 || j == 8;
+  }
+  assert Connected(t,ws,9);
+  assert Scheduled(t,packets,ws);
   ProtocolSecurity(t,packets,ws,7,recipe,42);
   ProtocolSecurity(t,packets,ws,8,recipe,42);
   assert t[..8][7] == C.Finish(t[7].approval);
