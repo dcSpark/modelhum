@@ -120,6 +120,20 @@ properties honest clients can enforce locally.
 | [ApplicationExample](Admission.dfy) | A signed request from an external agent and a matching approval produce the requested seat. |
 | [RoomExample](Witnesses.dfy) | Two members can appear in a signed room that a client adopts and uses to broadcast. |
 
+## Mail delivery
+
+The [reference service](service/) has separate checks for routing, directory copies,
+per-account storage, the retry queue and socket watches. Its safety rules require an
+honest service. [NoServiceAttestation](limits/Scale.dfy) pairs the same observation
+with two different internal histories for each of the twelve service rules. No
+client secrecy or authentication proof depends on service compliance.
+
+The [queue tests](../test/outbox-identity.test.ts) reuse a SQLite row number for a
+different mailbox with the same copy version. Both completion orders used to give
+the original waiter an answer for the wrong operation. The relay now checks the
+owner, target, number and serialized call when settling a reply. [SlotReuse](service/Outbox.dfy)
+checks this case for all jobs. Two identical jobs have the same intended effect.
+
 ## Threat model
 
 The relay can choose lookup answers, make its own keys, interleave sessions, lie about
@@ -218,7 +232,7 @@ The script verifies each proof family, then verifies and compiles the main trace
 statements and verifier attributes. [vectors.py](vectors.py) calls the compiled
 Dafny policies. [replay.mjs](replay.mjs) compares 8,112 cases with the client,
 including the real invitation fingerprint check. These comparisons are finite.
-[mutations.py](mutations.py) weakens eighteen proof conditions in temporary copies and six TypeScript expressions in memory. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
+[mutations.py](mutations.py) weakens eighteen proof conditions in temporary copies and seven TypeScript expressions in memory. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
 
 Run one proof during development with
 

@@ -20,10 +20,10 @@ node --input-type=module <<'CHECK'
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 const read = path => readFileSync(path,"utf8");
-const specs = read("../spec/privacy.md") + "\n" + read("../spec/addresses.md");
-const rules = Array.from(specs.matchAll(/^- \*\*([AP]-\d+)\b/gm),m => m[1]);
+const specs = read("../spec/privacy.md") + "\n" + read("../spec/addresses.md") + "\n" + read("../spec/scale.md");
+const rules = Array.from(specs.matchAll(/^- \*\*([APS]-\d+)\b/gm),m => m[1]);
 assert(rules.length > 0);
-assert.deepEqual(new Set(read("coverage.md").match(/\b[AP]-\d+\b/g)),new Set(rules));
+assert.deepEqual(new Set(read("coverage.md").match(/\b[APS]-\d+\b/g)),new Set(rules));
 CHECK
 for dir in */; do
   proofs=("$dir"*.dfy)
@@ -44,6 +44,6 @@ dafny build --cores 2 --verification-time-limit 30 -t:py -o "$scratch/model" *.d
 PYTHONPATH="$scratch/model-py" python3 vectors.py | node replay.mjs
 python3 mutations.py
 cd ..
-node --test test/room-admission.test.ts test/verified-trust.test.ts test/local-history.test.ts test/link-authority.test.ts test/bound-address.test.ts test/pairing-lifetime.test.ts test/lock-ownership.test.ts test/lock-pairing.test.ts test/lock.test.ts test/notice-config-timeout.test.ts test/join.test.ts test/trust.test.ts test/rooms-core.test.ts test/seal.test.ts
+node --test test/outbox-identity.test.ts test/room-admission.test.ts test/verified-trust.test.ts test/local-history.test.ts test/link-authority.test.ts test/bound-address.test.ts test/pairing-lifetime.test.ts test/lock-ownership.test.ts test/lock-pairing.test.ts test/lock.test.ts test/notice-config-timeout.test.ts test/join.test.ts test/trust.test.ts test/rooms-core.test.ts test/seal.test.ts
 node --test --test-name-pattern='^(setup creates an identity|two people connect|A-13|P-24|P-25|Finding |A-22|a local reset)' \
   test/client.test.ts test/rooms-security.test.ts test/put-away.test.ts

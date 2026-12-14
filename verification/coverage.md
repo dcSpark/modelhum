@@ -1,7 +1,7 @@
 # Protocol security claims
 
-This index uses the identifiers in [Privacy](../spec/privacy.md) and
-[Addresses](../spec/addresses.md). A row describes the exact part checked.
+This index uses the identifiers in [Privacy](../spec/privacy.md),
+[Addresses](../spec/addresses.md) and [Scale](../spec/scale.md). A row describes the exact part checked.
 A counterexample is a successful proof that a stronger claim fails. A relay
 obligation is a server behavior that a hostile server can violate.
 
@@ -86,3 +86,26 @@ which policy the sender saw. The digest covers seats and key pairs.
 An observer with the same message and its own chain cannot distinguish
 two valid policies with that digest. Sending a digest of the entire epoch
 or comparing checkpoints would give the reader additional evidence.
+
+## Delivery service
+
+[NoServiceAttestation](limits/Scale.dfy) supplies two possible internal
+histories for each row with the same client observation. The following
+reference-service results are conditional on the listed local behavior.
+[The source checks](service/source.mjs) cover the queue guard, copy rule,
+deadline constants, contact window, socket request, callback and fallback.
+
+| Rule | Reference result | What the client cannot verify |
+| --- | --- | --- |
+| S-1 | [AllMail and SameAccount](service/Mail.dfy) preserve ownership and combine local copies. | A server may keep extra copies or omit them. |
+| S-2 | [TwoMailboxes](service/Mail.dfy) confines changes to the two account rows. [RouteIsHint](service/Directory.dfy) bounds extra routing lookups. | Private service calls to other objects are invisible. |
+| S-3 | [Latest and CopyRetry](service/Directory.dfy) keep the highest directory revision after any list of copies. | A service can return a stale copy or conceal a newer one. |
+| S-4 | [ReadAfterWrite, WaitingForOwnCopy, OwnCopyDeadline and ContactWindow](service/Directory.dfy) check acknowledgements, rollback of a new agent, stale contacts and the shared retry deadline. | Completion assumes a truthful version comparison, uniqueness of a revision, a functioning timer and no token reuse. |
+| S-5 | [RouteIsHint](service/Directory.dfy) requires a mailbox token check even on a cached or named route. | A dishonest endpoint can authorize a request itself. |
+| S-6 | [Serial, FirstOnly, Deadline, SlotReuse and NeverRevive](service/Outbox.dfy) check the ordered queue and late replies. [Retry, ReceiptRetry and RepeatSchedule](service/Mail.dfy) check repeated effects. | A service can skip, replay or suppress work. A timeout cannot cancel remote execution. |
+| S-7 | [EdgeChecks](service/Directory.dfy) checks the order of refusals given the parsed shape and scope. The reference state changes in one transaction. | Edge resource usage, physical atomicity and validation inside a remote process are outside the client's view. |
+| S-8 | [RefusalTiming](service/Mail.dfy) distinguishes a refusal before acknowledgement from a later refusal and a lost answer. | A queued reply does not prove storage. A read receipt does not prove that anyone saw the message. |
+| S-9 | [Isolation and ExactReader](service/Mail.dfy) preserve the account and agent scope. | Actual SQL isolation needs an honest engine and implementation. |
+| S-10 | [Alarm](service/Watch.dfy) proves the next deadline from pending work and the oldest mail. | Actual scheduling, idle costs and host hibernation are physical effects. |
+| S-11 | [The query tests](../test/relay-plans.test.ts) check plans and SQLite steps for representative operations. [NoServiceAttestation](limits/Scale.dfy) proves that identical responses permit a scan. | Query plans are host observations. There is no universal cost bound from protocol traffic. |
+| S-12 | [OnlyChanges, NoLostHint, Fallback, Buffer, ClosedSocket and NoSocketAuthority](service/Watch.dfy) check the notification decision, client retry, buffer thresholds and the separation from authentication. | A service can omit or fabricate a notification. The host decoder and delivery of WebSocket events are external. |

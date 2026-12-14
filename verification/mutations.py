@@ -57,58 +57,32 @@ for name, before, after, proof in cases:
             raise SystemExit(f"Unexpected result for {before!r} ({result.returncode})\n{log}")
         print(f"{proof} rejected mutation of {before!r}", flush=True)
 
-# Change the TypeScript input before translation. Require failure at the exact
-# postconditions for the selected decisions, independent of the model edits.
-with tempfile.TemporaryDirectory() as tmp:
-    source = subprocess.check_output(["node", "source.mjs", "--negative"], text=True)
-    changed = Path(tmp) / "Changed.dfy"
-    changed.write_text(source)
-    files = [str(f) for f in sorted(Path(".").glob("*.dfy"))]
-    check = subprocess.run(
-        ["dafny", "verify", "--cores", "2", "--verification-time-limit", "30",
-         "--filter-position=Changed.dfy", *files, str(changed)],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-    )
-    if check.returncode != 4 or "3 errors" not in check.stdout or "timed out" in check.stdout:
-        raise SystemExit(check.stdout)
-    for name in ("SourceStart", "SourceKeyMatch", "SourceSignedRequestId"):
-        pos = source.index("lemma " + name + "(")
-        line = source.count("\n", 0, source.index("{}", pos)) + 1
-        if f"Changed.dfy({line},0): Error: a postcondition could not be proved" not in check.stdout:
-            raise SystemExit(check.stdout)
-        print(f"{name} rejected TypeScript mutation", flush=True)
-
-# One mutation drops the encryption key from the MAC and a second makes
-# the approval encode the agent twice. Require both non-injectivity failures.
-with tempfile.TemporaryDirectory() as tmp:
-    source = subprocess.check_output(["node", "wire/source.mjs", "--negative"], text=True)
-    changed = Path(tmp) / "WireChanged.dfy"
-    changed.write_text(source)
-    check = subprocess.run(
-        ["dafny", "verify", "--cores", "2", "--verification-time-limit", "30",
-         "--filter-position=WireChanged.dfy", *sorted(Path("wire").glob("*.dfy")), str(changed)],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-    )
-    if check.returncode != 4 or "2 errors" not in check.stdout or "timed out" in check.stdout:
-        raise SystemExit(check.stdout)
-    for name in ("KeyDocUnique", "ApprovalDocUnique"):
-        pos = source.index("lemma " + name + "(")
-        line = source.count("\n", 0, source.index("{", pos)) + 1
-        if f"WireChanged.dfy({line},0): Error: a postcondition could not be proved" not in check.stdout:
-            raise SystemExit(check.stdout)
-        print(f"{name} rejected a TypeScript field substitution", flush=True)
-
-with tempfile.TemporaryDirectory() as tmp:
-    source = subprocess.check_output(["node", "groups/source.mjs", "--negative"], text=True)
-    changed = Path(tmp) / "WakeChanged.dfy"
-    changed.write_text(source)
-    check = subprocess.run(
-        ["dafny", "verify", "--cores", "2", "--verification-time-limit", "30",
-         "--filter-position=WakeChanged.dfy", *sorted(Path("groups").glob("*.dfy")), str(changed)],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-    )
-    line = len(source.splitlines())
-    if check.returncode != 4 or "1 error" not in check.stdout or "timed out" in check.stdout or (
-            f"WakeChanged.dfy({line},0): Error: a postcondition could not be proved" not in check.stdout):
-        raise SystemExit(check.stdout)
-    print("SourceWake rejected a free automated turn", flush=True)
+# A translation or parse failure is not a successful negative test.
+# Require the verifier to reject exactly the affected postconditions.
+source_tests = [
+    (".", ["SourceStart", "SourceKeyMatch", "SourceSignedRequestId"]),
+    ("wire", ["KeyDocUnique", "ApprovalDocUnique"]),
+    ("groups", ["SourceWake"]),
+    ("service", ["SourceReply"]),
+]
+for directory, claims in source_tests:
+    root = Path(directory)
+    with tempfile.TemporaryDirectory() as tmp:
+        source = subprocess.check_output(["node", str(root / "source.mjs"), "--negative"], text=True)
+        changed = Path(tmp) / "Changed.dfy"
+        changed.write_text(source)
+        check = subprocess.run(
+            ["dafny", "verify", "--cores", "2", "--verification-time-limit", "30",
+             "--filter-position=Changed.dfy", *sorted(root.glob("*.dfy")), str(changed)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        log = check.stdout
+        if (check.returncode != 4 or f", {len(claims)} error" not in log
+                or "timed out" in log or "inconclusive" in log):
+            raise SystemExit(log)
+        for name in claims:
+            start = source.index("lemma " + name + "(")
+            line = source.count("\n", 0, source.index("{", start)) + 1
+            if f"Changed.dfy({line},0): Error: a postcondition could not be proved" not in log:
+                raise SystemExit(log)
+            print(f"{name} rejected TypeScript mutation", flush=True)
