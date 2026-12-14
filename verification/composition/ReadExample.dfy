@@ -155,8 +155,14 @@ lemma InSession(t: C.Trace, compared: bool, grant: bool) returns (w: Evidence)
   w := Show(packet,session,a,ChannelPeer(true,m.from.keys,grant));
 }
 
+ghost function DirectRun(compared: bool, grant: bool): C.Trace {
+  var m := ExampleLetter(); var side := C.End(m.dest,5);
+  InitialContact(compared)+[C.Send(m),C.Bind(side,m.from,1,grant),C.Display(m,side,C.Label(m))]
+}
+
 lemma DirectReading(compared: bool, grant: bool, r: C.Recipe)
   returns (t: C.Trace, packets: seq<C.Recipe>, ws: seq<Evidence>)
+  ensures t == DirectRun(compared,grant)
   ensures Scheduled(t,packets,ws) && |t| == 7 && t[6].Display? && ws[6].Show?
   ensures Qualified(t[..6],t[6],ws[6]) && C.Learn(t,r) != C.Content(4)
   ensures DirectOrder(t[6].letter,ws[6].rules,ws[6].peer) == (grant && compared)

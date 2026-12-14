@@ -45,6 +45,13 @@ public invitation key, but the relay also knows that public key. Neither
 an address nor that public key binds the grant to an independent issuer.
 An independent comparison rules out the second owner.
 
+[HiddenEffect](../composition/Effects.dfy) gives four additional pairs of
+infinite runs under the actual packet and local decision rules. In each pair
+the same machine publishes the same approval or message. There is no
+guaranteed observation of enrollment, starting a program at the pre-execution
+gate, direct display or a room read. A display or read event denotes a
+local action of the client. It cannot establish that a person saw the text.
+
 ## Service effects
 
 [ServerLimit](Server.dfy) instantiates the same argument for each member of

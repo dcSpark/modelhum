@@ -172,3 +172,29 @@ lemma ScheduledSecurity(t: C.Trace, packets: seq<C.Recipe>, ws: seq<Evidence>,
     { NoRepeatedLaunch(t,packets,ws,i,j); }
   }
 }
+
+lemma SamePrefixAt(t: C.Trace, packets: seq<C.Recipe>, ws: seq<Evidence>,
+                   t2: C.Trace, p2: seq<C.Recipe>, more: seq<Evidence>, j: nat)
+  requires Scheduled(t,packets,ws) && j < |t|
+  requires j < |t2| == |p2| == |more|
+  requires t[..j+1] == t2[..j+1] && ws[..j+1] == more[..j+1] && packets[..j+1] == p2[..j+1]
+  ensures t2[..j] == t[..j] && t2[j] == t[j] && more[j] == ws[j] && p2[j] == packets[j]
+  ensures t[j].Launch? ==> more[j].Launch? && t2[j].letter.body.Start? && Connected(t2,more,j)
+{
+  assert t[..j+1][j] == t[j] && t2[..j+1][j] == t2[j];
+  assert packets[..j+1][j] == packets[j] && p2[..j+1][j] == p2[j];
+  assert ws[..j+1][j] == ws[j] && more[..j+1][j] == more[j];
+  assert t[..j+1][..j] == t[..j] && t2[..j+1][..j] == t2[..j];
+  if t[j].Launch? {
+    assert Connected(t,ws,j);
+    forall i: nat | i < j && t2[i].Launch? && t2[i].letter.dest.keys == t2[j].letter.dest.keys
+      ensures more[i].Launch? && t2[i].letter.body.Start?
+      ensures t2[j].letter.id == t2[i].letter.id ==> StartRequest(t2[j].letter) == StartRequest(t2[i].letter)
+      ensures exists ops: seq<W.Act> ::
+        more[j].gate.host == W.Run(CommittedState(more[i].gate,StartRequest(t2[i].letter)),ops)
+    {
+      assert t2[i] == t2[..j+1][i] == t[..j+1][i] == t[i];
+      assert more[i] == more[..j+1][i] == ws[..j+1][i] == ws[i];
+    }
+  }
+}

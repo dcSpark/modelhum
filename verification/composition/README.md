@@ -1,8 +1,8 @@
 # Combined execution
 
-[ScheduledSecurity](Schedule.dfy) is the main composition result. It applies to
-each step of an arbitrary finite execution and every symbolic computation
-of the relay, including computations over the rest of the execution.
+[FiniteSecurity and LifetimeSecurity](Lifetime.dfy) apply to every step
+of a finite or infinite execution and to every finite symbolic computation
+of the relay. The relay can use traffic from later in the execution.
 
 An execution has an event at each position, a relay computation for that
 event, and the relevant evidence from the client. Examples of local
@@ -58,6 +58,33 @@ The client does not require the service to be honest.
    use symbolic identifiers and normalized bytes.
    These are satisfiability witnesses. Real key generation, signing and
    client behavior are exercised separately in the process tests.
+
+## Executions of arbitrary length
+
+[ScheduledSecurity](Schedule.dfy) proves the packet guarantees and client
+decisions for each finite history. `FiniteSecurity` also obtains the original
+enrollment records at each completed installation. For encrypted requests
+it excludes recovery of the authentication tag as well as the request.
+A stream is a sequence of consistent histories. Each successive history
+adds one event with its packet and local evidence.
+
+`EnoughEvents` proves that each relay computation has a finite observation
+limit. After that point, additional traffic cannot change the value of
+that particular computation. `LifetimeSecurity` takes a prefix long enough
+for both the event and the computation. `DifferentLaterStart` checks the
+request IDs of any two releases to the same destination keys.
+
+[HiddenEffect](Effects.dfy) constructs two such streams for each of four
+questions. Did the other machine finish enrollment, release a remote
+start, display a direct message or read a room message? In both histories
+the originating device sent the same signed request, message or approval.
+In one history the other device acts. In the other it waits forever.
+The relay withholds later replies. [NoRemoteConfirmation](Unseen.dfy)
+allows a decision procedure to see every other event, packet and local
+record in the prefix, the same relay reports and the same random tape.
+Its answer must be wrong in one history, for any waiting time. An
+independently authenticated reply would change the observation. The relay
+can always withhold that reply.
 
 ## Trust boundary
 

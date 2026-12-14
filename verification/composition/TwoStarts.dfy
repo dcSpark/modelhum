@@ -27,26 +27,6 @@ lemma SecondWorker(t: C.Trace, m: C.Letter, a: LaunchState)
   assert host.log.pending.Keys == {next};
 }
 
-lemma SamePrefixAt(t: C.Trace, packets: seq<C.Recipe>, ws: seq<Evidence>,
-                   t2: C.Trace, p2: seq<C.Recipe>, more: seq<Evidence>, j: nat)
-  requires Scheduled(t,packets,ws) && j < |t|
-  requires t <= t2 && packets <= p2 && ws <= more && |t2| == |p2| == |more|
-  ensures t2[..j] == t[..j] && t2[j] == t[j] && more[j] == ws[j] && p2[j] == packets[j]
-  ensures t[j].Launch? ==> more[j].Launch? && t2[j].letter.body.Start? && Connected(t2,more,j)
-{
-  if t[j].Launch? {
-    assert Connected(t,ws,j);
-    forall i: nat | i < j && t2[i].Launch? && t2[i].letter.dest.keys == t2[j].letter.dest.keys
-      ensures more[i].Launch? && t2[i].letter.body.Start?
-      ensures t2[j].letter.id == t2[i].letter.id ==> StartRequest(t2[j].letter) == StartRequest(t2[i].letter)
-      ensures exists ops: seq<W.Act> ::
-        more[j].gate.host == W.Run(CommittedState(more[i].gate,StartRequest(t2[i].letter)),ops)
-    {
-      assert t2[i] == t[i] && more[i] == ws[i];
-    }
-  }
-}
-
 lemma AcrossMessages(t: C.Trace, u: C.Trace, p: C.Peer, q: C.Peer)
   requires C.Active(t,p) && !C.Blocked(t,p,q)
   requires t <= u && (forall e <- u[|t|..] :: e.Send? || e.Launch?)
