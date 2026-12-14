@@ -13,14 +13,15 @@ datatype Mode = Direct | Mention | Coordinator | Pipeline
 datatype Role = Admin | Member | Coord
 datatype Action = Create | Promote | Add | Remove | Leave | Policy | Close
 datatype Grant = Grant(room: nat, issuer: Peer, token: nat, account: nat, role: Role, limit: nat)
+datatype Deadline = Never | AtTime(at: real)
 datatype Change = Change(room: nat, action: Action, actor: Peer, subject: End,
                          roster: map<End,Role>, mode: Mode, openInvite: bool,
-                         turns: nat, via: set<Grant>)
+                         turns: nat, via: set<Grant>, closes: Deadline)
 type Chain = seq<Change>
 datatype Body = Text | Start(program: nat, folder: nat, wide: bool, channel: nat)
 datatype Letter = Letter(id: nat, thread: nat, from: Peer, dest: Peer, reply: nat,
                          sentAt: nat, body: Body, payload: nat)
-datatype RoomPost = RoomPost(view: Chain, writer: End, id: nat, payload: nat)
+datatype RoomPost = RoomPost(view: Chain, writer: End, id: nat, payload: nat, checkedAt: nat)
 datatype Wake = Wake(human: bool, silent: bool, mentioned: bool, next: bool, remaining: nat)
 datatype Limits = Limits(on: bool, wide: bool, running: nat, hourly: nat, now: nat)
 

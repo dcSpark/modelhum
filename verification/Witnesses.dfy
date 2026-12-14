@@ -82,8 +82,8 @@ lemma RoomExample() returns (t: Trace, post: RoomPost)
   var v := End(y,2);
   var roster := map[w := Admin,v := Member];
   assert |roster| == 2;
-  var c := Change(1,Create,x,w,roster,Mention,false,3,{});
-  post := RoomPost([c],w,1,0);
+  var c := Change(1,Create,x,w,roster,Mention,false,3,{},Never);
+  post := RoomPost([c],w,1,0,0);
   t := [];
   assert Run(t) by { reveal Run(); }
   Extend(t,Install(x));

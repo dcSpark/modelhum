@@ -134,6 +134,7 @@ ghost predicate SafeStep(t: Trace, e: Event) {
   (e.Broadcast? ==> (
     GroupSafe(t,e.post.view) &&
     e.post.writer in Last(e.post.view).roster &&
+    CanPost(Last(e.post.view).closes,e.post.checkedAt) &&
     ExtendsViews(t,e.post.writer.self,e.post.view))) &&
   ((e.ReadRoom? || e.Notify?) ==> (
     GroupSafe(t,e.post.view) &&

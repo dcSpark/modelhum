@@ -53,6 +53,7 @@ ghost predicate LegalDelta(t: Trace, h: Chain, c: Change)
   var a := Last(h);
   var admin := AdminOf(a,c.actor);
   a.room == c.room &&
+  (if c.action == Close then c.closes.AtTime? else c.closes == a.closes) &&
   match c.action
     case Create => false
     case Promote => false
@@ -75,7 +76,7 @@ ghost predicate ValidChange(t: Trace, h: Chain, c: Change) {
   (c.actor.keys.sign.Foreign? || SignChange(h,c) in t) &&
   (c.mode != Direct || |c.roster| <= 2) &&
   (if |h| == 0 then (c.action == Create || c.action == Promote) &&
-    HasRole(c,c.actor,Admin) else LegalDelta(t,h,c))
+    c.closes.Never? && HasRole(c,c.actor,Admin) else LegalDelta(t,h,c))
 }
 
 ghost predicate Checked(t: Trace, h: Chain) {
@@ -90,8 +91,11 @@ ghost predicate ExtendsViews(t: Trace, p: Peer, h: Chain)
 }
 
 ghost predicate Current(t: Trace, p: Peer, h: Chain) {
-  Active(t,p) && Adopt(p,h) in t && Checked(t,h) && ExtendsViews(t,p,h) &&
-  !(exists i: nat :: i < |h| && h[i].action == Close)
+  Active(t,p) && Adopt(p,h) in t && Checked(t,h) && ExtendsViews(t,p,h)
+}
+
+predicate CanPost(deadline: Deadline, now: nat) {
+  deadline.Never? || deadline.at > now as real
 }
 
 ghost predicate LocalReader(t: Trace, post: RoomPost, side: End) {

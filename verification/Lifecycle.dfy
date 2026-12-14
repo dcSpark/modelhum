@@ -36,29 +36,42 @@ lemma NoOldWake(t: Trace, i: nat, j: nat)
   ensures t[i].history <= t[j].post.view
   ensures t[j].side in Last(t[j].post.view).roster && t[j].post.writer in Last(t[j].post.view).roster
   ensures t[j].side !in Last(t[i].history).roster ==> |t[i].history| < |t[j].post.view|
-  ensures forall c <- t[i].history :: c.action != Close
 {
   AtStep(t,j);
   var h := t[j].post.view;
   assert Current(t[..j],t[i].p,h);
   assert t[..j][i] == t[i];
   assert t[i].history <= h;
-  NoClosePrefix(t[..j],t[i].p,t[i].history,h);
   if |t[i].history| == |h| {
     assert t[i].history == h;
   }
 }
 
-lemma NoClosePrefix(t: Trace, p: Peer, prefixHistory: Chain, h: Chain)
-  requires Current(t,p,h) && prefixHistory <= h
-  ensures forall c <- prefixHistory :: c.action != Close
+lemma ClosingTime(t: Trace, h: Chain, i: nat, j: nat)
+  requires Checked(t,h) && i <= j < |h|
+  requires h[i].action == Close
+  requires forall k: nat :: i < k <= j ==> h[k].action != Close
+  ensures h[j].closes == h[i].closes && h[i].closes.AtTime?
+  decreases j-i
 {
-  forall c | c in prefixHistory
-    ensures c.action != Close
-  {
-    var k: nat :| k < |prefixHistory| && prefixHistory[k] == c;
-    assert h[k] == c;
+  assert ValidChange(t,h[..j],h[j]);
+  if j > i {
+    ClosingTime(t,h,i,j-1);
+    assert h[j].action != Close;
+    assert Last(h[..j]) == h[j-1];
   }
+}
+
+lemma NoLateBroadcast(t: Trace, index: nat, k: nat)
+  requires Run(t) && index < |t| && t[index].Broadcast?
+  requires k < |t[index].post.view| && t[index].post.view[k].action == Close
+  requires forall j: nat :: k < j < |t[index].post.view| ==> t[index].post.view[j].action != Close
+  ensures t[index].post.view[k].closes.AtTime?
+  ensures (t[index].post.checkedAt as real) < t[index].post.view[k].closes.at
+{
+  AtStep(t,index);
+  var h := t[index].post.view;
+  ClosingTime(t[..index],h,k,|h|-1);
 }
 
 lemma ApprovalOnce(t: Trace, i: nat, j: nat)
