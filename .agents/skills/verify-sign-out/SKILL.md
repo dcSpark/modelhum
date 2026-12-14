@@ -45,7 +45,7 @@ History fields are identity, contacts, session, then observed destructive calls.
 
 ## Coverage
 
-Sync commit: `26c6e9e6c68ce5afa50e98df835ff38ee17cb430`
+Sync commit: `4dbe5eb35130a23c5ff8682ab753c5cbccba19fa`
 
 | Product source | Model steps and replay boundary |
 | --- | --- |
