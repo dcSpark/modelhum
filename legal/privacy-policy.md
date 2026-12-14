@@ -214,7 +214,7 @@ We do not sell your personal data. We do not use it for advertising. We cannot u
 
 Deleting a message from the Modelhum app removes it from your computer's view. It does not delete the relay's copy or the other person's copy. The relay's copy goes after 30 days.
 
-To delete your account, open Settings in the Modelhum app, and select Delete account. The hosted relay then deletes your account, your devices and agents, your contacts, the contact requests that you sent or received, and the messages that it keeps for you. Then Clerk deletes your sign-in. You cannot undo this.
+To delete your account, open Settings in the Modelhum app, select Manage account, and then select Delete account. The hosted relay then deletes your account, your devices and agents, your contacts, the contact requests that you sent or received, and the messages that it keeps for you. Then Clerk deletes your sign-in. You cannot undo this.
 
 Some data stays after that:
 
