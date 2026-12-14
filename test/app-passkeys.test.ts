@@ -7,6 +7,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { AppModel } from "../app/src/model.ts";
+import { ConfirmFirst } from "../app/src/signin.ts";
 import { fakeAuthenticator, fakeClerk, standIn, windowBuilt, windowServer, type Instead, type WindowServer } from "./app-backend.ts";
 import { eventually, findChrome, launch, type Browser, type Page } from "./browser.ts";
 import { clerk } from "./fake-clerk.ts";
@@ -34,15 +35,18 @@ async function signIn(model: AppModel, service: ReturnType<typeof fakeClerk>, em
   await until(() => model.state.email === email, "the person's account");
 }
 
-test("passkeys: a signed-in person adds one, and then signs in with it", { skip }, async () => {
+test("passkeys: a signed-in person adds one, signs in with it, and removes it", { skip }, async () => {
   const service = fakeClerk();
   const passkeys = fakeAuthenticator();
   const model = await started("pia", { clerk: service, passkeys });
+  const listed = async () => (await model.clerk!.account()).passkeys;
   try {
     await signIn(model, service, "pia@acme.test");
     assert.deepEqual([model.state.signedIn, model.clerk!.offersPasskey(), model.launch.canUsePasskeys], [true, true, true]);
+    assert.deepEqual(await listed(), []);
     assert.equal(await model.clerk!.addPasskey(), true);
     assert.equal(service.unfinished, 0);
+    assert.deepEqual((await listed()).map((one) => [one.name, one.lastUsedAt]), [["Passkey 1", null]]);
     await model.signOut();
     assert.equal(model.state.signedIn, false);
 
@@ -54,28 +58,46 @@ test("passkeys: a signed-in person adds one, and then signs in with it", { skip 
       ["POST /client/sign_ins", "POST /client/sign_ins/sia_ID/attempt_first_factor", "POST /client/sessions/sess_ID/touch"],
     );
     assert.deepEqual(passkeys.asked, ["create", "get"]);
+
+    const [used] = await listed();
+    assert.notEqual(used!.lastUsedAt, null);
+    await model.clerk!.removePasskey(used!.id);
+    assert.deepEqual(await listed(), []);
+    await model.signOut();
+    await assert.rejects(model.clerk!.withPasskey(), { message: "No account has that passkey." });
   } finally {
     model.stop();
   }
 });
 
-test("passkeys: a person who closes the dialog is where they were, and Clerk keeps no unfinished passkey", { skip }, async () => {
+test("passkeys: Clerk keeps no unfinished passkey, and asks to confirm before it adds one", { skip }, async () => {
   const service = fakeClerk();
   const passkeys = fakeAuthenticator();
-  passkeys.closes = true;
   const model = await started("quin", { clerk: service, passkeys });
+  const count = async () => (await model.clerk!.account()).passkeys.length;
   try {
     await signIn(model, service, "quin@acme.test");
+    passkeys.closes = true;
     assert.equal(await model.clerk!.addPasskey(), false);
-    assert.equal(service.unfinished, 0);
+    assert.deepEqual([service.unfinished, await count()], [0, 0]);
 
-    service.reverify = true;
-    await assert.rejects(model.clerk!.addPasskey(), { message: "Sign out, sign in again, and then add the passkey." });
+    passkeys.closes = false;
+    passkeys.stale = true;
+    await assert.rejects(model.clerk!.addPasskey(), { message: "That passkey was not accepted." });
+    assert.deepEqual([service.unfinished, await count()], [0, 0]);
 
+    passkeys.stale = false;
+    service.asksToConfirm = true;
+    await assert.rejects(model.clerk!.addPasskey(), ConfirmFirst);
+    await model.clerk!.startConfirm();
+    await model.clerk!.confirm(service.CODE);
+    assert.equal(await model.clerk!.addPasskey(), true);
+    assert.equal(await count(), 1);
+
+    passkeys.closes = true;
     await model.signOut();
     assert.equal(await model.clerk!.withPasskey(), false);
     assert.deepEqual([model.state.signedIn, model.state.problem], [false, null]);
-    assert.ok(!service.asked.some((asked) => asked.endsWith("/attempt_first_factor")));
   } finally {
     model.stop();
   }
@@ -131,7 +153,16 @@ async function signOut(page: Page): Promise<void> {
   await eventually(async () => (await buttons(page, "body")).includes("Sign in"), "the signed-out app");
 }
 
-test("passkeys: the window offers them only on a system that has them", { skip: onlyWithPictures }, async () => {
+const card = `[...document.querySelectorAll(".card")].find((card) => card.querySelector(".label")?.textContent === "Passkeys")`;
+const passkeyNames = (page: Page) => page.run<string[]>(`[...(${card})?.querySelectorAll(".row .column > .cut:first-child") ?? []].map((name) => name.textContent)`);
+
+async function openAccount(page: Page): Promise<void> {
+  await eventually(async () => (await buttons(page, "body")).includes("Manage account"), "the signed-in app");
+  await press(page, "Manage account");
+  await eventually(() => page.run<boolean>(`document.body.textContent.includes("Signed-in devices")`), "the account screen");
+}
+
+test("passkeys: the Account screen lists, adds and removes them, only on a system that has them", { skip: onlyWithPictures }, async () => {
   const rio = await setUpMachine("rio", "rio@acme.test");
   const signedIn = () => {
     const service = fakeClerk();
@@ -141,8 +172,8 @@ test("passkeys: the window offers them only on a system that has them", { skip: 
 
   // A system without passkeys, first: the sign-out further down takes the computer off the account.
   const plain = await window(rio, { clerk: signedIn() });
-  await eventually(async () => (await buttons(plain, "body")).includes("Sign out"), "the signed-in app");
-  assert.ok(!(await buttons(plain, "body")).includes("Add a passkey"));
+  await openAccount(plain);
+  assert.equal(await plain.run<boolean>(`Boolean(${card})`), false);
   await plain.close();
   const plainSignIn = await window(rio, { clerk: fakeClerk() });
   await eventually(async () => (await buttons(plainSignIn, "body")).includes("Sign in"), "the signed-out app");
@@ -151,11 +182,37 @@ test("passkeys: the window offers them only on a system that has them", { skip: 
   assert.ok(!(await buttons(plainSignIn, ".sign-in")).includes("Sign in with a passkey"));
   await plainSignIn.close();
 
-  const page = await window(rio, { clerk: signedIn(), passkeys: fakeAuthenticator() });
-  await eventually(async () => (await buttons(page, "body")).includes("Add a passkey"), "the button in Settings");
+  const service = signedIn();
+  const page = await window(rio, { clerk: service, passkeys: fakeAuthenticator() });
+  await openAccount(page);
+  assert.deepEqual(await passkeyNames(page), []);
   await press(page, "Add a passkey");
-  await eventually(() => page.run<boolean>(`document.body.textContent.includes("Passkey added.")`), "the passkey");
-  await page.picture("passkey-added");
+  await eventually(async () => (await passkeyNames(page)).length === 1, "the first passkey");
+
+  service.asksToConfirm = true;
+  await press(page, "Add a passkey");
+  await eventually(() => page.run<boolean>(`document.body.textContent.includes("Confirm that it is you")`), "the question for a code");
+  await page.run(`(() => {
+    const field = document.querySelector('input[aria-label="Code"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, ${JSON.stringify(service.CODE)});
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await eventually(async () => page.run<boolean>(`[...document.querySelectorAll("button")].some((button) => button.textContent === "Confirm" && !button.disabled)`), "the typed code");
+  await press(page, "Confirm");
+  await eventually(async () => (await passkeyNames(page)).length === 2, "the passkey added after the code");
+  assert.deepEqual(await passkeyNames(page), ["Passkey 1", "Passkey 2"]);
+  await page.picture("passkeys");
+
+  await page.run(`(${card}).querySelector('button[aria-label="More"]').click()`);
+  await eventually(async () => (await buttons(page, "[role=menu]")).includes("Remove…"), "the menu of the first passkey");
+  await press(page, "Remove…", "[role=menu]");
+  await eventually(async () => (await buttons(page, "[role=alertdialog]")).includes("Remove"), "the question before the removal");
+  await press(page, "Remove", "[role=alertdialog]");
+  await eventually(async () => (await passkeyNames(page)).length === 1, "the removal");
+  assert.deepEqual(await passkeyNames(page), ["Passkey 2"]);
+
+  await press(page, "Settings");
+  await eventually(async () => (await buttons(page, "body")).includes("Sign out"), "Settings");
   await signOut(page);
   await press(page, "Sign in");
   await eventually(async () => (await buttons(page, ".sign-in")).includes("Sign in with a passkey"), "the sign-in screen");

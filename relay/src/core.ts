@@ -14,6 +14,8 @@ export interface RelayOptions {
   sql: Sql;
   joinCode?: string;
   clerk?: ClerkOptions;
+  /** The signing secret of the Clerk webhook that tells the relay of a deleted sign-in. When set, the relay takes Clerk's calls at /clerk/webhook. */
+  clerkWebhookSecret?: string;
   publicUrl?: string;
   /**
    * The address of the relay's web site, which serves the installers and the downloads too, as a
@@ -1241,6 +1243,10 @@ export function checkProtocol(request: Request, bearer: string): void {
 }
 
 export async function readJson(request: Request, maxBytes: number = LIMITS.requestBytes): Promise<Record<string, unknown>> {
+  return parseJsonObject(await readText(request, maxBytes));
+}
+
+export async function readText(request: Request, maxBytes: number = LIMITS.requestBytes): Promise<string> {
   const pieces: Uint8Array<ArrayBuffer>[] = [];
   const reader = request.body?.getReader();
   for (let size = 0; reader; ) {
@@ -1253,7 +1259,10 @@ export async function readJson(request: Request, maxBytes: number = LIMITS.reque
     }
     pieces.push(value);
   }
-  const text = await new Blob(pieces).text();
+  return new Blob(pieces).text();
+}
+
+export function parseJsonObject(text: string): Record<string, unknown> {
   let parsed: unknown;
   try {
     parsed = text === "" ? {} : JSON.parse(text);

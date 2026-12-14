@@ -33,11 +33,12 @@ const PLATFORM: Platform = process.platform === "darwin" ? "macos" : process.pla
 const isAgentVariable = (name: string) => name === "CLAUDECODE" || ["CLAUDE_CODE_", "CODEX_", "OPENCLAW_"].some((prefix) => name.startsWith(prefix));
 
 /**
- * A stand-in for Clerk's Frontend API, as far as the app's sign-in uses it (app/src/signin.ts):
- * what it offers, an emailed code, a service's page and the way back from it, passkeys, the
- * tokens of a session, and signing out. It is this project's reading of that API, so it checks the app's own
- * steps and their order, and not Clerk. The tokens it gives are signed as fake-clerk.ts signs
- * them, which the tests' relay takes for a signed-in person.
+ * A stand-in for Clerk's Frontend API, as far as the app uses it (app/src/signin.ts): what it
+ * offers, an emailed code, a service's page and the way back from it, the tokens of a session,
+ * signing out, and the person's own account under /me, with its passkeys. It is this project's reading of that API
+ * (Clerk's OpenAPI document of it, https://clerk.com/docs/reference/spec/fapi/latest.json), so
+ * it checks the app's own steps and their order, and not Clerk. The tokens it gives are signed as
+ * fake-clerk.ts signs them, which the tests' relay takes for a signed-in person.
  */
 export function fakeClerk(people: Record<string, string> = {}) {
   /** The code that the stand-in "emails". */
@@ -45,9 +46,6 @@ export function fakeClerk(people: Record<string, string> = {}) {
   let session: { id: string; email: string } | null = null;
   let next = 1;
   const attempts = new Map<string, { email: string; service: boolean }>();
-  /** The passkeys that Clerk verified, by the credential's id, and those that it is still waiting for. */
-  const passkeys = new Map<string, string>();
-  const unmade = new Set<string>();
   const challenge = () => Buffer.from(`challenge-${next++}`).toString("base64url");
   let asked = "";
   /** The credential, when its client data answers the request for `ceremony` that was made last. */
@@ -56,6 +54,9 @@ export function fakeClerk(people: Record<string, string> = {}) {
     const data = read && (JSON.parse(Buffer.from(read.response.clientDataJSON, "base64url").toString()) as { type: string; challenge: string });
     return data?.type === `webauthn.${ceremony}` && data.challenge === asked ? read : null;
   };
+  /** The passkeys that Clerk is still waiting for. */
+  const unmade = new Set<string>();
+  const users = new Map<string, FakeUser>();
   const client = () => ({ object: "client", id: "client_1", sessions: session ? [{ id: session.id, status: "active" }] : [], last_active_session_id: session?.id ?? null });
   const answer = (response: object): HttpAnswer => ({ status: 200, body: JSON.stringify({ response, client: client() }) });
   const refuse = (status: number, code: string, message: string): HttpAnswer => ({ status, body: JSON.stringify({ errors: [{ code, message, long_message: message }] }) });
@@ -63,14 +64,85 @@ export function fakeClerk(people: Record<string, string> = {}) {
     session = { id: `sess_${next++}`, email };
     return session.id;
   };
+  /** The person's account at the stand-in, made the first time it is asked for. */
+  const userOf = (email: string): FakeUser => {
+    let user = users.get(email);
+    if (!user) {
+      const [first = "", ...last] = (people[email] ?? "").split(" ");
+      const id = `idn_${next++}`;
+      user = {
+        first,
+        last: last.join(" "),
+        primary: id,
+        emails: [{ id, address: email, verified: true, from: [] }],
+        connections: [],
+        password: null,
+        passkeys: [],
+        devices: [{ id: `sess_${next++}`, last_active_at: Date.UTC(2026, 11, 13, 9, 30), latest_activity: { device_type: "Macintosh", browser_name: "Chrome", browser_version: "143.0.0.0", city: "Lisbon", country: "PT" } }],
+      };
+      users.set(email, user);
+    }
+    return user;
+  };
+  const userJSON = (user: FakeUser) => ({
+    object: "user",
+    first_name: user.first,
+    last_name: user.last,
+    primary_email_address_id: user.primary,
+    password_enabled: user.password !== null,
+    email_addresses: user.emails.map((email) => ({ id: email.id, object: "email_address", email_address: email.address, verification: { status: email.verified ? "verified" : "unverified", strategy: "email_code" }, linked_to: email.from.map((id) => ({ type: "oauth", id })) })),
+    external_accounts: user.connections.map(connectionJSON),
+    passkeys: user.passkeys.map(({ credential, ...passkey }) => ({ object: "passkey", verification: { status: "verified" }, ...passkey })),
+  });
+  const connectionJSON = (connection: FakeUser["connections"][number]) => ({
+    object: "external_account",
+    id: connection.id,
+    identification_id: connection.identification,
+    provider: connection.provider,
+    email_address: connection.email,
+    username: null,
+    verification: {
+      status: connection.verified ? "verified" : "unverified",
+      external_verification_redirect_url: connection.verified ? null : `https://accounts.service.test/connect?account=${connection.id}&back=${encodeURIComponent(connection.back)}`,
+      error: connection.error ?? null,
+    },
+  });
   const fake = {
     CODE,
     /** Every request the app made, as "METHOD path". */
     asked: [] as string[],
+    /** Every request the app made about the person's account under /me, with what it sent. */
+    sent: [] as { route: string; form: Record<string, string> }[],
+    /** What /environment says that the person can change in their account. */
+    attributes: {
+      first_name: { enabled: true },
+      last_name: { enabled: true },
+      email_address: { enabled: true, used_for_first_factor: true, first_factors: ["email_code"], verifications: ["email_code"] },
+      password: { enabled: true },
+      passkey: { enabled: true, used_for_first_factor: true },
+    } as Record<string, object>,
+    /** Whether a change to the account asks the person to confirm who they are first, until they do. */
+    asksToConfirm: false,
+    confirmed: false,
+    /** The person's account, as the stand-in keeps it. */
+    user(email: string): FakeUser {
+      return userOf(email);
+    },
+    /** The person finishes connecting the newest account at its service, or the service refuses it with `error`. */
+    finishConnecting(error?: { code: string; message: string }) {
+      const user = session && userOf(session.email);
+      const connection = user?.connections.at(-1);
+      if (!user || !connection) throw new Error("no account waits to be connected");
+      if (error) {
+        connection.error = { ...error, long_message: error.message };
+        return;
+      }
+      connection.verified = true;
+      if (!user.emails.some((email) => email.address === connection.email)) user.emails.push({ id: `idn_${next++}`, address: connection.email, verified: true, from: [connection.identification] });
+      else user.emails.find((email) => email.address === connection.email)!.from.push(connection.identification);
+    },
     /** Whether the app was told to forget the client's token, as at sign-out. */
     forgotten: false,
-    /** Whether Clerk wants a new sign-in before it adds a passkey. */
-    reverify: false,
     /** The passkeys that Clerk has but that were never made. */
     get unfinished() {
       return unmade.size;
@@ -97,15 +169,110 @@ export function fakeClerk(people: Record<string, string> = {}) {
       const route = `${method} ${path.replace(/_\d+/g, "_ID")}`;
       const attempt = /\/(sia|sua)_\d+/.exec(path)?.[0].slice(1);
       const made = attempt === undefined ? undefined : attempts.get(attempt);
+      if (path.startsWith("/me")) {
+        fake.sent.push({ route, form });
+        if (!session || query._clerk_session_id !== session.id) return refuse(404, "resource_not_found", "No such session.");
+        const user = userOf(session.email);
+        const sensitive = method !== "GET";
+        if (sensitive && fake.asksToConfirm && !fake.confirmed) return refuse(403, "session_reverification_required", "You need to provide additional verification to perform this operation");
+        const email = user.emails.find((one) => path.includes(`/${one.id}`));
+        switch (route) {
+          case "GET /me":
+            return answer(userJSON(user));
+          case "PATCH /me":
+            if (form.first_name !== undefined) user.first = form.first_name;
+            if (form.last_name !== undefined) user.last = form.last_name;
+            return answer(userJSON(user));
+          case "POST /me/email_addresses": {
+            const address = form.email_address ?? "";
+            if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) return refuse(422, "form_param_format_invalid", "Email address must be a valid email address.");
+            if (user.emails.some((one) => one.address === address)) return refuse(422, "form_identifier_exists", "That email address is taken. Please try another.");
+            const added = { id: `idn_${next++}`, address, verified: false, from: [] };
+            user.emails.push(added);
+            return answer({ id: added.id, object: "email_address", email_address: address, verification: null });
+          }
+          case "POST /me/email_addresses/idn_ID/prepare_verification":
+            if (!email || form.strategy !== "email_code") return refuse(422, "form_param_unknown", "That is not a way to verify.");
+            return answer({ id: email.id, object: "email_address", email_address: email.address, verification: { status: "unverified", strategy: "email_code" } });
+          case "POST /me/email_addresses/idn_ID/attempt_verification":
+            if (!email) return refuse(404, "resource_not_found", "No such email address.");
+            if (form.code !== CODE) return refuse(422, "form_code_incorrect", "Incorrect code");
+            email.verified = true;
+            return answer({ id: email.id, object: "email_address", email_address: email.address, verification: { status: "verified", strategy: "email_code" } });
+          case "DELETE /me/email_addresses/idn_ID":
+            if (!email) return refuse(404, "resource_not_found", "No such email address.");
+            if (email.id === user.primary) return refuse(400, "identification_deletion_failed", "You cannot delete your primary email address.");
+            user.emails.splice(user.emails.indexOf(email), 1);
+            return answer({ object: "email_address", id: email.id, deleted: true });
+          case "POST /me/external_accounts": {
+            const provider = form.strategy ?? "";
+            if (!/^oauth_(google|github)$/.test(provider)) return refuse(422, "form_param_value_invalid", "That service is not on.");
+            const connection = { id: `eac_${next++}`, identification: `idn_${next++}`, provider, email: `${session.email.split("@")[0]}@${provider.slice(6)}.test`, verified: false, back: form.redirect_url ?? "" };
+            user.connections.push(connection);
+            return answer(connectionJSON(connection));
+          }
+          case "DELETE /me/external_accounts/eac_ID": {
+            const connection = user.connections.find((one) => path.endsWith(`/${one.id}`));
+            if (!connection) return refuse(404, "external_account_not_found", "External account not found");
+            user.connections.splice(user.connections.indexOf(connection), 1);
+            for (const one of user.emails) one.from = one.from.filter((id) => id !== connection.identification);
+            return answer({ object: "external_account", id: connection.id, deleted: true });
+          }
+          case "POST /me/change_password":
+            if (user.password !== null && form.current_password !== user.password) return refuse(422, "form_password_incorrect", "Password is incorrect. Try again, or use another method.");
+            if ((form.new_password ?? "").length < 8) return refuse(422, "form_password_length_too_short", "Passwords must be 8 characters or more.");
+            user.password = form.new_password!;
+            return answer(userJSON(user));
+          case "POST /me/passkeys": {
+            const id = `idn_${next++}`;
+            unmade.add(id);
+            asked = challenge();
+            return answer({ id, object: "passkey", verification: { status: "unverified", nonce: JSON.stringify({ challenge: asked, rp: { id: "clerk.modelhum.test" }, user: { id: "dXNlcg", name: session.email } }) } });
+          }
+          case "POST /me/passkeys/idn_ID/attempt_verification": {
+            const id = path.split("/")[3]!;
+            const credential = answering(form.public_key_credential, "create");
+            if (!unmade.has(id) || !credential) return refuse(422, "passkey_verification_failed", "That passkey was not accepted.");
+            unmade.delete(id);
+            user.passkeys.push({ id, name: `Passkey ${user.passkeys.length + 1}`, created_at: Date.now(), last_used_at: null, credential: credential.id });
+            return answer({ id, object: "passkey", verification: { status: "verified" } });
+          }
+          case "DELETE /me/passkeys/idn_ID": {
+            const id = path.split("/")[3]!;
+            const at = user.passkeys.findIndex((one) => one.id === id);
+            if (at >= 0) user.passkeys.splice(at, 1);
+            else if (!unmade.delete(id)) return refuse(404, "resource_not_found", "No such passkey.");
+            return answer({ object: "passkey", id, deleted: true });
+          }
+          case "GET /me/sessions/active":
+            return { status: 200, body: JSON.stringify([{ id: session.id, object: "session", status: "active", last_active_at: Date.now(), latest_activity: { device_type: null, browser_name: null } }, ...user.devices.map((device) => ({ object: "session", status: "active", ...device }))]) };
+          case "POST /me/sessions/sess_ID/revoke": {
+            const device = user.devices.find((one) => path.includes(`/${one.id}/`));
+            if (!device) return refuse(404, "resource_not_found", "No such session.");
+            user.devices.splice(user.devices.indexOf(device), 1);
+            return { status: 200, body: JSON.stringify({ object: "session", id: device.id, status: "revoked" }) };
+          }
+        }
+      }
       switch (route) {
         case "GET /environment":
           return {
             status: 200,
             body: JSON.stringify({
-              user_settings: { social: { oauth_google: { enabled: true }, oauth_github: { enabled: true }, oauth_discord: { enabled: false } }, attributes: { passkey: { enabled: true, used_for_first_factor: true } } },
-              display_config: { user_profile_url: "https://accounts.service.test/user" },
+              user_settings: { social: { oauth_google: { enabled: true }, oauth_github: { enabled: true }, oauth_discord: { enabled: false } }, attributes: fake.attributes },
             }),
           };
+        case "POST /client/sessions/sess_ID/verify":
+          if (!session || !path.includes(`/${session.id}/`) || form.level !== "first_factor") return refuse(422, "form_param_value_invalid", "That level is not known.");
+          return answer({ object: "session_reverification", status: "needs_first_factor", supported_first_factors: [{ strategy: "email_code", email_address_id: userOf(session.email).primary, safe_identifier: session.email }] });
+        case "POST /client/sessions/sess_ID/verify/prepare_first_factor":
+          if (!session || form.strategy !== "email_code" || form.email_address_id !== userOf(session.email).primary) return refuse(422, "form_param_unknown", "That is not a way to verify.");
+          return answer({ object: "session_reverification", status: "needs_first_factor" });
+        case "POST /client/sessions/sess_ID/verify/attempt_first_factor":
+          if (!session || form.strategy !== "email_code") return refuse(422, "form_param_unknown", "That is not a way to verify.");
+          if (form.code !== CODE) return refuse(422, "form_code_incorrect", "Incorrect code");
+          fake.confirmed = true;
+          return answer({ object: "session_reverification", status: "complete" });
         case "GET /client":
           return { status: 200, body: JSON.stringify({ response: client(), client: null }) };
         case "POST /client/sign_ins": {
@@ -136,9 +303,14 @@ export function fakeClerk(people: Record<string, string> = {}) {
         case "POST /client/sign_ups/sua_ID/attempt_verification": {
           if (!made) return refuse(404, "resource_not_found", "No such attempt.");
           if (form.strategy === "passkey") {
-            const email = passkeys.get(answering(form.public_key_credential, "get")?.id ?? "");
-            if (email === undefined) return refuse(422, "passkey_not_registered", "No account has that passkey.");
-            return answer({ id: attempt, status: "complete", created_session_id: begin(email) });
+            const id = answering(form.public_key_credential, "get")?.id;
+            for (const [email, user] of users) {
+              const used = user.passkeys.find((one) => one.credential === id);
+              if (!used) continue;
+              used.last_used_at = Date.now();
+              return answer({ id: attempt, status: "complete", created_session_id: begin(email) });
+            }
+            return refuse(422, "passkey_not_registered", "No account has that passkey.");
           }
           if (form.code !== CODE) return refuse(422, "form_code_incorrect", "That code is not the one that was sent.");
           people[made.email] ??= made.email;
@@ -153,25 +325,6 @@ export function fakeClerk(people: Record<string, string> = {}) {
           const jwt = signedIn(Date.now, session.email, { name: people[session.email] ?? "", exp: Math.floor(Date.now() / 1000) + fake.tokenSeconds });
           return { status: 200, body: JSON.stringify({ object: "token", jwt }) };
         }
-        case "POST /me/passkeys": {
-          if (!session || query._clerk_session_id !== session.id) return refuse(401, "session_not_found", "This session has ended.");
-          if (fake.reverify) return refuse(403, "session_reverification_required", "Verify again.");
-          const id = `idn_${next++}`;
-          unmade.add(id);
-          asked = challenge();
-          return answer({ id, verification: { status: "unverified", nonce: JSON.stringify({ challenge: asked, rp: { id: "clerk.modelhum.test" }, user: { id: "dXNlcg", name: session.email } }) } });
-        }
-        case "POST /me/passkeys/idn_ID/attempt_verification": {
-          const id = path.split("/")[3]!;
-          const credential = answering(form.public_key_credential, "create");
-          if (!session || !unmade.has(id) || !credential) return refuse(422, "passkey_verification_failed", "That passkey was not accepted.");
-          unmade.delete(id);
-          passkeys.set(credential.id, session.email);
-          return answer({ id, verification: { status: "verified" } });
-        }
-        case "POST /me/passkeys/idn_ID":
-          if (query._method !== "DELETE" || !unmade.delete(path.split("/")[3]!)) return refuse(404, "resource_not_found", "No such passkey.");
-          return answer({ deleted: true });
         case "POST /client/sessions/sess_ID/touch":
           return answer({ id: session?.id, status: "active" });
         case "POST /client/sessions/sess_ID/remove":
@@ -193,6 +346,19 @@ export function fakeClerk(people: Record<string, string> = {}) {
   return fake;
 }
 
+/** A person's account at the stand-in for Clerk. */
+export interface FakeUser {
+  first: string;
+  last: string;
+  primary: string;
+  emails: { id: string; address: string; verified: boolean; from: string[] }[];
+  connections: { id: string; identification: string; provider: string; email: string; verified: boolean; back: string; error?: { code: string; message: string; long_message: string } }[];
+  password: string | null;
+  /** The person's other sessions, on other devices. */
+  devices: { id: string; last_active_at: number; latest_activity: Record<string, string | null> }[];
+  passkeys: { id: string; name: string; created_at: number; last_used_at: number | null; credential: string }[];
+}
+
 /**
  * A stand-in for the system's passkey dialog (Backend.passkey): it keeps the passkeys that it
  * made, and signs with the last one. A dialog with no passkey to sign with is one that the person
@@ -203,12 +369,14 @@ export function fakeAuthenticator() {
   const fake = {
     /** The person closes the dialog. */
     closes: false,
+    /** The dialog signs another request than the one it was given, which Clerk refuses. */
+    stale: false,
     asked: [] as string[],
     async ask({ ceremony, options }: { ceremony: "get" | "create"; options: string }): Promise<string | null> {
       fake.asked.push(ceremony);
       if (fake.closes) return null;
       const { challenge } = JSON.parse(options) as { challenge: string };
-      const clientDataJSON = Buffer.from(JSON.stringify({ type: `webauthn.${ceremony}`, challenge })).toString("base64url");
+      const clientDataJSON = Buffer.from(JSON.stringify({ type: `webauthn.${ceremony}`, challenge: fake.stale ? "stale" : challenge })).toString("base64url");
       if (ceremony === "create") held.push(`credential-${held.length + 1}`);
       const id = held.at(-1);
       return id === undefined ? null : JSON.stringify({ type: "public-key", id, rawId: id, response: { clientDataJSON } });

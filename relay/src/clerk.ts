@@ -14,6 +14,7 @@ export interface Person {
 export class TokenError extends Error {}
 
 const SKEW_MS = 10_000;
+const WEBHOOK_SKEW_MS = 5 * 60_000;
 const REFETCH_AFTER_MS = 60_000;
 
 function decode(part: string): Uint8Array<ArrayBuffer> {
@@ -101,4 +102,31 @@ export function createVerifier(options: ClerkOptions, now: () => number): (token
     if (claims.email_verified !== true && claims.email_verified !== "true") throw new TokenError("the email is not verified");
     return { sub: claims.sub, email: claims.email, name: typeof claims.name === "string" ? claims.name : "" };
   };
+}
+
+/**
+ * Whether a webhook call came from Clerk. Clerk sends its webhooks through Svix, which signs the
+ * call's id, time and body with HMAC-SHA256 and the endpoint's signing secret:
+ * https://docs.svix.com/receiving/verifying-payloads/how-manual
+ */
+export async function webhookHolds(secret: string, headers: Headers, body: string, now: number): Promise<boolean> {
+  const id = headers.get("svix-id");
+  const timestamp = headers.get("svix-timestamp");
+  const signatures = headers.get("svix-signature");
+  if (!id || !signatures || !timestamp || !/^\d{1,12}$/.test(timestamp)) return false;
+  if (Math.abs(now - Number(timestamp) * 1000) > WEBHOOK_SKEW_MS) return false;
+  const key = await crypto.subtle.importKey("raw", decode(secret.replace(/^whsec_/, "")), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  const signed = new TextEncoder().encode(`${id}.${timestamp}.${body}`);
+  for (const entry of signatures.split(" ")) {
+    const [version, signature] = entry.split(",");
+    if (version !== "v1" || !signature) continue;
+    let bytes: Uint8Array<ArrayBuffer>;
+    try {
+      bytes = decode(signature);
+    } catch {
+      continue;
+    }
+    if (await crypto.subtle.verify("HMAC", key, bytes, signed)) return true;
+  }
+  return false;
 }

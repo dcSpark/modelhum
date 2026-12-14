@@ -4,6 +4,7 @@
 import { APPEARANCES, appearance, setAppearance, type Appearance } from "./appearance.ts";
 import { useEffect, useState, type ReactNode } from "react";
 import { PROGRAM_ICONS } from "./program-icons.ts";
+import { AccountPage } from "./account-view.tsx";
 import { Channels } from "./channels-view.tsx";
 import { Faq } from "./faq-view.tsx";
 import { FeedbackOffer, FeedbackSheet } from "./feedback-view.tsx";
@@ -48,7 +49,7 @@ import {
   addAgentCommand,
   addAgentPrompt,
 } from "./model.ts";
-import { AddPasskey, SignInSheet } from "./signin-view.tsx";
+import { SignInSheet } from "./signin-view.tsx";
 import type { AgentPublicKeys, JoinRequest, Person } from "./types.ts";
 import { BrandMark, Card, ComputerMark, CopyBox, CopyButton, Drawn, Empty, Icon, Menu, MiddleCut, Page, Pill, ProgramMark, Question, Sheet, Spinner, StepNumber, Switch, useModel, VerifiedMark, VersionLabel, when, WorksWith } from "./ui.tsx";
 import privacy from "../../legal/privacy-policy.md" with { type: "text" };
@@ -202,6 +203,8 @@ function SectionView({ section }: { section: Section }) {
       return <Settings />;
     case "doctor":
       return <Doctor />;
+    case "account":
+      return <AccountPage />;
   }
 }
 
@@ -1667,8 +1670,8 @@ function Settings() {
             <span className="select cut">{state.email}</span>
             {state.signedIn ? <Pill text="Signed in" tone="good" /> : model.relayHasSignIn && <Pill text="Not signed in" />}
             <span className="spacer" />
-            {model.accountPage !== null && (
-              <button type="button" className="button quiet" onClick={() => void model.manageAccount()}>
+            {model.clerk?.signedIn === true && (
+              <button type="button" className="button quiet" onClick={() => model.set({ section: "account" })}>
                 Manage account
               </button>
             )}
@@ -1686,7 +1689,6 @@ function Settings() {
         ) : (
           <span className="secondary">{FLAVOR.app} is not set up on {here(platform)} yet.</span>
         )}
-        {state.signedIn && <AddPasskey />}
         {!state.signedIn && model.canSignIn && (
           <button type="button" className="button start" style={{ alignSelf: "flex-start" }} onClick={() => model.set({ signingIn: true })}>
             Sign in

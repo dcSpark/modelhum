@@ -9,7 +9,7 @@ import { createEdge } from "../relay/src/edge.ts";
 import { prepareDirectory } from "../relay/src/directory.ts";
 import { localRelay, serve, sqliteSql } from "../relay/src/node.ts";
 import { createParts } from "../relay/src/parts.ts";
-import { b64, clerk, ISSUER, signedIn, strangerKey } from "./fake-clerk.ts";
+import { b64, clerk, clerkWebhook, ISSUER, signedIn, strangerKey, WEBHOOK_SECRET } from "./fake-clerk.ts";
 import { messageBody } from "./load.ts";
 
 const PROTOCOL_HEADER = { "modelhum-protocol": "5" };
@@ -3682,6 +3682,62 @@ test("account deletion: the answer says that the change waits until the account'
   assert.equal(await channelsOfBob(), 0);
   assert.deepEqual(rowsNaming(sql, anaId, ANA), [`messages ${bobId}`], `only Bob's record of ${sent} names Ana`);
   assert.deepEqual(await call("POST", "/v1/accounts/delete", { token: ana, body: {} }), { status: 200, body: { state: "deleted" } });
+});
+
+test("account deletion: Clerk's webhook for a deleted sign-in deletes the account, once its signature holds", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const sql = sqliteSql(":memory:");
+  const lost = unreachable();
+  const { relay, call, now, tick } = start({ sql, clerk, clerkWebhookSecret: WEBHOOK_SECRET, reachMailboxes: lost.between });
+  const [ana, bob] = [await signUp(call, signedIn(now, ANA)), await signUp(call, signedIn(now, "bob@acme.test"))];
+  const claude = await addAgent(call, ana, "claude");
+  const bobs = await addAgent(call, bob, "claude");
+  await call("POST", "/v1/contacts", { token: ana, body: { email: "bob@acme.test" } });
+  await call("POST", "/v1/contacts/accept", { token: bob, body: { email: ANA } });
+  const sent = textField((await sender(call, tick)(bobs, { to: ANA, body: "Bob keeps his record of it" })).body.id);
+  const [anaId, bobId] = [await accountOf(call, claude), await accountOf(call, bobs)];
+  const deleted = (sub: string) => ({ object: "event", type: "user.deleted", data: { object: "user", id: sub, deleted: true } });
+  const answer = async (request: Request) => {
+    const response = await relay.handle(request);
+    const body = (await response.json()) as Record<string, unknown>;
+    return [response.status, body.error ?? body.state] as const;
+  };
+  const anaStays = () => sql.all("SELECT id FROM accounts WHERE id = ?", anaId).length === 1;
+
+  assert.equal((await start({ clerk }).relay.handle(clerkWebhook(now, deleted(`user_${ANA}`)))).status, 404, "a relay without the secret takes no call");
+  assert.deepEqual(await answer(clerkWebhook(now, deleted(`user_${ANA}`), { secret: `whsec_${Buffer.from("another secret").toString("base64")}` })), [401, "bad_signature"]);
+  assert.deepEqual(await answer(clerkWebhook(now, deleted(`user_${ANA}`), { at: now() - 10 * 60_000 })), [401, "bad_signature"], "an old call is refused");
+  const signed = clerkWebhook(now, deleted("user_someone_else"));
+  assert.deepEqual(await answer(new Request(signed, { body: JSON.stringify(deleted(`user_${ANA}`)) })), [401, "bad_signature"], "a changed body is refused");
+  assert.deepEqual(await answer(clerkWebhook(now, { type: "user.updated", data: { id: `user_${ANA}` } })), [200, "ignored"]);
+  assert.ok(anaStays());
+
+  lost.down.add(`forget ${anaId}`);
+  assert.deepEqual(await answer(clerkWebhook(now, deleted(`user_${ANA}`))), [503, "change_waits"], "Clerk sends the call again later");
+  assert.ok(!anaStays());
+  assert.deepEqual(await answer(clerkWebhook(now, deleted(`user_${ANA}`))), [503, "change_waits"], "while her mailbox has yet to forget");
+  lost.down.delete(`forget ${anaId}`);
+  await relay.cleanup();
+  await relay.cleanup();
+  assert.deepEqual(await answer(clerkWebhook(now, deleted(`user_${ANA}`))), [200, "deleted"]);
+  assert.equal((await call("GET", "/v1/me", { token: claude })).status, 401, "her agents' tokens open nothing");
+  assert.deepEqual((await call("GET", "/v1/contacts", { token: bob })).body.contacts, []);
+  assert.deepEqual(rowsNaming(sql, anaId, ANA), [`messages ${bobId}`], `only Bob's record of ${sent} names her`);
+  assert.deepEqual(await answer(clerkWebhook(now, deleted("user_never_used_the_relay"))), [200, "deleted"]);
+  assert.equal((await call("GET", "/v1/person", { token: ana })).body.error, "no_account", "her app, still signed in, brings nothing back");
+
+  // One Clerk user with two accounts, as after a change of email: the answer waits for both mailboxes.
+  const [cy, cyNew] = [await signUp(call, signedIn(now, "cy@acme.test", { sub: "user_cy" })), await signUp(call, signedIn(now, "cy@new.test", { sub: "user_cy" }))];
+  const cyIds = [await accountOf(call, await addAgent(call, cy, "claude")), await accountOf(call, await addAgent(call, cyNew, "claude"))] as const;
+  lost.down.add(`forget ${cyIds[0]}`);
+  assert.deepEqual(await answer(clerkWebhook(now, deleted("user_cy"))), [503, "change_waits"], "the first mailbox has yet to forget");
+  assert.deepEqual(sql.all("SELECT id FROM accounts WHERE clerk_sub = 'user_cy'"), [], "both accounts are gone");
+  assert.deepEqual(await answer(clerkWebhook(now, deleted("user_cy"))), [503, "change_waits"]);
+  lost.down.delete(`forget ${cyIds[0]}`);
+  await relay.cleanup();
+  await relay.cleanup();
+  assert.deepEqual(await answer(clerkWebhook(now, deleted("user_cy"))), [200, "deleted"]);
+  assert.deepEqual(rowsNaming(sql, ...cyIds), []);
 });
 
 test("account deletion: a copy call that arrives after its deadline does not give the deleted account's mailbox back what it forgot", { timeout: 15_000 }, async (t) => {

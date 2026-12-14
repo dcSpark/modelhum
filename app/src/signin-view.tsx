@@ -140,36 +140,3 @@ export function SignInSheet() {
     </Sheet>
   );
 }
-
-/** In Settings, for a person who is signed in: makes a passkey, which signs them in the next time. */
-export function AddPasskey() {
-  const { model } = useModel();
-  const clerk = model.clerk;
-  const [busy, setBusy] = useState(false);
-  const [added, setAdded] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  if (!model.launch.canUsePasskeys || !clerk?.signedIn || !clerk.offersPasskey()) return null;
-
-  const add = async () => {
-    setBusy(true);
-    setAdded(false);
-    setProblem(null);
-    try {
-      setAdded(await clerk.addPasskey());
-    } catch (failed) {
-      setProblem(failed instanceof Error ? failed.message : String(failed));
-    }
-    setBusy(false);
-  };
-
-  return (
-    <div className="row">
-      <button type="button" className="button quiet" disabled={busy} onClick={() => void add()}>
-        Add a passkey
-      </button>
-      {busy && <Spinner />}
-      {added && <span className="secondary">Passkey added.</span>}
-      {problem !== null && <span className="bad select">{problem}</span>}
-    </div>
-  );
-}
