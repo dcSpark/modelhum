@@ -4,6 +4,7 @@
 import { APPEARANCES, appearance, setAppearance, type Appearance } from "./appearance.ts";
 import { useEffect, useState, type ReactNode } from "react";
 import { PROGRAM_ICONS } from "./program-icons.ts";
+import { AccountPage } from "./account-view.tsx";
 import { Channels } from "./channels-view.tsx";
 import { Faq } from "./faq-view.tsx";
 import { FeedbackOffer, FeedbackSheet } from "./feedback-view.tsx";
@@ -202,6 +203,8 @@ function SectionView({ section }: { section: Section }) {
       return <Settings />;
     case "doctor":
       return <Doctor />;
+    case "account":
+      return <AccountPage />;
   }
 }
 
@@ -1667,6 +1670,11 @@ function Settings() {
             <span className="select cut">{state.email}</span>
             {state.signedIn ? <Pill text="Signed in" tone="good" /> : model.relayHasSignIn && <Pill text="Not signed in" />}
             <span className="spacer" />
+            {model.clerk?.signedIn === true && (
+              <button type="button" className="button quiet" onClick={() => model.set({ section: "account" })}>
+                Manage account
+              </button>
+            )}
             {state.signedIn && (
               <button type="button" className="button quiet" disabled={state.resetting || state.deletingAccount} onClick={() => void askToSignOut()}>
                 Sign out

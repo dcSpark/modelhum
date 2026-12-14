@@ -1921,6 +1921,69 @@ test("sign-in can read an existing profile on a relay before explicit sign-up", 
   }
 });
 
+test("Manage account opens the Account screen, where the person changes their name, adds an email with a code, and signs out another device after they confirm that it is them", { skip: onlyWithPictures }, async () => {
+  const wes = machine("wes");
+  await setUp(wes, person("wes@acme.test", "Wes Doe"), "claude", { CLAUDECODE: "1" });
+  const service = fakeClerk({ "wes@acme.test": "Wes Doe" });
+  service.signedInBefore("wes@acme.test");
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).page(environment(wes, ""), "settings", null, { clerk: service, builtInRelay: relay.url }, "window"), { width: 1040, height: 940 });
+  const press = (label: string) => page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent.trim() === ${JSON.stringify(label)}).click()`);
+  const type = (label: string, text: string) =>
+    page.run(`(() => {
+      const field = document.querySelector(${JSON.stringify(`input[aria-label="${label}"]`)});
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, ${JSON.stringify(text)});
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+  const shows = (text: string) => eventually(() => page.run<boolean>(`document.body.innerText.includes(${JSON.stringify(text)})`).catch(() => false), text);
+  const routes = () => service.sent.map((sent) => sent.route);
+  try {
+    await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1" && document.body.textContent.includes("Manage account")`).catch(() => false), "Settings, signed in", 60_000);
+    await press("Manage account");
+    await shows("Signed-in devices");
+    const screen = await page.run<string>(`document.querySelector(".page").innerText`);
+    for (const part of ["Account", "Email addresses", "wes@acme.test", "Primary", "Connected accounts", "Connect Google", "Connect GitHub", "Password", "Set password", "Chrome 143.0.0.0 on Macintosh", "Lisbon, PT", "This app"]) assert.ok(screen.includes(part), `the screen shows ${part}`);
+    assert.deepEqual(await page.run(`[...document.querySelectorAll("input[aria-label$=name]")].map((field) => field.value)`), ["Wes", "Doe"]);
+    if (SHOTS) writeFileSync(join(SHOTS, "account.png"), await page.shot());
+
+    await type("First name", "Wesley");
+    await press("Save");
+    await eventually(async () => service.user("wes@acme.test").first === "Wesley", "the new name at the sign-in service");
+
+    await type("Email address", "wes@work.test");
+    await press("Add");
+    await shows("Enter the code that was sent to wes@work.test.");
+    await type("Code", "000000");
+    await press("Verify");
+    await shows("Incorrect code");
+    await type("Code", service.CODE);
+    await press("Verify");
+    await eventually(() => page.run<boolean>(`!document.querySelector('input[aria-label="Code"]') && !document.body.innerText.includes("Not verified")`), "the email, verified");
+    assert.deepEqual(routes().filter((route) => route.includes("email_addresses")), [
+      "POST /me/email_addresses",
+      "POST /me/email_addresses/idn_ID/prepare_verification",
+      "POST /me/email_addresses/idn_ID/attempt_verification",
+      "POST /me/email_addresses/idn_ID/attempt_verification",
+    ]);
+
+    // The sign-in service wants the person to confirm that it is them before the next change.
+    service.asksToConfirm = true;
+    await press("Sign out");
+    await shows("Confirm that it is you");
+    await shows("Enter the code that was sent to wes@acme.test.");
+    if (SHOTS) writeFileSync(join(SHOTS, "account-confirm.png"), await page.shot());
+    await type("Code", service.CODE);
+    await press("Confirm");
+    await eventually(() => page.run<boolean>(`!document.body.innerText.includes("Chrome 143") && !document.querySelector("[role=dialog]")`), "the other device, signed out");
+    assert.deepEqual(service.user("wes@acme.test").devices, []);
+    assert.equal(routes().filter((route) => route === "POST /me/sessions/sess_ID/revoke").length, 2, "refused once, then done after the code");
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
+});
+
 test("settings: Delete account deletes the account on the relay and at the sign-in service, and restores this computer", { skip }, async (t) => {
   const zoe = machine("zoe");
   mkdirSync(join(zoe.userHome, ".claude"), { recursive: true });

@@ -157,14 +157,14 @@ export function complaint(result: Output, platform: Platform): string {
 // ---- what the window shows --------------------------------------------------------------------
 
 /** What the window shows. */
-export type Section = "welcome" | "how" | "faq" | "channels" | "devices" | "people" | "settings" | "doctor";
+export type Section = "welcome" | "how" | "faq" | "channels" | "devices" | "people" | "settings" | "doctor" | "account";
 
 /**
  * The screens that another screen opens, as a view pushed on a navigation stack, each with the
  * screen that its Back control goes to. The sidebar does not list them, and marks the screen that
  * they go back to.
  */
-const BACK_TO = { faq: "welcome", doctor: "settings" } as const satisfies Partial<Record<Section, Section>>;
+const BACK_TO = { faq: "welcome", doctor: "settings", account: "settings" } as const satisfies Partial<Record<Section, Section>>;
 const pushed = (section: Section): section is keyof typeof BACK_TO => Object.hasOwn(BACK_TO, section);
 /** A screen that the sidebar lists. */
 export type Listed = Exclude<Section, keyof typeof BACK_TO>;
