@@ -68,7 +68,11 @@ ghost predicate Matched(t: Trace, p: Peer, q: Peer) {
 }
 
 ghost predicate CanLearn(t: Trace, p: Peer, q: Peer) {
-  Active(t,p) && !Blocked(t,p,q) && Statement(t,q) &&
+  Statement(t,q) && LocalPlacement(t,p,q)
+}
+
+ghost predicate LocalPlacement(t: Trace, p: Peer, q: Peer) {
+  Active(t,p) && !Blocked(t,p,q) &&
   (forall i: nat, prior: Peer :: (i < |t| && PairEvidence(t[i],p,prior) && prior.addr == q.addr) ==>
     (prior.keys == q.keys || Left(t,prior)))
 }

@@ -9,6 +9,28 @@ ghost function Presented(l: Line, i: nat): Term {
   if l.kind == Encrypted then Box({l.maker.keys.box},req) else req
 }
 
+ghost predicate SignedAddress(r: Term, q: Peer) {
+  r == Signature(q.keys.sign,Install(q)) ||
+  (exists p: Peer, stamp: nat :: r == Signature(q.keys.sign,Rename(p,q,stamp)))
+}
+
+lemma AddressOrigin(t: Trace, r: Recipe, q: Peer)
+  requires Run(t) && SignedAddress(Learn(t,r),q)
+  ensures Statement(t,q)
+  ensures q.keys.sign.Local? ==> Genuine(q)
+{
+  var k := q.keys.sign;
+  if k.Local? {
+    if Learn(t,r) == Signature(k,Install(q)) {
+      SignatureOrigin(t,r,k,Install(q));
+    } else {
+      var p: Peer, stamp: nat :| Learn(t,r) == Signature(k,Rename(p,q,stamp));
+      SignatureOrigin(t,r,k,Rename(p,q,stamp));
+    }
+    StatementOrigin(t,q);
+  }
+}
+
 ghost predicate PacketStep(t: Trace, e: Event, r: Recipe) {
   var packet := Learn(t,r);
   if e.PinBeforeSend? then
@@ -17,6 +39,10 @@ ghost predicate PacketStep(t: Trace, e: Event, r: Recipe) {
        Decodes(t,i,e.approval.req) && packet == Presented(l,i))
   else if e.Finish? then
     LocalFinish(t,e.approval) && packet == Signature(e.approval.signer.keys.sign,Publish(e.approval))
+  else if e.FirstUse? then LocalPlacement(t,e.p,e.peer) && SignedAddress(packet,e.peer)
+  else if e.Send? then
+    LocalPlacement(t,e.letter.from,e.letter.dest) && SignedAddress(packet,e.letter.dest) &&
+    (Matched(t,e.letter.from,e.letter.dest) || FirstUse(e.letter.from,e.letter.dest) in t)
   else if e.Display? then
     LocalDisplay(t,e.letter,e.side,e.reportedEnvelope) && packet == Signature(e.letter.from.keys.sign,Send(e.letter))
   else if e.Launch? then
@@ -46,6 +72,10 @@ lemma PacketRefines(t: Trace, e: Event, r: Recipe)
     }
     assert t[i].request == a.req;
     assert CanPin(t,a);
+  } else if e.FirstUse? {
+    AddressOrigin(t,r,e.peer);
+  } else if e.Send? {
+    AddressOrigin(t,r,e.letter.dest);
   } else if e.Adopt? {
     AuthenticateChain(t,e.history);
   } else if e.Finish? {

@@ -370,3 +370,134 @@ boolCheck("RequestBody", checkRoute.expression, {
   none: "inner.program === null", word: "word(inner.program)", validKeys: "isPublicKeys(inner.keys)",
   badType: 'typeof inner.proof !== "string"', proof: "/^[A-Za-z0-9_-]{43}$/.test(inner.proof)",
 }, "!(present && !ticket && !machine && !device && !agent && (none || word) && validKeys && !badType && proof)");
+
+// Compose the early exits of place and decideSend with the two successful
+// switch arms. The facts describe normalized map lookups for one address.
+const send = fn(trust,"decideSend");
+const deny = send.statements.filter(ts.isIfStatement);
+assert.equal(deny.length,3);
+for (const stmt of deny) {
+  assert(!stmt.elseStatement && ts.isReturnStatement(stmt.thenStatement));
+  assert.equal(stmt.thenStatement.expression.expression.getText(), "refuse");
+}
+const sendSwitch = send.statements.at(-1);
+assert(ts.isSwitchStatement(sendSwitch) && sendSwitch.expression.getText() === "placed.state");
+assert.equal(variable(send,"placed").getText(),"place(pins, answer, opts.incumbent)");
+assert.deepEqual(sendSwitch.caseBlock.clauses.map(c => c.expression.text),
+  ["look up","older","changed","mismatched","first","known"]);
+const arms = sendSwitch.caseBlock.clauses;
+assert.equal(arms[2].statements.length,0);
+for (const i of [0,1,3]) {
+  const exit = only(arms[i].statements,"send refusal");
+  assert(ts.isReturnStatement(exit) && /^(refuse\(|\{ do: "look up")/.test(exit.expression.getText()));
+}
+const first = only(arms[4].statements,"first send").expression;
+assert(ts.isConditionalExpression(first) && first.whenFalse.expression.getText() === "refuse");
+for (const obj of [first.whenTrue,only(arms[5].statements,"known send").expression]) {
+  const fields = extractFields(obj);
+  assert.equal(fields.do,'"send"');
+  assert.equal(fields.to,"answer.address");
+  assert.equal(fields.keys,"answer.keys");
+}
+const placedIfs = place.statements.filter(ts.isIfStatement);
+assert.equal(placedIfs.length,4);
+assert.equal(placedIfs[0].thenStatement.getText(),'return { state: "older" };');
+assert.equal(placedIfs[1].thenStatement.getText(),'return { state: "mismatched" };');
+assert.equal(placedIfs[2],move);
+assert.equal(placedIfs[3].expression.getText(),"self");
+assert(placedIfs[3].thenStatement.getText().startsWith('return { state: "known",'));
+assert(place.statements.at(-1).getText().startsWith('return { state: "first",'));
+const departure = move.thenStatement.statements.filter(ts.isIfStatement);
+assert.equal(departure.length,2);
+assert.equal(departure[0].thenStatement.getText(),'return { state: "look up", keys: holder.keys };');
+assert.equal(departure[1].thenStatement.getText(),'return { state: "changed" };');
+const sendFacts = {
+  "reaches(asked, answer.address)": "scope",
+  "statementHolds(answer.statement, answer.address, answer.keys)": "authentic",
+  "opts.writer": "writer", "sameKeys(opts.writer, answer.keys)": "aligned",
+  self: "known", "statement.at < self.statedAt": "older",
+  'self?.comparison === "mismatched"': "(known && blocked)",
+  holder: "occupied", "incumbent === undefined": "missing",
+  left: "moved", "opts.newAgent": "optIn",
+};
+const fails = checks => checks.map(s => "(" + lower(s.expression,sendFacts) + ")").join(" || ");
+const canPlace = "!(" + fails([...deny, ...placedIfs.slice(0,2)]) + ") && !(" +
+  lower(move.expression,sendFacts) + " && (" + fails(departure) + ")) && (known || " +
+  lower(first.condition,sendFacts) + ")";
+prove("SendDecision","scope: bool, authentic: bool, writer: bool, aligned: bool, known: bool, older: bool, blocked: bool, occupied: bool, missing: bool, moved: bool, optIn: bool",
+  canPlace, "MayPlace(scope,authentic,!writer || aligned,known,!older,blocked,occupied,!missing && moved,optIn)");
+
+const keysFile = file("keys");
+const envelopeOf = fn(keysFile,"envelopeOf");
+boolCheck("DirectEnvelope",variable(envelopeOf,"fits"),{
+  idText:'typeof e?.id === "string"', idOK:"MESSAGE_ID.test(e.id)",
+  threadText:'typeof e.thread === "string"', threadOK:"THREAD_ID.test(e.thread)",
+  fromText:'typeof e.from === "string"', fromOK:"FULL_ADDRESS.test(e.from)",
+  toText:'typeof e.to === "string"', toOK:"FULL_ADDRESS.test(e.to)",
+  box:"isDigest(e.toBox)", noReply:"e.re === null", replyText:'typeof e.re === "string"',
+  replyOK:"MESSAGE_ID.test(e.re)", timeText:'typeof e.at === "string"', timeOK:"AT.test(e.at)",
+},"idText && idOK && threadText && threadOK && fromText && fromOK && toText && toOK && box && (noReply || (replyText && replyOK)) && timeText && timeOK");
+const delivery = fn(keysFile,"receivedOf");
+const paths = delivery.statements.filter(ts.isIfStatement);
+assert.equal(paths.length,2);
+assert.equal(paths[0].expression.getText(), "m.sealed === null");
+assert(paths[0].thenStatement.getText().startsWith('return { form: "plain"'));
+assert(paths[1].thenStatement.getText().startsWith('return { form: "unknown"'));
+assert(delivery.statements.at(-1).getText().startsWith('return { form: "sealed"'));
+boolCheck("RejectIllFormed",paths[1].expression, { sealed:"isSealed(m.sealed)", envelope:"envelope" }, "!(sealed && envelope)");
+
+const read = fn(trust,"decideOpen");
+const [unknownForm, plainForm, relabel, sender, remembered, ...answerChecks] = read.statements.filter(ts.isIfStatement);
+assert.equal(unknownForm.expression.getText(),'m.form === "unknown"');
+assert.equal(plainForm.expression.getText(),'m.form === "plain"');
+assert.equal(relabel.expression.getText(),"relabelled");
+assert.equal(sender.expression.getText(),"!forMe");
+assert.equal(remembered.expression.getText(),"pin");
+assert.equal(answerChecks.length,4);
+const plainChecks = plainForm.thenStatement.statements.filter(ts.isIfStatement);
+const fromCheck = only(sender.thenStatement.statements.filter(ts.isIfStatement),"sender signature");
+const rememberedCheck = only(remembered.thenStatement.statements.filter(ts.isIfStatement),"remembered status");
+for (const check of [unknownForm, relabel, ...plainChecks, fromCheck, rememberedCheck, ...answerChecks]) {
+  assert(!check.elseStatement && ts.isReturnStatement(check.thenStatement));
+  assert.equal(check.thenStatement.expression.expression.getText(),"hold");
+}
+const plainFacts = {"opts.plainAllowed":"window", "pins.some((pin) => pin.email === email)":"known"};
+prove("LegacyDisplay","window: bool, known: bool",
+  plainChecks.map(c => "!(" + lower(c.expression,plainFacts) + ")").join(" && "), "LegacyDisplay(window,known)");
+
+const readFacts = {
+  "e.to === me.address":"f.sameAddress", "e.toBox === keyHash(me.keys.box.public)":"f.sameBox",
+  "signedBy(sealed, e, mine.sign)":"f.mineSigned", 'pin.comparison === "mismatched"':"f.mismatch",
+  answer:"f.hasAnswer", "emailOf(answer.address) !== email":"f.otherAccount",
+  "statementHolds(answer.statement, answer.address, answer.keys)":"f.validStatement",
+  "signedBy(sealed, e, answer.keys.sign)":"f.answerSigned",
+};
+assert.equal(variable(read,"pin").getText(),"remembered.find((candidate) => signedBy(sealed, e, candidate.keys.sign))");
+assert.equal(variable(read,"placed").getText(),"place(pins, answer, opts.incumbent)");
+const openCases = read.statements.at(-1).caseBlock.clauses;
+assert.deepEqual(openCases.map(c => c.expression.text),arms.map(c => c.expression.text));
+assert.equal(openCases[2].statements.length + openCases[4].statements.length,0);
+for (const i of [0,1,3]) {
+  const exit = only(openCases[i].statements,"read refusal");
+  assert(ts.isReturnStatement(exit) && /^(hold\(|\{ do: "look up")/.test(exit.expression.getText()));
+}
+for (const [scope,role,key] of [[sender.thenStatement,'"from"',"mine"],[remembered.thenStatement,'"to"',"pin.keys"],[openCases[5],'"to"',"answer.keys"]]) {
+  const call = scope.statements.at(-1).expression;
+  assert.equal(call.expression.getText(),"open");
+  assert.deepEqual(call.arguments.slice(0,2).map(a => a.getText()),[role,key]);
+}
+const target = lower(variable(read,"forMe"),readFacts);
+const validAnswer = answerChecks.map(c => "!(" + lower(c.expression,readFacts) + ")").join(" && ");
+prove("OpenDecision","f: ReadFacts",
+  "!f.relabelled && f.decrypted && (if " + target + " then (if f.remembered then !(" +
+  lower(rememberedCheck.expression,readFacts) + ") else " + validAnswer + " && f.acceptedPlacement) else !(" +
+  lower(fromCheck.expression,readFacts) + "))", "ShowsSealed(f)");
+
+const protection = fn(seal,"sealMessage");
+const sealing = variable(protection,"unsigned");
+const assignments = Object.fromEntries(sealing.properties.map(n => [n.name.getText(),n.initializer.getText()]));
+assert.equal(assignments.keyTo, "b64(hpkeSeal(raw(recipientBox), KEY_INFO, aad, key))");
+assert.equal(assignments.keyFrom, "b64(hpkeSeal(raw(sender.box.public), KEY_INFO, aad, key))");
+assert.equal(variable(protection,"aad").getText(),"envelopeBytes(envelope)");
+assert.equal(protection.statements.at(-1).expression.getText(),"{ ...unsigned, signature: signWith(sender, signedBytes(envelope, unsigned)) }");
+assert.equal(variable(fn(seal,"sealRoomMessage"),"boxes").getText(),"[...new Set([...recipientBoxes, sender.box.public])]");

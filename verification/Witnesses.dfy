@@ -116,6 +116,7 @@ lemma RoomExample() returns (t: Trace, post: RoomPost)
 lemma PairToLaunch(kind: Kind, r: Recipe) returns (t: Trace)
   ensures Run(t) && |t| == 10
   ensures t[7].Finish? && t[8].Send? && t[9].Launch? && t[8].letter == t[9].letter
+  ensures t[8].letter.dest == ExamplePeer(1)
   ensures Learn(t,r) != Content(8)
   ensures t[..8] == ExampleTrace(kind,t[7].approval)
   ensures t[7].approval.signer == ExamplePeer(1) && t[7].approval.req == Request(42,ExamplePeer(2))
@@ -193,7 +194,7 @@ lemma PacketExample(kind: Kind) returns (t: Trace, packets: seq<Recipe>)
 {
   t := PairToLaunch(kind,Guess(0));
   var g := Guess(0);
-  packets := [g,g,g,g,g,Project(Observe(3),false),g,Published(6),g,Published(8)];
+  packets := [g,g,g,g,g,Project(Observe(3),false),g,Published(6),Published(0),Published(8)];
   var a := t[7].approval;
   var l := Line(42,ExamplePeer(1),kind);
   assert t[3] == Ask(l,a.req,l.maker.keys,3);
@@ -214,11 +215,14 @@ lemma PacketExample(kind: Kind) returns (t: Trace, packets: seq<Recipe>)
     } else if i == 7 {
       assert t[..i][6] == Publish(a);
       assert Learn(t[..i],packets[i]) == Signature(a.signer.keys.sign,Publish(a));
+    } else if i == 8 {
+      assert t[..i][0] == Install(t[i].letter.dest);
+      assert SignedAddress(Learn(t[..i],packets[i]),t[i].letter.dest);
     } else if i == 9 {
       assert t[..i][8] == Send(t[i].letter);
       assert Learn(t[..i],packets[i]) == Signature(t[i].letter.from.keys.sign,Send(t[i].letter));
     } else {
-      assert i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 6 || i == 8;
+      assert i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 6;
       assert !t[i].PinBeforeSend? && !t[i].Finish? && !t[i].Display? &&
              !t[i].Launch? && !t[i].ReadRoom? && !t[i].Notify?;
     }
