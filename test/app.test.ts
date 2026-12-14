@@ -1986,6 +1986,18 @@ test("Manage account opens the Account screen, where the person changes their na
     await eventually(() => page.run<boolean>(`!document.body.innerText.includes("Chrome 143") && !document.querySelector("[role=dialog]")`), "the other device, signed out");
     assert.deepEqual(service.user("wes@acme.test").devices, []);
     assert.equal(routes().filter((route) => route === "POST /me/sessions/sess_ID/revoke").length, 2, "refused once, then done after the code");
+
+    // A password that is set after the code closes its form too.
+    service.confirmed = false;
+    await press("Set password");
+    await type("New password", "a long new password");
+    await enabled(`document.querySelector("[role=dialog] button.button:not(.quiet)")`, "Save in the form");
+    await page.run(`document.querySelector("[role=dialog] button.button:not(.quiet)").click()`);
+    await shows("Confirm that it is you");
+    await type("Code", service.CODE);
+    await press("Confirm");
+    await eventually(() => page.run<boolean>(`!document.querySelector("[role=dialog]") && document.body.innerText.includes("Change password")`), "the password, set, and its form closed");
+    assert.equal(service.user("wes@acme.test").password, "a long new password");
     assert.deepEqual(page.problems, []);
   } finally {
     await page.close();

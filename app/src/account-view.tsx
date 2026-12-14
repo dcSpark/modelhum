@@ -48,25 +48,23 @@ export function AccountPage() {
     setDevices(places);
   };
 
-  /** Does a change, then shows the account as Clerk then has it. Returns whether the change was made. */
-  const work = async (run: () => Promise<void>): Promise<boolean> => {
+  /** Does a change, then shows the account as Clerk then has it. A change that Clerk wants confirmed runs again, whole, after the code. */
+  const work = async (run: () => Promise<void>): Promise<void> => {
     setBusy(true);
     setProblem(null);
     try {
       await run();
       await load();
-      return true;
     } catch (failed) {
       if (!(failed instanceof ConfirmFirst)) {
         setProblem(said(failed));
-        return false;
+        return;
       }
       try {
         setConfirming({ address: await clerk!.startConfirm(), retry: run });
       } catch (notSent) {
         setProblem(said(notSent));
       }
-      return false;
     } finally {
       setBusy(false);
     }
@@ -304,8 +302,9 @@ export function AccountPage() {
           busy={busy}
           problem={shownProblem(true)}
           save={(next, current) =>
-            void work(() => clerk.setPassword(next, current)).then((done) => {
-              if (done) setChangingPassword(false);
+            void work(async () => {
+              await clerk.setPassword(next, current);
+              setChangingPassword(false);
             })
           }
           close={() => {
