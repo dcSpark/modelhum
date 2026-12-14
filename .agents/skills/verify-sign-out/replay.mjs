@@ -25,6 +25,8 @@ function status(configured) {
 async function replay(identity, result, scenario) {
   const email = identity === "other" ? "second@example.test" : localEmail;
   const relay = identity === "remote" ? "https://two.invalid" : localRelay;
+  const profile = { email, name: "Example", agents: [agent(email)] };
+  let signIns = 0;
   const steps = [];
   let reset = false, removed = false, expired = false, outcome = "pending";
   const unexpected = [];
@@ -66,13 +68,20 @@ async function replay(identity, result, scenario) {
       if (origin !== relay) unexpected.push("unexpected relay " + origin);
       switch (method + " " + pathname) {
         case "GET /v1/config": return reply({ version: "dev", signUp: "sign-in" });
+        case "POST /v1/person":
+          signIns++;
+          assert.equal(outcome, "pending");
+          assert.equal(model.state.signedIn, true);
+          assert.deepEqual(JSON.parse(body), {});
+          return reply(profile);
         case "GET /v1/person":
+          assert.equal(signIns, 1, "one sign-in before the profile read");
           record(outcome === "pending" ? "loading" : "checking");
           if (outcome !== "pending") {
             if (scenario === "profile") return { status: 503, body: '{"detail":"Profile unavailable"}' };
             if (scenario === "during") await endSession("interrupted");
           }
-          return reply({ email, name: "Example", agents: [agent(email)] });
+          return reply(profile);
         case "GET /v1/contacts":
           record("profile");
           return result === "failed" ? { status: 503, body: '{"detail":"Contacts unavailable"}' } : reply(contacts);
@@ -131,6 +140,7 @@ async function replay(identity, result, scenario) {
     if (identity === "owner" && scenario === "live") {
       assert.ok(reset && removed, "Live owner sign-out must complete");
     }
+    assert.equal(signIns, 1, "a refresh cannot create another account");
     assert.deepEqual(unexpected, []);
     const blocked = steps.at(-1).phase === "blocked";
     if (blocked) assert.match(model.state.problem, /Status unavailable|Profile unavailable/);

@@ -28,7 +28,7 @@ Read **every result** with pstack `/statechart`. Give it scratch copies of the a
 
 The first check explores the graph including successors of failures. Every rule then gets its own breadth-first TLC run so an earlier failure cannot mask a later one. The replay compares the projected state and transition sets in both directions. The 10 terminal `Done` loops at the recorded commit have no product operation.
 
-The sync commit reached 42 states and 45 transitions excluding terminal loops. All five rules passed. The real app model produced the same graph with 14 distinct histories and no unsafe history. The live owner must still complete sign-out, including when contacts fail.
+The replay against the app at the sync commit reached 42 states and 45 transitions excluding terminal loops. All five rules passed. The real app model produced the same graph with 14 distinct histories and no unsafe history. The live owner must still complete sign-out, including when contacts fail.
 
 At the original PR commit `0451d4b`, the original four rules failed and eight of 11 histories were unsafe. The fixed version rejects the earlier failures and adds checks for errors and expiry during confirmation.
 
@@ -45,11 +45,11 @@ History fields are identity, contacts, session, then observed destructive calls.
 
 ## Coverage
 
-Sync commit: `dc13463d2ff47194c7b1d2d1b46a8819a7538480`
+Sync commit: `26c6e9e6c68ce5afa50e98df835ff38ee17cb430`
 
 | Product source | Model steps and replay boundary |
 | --- | --- |
-| `app/src/model.ts` · `AppModel.start`, `sessionChanged`, `syncSession`, `refreshState` | Init through DismissError. The client is configured before sign-in. The first profile request succeeds. The app displays the profile before reading contacts. The replay observes request boundaries and the published email. |
+| `app/src/model.ts` · `AppModel.start`, `sessionChanged`, `signUp`, `syncSession`, `refreshState` | Init through DismissError. The client is configured before sign-in. A single `POST /v1/person` succeeds before the first `GET /v1/person`. The initial profile read succeeds. The app displays the profile before reading contacts. The replay observes request boundaries and the published email. |
 | `app/src/views.tsx` · `Root`, `OtherAccountSheet`, `LocalReset`, `Settings` | SignOutOnly, AskToSignOut, DismissExpiry and Confirm. Replay uses `setUpForAnother` and passes the original `signOutConfirmation` to the action, even after expiry. React event wiring and the lifetime of the confirmation are assumptions. Check these separately in headless Chrome. |
 | `app/src/signin.ts` · `ClerkSignIn.ask`, `end`, `tell` and `AppModel.syncSession` | SessionEnds and ReadLocalStatus. Replay changes the test sign-in input to absent and invokes `sessionChanged`. It does not run Clerk or measure refresh timing. |
 | `app/src/model.ts` · `setUpForAnother`, `setupConfirmation`, `signOutHere`, `factoryReset`, `finishReset`, `checkAccounts`, `forgetThisComputer`, `removeKeptDevices`, `request` | Confirm through Finish. Observe the client reset and the exact device removal request. Finish and SignOutOnly record the displayed email after sign-out completes. |
