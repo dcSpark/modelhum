@@ -1,5 +1,5 @@
 // The person's account at the sign-in service, managed in the app: name, emails, connected
-// accounts, password, and where they are signed in. Clerk does the work underneath (signin.ts).
+// accounts, password, passkeys, and where they are signed in. Clerk does the work underneath (signin.ts).
 // A change that Clerk wants confirmed first asks for a code by email, and then runs again.
 
 import { useEffect, useState, type ReactNode } from "react";
@@ -9,6 +9,7 @@ import { canRemove, ConfirmFirst, type Account, type Email, type SignedInDevice 
 import { Card, Icon, Menu, Page, Pill, Question, Sheet, Spinner, useModel, when } from "./ui.tsx";
 
 const said = (problem: unknown): string => (problem instanceof Error ? problem.message : String(problem));
+const day = (at: number): string => new Date(at).toLocaleDateString(undefined, { dateStyle: "medium" });
 
 /** A change that the person confirms first. */
 interface Ask {
@@ -270,6 +271,40 @@ export function AccountPage() {
               {account.hasPassword ? "Change password" : "Set password"}
             </button>
           </div>
+        </Card>
+      )}
+
+      {model.launch.canUsePasskeys && clerk.offersPasskey() && (
+        <Card>
+          <span className="label">Passkeys</span>
+          {account.passkeys.map((passkey) => (
+            <div className="row" key={passkey.id}>
+              <div className="column fill" style={{ gap: 2 }}>
+                <span className="cut">{passkey.name}</span>
+                <span className="tertiary cut" style={{ fontSize: 12 }}>
+                  {[`Added ${day(passkey.createdAt)}`, passkey.lastUsedAt === null ? "" : `Last used ${day(passkey.lastUsedAt)}`].filter(Boolean).join(" · ")}
+                </span>
+              </div>
+              <Menu
+                items={[
+                  {
+                    title: "Remove…",
+                    danger: true,
+                    run: () =>
+                      setAsking({
+                        title: `Remove the passkey ${passkey.name}?`,
+                        text: "You cannot sign in with this passkey after you remove it.",
+                        confirm: "Remove",
+                        run: () => clerk.removePasskey(passkey.id),
+                      }),
+                  },
+                ]}
+              />
+            </div>
+          ))}
+          <button type="button" className="button quiet" style={{ alignSelf: "flex-start" }} disabled={busy} onClick={() => void work(async () => void (await clerk.addPasskey()))}>
+            Add a passkey
+          </button>
         </Card>
       )}
 

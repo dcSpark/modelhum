@@ -102,3 +102,21 @@ Nothing is new. Both flavors use the secrets and variables that production uses:
 ### Sentry
 
 Nothing is new. The app of each flavor sends its source maps with its own release name: `modelhum-app@<version>` and `modelhum-dev-app@<version>`. Both relays use the release name `modelhum-relay@<commit>`.
+
+## Passkeys in the macOS app
+
+The macOS app shows the passkey buttons only when it is signed with a Developer ID and its provisioning profile. The profiles are in the repository, because a profile has no private key:
+
+- `app/src-tauri/profiles/io.dcspark.modelhum.provisionprofile`
+- `app/src-tauri/profiles/io.dcspark.modelhum.dev.provisionprofile`
+
+To make or renew a profile:
+
+1. In Apple Developer > Identifiers, turn on Associated Domains for the App ID.
+2. In Apple Developer > Profiles, make a Developer ID profile for the App ID. Select the certificate that the secret `APPLE_CERTIFICATE` holds.
+3. Download the file, give it the name above, and commit it.
+
+Make both profiles again after you change the certificate. `build-app.sh` stops when a profile does not fit.
+
+In the Clerk dashboard, under Native applications, each of the two App IDs is also an iOS app, with its App ID Prefix and Bundle ID.
+
