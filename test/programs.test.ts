@@ -175,15 +175,17 @@ test("A-20: each program that gets an agent gets the Modelhum skills, from the c
   assert.equal(existsSync(join(uma.userHome, ".agents")), false);
 });
 
+const ACCOUNT_PAGE = "https://accounts.modelhum.com/user";
+
 test("account opens Clerk's account page, and only prints it where it cannot open a browser", async () => {
   const una = machine("una");
   const elsewhere = await una.run(["account"]);
   assert.deepEqual([elsewhere.code, elsewhere.stdout + elsewhere.stderr], [3, `${FLAVOR.command}: This computer uses the relay ${relay.url}, and Modelhum does not know its account page.\n\nTo change your sign-in or delete your account there, ask whoever runs that relay.\n`]);
   assert.equal(existsSync(una.env({}).MODELHUM_OPEN_FILE!), false, "a relay of its own opens no page");
   const opened = await una.run(["account"], undefined, { MODELHUM_RELAY: FLAVOR.relay });
-  assert.deepEqual([opened.code, opened.stdout], [0, `The account page is open in the browser:\n  ${FLAVOR.accountPage}\n`]);
-  assert.equal(readFileSync(una.env({}).MODELHUM_OPEN_FILE!, "utf8"), `${FLAVOR.accountPage}\n`);
+  assert.deepEqual([opened.code, opened.stdout], [0, `The account page is open in the browser:\n  ${ACCOUNT_PAGE}\n`]);
+  assert.equal(readFileSync(una.env({}).MODELHUM_OPEN_FILE!, "utf8"), `${ACCOUNT_PAGE}\n`);
   const printed = await una.run(["account"], undefined, { MODELHUM_RELAY: FLAVOR.relay, SSH_CONNECTION: "10.0.0.1 22 10.0.0.2 22" });
-  assert.deepEqual([printed.code, printed.stdout], [0, `To change your sign-in or delete your account, open this page in a browser:\n  ${FLAVOR.accountPage}\n`]);
-  assert.equal(readFileSync(una.env({}).MODELHUM_OPEN_FILE!, "utf8"), `${FLAVOR.accountPage}\n`, "nothing more was opened");
+  assert.deepEqual([printed.code, printed.stdout], [0, `To change your sign-in or delete your account, open this page in a browser:\n  ${ACCOUNT_PAGE}\n`]);
+  assert.equal(readFileSync(una.env({}).MODELHUM_OPEN_FILE!, "utf8"), `${ACCOUNT_PAGE}\n`, "nothing more was opened");
 });
