@@ -12,6 +12,11 @@ Only the owner or a process that found the owner dead can unlink that exact mark
 A delayed directory removal succeeds only when the directory is empty.
 [The regression tests](../test/lock-ownership.test.ts) exercise live owners,
 process death and competing recovery in private homes.
+[SingleUse](Claim.dfy) composes the lock and storage transitions. A worker can
+only commit an invitation it read while holding the lock. The proof derives
+that the invitation is still available at commit. [A local relay test](../test/lock-pairing.test.ts)
+starts four approvers for the same invitation and counts outbound approvals
+before the relay can deduplicate them.
 
 This requires atomic local directory rename, non-replacement of nonempty directories,
 exclusive creation, correct process-death detection and fresh marker names.
@@ -148,7 +153,7 @@ The script compiles and verifies all Dafny files together. It disallows assumpti
 statements and verifier attributes. [vectors.py](vectors.py) calls the compiled
 Dafny policies. [replay.mjs](replay.mjs) compares 8,112 cases with the client,
 including the real invitation fingerprint check. These comparisons are finite.
-[mutations.py](mutations.py) weakens seven model rules in temporary copies and two TypeScript guards in memory. It requires the expected proof failures in all nine cases. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
+[mutations.py](mutations.py) weakens nine model rules in temporary copies and two TypeScript guards in memory. It requires the expected proof failures in all eleven cases. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
 
 Run one proof during development with
 

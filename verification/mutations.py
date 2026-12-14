@@ -4,6 +4,8 @@ import subprocess
 import tempfile
 
 cases = [
+    ("Locks", "CanRecover(k in s.exited)", "true", "LockStep"),
+    ("Locks", "k in s.observed && s.marker == k then", "k in s.observed then", "LockStep"),
     ("Types", "expected.sign == offered.sign", "true", "RequestOrigin"),
     ("Types", "expected.box == offered.box", "true", "RequestOrigin"),
     ("Types", "other && compared && age", "other && age", "Preservation"),
