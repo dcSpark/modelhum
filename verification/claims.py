@@ -2,6 +2,7 @@
 from collections import Counter
 from pathlib import Path
 import re
+import subprocess
 
 spec = Path("../spec")
 models = {}
@@ -47,6 +48,28 @@ kinds["written rules"] = len(written)
 lemmas = {}
 for file in [*Path().glob("*.dfy"),*Path().glob("*/*.dfy")]:
     lemmas[str(file)] = set(re.findall(r"^lemma\s+(\w+)\(",file.read_text(),re.M))
+
+def check_results(kind, links):
+    assert kind in {"Client","Reference","Conditional","Limit","Counterexample"}, kind
+    for item in links.split(", "):
+        link = re.fullmatch(r"\[(\w+)\]\((\S+\.dfy)\)",item)
+        assert link and link[1] in lemmas.get(link[2], set()), item
+
+
+operations = subprocess.check_output(["node","operations.mjs"],text=True).splitlines()
+mapped = []
+for line in Path("operations.md").read_text().splitlines():
+    if not line.startswith("| `"):
+        continue
+    _, keys, scope, links, meaning, rest = (s.strip() for s in line.split("|"))
+    assert meaning and not rest, line
+    check_results(scope,links)
+    for item in keys.split(", "):
+        assert item[0] == item[-1] == "`", item
+        mapped.append(item[1:-1])
+assert Counter(operations) == Counter(mapped), Counter(operations)-Counter(mapped) or Counter(mapped)-Counter(operations)
+kinds["API operations"] = len(operations)
+
 catalog = {}
 section = None
 for line in Path("claims.md").read_text().splitlines():
@@ -59,11 +82,8 @@ for line in Path("claims.md").read_text().splitlines():
     elif line.startswith("| \x60"):
         _, key, kind, links, claim, rest = (s.strip() for s in line.split("|"))
         assert section and re.fullmatch(r"\x60\w+\x60",key) and claim and not rest, line
-        assert kind in {"Client","Reference","Conditional","Limit","Counterexample"}, line
+        check_results(kind,links)
         catalog[section].append(key[1:-1])
-        for item in links.split(", "):
-            link = re.fullmatch(r"\[(\w+)\]\((\S+\.dfy)\)",item)
-            assert link and link[1] in lemmas.get(link[2], set()), item
 assert set(models) == set(catalog), (set(models)-set(catalog),set(catalog)-set(models))
 for name, entries in models.items():
     assert Counter(entries) == Counter(catalog[name]), (name, entries, catalog[name])

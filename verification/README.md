@@ -7,6 +7,7 @@ production execution implements this model remains open.
 Start with [the combined execution](composition/README.md) and
 [FiniteSecurity and LifetimeSecurity](composition/Lifetime.dfy). The proof relates a client
 decision and its local evidence to a common packet history. See the
+[operation index](operations.md) for the versioned API,
 [rule index](claims.md) for each Quint and TLA+ claim,
 [written rules](coverage.md) for the product requirements and
 [impossibility proofs](limits/README.md) for observations that need
@@ -382,7 +383,7 @@ The [workflow](../.github/workflows/dafny.yml) pins the archive checksum.
 statements and verifier attributes. [vectors.py](vectors.py) calls the compiled
 Dafny policies. [replay.mjs](replay.mjs) compares 8,624 cases with the client,
 including the real invitation fingerprint check. These comparisons are finite.
-[mutations.py](mutations.py) weakens eighteen model conditions, fifteen TypeScript expressions and eight links between models in temporary inputs. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
+[mutations.py](mutations.py) weakens eighteen model conditions, sixteen TypeScript expressions and eight links between models in temporary inputs. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
 
 Run one proof during development with
 

@@ -11,7 +11,16 @@ The security theorem in the parent directory does not assume service compliance.
 | [Migration](Migration.dfy) | The old address names a single-agent device. Moving any subset and resuming with the same target yields the same slots as a complete move. Historical mail already open to all stays shared. A pending recipient becomes fixed when the first default exists. A version barrier permits updating an old client without granting message access. |
 | [Reservations](Reservations.dfy) | All active and promised slots count toward capacity. An accepted batch reserves exactly the shown addresses, excludes another known machine from that device, and leaves each other reservation collectable. Collection consumes the reservation once. |
 | [Invitations](Invitations.dfy) | Each waiting request has a live invitation and each invitation has a maker. Removing a device or a maker, consuming a code, and replacing a named invitation remove the corresponding requests. The reference model allows reuse of the same numeric slot. |
+| [Contacts](Contacts.dfy) | Both accounts must consent before a fresh directory view shows either as a contact. A counter-request also counts as consent. A request can precede signup. Deleting either account removes the relation and pending requests. A new account cannot inherit the old authorization. |
 | [Link](Link.dfy) | A person can answer a live code once. The tenth recent miss blocks an answer. An approved code gives the holder of the poll secret a second ten-minute window. Recollection rotates only the surviving agents' credentials. The pending queue has a global bound of 1000 and a per-network bound of five when a caller is known. |
+
+[The translator](source.mjs) checks the order of contact decisions,
+including a duplicate request and the limit of 20 fresh requests per
+minute. The model takes the number of recent requests across all addresses
+as input. [ContactWindow](../service/Directory.dfy) covers a mailbox with
+an older copy. A contact entry gives no cryptographic evidence. The
+[relay tests](../../test/relay.test.ts) check contact acceptance, requests
+before signup, removal, the per-account limit and access to public keys.
 
 The assumed local inputs include the setup process's chosen relay and device,
 the list of programs, the clock, and fresh machine IDs. The browser link uses

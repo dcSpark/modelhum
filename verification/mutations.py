@@ -62,6 +62,7 @@ for name, before, after, proof in cases:
 # Require the verifier to reject exactly the affected postconditions.
 source_tests = [
     (".", ["SourceStart", "SourceKeyMatch", "SourceSignedRequestId", "SourceSight", "SourceSender", "SourceDirectInstruction", "SourceRoomInstruction"]),
+    ("directory", ["SourceContactDecision"]),
     ("wire", ["KeyDocUnique", "ApprovalDocUnique", "PetitionDocUnique"]),
     ("flows", ["SourceAlphabet"]),
     ("local", ["SourceAutoUpdate"]),
