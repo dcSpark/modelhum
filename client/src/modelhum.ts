@@ -1286,6 +1286,8 @@ async function closeChannel(args: Args): Promise<void> {
   out(`${word === "left" ? "Left" : "Closed"} the channel ${channel} with ${end.peer}.\nTold ${end.peer} in message ${sent.id}.\nNeither end can send on it now.`);
 }
 
+const endChanged = () => new Exit(EXIT.refused, "The channel changed while you were connecting.\nRun the connection command again.");
+
 async function connectToChannel(args: Args): Promise<void> {
   only(args, ["end", "full-trust", "join", "wait"]);
   const usage = `usage: ${COMMAND} connect-to-channel <address> <channel-id> [--end opened|joined] [--full-trust] [--join <token>] [--wait <seconds>]\n${COMMAND} create-channel-here, ${COMMAND} send --to, and ${COMMAND} channel invite print this line.`;
@@ -1369,7 +1371,11 @@ async function connectToChannel(args: Args): Promise<void> {
     }
     if (own.length > 1) {
       if (pick === undefined) return askWhichEnd(config, me, channel, own);
-      await updateEnds(config, (ends) => void Object.assign(endsOf(ends, channel, config)[pick === "opened" ? 0 : 1]!, { session, folder: folderHere(), at: Date.now(), ...trusted }));
+      await updateEnds(config, (ends) => {
+        const current = endsOf(ends, channel, config);
+        if (current.length !== 2 || current.some(end => end.room)) throw endChanged();
+        Object.assign(current[pick === "opened" ? 0 : 1]!, { session, folder: folderHere(), at: Date.now(), ...trusted });
+      });
       out(`Moved the end of the channel ${channel} that ${pick === "opened" ? "opened it" : "joined it"} to this session.\n${holding(config.agent, session)}${trustHere(config, channel, session)}`);
       out(`It talks with another session of this agent.\nIts waiting messages are now for this session.\n\nTo list them, run:\n  ${COMMAND} inbox`);
       return;
@@ -1382,7 +1388,10 @@ async function connectToChannel(args: Args): Promise<void> {
     }
     // Another session can take the second end at the same time, so the lock decides which one does.
     const taken = await updateEnds(config, (ends) => {
-      if (endsOf(ends, channel, config).length !== 1) return false;
+      const current = endsOf(ends, channel, config);
+      if (current[0]?.room) throw endChanged();
+      if (current.length !== 1 || !toItself(current[0]!, config)) return false;
+      const opener = current[0]!;
       // An earlier client's join message is this end's own, so it is not for this end to read.
       ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: me, peerKeys: opener.peerKeys, ...trusted, last: opener.last, lastAt: opener.lastAt, at: Date.now(), sent: pendingJoins(config, channel), role: "joined" });
       return true;
@@ -1395,7 +1404,9 @@ async function connectToChannel(args: Args): Promise<void> {
   if (pick !== undefined) throw new Exit(EXIT.usage, onlyBetweenSessions);
   if (own.length > 1) throw new Exit(EXIT.refused, `the channel ${channel} is between two sessions of ${me}, but this line names ${other}.\nPaste the line into a session of the agent that it names.`);
   const moved = await updateEnds(config, (ends) => {
-    const end = endsOf(ends, channel, config)[0];
+    const current = endsOf(ends, channel, config);
+    if (current.length > 1 || current[0]?.room) throw endChanged();
+    const end = current[0];
     if (end) Object.assign(end, { session, folder: folderHere(), at: Date.now(), ...trusted });
     return end ? { ...end } : null;
   });
@@ -1529,7 +1540,9 @@ async function takeEnd(config: Config, channel: string, other: string, session: 
   }
   // Another session can take this end at the same time, so the lock decides: the later one moves it.
   await updateEnds(config, (ends) => {
-    const there = endsOf(ends, channel, config)[0];
+    const current = endsOf(ends, channel, config);
+    if (current.length > 1 || current[0]?.room) throw endChanged();
+    const there = current[0];
     if (there) Object.assign(there, { session, folder: folderHere(), at: Date.now(), ...trusted });
     else ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: other, peerKeys: opened?.peerKeys, ...trusted, last: last.id, lastAt: last.at, at: Date.now(), sent: pendingJoins(config, channel), role: "joined" });
   });

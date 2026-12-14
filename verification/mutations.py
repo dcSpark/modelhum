@@ -60,7 +60,7 @@ for name, before, after, proof in cases:
 # A translation or parse failure is not a successful negative test.
 # Require the verifier to reject exactly the affected postconditions.
 source_tests = [
-    (".", ["SourceStart", "SourceKeyMatch", "SourceSignedRequestId"]),
+    (".", ["SourceStart", "SourceKeyMatch", "SourceSignedRequestId", "SourceSight"]),
     ("wire", ["KeyDocUnique", "ApprovalDocUnique"]),
     ("groups", ["SourceWake"]),
     ("service", ["SourceReply"]),

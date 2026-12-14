@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 
 const negativeTests = new Map([
   ["room-client", ["req.room !== req.body.room", "false"]],
+  ["channels", ['return holder ? "held" : notHere;', 'return holder ? "held" : "held";']],
   ["trust", ["a.sign === b.sign && a.box === b.box", "a.sign === b.sign"]],
   ["start-session", ["if (!f.compared)", "if (false)"]],
 ]);
@@ -870,3 +871,85 @@ prove("Position","known: bool, occupied: bool, prior: nat, seqno: nat, first: na
 const beforeUse = nested(eventLoop,n=>ts.isAwaitExpression(n)&&n.expression.expression?.getText()==="recordRoomWatermark","pin before wake");
 assert.equal(beforeUse.parent, eventLoop.statements.at(-2));
 assert(ts.isReturnStatement(eventLoop.statements.at(-1)));
+
+// 'ends' is the subsequence selected by the thread and the agent's signing key.
+// FindSeat returns its length when Array.find would return undefined.
+function checkSight() {
+  const channelFile = file("channels");
+  const sightBody = fn(channelFile,"sight");
+  const sightStatements = [...sightBody.statements];
+  assert.equal(sightStatements.length,8);
+  assert.equal(variable(channelFile,"ownsEnd").body.getText(), "end.owner === config.keys.sign.public");
+  assert.equal(variable(sightBody,"of").getText(),
+    "ends.filter((end) => end.channel === message.thread && ownsEnd(end, config))");
+  assert.equal(variable(sightBody,"here").getText(),
+    "of.find((end) => end.session !== null && end.session === session)");
+  const [empty, single, , missing, multi] = sightStatements.slice(3);
+  for (const guard of [empty,single,missing]) assert(ts.isIfStatement(guard) && !guard.elseStatement);
+  const first = single.thenStatement;
+  assert(ts.isBlock(first) && first.statements.length === 4);
+  assert.equal(variable(first,"end").getText(),"of[0]!");
+  const self = first.statements[2];
+  assert(ts.isIfStatement(self) && !self.elseStatement);
+
+  const labels = {
+    '"held"':"Held", '"mine"':"Mine", '"hidden"':"Hidden", '"offered"':"Offered", '"open"':"Open",
+    'viewer === "person"':"person", "viewer.session":"id", "null":"0", "of.length":"|ends|",
+    "end.session":"ends[0].sessionId", "end.sent.includes(message.id)":"ends[0].sent",
+    "toItself(end, config)":"ends[0].selfSend", "here":"(index < |ends|)",
+    "here.sent.includes(message.id)":"ends[index].sent",
+    "notHere":"away", "holder":"holder", "session":"session",
+  };
+  function sightExpr(expr) {
+    if (ts.isConditionalExpression(expr)) {
+      return "(if " + lower(expr.condition,labels) + " then " + sightExpr(expr.whenTrue)
+        + " else " + sightExpr(expr.whenFalse) + ")";
+    }
+    return lower(expr,labels);
+  }
+  function returned(stmt) {
+    assert(ts.isReturnStatement(stmt) && stmt.expression);
+    return sightExpr(stmt.expression);
+  }
+  console.log(`lemma SourceSight(ends: seq<Seat>, person: bool, id: nat)
+  ensures (
+    var session := ${sightExpr(variable(sightBody,"session"))};
+    var away := ${sightExpr(variable(sightBody,"notHere"))};
+    if ${sightExpr(empty.expression)} then ${returned(empty.thenStatement)}
+    else if ${sightExpr(single.expression)} then
+      var holder := ${sightExpr(variable(first,"holder"))};
+      if ${sightExpr(self.expression)} then ${returned(self.thenStatement)}
+      else ${returned(first.statements[3])}
+    else
+      var index := FindSeat(ends,session);
+      if ${sightExpr(missing.expression)} then ${returned(missing.thenStatement)}
+      else ${returned(multi)}
+    ) == Visibility(ends,person,id)
+{}
+
+`);
+}
+checkSight();
+
+function checkMoves() {
+  const channels = file("channels");
+  const body = fn(channels,"checkSeatChanges");
+  const outer = only([...body.statements],"check changed row");
+  assert(ts.isForOfStatement(outer) && outer.expression.getText() === "ends");
+  const [unchanged, inner] = outer.statement.statements;
+  assert(ts.isIfStatement(unchanged) && ts.isContinueStatement(unchanged.thenStatement));
+  assert.equal(unchanged.expression.getText(),"before.get(end) === end.session");
+  assert(ts.isForOfStatement(inner) && inner.expression.getText() === "ends");
+  const [skip, reject] = inner.statement.statements;
+  assert(ts.isIfStatement(skip) && ts.isContinueStatement(skip.thenStatement));
+  assert(ts.isIfStatement(reject) && ts.isThrowStatement(only([...reject.thenStatement.statements],"reject overlap")));
+  const inputs = { "other === end":"identical", "other.channel":"y.channel", "end.channel":"x.channel",
+    "other.owner":"y.owner", "end.owner":"x.owner", "other.session":"y.sid", "end.session":"x.sid", "null":"0" };
+  const condition = "!(" + lower(skip.expression,inputs) + ") && " + lower(reject.expression,inputs);
+  prove("Clash","x: Holder, y: Holder, identical: bool",condition,"!identical && Clash(x,y)");
+  const writer = nested(fn(channels,"updateEnds"),n=>ts.isCallExpression(n) &&
+    n.expression.getText() === "updateSetupFile","channel lock").arguments[2].body;
+  ordered(writer,["loadEnds","change","checkSeatChanges","writeAtomic"]);
+  assert.equal(variable(writer,"before").getText(), "new Map(ends.map(end => [end, end.session] as const))");
+}
+checkMoves();

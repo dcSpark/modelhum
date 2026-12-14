@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { currentPins, MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { idTime, isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./seal.ts";
-import { FULL_ADDRESS, fullAddress, harness, home, markedBy, updateSetupFile, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
+import { FULL_ADDRESS, fullAddress, harness, home, markedBy, updateSetupFile, writeAtomic, Exit, EXIT, type Config, type MessageInfo } from "./lib.ts";
 import type { RoomMode } from "./rooms.ts";
 import { emailOf, isMatched, sameKeys } from "./trust.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
@@ -181,11 +181,25 @@ export function noteOpened(config: Config, sent: { id: string; thread: string; t
   });
 }
 
+function checkSeatChanges(ends: ChannelEnd[], before: Map<ChannelEnd, string | null>): void {
+  for (const end of ends) {
+    if (before.get(end) === end.session) continue;
+    for (const other of ends) {
+      if (other === end || other.channel !== end.channel || other.owner !== end.owner) continue;
+      if (other.session === null || end.session === null || other.session === end.session) {
+        throw new Exit(EXIT.refused, "This session already holds an end of the channel or has no session ID.\nConnect from another session with its own ID.");
+      }
+    }
+  }
+}
+
 export function updateEnds<T>(config: Config, change: (ends: ChannelEnd[], pending: PendingJoin[]) => T): Promise<T> {
   return updateSetupFile(config, join(home(), "channels.lock"), () => {
     const ends = loadEnds();
     const joins = rawEnds().filter(isPendingJoin);
+    const before = new Map(ends.map(end => [end, end.session] as const));
     const result = change(ends, joins);
+    checkSeatChanges(ends, before);
     const oldest = Date.now() - 31 * 86_400_000;
     for (const end of ends) {
       // A self-channel still needs sender attribution if its peer replays an old message.

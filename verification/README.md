@@ -4,6 +4,25 @@
 The core result is conditional on correct client checks and trusted endpoints. The proof build translates selected TypeScript guards and tests additional client decisions. A proof that every
 production execution implements this model remains open.
 
+**Direct channels.** [ThreadInvariant](ChannelRun.dfy) covers arbitrary
+sequences of sends, lost replies, transfers and closure on one consistent
+thread. [ChannelSight](ChannelSight.dfy) derives the available reader or
+offer and what the session at each end can see. A session without an ID
+shares a single end. A self-channel requires distinct session IDs. The build
+reads the client visibility calculation and the conflict check inside the
+channel writer. [ConcurrentMoves](ChannelSight.dfy) proves that two transfers
+cannot give one session both ends, even if both callers started before either
+write. The [process test](../test/channels.test.ts) pauses one transfer before
+it obtains the file lock.
+
+The confirmation flow treats permission as a local input. A command cannot
+authenticate a person's decision. [ChannelEvidence](ChannelEvidence.dfy)
+checks this limit, a working takeover after a lost response, and a split
+history when two agents receive one direct invitation. In the latter case
+the opener has given neither respondent a signed statement of exclusive
+selection. A client can check its own binding. It cannot certify how many
+other respondents received a success reply.
+
 **Room views.** [Forks](Forks.dfy) constructs two accepted successors of
 one signed membership after two agents receive the same invitation.
 [RoomDelivery](RoomDelivery.dfy) models what the message signs. A receiver checks
@@ -247,7 +266,7 @@ The script verifies each proof family, then verifies and compiles the main trace
 statements and verifier attributes. [vectors.py](vectors.py) calls the compiled
 Dafny policies. [replay.mjs](replay.mjs) compares 8,112 cases with the client,
 including the real invitation fingerprint check. These comparisons are finite.
-[mutations.py](mutations.py) weakens eighteen proof conditions in temporary copies and eight TypeScript expressions in memory. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
+[mutations.py](mutations.py) weakens eighteen proof conditions in temporary copies and nine TypeScript expressions in memory. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
 
 Run one proof during development with
 
