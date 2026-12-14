@@ -47,9 +47,11 @@ ghost predicate Enabled(t: Trace, e: Event) {
     case Bind(side,q,c,f) => MayBind(t,side,q,c)
     case Disconnect(side,c) => Active(t,side.self)
     case Send(m) => CanAddress(t,m.from,m.dest)
-    case Display(m,side) => m.dest == side.self && Active(t,side.self) &&
+    case Unsigned(p,account,window) => Active(t,p) && LegacyDisplay(window,
+      exists q: Peer :: q.addr.account == account && (Recorded(t,p,q) || FirstUse(p,q) in t))
+    case Display(m,side,reportedEnvelope) => reportedEnvelope == Label(m) && m.dest == side.self && Active(t,side.self) &&
       AuthenticSend(t,m) && Bound(t,side,m.from,m.thread) &&
-      Distrust(m.dest,m.from) !in t && Hold(m.dest,m.id) !in t
+      !Blocked(t,m.dest,m.from) && Hold(m.dest,m.id) !in t
     case Hold(p,id) => Active(t,p)
     case Dismiss(p,id) => Active(t,p) && Hold(p,id) in t
     case Launch(m,l) => CanLaunch(t,m,l)

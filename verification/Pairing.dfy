@@ -61,9 +61,9 @@ ghost predicate Matched(t: Trace, p: Peer, q: Peer) {
 }
 
 ghost predicate CanLearn(t: Trace, p: Peer, q: Peer) {
-  Active(t,p) && Distrust(p,q) !in t &&
+  Active(t,p) && !Blocked(t,p,q) && Statement(t,q) &&
   (forall i: nat, prior: Peer :: (i < |t| && PairEvidence(t[i],p,prior) && prior.addr == q.addr) ==>
-    (prior.keys == q.keys || (exists to: Peer, at: nat :: Rename(prior,to,at) in t && to.addr != prior.addr)))
+    (prior.keys == q.keys || Left(t,prior)))
 }
 
 ghost predicate CanAddress(t: Trace, p: Peer, q: Peer) {
@@ -79,7 +79,7 @@ ghost predicate Bound(t: Trace, s: End, peer: Peer, c: nat) {
 }
 
 ghost predicate CanLaunch(t: Trace, m: Letter, l: Limits) {
-  Active(t,m.dest) && AuthenticSend(t,m) && m.body.Start? && m.thread != m.body.channel &&
+  Active(t,m.dest) && !Blocked(t,m.dest,m.from) && AuthenticSend(t,m) && m.body.Start? && m.thread != m.body.channel &&
   CanStart(l.on,l.wide,m.from.addr.account == m.dest.addr.account,
            m.from.addr.device != m.dest.addr.device,Matched(t,m.dest,m.from),
            Distance(l.now,m.sentAt),m.body.wide,
