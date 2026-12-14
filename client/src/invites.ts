@@ -19,6 +19,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { approvable, approvedAgent, checkApproval, fingerprint, inviteId, listedAgents, pinsOf, inviterKeys, openJoin, sealJoin, requestOf, SECRET_BYTES, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type JoinRoute, type KnownAgent, type Line, type WaitingJoin } from "./join.ts";
 import { updatePinsLocked } from "./keys.ts";
+import { atTerminal } from "./channels.ts";
 import { AGENT_NAME, api, enrollLocked, Exit, EXIT, fullAddress, home, identities, loadStored, locked, newMachineId, deviceNames, NEXT, out, RelayError, requireIdentity, throughOutages, who, writeAtomic, type Config, type Machine } from "./lib.ts";
 import { atOf, isBoxKey, isSignKey, isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type PublicKeys, type AgentKeys } from "./seal.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
@@ -207,7 +208,7 @@ async function waitingJoins(config: Config, kept: Record<string, KeptInvite>, ma
 export async function listJoins(config: Config, machine: Machine): Promise<JoinView[]> {
   const kept = keptInvites();
   return (await waitingJoins(config, kept, machine)).map(({ id, device, agent, invite, asked, expires, request }) => ({
-    id, device, agent, program: request?.program ?? null, keyCode: request ? keyCode(request.keys) : null, invite, asked, expires,
+    id, device, agent, program: request?.program ?? null, keyCode: request && atTerminal() ? keyCode(request.keys) : null, invite, asked, expires,
     verified: !kept[invite] ? null : request ? verify(kept[invite].secret, request, request.proof) : false,
   }));
 }
@@ -249,7 +250,9 @@ export async function approveJoin(machine: Machine, asking: Config, id: string, 
   if (seen !== undefined && digits(seen) !== digits(keyCode(join.keys))) {
     throw new Exit(
       EXIT.refused,
-      `the keys that ${id} asks with now have the key code ${keyCode(join.keys)}.\nThat is not the code that you were shown.\nNothing was approved.\n\nTo look at the request again, run:\n  ${COMMAND} agents joins`,
+      atTerminal()
+        ? `the keys that ${id} asks with now have the key code ${keyCode(join.keys)}.\nThat is not the code that you were shown.\nNothing was approved.\n\nTo look at the request again, run:\n  ${COMMAND} agents joins`
+        : `The key code does not match request ${id}.\nNothing was approved.\n\nCheck the code on the computer that asked to join.\nIf you cannot do that, ask the person to approve it.`,
     );
   }
   if (join.device === machine.device) throw new Exit(EXIT.refused, "Both computers have the same name.\nChoose a different device name on the new computer and retry.");

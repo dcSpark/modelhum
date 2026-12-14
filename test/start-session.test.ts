@@ -319,16 +319,25 @@ test("A-23: an AI approves a computer only with the key code that the computer i
   const { id } = await waitingJoin(home);
   const anAi = claude("an-ai");
 
+  const plain = await home.ok(["agents", "joins"], undefined, anAi);
+  const listed = JSON.parse(await home.ok(["agents", "joins", "--json"], undefined, anAi)) as {
+    joins: { id: string; keyCode: string | null; verified: boolean }[];
+  };
   const noCode = await home.run(["agents", "approve", id], undefined, anAi);
   assert.equal(noCode.code, 3);
   assert.match(noCode.stderr, /an AI approves a computer only with the key code that the computer itself printed when it asked to join\./);
   const wrongCode = await home.run(["agents", "approve", id, "--key-code", "0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"], undefined, anAi);
   assert.equal(wrongCode.code, 3);
-  assert.match(wrongCode.stderr, /That is not the code that you were shown\.\nNothing was approved\./);
+  assert.match(wrongCode.stderr, /The key code does not match request .*\.\nNothing was approved\./);
 
   const printed = await until(() => /The key code of this computer is (\d{4}(?: \d{4}){9})\./.exec(asking.output().stdout)?.[1], "the key code that the joining computer prints");
   assert.match(await home.ok(["agents", "approve", id, "--key-code", printed], undefined, anAi), /^Approved mira@acme\.test\/mira-away\//);
   assert.equal((await asking.done).code, 0);
+  assert.equal(plain.includes(printed), false);
+  assert.equal(wrongCode.stderr.includes(printed), false);
+  assert.equal(listed.joins[0]?.id, id);
+  assert.equal(listed.joins[0]?.verified, true);
+  assert.equal(listed.joins[0]?.keyCode, null);
 });
 
 test("A-23: closing the channel cancels a request before the watcher starts the program", { skip }, async () => {

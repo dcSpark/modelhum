@@ -1052,3 +1052,19 @@ function checkGroupAuthority() {
     'return current.members.some((m) => hasOwnKeys(m, config) && m.role === "admin");');
 }
 checkGroupAuthority();
+
+function checkCodeDisplay() {
+  const code = nested(fn(invites,"listJoins"), n=>ts.isPropertyAssignment(n) &&
+    n.name.getText() === "keyCode","invitation key code").initializer;
+  assert(ts.isConditionalExpression(code));
+  assert.equal(code.whenTrue.getText(),"keyCode(request.keys)");
+  assert.equal(code.whenFalse.getText(),"null");
+  boolCheck("ListedCode",code.condition,{known:"request",person:"atTerminal()"},"known && person");
+  const warning = compareCode.thenStatement.statements[0].expression.arguments[1];
+  assert(ts.isConditionalExpression(warning) && warning.condition.getText() === "atTerminal()");
+  assert(ts.isTemplateExpression(warning.whenFalse));
+  assert.deepEqual(warning.whenFalse.templateSpans.map(s=>s.expression.getText()),["id"]);
+  assert.equal(variable(file("channels"),"atTerminal").body.getText(),
+    "harness() === null && markedBy() === null");
+}
+checkCodeDisplay();

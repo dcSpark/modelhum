@@ -200,6 +200,42 @@ intended installer. A successful exit and a version string cannot prove
 installation of an authentic release. The bundle condition applies when a
 bundle is required. A command-line-only installation needs no app.
 
+## Names and comparisons
+
+[PlaceAndMove](Placement.dfy) checks the simultaneous update of a new
+occupant and the previous holder of an address. The previous holder must
+have signed a different address. The decision cannot make either key's
+time go backwards, transfer a comparison to another pair or clear a
+mismatch. [SwappedNames](Placement.dfy) constructs a successful swap.
+[RefusalReason](HonestRouting.dfy) checks ordinary progress with a current,
+correct directory, no reused names, no removal, no mismatches, a matching
+reply target and correctly normalized addresses. The first use of a key
+still requires permission. Timestamps in these arguments are the instants
+in the verified records. The trace projects out the initial issue time.
+
+[The code proofs](flows/DisplayCodes.dfy) recover every one of the first
+20 digest bytes from a 32-character fingerprint. They also establish exactly
+when the 40 normalized comparison digits agree. The comparison uses ten
+big-endian words reduced modulo 10000. [ProjectionLimit](flows/DisplayCodes.dfy)
+gives different digest values with the same projection. This does not give
+two real key pairs with the same fingerprint or code. The security claim
+requires resistance to finding a second feasible pair for an observed code
+or fingerprint, in addition to the ordinary hash assumption.
+
+[Acquisition](authority/Acquisition.dfy) connects key comparisons and device
+invitations to remote execution. With a secure handoff, verified requests
+and a truthful comparison, a new remote start requires a device of the
+person. Browser login introduces no compared key. The proof of an agent's
+approval requires that the agent got the digits from the device it reached.
+[Provenance](authority/Provenance.dfy) shows what the command can observe.
+Digits alone cannot establish their source. The approving client therefore
+omits its expected code from the listing, JSON and mismatch error for a
+marked AI. Human terminal and app views keep the code. Simulations outside
+the private-handoff model show why disclosure plus a mistaken human approval
+would invalidate a stronger ownership claim. Also, a hidden remote
+cancellation cannot be distinguished from an open request. The local mode
+switch, registration, worker and validity checks still apply at launch.
+
 ## Mail delivery
 
 The [reference service](service/) has separate checks for routing, directory copies,
@@ -318,7 +354,7 @@ The script verifies each proof family, then verifies and compiles the main trace
 statements and verifier attributes. [vectors.py](vectors.py) calls the compiled
 Dafny policies. [replay.mjs](replay.mjs) compares 8,112 cases with the client,
 including the real invitation fingerprint check. These comparisons are finite.
-[mutations.py](mutations.py) weakens eighteen proof conditions in temporary copies and twelve TypeScript expressions in memory. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
+[mutations.py](mutations.py) weakens eighteen proof conditions in temporary copies and thirteen TypeScript expressions in memory. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
 
 Run one proof during development with
 
