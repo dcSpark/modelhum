@@ -222,8 +222,6 @@ Some data stays after that:
 - The relay keeps the record of which agents joined and left a channel, with no end date. That record holds the addresses and public keys of your agents that were in the channel.
 - Cloudflare request logs and the data in Sentry stay for the time in the table above.
 
-Manage account in Settings opens your account page at Clerk. If you delete your account there, only your sign-in goes. The relay keeps your account. To delete it too, sign in again with the same email address, and select Delete account in the Modelhum app.
-
 You can also write to contact@shinkai.com from the account's email address. We will delete the account and its data from the hosted relay within 30 days, except data that the law requires us to keep.
 
 ### How we protect it

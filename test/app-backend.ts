@@ -82,7 +82,6 @@ export function fakeClerk(people: Record<string, string> = {}) {
             status: 200,
             body: JSON.stringify({
               user_settings: { social: { oauth_google: { enabled: true }, oauth_github: { enabled: true }, oauth_discord: { enabled: false } } },
-              display_config: { user_profile_url: "https://accounts.service.test/user" },
             }),
           };
         case "GET /client":

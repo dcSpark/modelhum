@@ -1542,7 +1542,7 @@ test("the window draws each section, and the sign-in screen", { skip: onlyWithPi
   await page.close();
 });
 
-test("Settings offers Manage account and Delete account to a person signed in on the app, and Delete account asks first, with what goes", { skip: onlyWithPictures }, async () => {
+test("Settings offers Delete account to a person signed in on the app, and Delete account asks first, with what goes", { skip: onlyWithPictures }, async () => {
   const vic = machine("vic");
   await setUp(vic, person("vic@acme.test", "Vic"), "claude", { CLAUDECODE: "1" });
   const service = fakeClerk();
@@ -1551,10 +1551,7 @@ test("Settings offers Manage account and Delete account to a person signed in on
   served ??= windowServer();
   const page = await (await browser).open((await served).page(environment(vic, ""), "settings", null, { clerk: service, builtInRelay: relay.url }, "window"), { width: 1040, height: 680 });
   try {
-    await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1" && document.body.textContent.includes("Manage account")`).catch(() => false), "Settings, signed in", 60_000);
-    await page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Manage account").click()`);
-    const opened = vic.env({}).MODELHUM_OPEN_FILE!;
-    await eventually(async () => existsSync(opened) && readFileSync(opened, "utf8").split("\n").some((line) => line === "https://accounts.service.test/user"), "the account page");
+    await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1" && document.body.textContent.includes("Delete account")`).catch(() => false), "Settings, signed in", 60_000);
     await page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Delete").click()`);
     const question = await eventually(() => page.run<string>(`document.querySelector("[role=alertdialog]")?.innerText ?? ""`), "the question");
     assert.match(question, /Delete the account for vic@acme\.test\?/);
@@ -1924,7 +1921,7 @@ test("sign-in can read an existing profile on a relay before explicit sign-up", 
   }
 });
 
-test("settings: Manage account opens the person's page at the sign-in service, and Delete account deletes the account on the relay and there, and restores this computer", { skip }, async (t) => {
+test("settings: Delete account deletes the account on the relay and at the sign-in service, and restores this computer", { skip }, async (t) => {
   const zoe = machine("zoe");
   mkdirSync(join(zoe.userHome, ".claude"), { recursive: true });
   const service = fakeClerk();
@@ -1935,7 +1932,7 @@ test("settings: Manage account opens the person's page at the sign-in service, a
   const model = new AppModel(backend);
   try {
     await model.start();
-    assert.deepEqual([model.canDeleteAccount, model.accountPage], [false, null], "only for a person who is signed in");
+    assert.equal(model.canDeleteAccount, false, "only for a person who is signed in");
     assert.equal(await model.clerk!.verify(await model.clerk!.sendCode("zoe@acme.test"), service.CODE), true);
     await until(() => model.state.approval !== null, "this computer's request, after sign-in");
     await model.answerHere(true);
@@ -1956,9 +1953,6 @@ test("settings: Manage account opens the person's page at the sign-in service, a
     assert.equal((await fetch(`${relay.url}/v1/contacts`, { method: "POST", headers: { authorization: `Bearer ${yan}`, "content-type": "application/json" }, body: JSON.stringify({ email: "zoe@acme.test" }) })).status, 202);
     await model.answer("yan@acme.test", true);
     assert.deepEqual((await contactsOfYan()).contacts.map((contact) => contact.email), ["zoe@acme.test"]);
-
-    await model.manageAccount();
-    assert.equal(readFileSync(zoe.env({}).MODELHUM_OPEN_FILE!, "utf8").trim().split("\n").at(-1), "https://accounts.service.test/user");
 
     relayOffline = true;
     await model.deleteAccount();

@@ -1322,11 +1322,6 @@ export class AppModel {
     return this.deletionConfirmation !== null;
   }
 
-  /** The person's account page at the sign-in service, while they are signed in to it in this app. */
-  get accountPage(): string | null {
-    return this.clerk?.signedIn === true ? this.clerk.accountPage : null;
-  }
-
   get checkingAccount(): boolean {
     return this.state.signedIn && !this.state.email && !this.loadingFailed && !this.state.problem;
   }
@@ -2269,12 +2264,6 @@ export class AppModel {
       onboarding: true,
     });
     return true;
-  }
-
-  /** Opens the person's account page at the sign-in service, in their browser. */
-  async manageAccount(): Promise<void> {
-    const page = this.accountPage;
-    if (page !== null) await this.backend.open(page);
   }
 
   /**

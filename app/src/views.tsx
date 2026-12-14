@@ -1667,11 +1667,6 @@ function Settings() {
             <span className="select cut">{state.email}</span>
             {state.signedIn ? <Pill text="Signed in" tone="good" /> : model.relayHasSignIn && <Pill text="Not signed in" />}
             <span className="spacer" />
-            {model.accountPage !== null && (
-              <button type="button" className="button quiet" onClick={() => void model.manageAccount()}>
-                Manage account
-              </button>
-            )}
             {state.signedIn && (
               <button type="button" className="button quiet" disabled={state.resetting || state.deletingAccount} onClick={() => void askToSignOut()}>
                 Sign out
