@@ -328,6 +328,14 @@ test("A-21: two sessions of one agent, such as two Claude Code sessions, talk on
   const wrong = await kai.run(["connect-to-channel", "kai@acme.test/kai/codex", id!], undefined, claude("right"));
   assert.equal(wrong.stderr, `modelhum: the channel ${id} is between two sessions of kai@acme.test/kai/claude, but this line names kai@acme.test/kai/codex.\nPaste the line into a session of the agent that it names.\n`);
   assert.match(await kai.ok(["status"], undefined, claude("left")), new RegExp(`\\nThis session holds the channel ${id}, with another session of this agent\\.\\n`));
+
+  // A session takes the end that it holds again with its --end, such as to give it full trust, and not the other end.
+  const both = await kai.run(["connect-to-channel", address!, id!, "--end", "joined"], undefined, claude("left"));
+  assert.match(both.stderr, /^modelhum: this session holds an end of the channel thr_\w{26} already\./);
+  const retaken = await kai.ok(["connect-to-channel", address!, id!, "--end", "opened", "--full-trust"], undefined, claude("left"));
+  assert.match(retaken, new RegExp(`^Moved the end of the channel ${id} that opened it to this session\\.\\nThis session holds this end\\.\\nThis end has full trust\\.\\n`));
+  const trusted = messageId(await kai.ok(["send"], "With full trust", claude("third")));
+  assert.match(beforeContent(await kai.ok(["read", trusted], undefined, claude("left"))), /\ntrust: full\n/);
 });
 
 test("A-21: a send with no --to picks the one channel that the session holds, and --channel picks one of several", async () => {

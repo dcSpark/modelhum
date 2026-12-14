@@ -1346,7 +1346,8 @@ async function connectToChannel(args: Args): Promise<void> {
       if (session !== null && pick === undefined && (await takeEnd(config, channel, me, session, trusted))) return;
       throw noChannel();
     }
-    if (own.some((end) => end.session !== null && end.session === session)) throw new Exit(EXIT.refused, `this session holds an end of the channel ${channel} already.\nPaste the line into the other session.`);
+    const picked = pick === "opened" ? own[0] : pick === "joined" ? own[1] : undefined;
+    if (own.some((end) => end.session !== null && end.session === session) && picked?.session !== session) throw new Exit(EXIT.refused, `this session holds an end of the channel ${channel} already.\nPaste the line into the other session.`);
     if (session === null || own[0]!.session === null) {
       throw new Exit(EXIT.refused, `a channel between two sessions of one agent needs a session id from both programs.\nClaude Code and Codex give ${COMMAND} this id.\nConnect from a session of another agent.`);
     }

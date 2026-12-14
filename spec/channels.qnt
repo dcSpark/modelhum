@@ -175,7 +175,7 @@ module channels {
           else if (pick == "" and messages.exists(m => m.thread == t and m.from == me and AGENTS.contains(m.to) and m.to != me and endsOf(ends, t, m.to) == Set())) refuse("other_agent")
           else refuse("no_channel")
         }
-        else if (own.exists(e => e.session == s)) refuse("already")
+        else if (own.exists(e => e.session == s and (pick == "" or isFirst(e, own) != (pick == "opened")))) refuse("already")
         else if (own.size() > 1) {
           if (pick == "") refuse("choose")
           else all {
