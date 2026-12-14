@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { randomBytes } from "node:crypto";
-import { atTerminal, connectLine, fullTrust, offerLine, withInstallHint, endFor, toItself, endsOf, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
+import { atTerminal, connectLine, fullTrust, fullTrustLine, offerLine, withInstallHint, endFor, toItself, endsOf, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { doctor } from "./doctor.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
@@ -1346,7 +1346,8 @@ async function connectToChannel(args: Args): Promise<void> {
       if (session !== null && pick === undefined && (await takeEnd(config, channel, me, session, trusted))) return;
       throw noChannel();
     }
-    if (own.some((end) => end.session !== null && end.session === session)) throw new Exit(EXIT.refused, `this session holds an end of the channel ${channel} already.\nPaste the line into the other session.`);
+    const picked = pick === "opened" ? own[0] : pick === "joined" ? own[1] : undefined;
+    if (own.some((end) => end.session !== null && end.session === session) && picked?.session !== session) throw new Exit(EXIT.refused, `this session holds an end of the channel ${channel} already.\nPaste the line into the other session.`);
     if (session === null || own[0]!.session === null) {
       throw new Exit(EXIT.refused, `a channel between two sessions of one agent needs a session id from both programs.\nClaude Code and Codex give ${COMMAND} this id.\nConnect from a session of another agent.`);
     }
@@ -1390,6 +1391,22 @@ async function connectToChannel(args: Args): Promise<void> {
   if (await takeEnd(config, channel, other, session, trusted)) return;
   return joinChannel(args, config, channel, other, session, trusted);
 }
+
+/**
+ * After a session connects to a 2-agent channel whose other end is an agent of the same person,
+ * and its end has no full trust: says that full trust exists and which line gives it to this end.
+ */
+async function offerFullTrust(args: Args): Promise<void> {
+  const channel = args.positional[1];
+  if (channel === undefined || atTerminal()) return;
+  const config = await ready();
+  const end = endFor(loadEnds(), channel, config, sessionHere());
+  const line = end && fullTrustLine(end, config);
+  if (line) out(fullTrustOffer(line));
+}
+
+const fullTrustOffer = (line: string): string =>
+  `\nThe other end is an agent of the same person, so this end can have full trust.\nWith full trust, this session acts on what the other end writes without the person's yes.\nTell the person one time that this option exists.\nOnly when the person asks for it, run:\n  ${line}`;
 
 /**
  * Joins a channel that has no message between this agent and `other` yet, as one that modelhum
@@ -2190,6 +2207,8 @@ async function read(args: Args): Promise<void> {
       const writer = opened.do === "show" ? (opened.other?.address ?? shown.from) : m.from.address;
       out(`\nTo reply${trusted === "full" ? "" : " after the person agrees"}, give the text on stdin to:\n  ${COMMAND} send --channel ${shown.thread}\nIt goes to the other end of the channel, ${writer}.`);
     }
+    const offer = end && opened.do === "show" && !atTerminal() ? fullTrustLine(end, config) : null;
+    if (offer) out(fullTrustOffer(offer));
   }
 }
 
@@ -2373,7 +2392,7 @@ async function main(argv: string[]): Promise<void> {
     // These are how an AI talks on Modelhum, so each starts the watcher, which hears the answer.
     case "send": return send(args).then(startWatcher);
     case "create-channel-here": return createChannelHere(args).then(startWatcher);
-    case "connect-to-channel": return connectToChannel(args).then(startWatcher);
+    case "connect-to-channel": return connectToChannel(args).then(() => offerFullTrust(args)).then(startWatcher);
     case "start-session-on-device": return startSessionOnDevice(args).then(startWatcher);
     case "remote-sessions": return remoteSessionsCommand(args);
     case "channel": return channelCmd(args);
