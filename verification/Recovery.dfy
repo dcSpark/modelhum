@@ -100,3 +100,29 @@ lemma SignInCannotAuthorize(t: Trace, p: Peer, q: Peer, account: nat)
   LoginCannotCompare(t,p,q,account);
   if Distrust(p,q) in t { assert Distrust(p,q) in t+[Login(p,account)]; }
 }
+
+datatype RemotePolicy = RemotePolicy(starts: bool, wider: bool)
+function ResetPolicy(keepOff: bool): RemotePolicy {
+  if keepOff then RemotePolicy(false,false) else RemotePolicy(true,false)
+}
+
+lemma NoInheritedGrant(before: RemotePolicy, age: nat)
+  ensures ResetPolicy(!before.starts).starts == before.starts
+  ensures !ResetPolicy(!before.starts).wider
+  ensures !CanStart(ResetPolicy(!before.starts).starts,ResetPolicy(!before.starts).wider,
+                    true,true,true,age,true,false,0,0)
+  ensures !before.starts ==> !CanStart(ResetPolicy(!before.starts).starts,false,
+                                       true,true,true,age,false,false,0,0)
+{}
+
+lemma ClearKeysBeforeReservations(files: Files, order: seq<string>, n: nat)
+  requires |order| >= 2 && n <= |order|
+  requires order[0] == "config.json" && order[1] == "started-sessions.json"
+  requires "started-sessions.json" in files && "started-sessions.json" !in AfterReset(files,order,n)
+  ensures "config.json" !in AfterReset(files,order,n)
+{
+  ResetPrefix(files,order,n,"started-sessions.json");
+  assert n > 0;
+  assert order[..n][0] == "config.json";
+  ResetPrefix(files,order,n,"config.json");
+}

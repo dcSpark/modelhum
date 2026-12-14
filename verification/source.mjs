@@ -277,9 +277,9 @@ const files = variable(reset,"SETUP_STATE").elements.map(n => {
   assert(ts.isStringLiteral(n) && /^[a-z.-]+$/.test(n.text));
   return n.text;
 });
-const stateFiles = ["config.json","keys.json","invites.json","answered.json","join.json",
+const stateFiles = ["started-sessions.json","config.json","keys.json","invites.json","answered.json","join.json",
   "link.json","room-watermarks.json","channels.json","opened.json","watch.json","active-session","sessions","deleted.json"];
-const deletion = nested(fn(reset,"reset"), n => ts.isForOfStatement(n) && n.expression.getText() === "forgot","reset");
+const deletion = nested(fn(reset,"forgetSetup"), n => ts.isForOfStatement(n) && n.expression.getText() === "forgot","reset");
 assert.equal(deletion.statement.getText(),"rmSync(join(home(), name), { recursive: true, force: true });");
 console.log("lemma SourceReset(files: Files, path: string)");
 console.log("  requires path in {" + stateFiles.map(f => JSON.stringify(f)).join(",") + "}");
@@ -501,3 +501,12 @@ assert.equal(assignments.keyFrom, "b64(hpkeSeal(raw(sender.box.public), KEY_INFO
 assert.equal(variable(protection,"aad").getText(),"envelopeBytes(envelope)");
 assert.equal(protection.statements.at(-1).expression.getText(),"{ ...unsigned, signature: signWith(sender, signedBytes(envelope, unsigned)) }");
 assert.equal(variable(fn(seal,"sealRoomMessage"),"boxes").getText(),"[...new Set([...recipientBoxes, sender.box.public])]");
+
+assert.deepEqual(files.slice(0,2),["config.json","started-sessions.json"]);
+const settings = nested(fn(reset,"forgetSetup"), n => ts.isIfStatement(n) &&
+  n.expression.getText() === "remoteSessions().on","reset remote policy");
+assert.equal(settings.thenStatement.getText(),'forgot.unshift("remote-sessions.json");');
+assert.equal(settings.elseStatement.getText(),"writeAtomic(settings, JSON.stringify({ off: true }));");
+const readSetting = fn(start,"remoteSessions").statements.at(-1).expression;
+assert.deepEqual(extractFields(readSetting),{on:"raw.off !== true", modes:"raw.modes === true"});
+console.log("lemma SourcePolicy(on: bool) ensures (if on then RemotePolicy(true,false) else RemotePolicy(false,false)) == ResetPolicy(!on) {}");

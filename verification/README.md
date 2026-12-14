@@ -48,6 +48,12 @@ It covers replies to the signed list of the inviter's own agents and sends from 
 inviter to the new device. A message need not arrive. An approved device need never
 finish setup.
 
+[PairedTransport](EndToEnd.dfy) combines the symbolic packet history and the
+lock and disk schedule for the same approved request. It derives both earlier
+writes from successful publication and enrollment and proves secrecy for a
+later paired send. `CompleteExample` constructs matching histories from an
+empty state for each pairing variant.
+
 ## Where the guarantees stop
 
 | Verified example | Consequence |
@@ -91,7 +97,7 @@ valid histories to machines that have no common later checkpoint.
 | Area | Checked in Dafny | Abstraction or remaining work |
 | --- | --- | --- |
 | Device invitations, P-17 to P-22, P-24 and P-25 | [Pairing](Pairing.dfy), [Protocol](Protocol.dfy), [Knowledge](Knowledge.dfy) and [Lifecycle](Lifecycle.dfy) check both keys, request and approval origins, consent, pin-before-publication, single publication and the signed own-agent list. | [join.ts](../client/src/join.ts) and [invites.ts](../client/src/invites.ts) implement the actual cryptography and storage. The HMAC covers the machine and program. The signed approval omits them. [JoinCodec](JoinCodec.dfy) checks the two projections, local legacy choice and resume. [Storage](Storage.dfy) models interleaved commit points. Relay-assigned IDs, local expiry and decline are inputs. Padding, parsing and the timing of actual disk operations remain outside the proof. |
-| Addressing, trust and reset, P-4 to P-12 and P-14 to P-16 | [Trust](Trust.dfy) checks address scope, key continuity after verification, local erasure effects, and rollback of a stored room view. [Security](Security.dfy) checks display labels, hold and unsigned restrictions. | [trust.ts](../client/src/trust.ts) also merges pin sets, handles explicit replacements, allows re-comparison and processes older messages. [Pins](Pins.dfy) checks an account-scoped map through displacement, later comparison and replacement. `SendWithBook` connects its trusted keys to confidentiality. The original trace retains persistent blocks. Actual map construction, malformed or duplicate disk entries and multi-file races remain separate. |
+| Addressing, trust and reset, P-4 to P-12 and P-14 to P-16 | [Trust](Trust.dfy) checks address scope, key continuity after verification, local erasure effects, and rollback of a stored room view. [Security](Security.dfy) checks display labels, hold and unsigned restrictions. [Opening](Opening.dfy) derives origin for a remembered key and for the sender’s copy, and secrecy for honest recipient signing keys with signed address statements. | [trust.ts](../client/src/trust.ts) also merges pin sets, handles explicit replacements, allows re-comparison and processes older messages. [Pins](Pins.dfy) checks an account-scoped map through displacement, later comparison and replacement. `SendWithBook` connects its trusted keys to confidentiality. The original trace retains persistent blocks. Actual map construction, malformed or duplicate disk entries and multi-file races remain separate. |
 | Channels and remote sessions, A-21 and A-23 | [Channels](Channels.dfy) checks session visibility after filtering by channel and owner, peer continuity and promotion. [Lifecycle](Lifecycle.dfy) checks launch provenance. [Security](Security.dfy) checks mode, freshness, limits and duplicate launch IDs. | [channels.ts](../client/src/channels.ts) and [start-session.ts](../client/src/start-session.ts) also maintain files, choose sessions and spawn processes. Session zero denotes an absent ID. [Reservations](Reservations.dfy) checks that a repeated signed request cannot pass the age test after ordinary 24-hour pruning. It assumes a retained answer until pruning. Actual process liveness, failed launches and counter sampling remain external inputs. |
 | Rooms | [Rooms](Rooms.dfy), [Stream](Stream.dfy) and [Lifecycle](Lifecycle.dfy) check authorized membership changes, admin succession, grants, local view extension, event order, sender membership and notification restrictions. | [rooms.ts](../client/src/rooms.ts) and [room-client.ts](../client/src/room-client.ts) handle precise seat ordering and invite signatures. The model permits any eligible admin successor and abstracts invite possession. The last signed close sets the send deadline. History remains readable. The time in the proof is the time of the client check, independent of relay delivery time. Stream checks are a separate theorem on accepted batches. |
 | Browser setup, defaults, account actions | [Recovery](Recovery.dfy) checks restart of local file deletion, account and device checks on registration retry, and the limit on externally confirming relay deletion. Login alone cannot create a match. | [link.ts](../client/src/link.ts), relay-side identity, billing, recovery, deletion, global names, quotas, token issuance and installer authenticity have no end-to-end proof here. A malicious relay can violate server-only guarantees. |
@@ -100,7 +106,7 @@ The authentication rules in `Enabled` work on typed events. They use earlier sig
 or request events as the ideal verification condition. `SignatureOrigin`,
 `DeliveredJoinOrigin` and `DeliveredApprovalOrigin` justify individual conditions for
 symbolically constructed packets. [PacketSecurity](Transport.dfy) proves the same
-safety result from a packet history. For approval, completion, direct display, remote
+safety result from a packet history. For address lookup, send, approval, completion, direct display, remote
 launch, room read and wake, the input is a relay computation over the prefix.
 The proof derives the required prior actions from the authenticated terms. [RoomPackets](RoomPackets.dfy) also derives each accepted membership signature and each non-admin grant from relay computations. Other steps, including local inputs, use `Enabled` directly.
 There is no general wire-parser-to-trace refinement.
@@ -135,9 +141,12 @@ does not imply successful recovery. Proofs are per generation and assume a worki
 exclusive update, atomic replacement, no physical rollback, and no use of a
 retired generation after a reset. The local reset theorem allows an interruption
 after any deletion and restart with the remaining files. It assumes no concurrent
-file creation. It checks the named setup paths extracted from the client. The
-current reset list omits `remote-sessions.json` and `started-sessions.json`.
-It gives no assurance of erasing those files, temporary copies or backups.
+file creation. It checks the named setup paths extracted from the client. Reset removes the
+launch records, including pending reservation IDs, after removing the configuration.
+It clears the grant for wider modes and preserves an explicit opt-out from remote
+starts. Reset does not terminate running AI processes. Their records disappear,
+so Modelhum can no longer stop them by channel ID. The proof covers the named
+files only. It gives no assurance of erasing temporary copies or backups.
 
 ## Reproduce
 

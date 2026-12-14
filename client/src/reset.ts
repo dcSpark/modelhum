@@ -24,7 +24,8 @@
 
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { api, Exit, EXIT, flag, home, loadStored, locked, only, out, RelayError, type Args, type Stored } from "./lib.ts";
+import { api, Exit, EXIT, flag, home, loadStored, locked, only, out, RelayError, withLock, writeAtomic, type Args, type Stored } from "./lib.ts";
+import { remoteSessions } from "./start-session.ts";
 import { serviceInstalled, stopService } from "./notices.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
@@ -33,7 +34,7 @@ import { COMMAND, FLAVOR } from "./flavor.ts";
  * client in bin, the app, the skill, and the logs. config.lock goes with the lock that this
  * command holds.
  */
-const SETUP_STATE = ["config.json", "keys.json", "channels.json", "opened.json", "room-watermarks.json", "link.json", "invites.json", "answered.json", "join.json", "watch.json", "relay-check.json", "active-session", "sessions", "deleted.json"];
+const SETUP_STATE = ["config.json", "started-sessions.json", "keys.json", "channels.json", "opened.json", "room-watermarks.json", "link.json", "invites.json", "answered.json", "join.json", "watch.json", "relay-check.json", "active-session", "sessions", "deleted.json"];
 
 const WHAT = `${COMMAND} reset removes this machine's device and its agents from the relay.\nThis machine then forgets its agents, keys and channels.\nThe client and the ${FLAVOR.app} app stay.`;
 
@@ -95,6 +96,18 @@ async function removeDevices(stored: Stored, unlessKept: boolean): Promise<Remov
   return { relay: "removed", devices, kept: null };
 }
 
+// A factory reset must never grant wider modes or undo an explicit opt-out.
+function forgetSetup(): string[] {
+  const settings = join(home(), "remote-sessions.json");
+  const forgot = SETUP_STATE.filter((name) => existsSync(join(home(), name)));
+  if (existsSync(settings)) {
+    if (remoteSessions().on) forgot.unshift("remote-sessions.json");
+    else writeAtomic(settings, JSON.stringify({ off: true }));
+  }
+  for (const name of forgot) rmSync(join(home(), name), { recursive: true, force: true });
+  return forgot;
+}
+
 export async function reset(args: Args): Promise<void> {
   only(args, ["yes", "json", "unless-kept", "local-only"]);
   const localOnly = flag(args, "local-only") === "true";
@@ -117,8 +130,9 @@ export async function reset(args: Args): Promise<void> {
         : await removeDevices(stored, unlessKept);
     }
     const watcher = serviceInstalled() && stopService();
-    const forgot = SETUP_STATE.filter((name) => existsSync(join(home(), name)));
-    for (const name of forgot) rmSync(join(home(), name), { recursive: true, force: true });
+    const forgot = await withLock(join(home(), "remote-sessions.lock"), () =>
+      withLock(join(home(), "started-sessions.lock"), forgetSetup),
+    );
     return { relay: removal?.relay ?? "none", devices: removal?.devices ?? [], kept: removal?.kept ?? null, watcher, forgot };
   });
 

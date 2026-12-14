@@ -20,5 +20,5 @@ PYTHONPATH="$scratch/model-py" python3 vectors.py | node replay.mjs
 python3 mutations.py
 cd ..
 node --test test/lock-ownership.test.ts test/lock-pairing.test.ts test/lock.test.ts test/notice-config-timeout.test.ts test/join.test.ts test/trust.test.ts test/rooms-core.test.ts test/seal.test.ts
-node --test --test-name-pattern='^(setup creates an identity|two people connect|A-13|P-24|P-25|Finding )' \
-  test/client.test.ts test/rooms-security.test.ts
+node --test --test-name-pattern='^(setup creates an identity|two people connect|A-13|P-24|P-25|Finding |A-22|a local reset)' \
+  test/client.test.ts test/rooms-security.test.ts test/put-away.test.ts

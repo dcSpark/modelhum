@@ -243,3 +243,21 @@ test("A-22: with sign-in, reset goes on when the relay keeps this machine's only
   assert.deepEqual([gone.relay, gone.devices, gone.kept], ["gone", [], null]);
   assert.equal(existsSync(join(kai.home, "config.json")), false);
 });
+
+test("A-22: reset clears session history and wider permissions without enabling remote starts", async () => {
+  for (const off of [true, false]) {
+    const here = machine(off ? "disabled" : "enabled");
+    await here.ok(["setup", "--email", (off ? "disabled" : "enabled") + "@tidy.test"]);
+    const settings = join(here.home, "remote-sessions.json");
+    const history = join(here.home, "started-sessions.json");
+    writeFileSync(settings, JSON.stringify({ off, modes: true }));
+    writeFileSync(history, JSON.stringify({ answered: [{ id: "old", at: Date.now() }], started: [] }));
+    assert.equal((await here.run(["reset", "--local-only"])).code, 1);
+    assert.equal(JSON.parse(readFileSync(settings, "utf8")).modes, true);
+    assert.ok(existsSync(history));
+    await here.ok(["reset", "--yes", "--local-only"], undefined, dry);
+    assert.equal(existsSync(history), false);
+    if (off) assert.deepEqual(JSON.parse(readFileSync(settings, "utf8")), { off: true });
+    else assert.equal(existsSync(settings), false);
+  }
+});
