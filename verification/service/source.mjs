@@ -9,6 +9,10 @@ function source(name) {
     assert.equal(code.split(checked).length,2);
     code = code.replace(checked,"");
   }
+  if (name === "relay/src/mailbox" && process.argv[2] === "--negative") {
+    assert.equal(code.split("done: found === 0").length,2);
+    code = code.replace("done: found === 0","done: found >= 0");
+  }
   const file = ts.createSourceFile(name,code,ts.ScriptTarget.Latest,true);
   assert.equal(file.parseDiagnostics.length,0);
   return file;
@@ -120,3 +124,26 @@ prove("Relist","revision: nat, last: nat, asks: nat, requests: nat, pending: boo
   lower(change,{"open.latestUnlisted":"pending","open.latest !== null":"true",
     "open.latest.revision":"last","seen.revision":"revision","open.latest.requests":"asks","seen.requests":"requests"})+
     " <==> Listing(Watch(Hint(last,asks),0,pending,1000),Hint(revision,requests))");
+
+const sendCopy = fn(directory,"sendCopy");
+const waitCopy = find(sendCopy,ts.isTryStatement);
+assert.deepEqual(sendCopy.statements.slice(0,3).map(tight),[
+  "const sent = mailboxes.of(target).copy(copy);",
+  "const calls = copying.get(target) ?? new Set();",
+  "copying.set(target, calls.add(sent));",
+]);
+assert.equal(tight(waitCopy.tryBlock),"{ await sent; }");
+assert.equal(tight(waitCopy.finallyBlock.statements[0]),"calls.delete(sent);");
+assert.deepEqual(fn(directory,"forgetMailbox").statements.map(tight),[
+  "await Promise.allSettled(copying.get(target) ?? []);",
+  "while (!(await mailboxes.of(target).forget()));",
+]);
+const erase = fn(mailbox,"forgetSome");
+assert.equal(erase.statements[0].getText(),'sql.run("DELETE FROM copies WHERE owner = ?", owner);');
+assert.equal(erase.statements[1].getText(),"parsed.delete(owner);");
+assert.equal(erase.getText().split('LIMIT ${FORGET_ROWS}').length,5);
+const answer = find(erase.statements.at(-1),n=>ts.isPropertyAssignment(n)&&n.name.getText()==="done");
+const doneWhen = lower(answer.initializer,{found:"Total(s.rows)"});
+prove("ForgetAnswer","s: MailboxState","(Ready(s) && "+doneWhen+") <==> ReportsDone(s)");
+const size = lower(variable(mailbox,"FORGET_ROWS"),{});
+prove("ForgetBatchSize","n: nat","Left(n) == (if n <= "+size+" then 0 else n-"+size+")");

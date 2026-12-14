@@ -67,7 +67,7 @@ source_tests = [
     ("flows", ["SourceAlphabet"]),
     ("local", ["SourceAutoUpdate"]),
     ("groups", ["SourceWake"]),
-    ("service", ["SourceReply"]),
+    ("service", ["SourceReply", "SourceForgetAnswer"]),
     ("authority", ["SourceRelease"]),
 ]
 for directory, claims in source_tests:

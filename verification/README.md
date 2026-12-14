@@ -273,6 +273,18 @@ honest service. [NoServiceAttestation](limits/Scale.dfy) pairs the same observat
 with two different internal histories for each of the twelve service rules. No
 client secrecy or authentication proof depends on service compliance.
 
+[CopyBarrier and AcknowledgedDeletion](service/Forgetting.dfy) follow a
+deleted account through late copy calls and repeated mailbox cleanup.
+A call that timed out can still complete. The reference service waits for
+each outstanding call before it removes the copy that permits writes.
+Once those calls end, `FinishRemoval` proves a finite number of cleanup
+batches suffices. The four counts cover messages, channel routes, room
+references and queued deliveries. Notifications to peers can remain.
+This argument relies on complete tracking of in-flight copies, atomic
+writes and unique account IDs. It does not cover a host that loses track
+of an outstanding call during a restart. A client cannot verify physical
+deletion from a successful response.
+
 The [queue tests](../test/outbox-identity.test.ts) reuse a SQLite row number for a
 different mailbox with the same copy version. Both completion orders used to give
 the original waiter an answer for the wrong operation. The relay now checks the
@@ -383,7 +395,7 @@ The [workflow](../.github/workflows/dafny.yml) pins the archive checksum.
 statements and verifier attributes. [vectors.py](vectors.py) calls the compiled
 Dafny policies. [replay.mjs](replay.mjs) compares 8,624 cases with the client,
 including the real invitation fingerprint check. These comparisons are finite.
-[mutations.py](mutations.py) weakens eighteen model conditions, sixteen TypeScript expressions and eight links between models in temporary inputs. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
+[mutations.py](mutations.py) weakens eighteen model conditions, seventeen TypeScript expressions and eight links between models in temporary inputs. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
 
 Run one proof during development with
 
