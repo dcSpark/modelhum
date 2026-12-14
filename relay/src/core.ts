@@ -14,6 +14,7 @@ export interface RelayOptions {
   sql: Sql;
   joinCode?: string;
   clerk?: ClerkOptions;
+  mcpClientId?: string;
   /** The signing secret of the Clerk webhook that tells the relay of a deleted sign-in. When set, the relay takes Clerk's calls at /clerk/webhook. */
   clerkWebhookSecret?: string;
   publicUrl?: string;
@@ -204,6 +205,7 @@ const SEALED_TEXT_BYTES = 40 + 1 + 120 * 4 + 1 + TEXT_BYTES + 16;
 
 export const LIMITS = {
   requestBytes: Math.ceil((SEALED_TEXT_BYTES * 4) / 3) + 16 * 1024,
+  mcpBytes: Math.ceil((SEALED_TEXT_BYTES * 4) / 3) + 48 * 1024,
   bodyBytes: TEXT_BYTES,
   sealedBytes: SEALED_TEXT_BYTES,
   roomMembers: 20,
@@ -801,7 +803,7 @@ function sealedIn(body: Record<string, unknown>): Pick<Outgoing, "sealed" | "byt
   return { sealed: { v: 4, nonce: sealed.nonce as string, text: sealed.text as string, keyTo: sealed.keyTo as string, keyFrom: sealed.keyFrom as string, signature: sealed.signature as string }, bytes };
 }
 
-const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
+export const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
 export const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
 export const ROOM_JOIN_ID = /^rjn_[0-9A-HJKMNP-TV-Z]{26}$/;
 export const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;

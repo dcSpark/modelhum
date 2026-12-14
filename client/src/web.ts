@@ -1,0 +1,249 @@
+import { isDeepStrictEqual } from "node:util";
+import { randomBytes } from "node:crypto";
+import { isObject, isSetup, proofBytes, validArguments, type Operation, type SignedOperation } from "../../relay/src/mcp-wire.ts";
+import {
+  atOf, isPublicKeys, isSealed, isStatement, keyCode, keyHash, newAgentKeys, newId, publicKeysOf, registration, sealMessage, signWith,
+  type AgentKeys, type Envelope, type Sealed,
+} from "./seal.ts";
+import { decideOpen, decideSend, sameKeys, type KeyAnswer, type Pins } from "./trust.ts";
+import { scanHidden, scanInbound, scanSecrets } from "./scan.ts";
+
+type Data = Record<string, unknown>;
+export type Exchange = (name: Operation, args: Data) => Promise<Data>;
+const random = (bytes: number) => randomBytes(bytes).toString("base64url");
+const threadId = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
+const messageId = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
+
+interface Packet {
+  envelope: Envelope;
+  sealed: Sealed;
+  channel?: "join";
+}
+
+interface End {
+  chat: string;
+  peer: string;
+  last: string | null;
+  displayed?: string;
+}
+
+export interface WebState {
+  account: string;
+  resource: string;
+  machine: string;
+  nonce: string;
+  keys: AgentKeys;
+  agent?: string;
+  address?: string;
+  pins: Pins;
+  ends: Record<string, End>;
+  pending?: { packet: Packet; chat: string; until: number; closing: boolean };
+}
+
+export function newWebState(account: string, resource: string): WebState {
+  return { account, resource, machine: random(24), nonce: random(32), keys: newAgentKeys(), pins: [], ends: {} };
+}
+
+export class WebError extends Error {}
+
+export function signedRequest(state: WebState, name: SignedOperation, input: Data, now = Date.now()) {
+  const agent = isSetup(name) ? state.machine : state.agent;
+  if (!agent) throw new WebError("setup_required");
+  const proof = { account: state.account, agent, requestId: random(16), expiresAt: now + 60_000, input };
+  if (!validArguments(name, { ...proof, signature: "pending" })) throw new WebError("invalid_request");
+  return { ...proof, signature: signWith(state.keys, proofBytes(state.resource, name, proof)) };
+}
+
+export type WebAction =
+  | { action: "begin" | "activate" | "retry"; approved: true }
+  | { action: "inbox" | "status" }
+  | { action: "connect"; thread: string; from: string; approved: true }
+  | { action: "read"; thread: string; id: string }
+  | { action: "ack"; thread: string; id: string; approved: true }
+  | { action: "send"; thread?: string; to: string; title: string; body: string; approved: true; firstUse?: boolean }
+  | { action: "close"; thread: string; approved: true };
+
+export function isWebAction(value: unknown): value is WebAction {
+  if (!isObject(value)) return false;
+  const thread = typeof value.thread === "string" && threadId.test(value.thread);
+  const message = thread && typeof value.id === "string" && messageId.test(value.id);
+  if (value.action === "inbox" || value.action === "status") return true;
+  if (value.action === "read") return message;
+  if (value.approved !== true) return false;
+  switch (value.action) {
+    case "begin":
+    case "activate":
+    case "retry": return true;
+    case "connect": return thread && typeof value.from === "string";
+    case "ack": return message;
+    case "close": return thread;
+    case "send": return (value.thread === undefined || thread) && typeof value.to === "string" &&
+      typeof value.title === "string" && typeof value.body === "string";
+    default: return false;
+  }
+}
+
+export async function webAction(state: WebState, chat: string, command: WebAction, exchange: Exchange, save: () => void): Promise<Data> {
+  if (!chat || !/^[A-Za-z0-9_-]{1,128}$/.test(chat)) throw new WebError("chat_required");
+  if (!isWebAction(command)) throw new WebError("invalid_action");
+  const invoke = async (name: SignedOperation, input: Data) => {
+    const args = signedRequest(state, name, input);
+    const result = await exchange(name, args);
+    if (result.requestId !== args.requestId) throw new WebError("wrong_response");
+    return result;
+  };
+  const keys = publicKeysOf(state.keys);
+  const link = { machine: state.machine, nonce: state.nonce, keys };
+  if (command.action === "begin") {
+    if (state.agent) throw new WebError("already_registered");
+    state.nonce = random(32);
+    link.nonce = state.nonce;
+    save();
+    const { page, code, expires } = await invoke("begin_link", link);
+    if (page !== new URL("/link", state.resource).href || typeof code !== "string" || !/^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(code)) throw new WebError("bad_link");
+    return { page, code, expires };
+  }
+  if (command.action === "activate" && !state.agent) {
+    const status = await invoke("link_status", link);
+    if (status.state === "waiting") return { state: "waiting" };
+    const address = status.address;
+    if (typeof address !== "string" || !/^[^/]+\/web(?:-\d+)?\/chatgpt$/.test(address)) throw new WebError("wrong_address");
+    const result = await invoke("activate", { ...link, address, statement: registration(state.keys, address).statement });
+    if (typeof result.agent !== "string" || !result.agent.startsWith("agt_") || result.address !== address ||
+        !isPublicKeys(result.keys) || !sameKeys(keys, result.keys)) throw new WebError("wrong_registration");
+    state.agent = result.agent;
+    state.address = address;
+    save();
+  }
+  const address = state.address;
+  if (!state.agent || !address) throw new WebError("setup_required");
+  if (command.action === "status" || command.action === "activate") {
+    const current = await invoke("keys", { address });
+    if (current.address !== address || !isPublicKeys(current.keys) || !sameKeys(keys, current.keys)) throw new WebError("wrong_registration");
+    return { address, code: keyCode(keys) };
+  }
+
+  const held = (thread: string) => {
+    const end = state.ends[thread];
+    if (!threadId.test(thread) || !end || end.chat !== chat) throw new WebError("connect_first");
+    return end;
+  };
+  if (command.action === "inbox") {
+    const offers = new Map<string, { from: string; thread: string; count: number }>();
+    const messages: Data[] = [];
+    let before: unknown;
+    const cursors = new Set<string>();
+    do {
+      const page = await invoke("inbox", before ? { before } : {});
+      if (!Array.isArray(page.messages)) throw new WebError("bad_inbox");
+      for (const item of page.messages) {
+        if (!threadId.test(item.thread) || !messageId.test(item.id) || !item.toYou) continue;
+        const end = state.ends[item.thread];
+        const from = item.from.address;
+        if (!end) {
+          const offer = offers.get(item.thread) ?? { thread: item.thread, from, count: 0 };
+          offer.count++;
+          offers.set(item.thread, offer);
+        } else if (end.chat === chat && end.peer === from) messages.push({ id: item.id, thread: item.thread, from });
+      }
+      if (page.next !== undefined) {
+        if (typeof page.next !== "string" || cursors.has(page.next) || cursors.size >= 100) throw new WebError("check_inbox_pages");
+        cursors.add(page.next);
+      }
+      before = page.next;
+    } while (before);
+    return { offers: [...offers.values()], messages };
+  }
+  if (command.action === "connect") {
+    if (!threadId.test(command.thread) || command.from === address || state.pending?.packet.envelope.thread === command.thread) throw new WebError("invalid_channel");
+    const current = state.ends[command.thread];
+    if (current && current.peer !== command.from) throw new WebError("wrong_peer");
+    const { channels } = await invoke("channels", {});
+    if (!Array.isArray(channels) || !channels.some((c) => c.thread === command.thread && !c.closesAt)) throw new WebError("unknown_channel");
+    state.ends[command.thread] = { chat, peer: command.from, last: current?.last ?? null };
+    save();
+    return { connected: command.thread };
+  }
+  if (command.action === "read") {
+    const end = held(command.thread);
+    const msg = await invoke("fetch_sealed", { id: command.id });
+    if (msg.toYou !== true || msg.thread !== command.thread || msg.id !== command.id || !isSealed(msg.sealed) ||
+        !isObject(msg.from) || !isObject(msg.to) || msg.from.address !== end.peer || msg.to.address !== address) throw new WebError("wrong_message");
+    const opened = decideOpen(state.pins, { address, keys: state.keys }, {
+      form: "sealed", envelope: msg.envelope as Envelope, sealed: msg.sealed, fromAnswer: msg.fromAnswer as KeyAnswer | null,
+      relaySays: { id: command.id, thread: command.thread, re: msg.re as string | null, from: end.peer, to: address },
+    }, { plainAllowed: false });
+    if (opened.do !== "show" || opened.envelope.from !== end.peer || opened.envelope.to !== address) throw new WebError("held");
+    const text = opened.content.title + "\n" + opened.content.body;
+    if (scanHidden(text).length || scanInbound(text).length || scanSecrets(text).length) throw new WebError("held");
+    end.displayed = end.last = command.id;
+    state.pins = opened.pins;
+    save();
+    return { from: end.peer, untrustedMessage: opened.content, firstUse: opened.signedBy === "first use" };
+  }
+  if (command.action === "ack") {
+    const end = held(command.thread);
+    if (!command.id || end.displayed !== command.id) throw new WebError("display_first");
+    await invoke("mark_read", { id: command.id });
+    delete end.displayed;
+    save();
+    return { state: "read" };
+  }
+
+  const deliver = async (packet: Packet) => {
+    const { id, thread } = packet.envelope;
+    const reply = await invoke("deliver_sealed", { ...packet });
+    if (reply.id !== id || reply.thread !== thread) throw new WebError("wrong_response");
+  };
+  const finish = async (packet: Packet, reconcile = false) => {
+    const { thread, to, id } = packet.envelope;
+    if (state.pending?.closing) {
+      let closed = false;
+      if (reconcile) {
+        const { channels } = await invoke("channels", {});
+        closed = Array.isArray(channels) && channels.some((channel) => channel.thread === thread && channel.closesAt);
+      }
+      if (!closed) await invoke("close_channel", { thread });
+    }
+    state.ends[thread] = { chat, peer: to, last: id };
+    delete state.pending;
+    save();
+    return { thread, id, to };
+  };
+  if (command.action === "retry") {
+    const pending = state.pending;
+    if (!pending || pending.chat !== chat) throw new WebError("no_pending_message");
+    const { packet } = pending;
+    let stored: Data;
+    try {
+      stored = await invoke("fetch_sealed", { id: packet.envelope.id });
+    } catch (error) {
+      if (!(error instanceof WebError) || error.message !== "no_such_message" || Date.now() > pending.until) throw error;
+      await deliver(packet);
+      return finish(packet);
+    }
+    if (!isDeepStrictEqual(stored.envelope, packet.envelope) || !isDeepStrictEqual(stored.sealed, packet.sealed)) throw new WebError("conflict");
+    return finish(packet, true);
+  }
+  if (state.pending) throw new WebError("check_pending_message");
+  if (command.action !== "send" && command.action !== "close") throw new WebError("invalid_action");
+  const thread = command.thread ?? newId("thr");
+  const end = command.thread ? held(thread) : null;
+  const to = command.action === "send" ? command.to : end?.peer;
+  if (!to || to === address || (end && (to !== end.peer || !end.last))) throw new WebError("check_recipient");
+  const content = command.action === "send" ? { title: command.title, body: command.body } : { title: "", body: "I will close this channel now." };
+  const text = content.title + "\n" + content.body;
+  if (typeof content.title !== "string" || typeof content.body !== "string" || !content.body.trim() || /[\r\n]/.test(content.title) ||
+      [...content.title].length > 120 || Buffer.byteLength(content.body) > 256 * 1024 || scanSecrets(text).length || scanHidden(text).length) throw new WebError("check_message");
+  const answer = await invoke("keys", { address: to });
+  if (answer.address !== to || !isPublicKeys(answer.keys) || !isStatement(answer.statement)) throw new WebError("wrong_address");
+  const decision = decideSend(state.pins, to, { address: to, keys: answer.keys, statement: answer.statement }, { newAgent: command.action === "send" && command.firstUse === true });
+  if (decision.do !== "send") throw new WebError(decision.do === "refuse" ? decision.why : "check_keys");
+  state.pins = decision.pins;
+  const envelope = { id: newId("msg"), thread, from: address, to, toBox: keyHash(decision.keys.box), re: end?.last ?? null, at: atOf(Date.now()) };
+  const packet: Packet = { envelope, sealed: sealMessage(content, envelope, state.keys, decision.keys.box, "web-1"), ...(!end && { channel: "join" }) };
+  state.pending = { packet, chat, until: Date.now() + 120_000, closing: command.action === "close" };
+  save();
+  await deliver(packet);
+  return finish(packet);
+}
