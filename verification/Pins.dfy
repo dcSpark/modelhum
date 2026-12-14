@@ -91,6 +91,17 @@ lemma PinHistorySafe(initial: Book, steps: seq<Binding>, n: nat)
   }
 }
 
+lemma MismatchStep(b: Book, s: Binding, k: Pair)
+  requires DistinctNames(b) && Permitted(b,s.peer,s.at,s.basis)
+  requires k in b && b[k].status == Mismatch
+  requires s.peer.keys == k ==> s.basis != Agree
+  ensures var next := Place(b,s.peer,s.at,s.basis); k in next && next[k].status == Mismatch
+{
+  var next := PinChange(b,s.peer,s.at,s.basis);
+  assert k in next;
+  assert next[k].status != Mismatch ==> s.basis == Agree && k == s.peer.keys;
+}
+
 lemma MismatchSurvives(initial: Book, steps: seq<Binding>, n: nat, k: Pair)
   requires PinHistory(initial,steps) && n <= |steps|
   requires k in initial && initial[k].status == Mismatch
@@ -98,14 +109,15 @@ lemma MismatchSurvives(initial: Book, steps: seq<Binding>, n: nat, k: Pair)
   ensures k in BookAt(initial,steps,n) && BookAt(initial,steps,n)[k].status == Mismatch
   decreases n
 {
+  hide Place, Permitted, DistinctNames;
   if n > 0 {
     MismatchSurvives(initial,steps,n-1,k);
     PinHistorySafe(initial,steps,n-1);
     var s := steps[n-1];
     var prev := BookAt(initial,steps,n-1);
-    var next := PinChange(prev,s.peer,s.at,s.basis);
-    assert BookAt(initial,steps,n) == next;
     assert s.peer.keys == k ==> s.basis != Agree;
+    MismatchStep(prev,s,k);
+    assert BookAt(initial,steps,n) == Place(prev,s.peer,s.at,s.basis);
   }
 }
 

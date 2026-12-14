@@ -92,7 +92,7 @@ lemma CommitPreserves(j: Journal, w: Write, ticket: nat)
   }
 }
 
-ghost function JournalAt(ws: seq<Write>, i: nat): Journal
+opaque ghost function JournalAt(ws: seq<Write>, i: nat): Journal
   requires i <= |ws|
   decreases i
 {
@@ -108,6 +108,7 @@ lemma CrashSafety(ws: seq<Write>, ticket: nat, n: nat)
   ensures Durable(JournalAt(ws,n))
   decreases n
 {
+  reveal JournalAt();
   if n == 0 {
     assert JournalAt(ws,0) == Initial();
   } else {
@@ -126,18 +127,28 @@ lemma SpentStaysSpent(ws: seq<Write>, i: nat, j: nat)
 {
   if i < j {
     SpentStaysSpent(ws,i,j-1);
+    reveal JournalAt();
     assert JournalAt(ws,j) == Commit(JournalAt(ws,j-1),ws[j-1]);
   }
+}
+
+lemma ClaimTransition(ws: seq<Write>, ticket: nat, i: nat)
+  requires Interleaving(ws,ticket) && i < |ws| && ws[i].Claim?
+  ensures !JournalAt(ws,i).spent && JournalAt(ws,i+1).spent
+{
+  assert Writable(JournalAt(ws,i),ws[i],ticket);
+  assert JournalAt(ws,i+1) == Commit(JournalAt(ws,i),ws[i]) by { reveal JournalAt(); }
 }
 
 lemma ExclusiveClaim(ws: seq<Write>, ticket: nat, i: nat, j: nat)
   requires Interleaving(ws,ticket) && i < j < |ws| && ws[i].Claim?
   ensures !ws[j].Claim?
 {
-  CrashSafety(ws,ticket,j);
-  assert JournalAt(ws,i+1).spent;
+  ClaimTransition(ws,ticket,i);
   SpentStaysSpent(ws,i+1,j);
-  assert Writable(JournalAt(ws,j),ws[j],ticket);
+  if ws[j].Claim? {
+    ClaimTransition(ws,ticket,j);
+  }
 }
 
 lemma ClaimCrash(a: Job, history: Trace, wire: Recipe)

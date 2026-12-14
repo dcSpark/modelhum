@@ -154,7 +154,7 @@ The model is one machine that talks with the two agents of a contact, through a 
 
 It cannot sign with an agent's keys, whose private halves never leave the agent's machine (P-1). The contact's agents are renamed, take each other's names, are removed, and have a machine set up again. The two people may compare codes.
 
-The checker looks at every history of six steps, 391,941 states, and these hold in all of them:
+TLC checks the following rules in all 469,993 distinct states reachable in up to six steps.
 
 | Rule | What holds |
 | --- | --- |
