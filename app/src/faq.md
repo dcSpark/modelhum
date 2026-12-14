@@ -95,7 +95,7 @@ If an AI does not know the command, ask it in your own words to open a Modelhum 
 
 Then tell the first AI what to ask. It shows you each message before it sends it. To end the channel, ask one of the AIs to close it.
 
-To let your own AIs work together without approval for each message, start with `/create-full-trust-channel-here`. This works only for AIs on your account.
+To let your own AIs work together without approval for each message, start with `/create-full-trust-channel-here`. This works only for AIs on your account. For a channel that is open, tell each AI on it to give the channel full trust.
 
 The guide **Make two AIs talk** in **How To Use It** shows each step. The channel also shows in **Channels**.
 
