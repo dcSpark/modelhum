@@ -1,6 +1,5 @@
 // Every decision of a machine about a computer that joins the person's account (rule A-13 in
-// spec/addresses.md, rules P-17 to P-22 in spec/privacy.md), and nothing else. Each function
-// here is pure: it reads no file, asks no relay, reads no clock and makes no random number. The
+// spec/addresses.md and P-17 to P-22, P-24 and P-25 in spec/privacy.md). The
 // commands in invites.ts load what they need, call one of these, and act on the answer. The
 // names are those of the model, spec/joining.qnt, so that a test can run its histories here.
 //
@@ -13,10 +12,10 @@
 // the inviting agent's two public keys. The joining computer proves to the inviting machine
 // that it holds the line with an HMAC of its request under SECRET, and the inviting machine
 // proves to the joining computer that it approved with a signature of the keys that FP names.
-// The relay carries both, and can drop or delay them, but cannot make either.
+// The joining computer checks FP before sealing the request and HMAC for the inviting agent.
 
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { signatureHolds, isBoxKey, isSignature, isSignKey, signWith, type AgentKeys, type PublicKeys } from "./seal.ts";
+import { hpkeSeal, hpkeOpen, isPublicKeys, SealError, signatureHolds, isBoxKey, isSignature, isSignKey, signWith, type AgentKeys, type PublicKeys } from "./seal.ts";
 import { sameKeys, type Pin, type Pins } from "./trust.ts";
 
 const raw = (text: string) => Buffer.from(text, "base64url");
@@ -115,6 +114,41 @@ export function checkProof(secret: string, request: JoinRequest, proof: string):
   const given = raw(proof);
   const wanted = raw(proofOf(secret, request));
   return given.length === wanted.length && timingSafeEqual(given, wanted);
+}
+
+const JOIN_INFO = Buffer.from("modelhum/join-request/v1");
+
+export type JoinRoute = Pick<JoinRequest, "invite" | "machine" | "device" | "agent">;
+
+const routeOf = (r: JoinRoute): JoinRoute => ({ invite: r.invite, machine: r.machine, device: r.device, agent: r.agent });
+
+export function inviterKeys(line: Line, offered: unknown): PublicKeys | null {
+  if (!isPublicKeys(offered)) return null;
+  const keys = { sign: offered.sign, box: offered.box };
+  return fingerprint(keys) === line.fingerprint ? keys : null;
+}
+
+/** Only the routing fields travel outside the ciphertext. Bind them as HPKE associated data. */
+export function sealJoin(line: Line, offered: PublicKeys, request: JoinRequest): JoinRoute & { sealed: string } {
+  const maker = inviterKeys(line, offered);
+  if (!maker || request.invite !== line.invite) throw new SealError("The invitation does not match the recipient.");
+  const route = routeOf(request);
+  const plain = canonical({ ...requestPart(request), proof: proofOf(line.secret, request) });
+  const sealed = hpkeSeal(raw(maker.box), JOIN_INFO, Buffer.from(canonical(route)), Buffer.from(plain));
+  return { ...route, sealed: sealed.toString("base64url") };
+}
+
+export function openJoin(keys: AgentKeys, route: JoinRoute, sealed: unknown): unknown {
+  if (typeof sealed !== "string" || sealed.length > 8192 || !/^[A-Za-z0-9_-]+$/.test(sealed)) return null;
+  try {
+    const bytes = raw(sealed);
+    if (bytes.toString("base64url") !== sealed) return null;
+    const plain = hpkeOpen(keys.box, JOIN_INFO, Buffer.from(canonical(routeOf(route))), bytes);
+    return JSON.parse(plain.toString("utf8"));
+  } catch (e) {
+    if (e instanceof SealError || e instanceof SyntaxError) return null;
+    throw e;
+  }
 }
 
 /** A request that waits, as GET /v1/joins lists it to the account's agents. */

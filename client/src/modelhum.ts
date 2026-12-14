@@ -403,7 +403,7 @@ async function agents(args: Args): Promise<void> {
     if (joins.length === 0) return out("No computers ask to join.");
     out(`Computers that ask to join (${joins.length}):`);
     for (const j of joins) {
-      out(`  ${j.id}  ${j.device} as ${j.agent}${j.program ? ` for ${PROGRAMS[j.program] ?? j.program}` : ""}, key code ${j.keyCode}, asked ${minute(j.asked)}, waits until ${minute(j.expires)}`);
+      out(`  ${j.id}  ${j.device} as ${j.agent}${j.program ? ` for ${PROGRAMS[j.program] ?? j.program}` : ""}${j.keyCode ? `, key code ${j.keyCode}` : ""}, asked ${minute(j.asked)}, waits until ${minute(j.expires)}`);
       if (j.verified === true) out(`    It holds a line that this machine made.\n    The person approves it in the ${FLAVOR.app} app, or at a terminal with:\n      ${COMMAND} agents approve ${j.id}\n    An AI approves it only with the key code that it read on that computer:\n      ${COMMAND} agents approve ${j.id} --key-code "<code>"`);
       else if (j.verified === false) out(`    It does not hold the line that this machine made.\n    It is likely not the person's AI.\n    To decline it, run:\n      ${COMMAND} agents decline ${j.id}`);
       else out("    Another of the person's computers made its line.\n    Approve it on that computer.");

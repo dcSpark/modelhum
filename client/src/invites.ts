@@ -1,5 +1,5 @@
 // Joining a computer to the person's account with the person's approval (rule A-13 in
-// spec/addresses.md, rules P-17 to P-22 and P-24 in spec/privacy.md): the files, the relay's requests,
+// spec/addresses.md, rules P-17 to P-22, P-24 and P-25 in spec/privacy.md): the files, the relay's requests,
 // and what the commands print. Every decision is in join.ts.
 //
 // On the machine that makes an invite, invites.json keeps the secret of each invite it made, by
@@ -17,10 +17,10 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { approvable, approvedAgent, checkApproval, fingerprint, inviteId, listedAgents, pinsOf, proofOf, requestOf, SECRET_BYTES, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type KnownAgent, type Line, type WaitingJoin } from "./join.ts";
+import { approvable, approvedAgent, checkApproval, fingerprint, inviteId, listedAgents, pinsOf, inviterKeys, openJoin, sealJoin, requestOf, SECRET_BYTES, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type JoinRoute, type KnownAgent, type Line, type WaitingJoin } from "./join.ts";
 import { updatePins, updatePinsLocked } from "./keys.ts";
 import { AGENT_NAME, api, enrollLocked, Exit, EXIT, fullAddress, home, identities, identity, loadStored, locked, newMachineId, NEXT, out, RelayError, throughOutages, who, writeAtomic, type Config, type Machine } from "./lib.ts";
-import { atOf, isBoxKey, isSignKey, isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type AgentKeys } from "./seal.ts";
+import { atOf, isBoxKey, isSignKey, isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type PublicKeys, type AgentKeys } from "./seal.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
 // ---- invites.json, on the machine that makes invites ---------------------------------------
@@ -108,10 +108,16 @@ export interface MadeInvite {
 export async function makeInvite(config: Config, device: string | undefined, minutes: number | null | undefined): Promise<MadeInvite & { device: string | null }> {
   const secret = randomBytes(SECRET_BYTES).toString("base64url");
   const id = inviteId(secret);
-  const made = await api<{ email: string; device: string | null; id: string; expires: number | null }>(config.relay, "POST", "/v1/agents/invites", {
-    token: config.token,
-    body: { id, ...(device ? { device } : {}), ...(minutes === undefined ? {} : { minutes }) },
-  });
+  let made: { email: string; device: string | null; id: string; expires: number | null };
+  try {
+    made = await api(config.relay, "POST", "/v1/agents/invites/encrypted", {
+      token: config.token,
+      body: { id, ...(device ? { device } : {}), ...(minutes === undefined ? {} : { minutes }) },
+    });
+  } catch (e) {
+    if (e instanceof RelayError && e.status === 404) throw new Exit(EXIT.refused, "This relay does not support encrypted invitations. Update the relay first.");
+    throw e;
+  }
   if (made.id !== id) throw new Exit(EXIT.network, "the relay answered for another invite than the one that this machine made.");
   await changeInvites((kept) => void (kept[id] = { secret, agent: config.agent, made: Date.now(), expires: made.expires }));
   const fp = fingerprint(publicKeysOf(config.keys));
@@ -126,7 +132,7 @@ export interface JoinView {
   device: string;
   agent: string;
   program: string | null;
-  keyCode: string;
+  keyCode: string | null;
   invite: string;
   asked: number;
   expires: number;
@@ -135,31 +141,42 @@ export interface JoinView {
 
 const JOIN_ID = /^join_[0-9A-HJKMNP-TV-Z]{26}$/;
 
-/** A request as GET /v1/joins lists it, or null for one of another form, which nothing prints. */
-function waitingOf(raw: unknown): (WaitingJoin & { asked: number; expires: number }) | null {
-  const j = raw as Partial<WaitingJoin & { asked: number; expires: number }> | null;
+type Listed = JoinRoute & { id: string; asked: number; expires: number; request: WaitingJoin | null };
+
+function waitingOf(raw: unknown, maker: AgentKeys | undefined): Listed | null {
+  const j = raw as Partial<Listed> & { sealed?: unknown };
   const word = (v: unknown): v is string => typeof v === "string" && AGENT_NAME.test(v);
-  const fits =
-    typeof j?.id === "string" && JOIN_ID.test(j.id) && typeof j.invite === "string" && /^[0-9a-f]{64}$/.test(j.invite) &&
-    typeof j.machine === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(j.machine) && word(j.device) && word(j.agent) && (j.program === null || word(j.program)) &&
-    isPublicKeys(j.keys) && typeof j.proof === "string" && /^[A-Za-z0-9_-]{43}$/.test(j.proof) && typeof j.asked === "number" && typeof j.expires === "number";
-  if (!fits) return null;
-  return { id: j.id!, invite: j.invite!, machine: j.machine!, device: j.device!, agent: j.agent!, program: j.program ?? null, keys: { sign: j.keys!.sign, box: j.keys!.box }, proof: j.proof!, asked: j.asked!, expires: j.expires! };
+  if (typeof j?.id !== "string" || !JOIN_ID.test(j.id) || typeof j.invite !== "string" || !/^[0-9a-f]{64}$/.test(j.invite) ||
+      typeof j.machine !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(j.machine) || !word(j.device) || !word(j.agent) ||
+      typeof j.asked !== "number" || typeof j.expires !== "number") return null;
+  const route = { invite: j.invite, machine: j.machine, device: j.device, agent: j.agent };
+  const item = { ...route, id: j.id, asked: j.asked, expires: j.expires };
+  const inner = maker ? openJoin(maker, route, j.sealed) as Partial<WaitingJoin> | null : null;
+  if (!inner || inner.invite !== j.invite || inner.machine !== j.machine || inner.device !== j.device || inner.agent !== j.agent ||
+      !(inner.program === null || word(inner.program)) || !isPublicKeys(inner.keys) ||
+      typeof inner.proof !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(inner.proof)) return { ...item, request: null };
+  return { ...item, request: { ...route, id: j.id, keys: inner.keys, program: inner.program, proof: inner.proof } };
 }
 
-/** The requests that wait and that this machine shows: of the form it knows, and not ones the person answered here already. */
-async function waitingJoins(config: Config) {
+async function waitingJoins(config: Config, kept: Record<string, KeptInvite>): Promise<Listed[]> {
   const { joins } = await api<{ joins?: unknown[] }>(config.relay, "GET", "/v1/joins", { token: config.token });
   const done = answered();
-  return (Array.isArray(joins) ? joins : []).map(waitingOf).filter((j) => j !== null && shows(done, j.id)) as (WaitingJoin & { asked: number; expires: number })[];
+  const stored = loadStored();
+  const result: Listed[] = [];
+  for (const raw of Array.isArray(joins) ? joins : []) {
+    const id = (raw as { invite?: unknown } | null)?.invite;
+    const invite = typeof id === "string" ? kept[id] : undefined;
+    const item = waitingOf(raw, invite ? stored?.agents[invite.agent]?.keys : undefined);
+    if (item && shows(done, item.id)) result.push(item);
+  }
+  return result;
 }
 
-/** The requests to join the account that wait, each checked against the secret this machine kept for its invite, if it made it. */
 export async function listJoins(config: Config): Promise<JoinView[]> {
   const kept = keptInvites();
-  return (await waitingJoins(config)).map((j) => ({
-    id: j.id, device: j.device, agent: j.agent, program: j.program, keyCode: keyCode(j.keys), invite: j.invite, asked: j.asked, expires: j.expires,
-    verified: verify(kept[j.invite]?.secret, j, j.proof),
+  return (await waitingJoins(config, kept)).map(({ id, device, agent, invite, asked, expires, request }) => ({
+    id, device, agent, program: request?.program ?? null, keyCode: request ? keyCode(request.keys) : null, invite, asked, expires,
+    verified: !kept[invite] ? null : request ? verify(kept[invite].secret, request, request.proof) : false,
   }));
 }
 
@@ -177,17 +194,19 @@ const digits = (code: string) => code.replace(/\s+/g, "");
 export async function approveJoin(machine: Machine, asking: Config, id: string, seen: string | undefined): Promise<string> {
   const done = answered();
   if (!shows(done, id)) throw new Exit(EXIT.refused, `this machine already answered ${id}.\nNothing was approved.`);
-  const join = (await waitingJoins(asking)).find((j) => j.id === id);
-  if (!join) throw new Exit(EXIT.refused, `no request to join has the id ${id}.\n\nTo list the requests that wait, run:\n  ${COMMAND} agents joins`);
-  const kept = keptInvites()[join.invite];
-  const verified = verify(kept?.secret, join, join.proof);
-  if (verified === null) {
+  const invites = keptInvites();
+  const listed = (await waitingJoins(asking, invites)).find((j) => j.id === id);
+  if (!listed) throw new Exit(EXIT.refused, `no request to join has the id ${id}.\n\nTo list the requests that wait, run:\n  ${COMMAND} agents joins`);
+  const kept = invites[listed.invite];
+  const join = listed.request;
+  if (!kept) {
     throw new Exit(
       EXIT.refused,
       `this machine has no line for the invite that ${id} asks with.\nAnother of your computers made the line, or the line expired or was used.\n\nApprove the request on the computer that made the line, while the line works.`,
     );
   }
-  if (!approvable(kept!.secret, done, join)) {
+  if (!join) throw new Exit(EXIT.refused, "This computer could not decrypt the request. Nothing was approved. Make a new invitation.");
+  if (!approvable(kept.secret, done, join)) {
     throw new Exit(
       EXIT.refused,
       `${id} does not match the line that this machine made.\nWhoever asked does not hold the line, so it is likely not your AI.\nNothing was approved.\n\nTo decline it, run:\n  ${COMMAND} agents decline ${id}`,
@@ -199,10 +218,10 @@ export async function approveJoin(machine: Machine, asking: Config, id: string, 
       `the keys that ${id} asks with now have the key code ${keyCode(join.keys)}.\nThat is not the code that you were shown.\nNothing was approved.\n\nTo look at the request again, run:\n  ${COMMAND} agents joins`,
     );
   }
-  if (!machine.agents[kept!.agent]) {
-    throw new Exit(EXIT.refused, `the agent that made this invite, ${kept!.agent}, is no longer on this machine.\nOnly its keys can sign the approval.\n\nTo make a new invite, run:\n  ${COMMAND} agents invite`);
+  if (!machine.agents[kept.agent]) {
+    throw new Exit(EXIT.refused, `the agent that made this invite, ${kept.agent}, is no longer on this machine.\nOnly its keys can sign the approval.\n\nTo make a new invite, run:\n  ${COMMAND} agents invite`);
   }
-  const maker = identity(machine, kept!.agent);
+  const maker = identity(machine, kept.agent);
   if (join.device === machine.device) throw new Exit(EXIT.refused, "The other computer needs its own device name.");
   const own: KnownAgent[] = [maker, ...identities(machine).filter((c) => c.agent !== maker.agent)]
     .map((config) => ({ address: fullAddress(config), ...publicKeysOf(config.keys) }));
@@ -210,7 +229,7 @@ export async function approveJoin(machine: Machine, asking: Config, id: string, 
   const statement = statementFor(join, machine.email, listedAgents(own, []), atOf(Date.now()));
   await changeInvites((current) => {
     const invite = current[join.invite];
-    if (!invite || invite.agent !== maker.agent || invite.secret !== kept!.secret || !shows(answered(), id)) {
+    if (!invite || invite.agent !== maker.agent || invite.secret !== kept.secret || !shows(answered(), id)) {
       throw new Exit(EXIT.refused, "This invitation is no longer available. Make a new invitation.");
     }
     delete current[join.invite];
@@ -233,6 +252,7 @@ export async function declineJoin(config: Config, id: string): Promise<void> {
 // ---- join.json, on the computer that asks to join -----------------------------------------
 
 interface Pending {
+  encrypted: true;
   relay: string;
   invite: string;
   fingerprint: string;
@@ -253,7 +273,7 @@ function pending(): Pending | null {
     const p = JSON.parse(readFileSync(pendingPath(), "utf8")) as Partial<Pending>;
     const text = (v: unknown): v is string => typeof v === "string" && v !== "";
     const pair = (v: unknown, isPublic: (key: unknown) => boolean) => isPublic((v as { public?: unknown } | null)?.public) && typeof (v as { private?: unknown }).private === "string";
-    if (text(p.relay) && text(p.invite) && text(p.fingerprint) && text(p.machine) && text(p.device) && text(p.agent) && (p.program === null || text(p.program)) && pair(p.keys?.sign, isSignKey) && pair(p.keys?.box, isBoxKey) && (p.join === null || text(p.join)) && (p.email === null || text(p.email))) {
+    if (p.encrypted === true && text(p.relay) && text(p.invite) && text(p.fingerprint) && text(p.machine) && text(p.device) && text(p.agent) && (p.program === null || text(p.program)) && pair(p.keys?.sign, isSignKey) && pair(p.keys?.box, isBoxKey) && (p.join === null || text(p.join)) && (p.email === null || text(p.email))) {
       return p as Pending;
     }
   } catch {
@@ -286,14 +306,30 @@ const requestFor = (p: Pending): JoinRequest => requestOf({ secret: "", fingerpr
 export const INVITE_HELP = `In the ${FLAVOR.app} app, open My Devices, choose Add a device, then Copy invitation.\nOn a machine that is set up, you can also run:\n  ${COMMAND} agents invite`;
 const NEW_LINE = "Ask the person for a new line.\n" + INVITE_HELP;
 
+async function fetchInviter(relay: string, line: Line): Promise<PublicKeys> {
+  let offered: unknown;
+  try {
+    offered = await api(relay, "POST", "/v1/joins/keys", { body: { invite: line.invite } });
+  } catch (e) {
+    if (e instanceof RelayError && e.code === "bad_invite") throw new Exit(EXIT.refused, `the invite in this line no longer works.\nIt was used or cancelled, or it expired.\n\n${NEW_LINE}`);
+    if (e instanceof RelayError && (e.status === 404 || e.code === "old_invite")) {
+      throw new Exit(EXIT.refused, "Encrypted pairing is unavailable. Update Modelhum on both computers and the relay, then make a new invitation.");
+    }
+    throw e;
+  }
+  const maker = inviterKeys(line, offered);
+  if (!maker) throw new Exit(EXIT.refused, "The public keys do not match the invitation fingerprint. No join request was sent.");
+  return maker;
+}
+
 /** Asks the relay to join with the line, as the device asked for, or, for a name that the computer gave and another machine has, that name with -2, -3 and so on (rule A-15). */
-async function ask(p: Pending, line: Line, chosen: boolean): Promise<Pending> {
+async function ask(p: Pending, line: Line, chosen: boolean, maker: PublicKeys): Promise<Pending> {
   const names = chosen ? [p.device] : Array.from({ length: 11 }, (_, i) => numbered(p.device, i + 1));
   for (const device of names) {
     const next = { ...p, device };
     const request = requestFor(next);
     try {
-      const made = await api<{ id: string; email: string }>(p.relay, "POST", "/v1/joins", { body: { ...request, proof: proofOf(line.secret, request) } });
+      const made = await api<{ id: string; email: string }>(p.relay, "POST", "/v1/joins", { body: sealJoin(line, maker, request) });
       const asked = { ...next, join: made.id, email: made.email };
       keepPending(asked);
       return asked;
@@ -356,17 +392,17 @@ export async function joinWithLine(relay: string, line: Line, asked: Asked, wait
   let p = pending();
   const same = p !== null && p.relay === relay && p.invite === line.invite && p.fingerprint === line.fingerprint && p.agent === asked.agent && p.program === asked.program && (!asked.chosen || p.device === asked.device);
   if (!same || !p) {
-    // The machine's id and the agent's keys are kept before the relay hears of them, so that a
-    // setup that is cut off asks again as the same machine, whose new request takes the old one's place.
-    p = { relay, invite: line.invite, fingerprint: line.fingerprint, machine: newMachineId(), device: asked.device, agent: asked.agent, program: asked.program, keys: newAgentKeys(), join: null, email: null };
-    keepPending(p);
+    p = { encrypted: true, relay, invite: line.invite, fingerprint: line.fingerprint, machine: newMachineId(), device: asked.device, agent: asked.agent, program: asked.program, keys: newAgentKeys(), join: null, email: null };
   }
   // A request that this computer made before is asked about first. An answer other than waiting
   // comes once, so it is the first of the loop below. One that the relay no longer has is made again.
   let first: Poll | null = p.join === null ? null : await poll(p);
   if (first === null || first.state === "gone") {
     first = null;
-    p = await ask(p, line, asked.chosen);
+    const maker = await fetchInviter(relay, line);
+    // A retry must reuse this machine ID and both keys if the relay lost the reply.
+    keepPending(p);
+    p = await ask(p, line, asked.chosen, maker);
   }
   out(`Asked ${p.email} to approve this computer, ${p.device}, as ${p.agent}.\nThey approve it in the ${FLAVOR.app} app on the computer that made the line.\nThe key code of this computer is ${keyCode(publicKeysOf(p.keys))}.\nAn AI that approves it gives that code.\n\nWaiting for the person to approve...`);
   const until = Date.now() + wait * 1000;

@@ -1,13 +1,13 @@
 // -*- mode: Bluespec; -*-
 // Joining a computer to the person's account with their approval (rule A-13 in addresses.md
 // says the flow), and what a relay that sits between the two computers can and cannot do then.
-// The rules are in privacy.md, P-17 to P-22 and P-24, and each property below names the rule it checks.
+// The rules are in privacy.md, P-17 to P-22, P-24 and P-25, and each property below names the rule it checks.
 //
 // The person makes a line on a computer of theirs, the inviting machine. The line carries a
 // secret and FP, the fingerprint of the signing and box keys of the agent that made it. The
 // relay gets the secret's hash. The person pastes the line into an AI on the new computer,
-// which makes its keys and asks to join with them and a proof: an HMAC of its request under the
-// secret. The inviting machine checks the proof with the secret, and on the person's Approve
+// which checks the offered public keys against FP before sealing its request and HMAC
+// to the inviting agent. The inviting machine opens it, checks the HMAC and on Approve
 // pins both new keys, then signs a statement that names them and lists the keys of its own agents. The new
 // computer accepts only an approval whose signer has the line's FP and whose statement is for
 // its own keys, its own request and its line, and then pins the keys that the statement lists.
@@ -19,7 +19,8 @@
 // computer that it was declined, or that its request ran out, whatever the person did. It hands
 // the new computer an approval that it signed with keys of its own, or a real one that was for
 // another request or an earlier line, with any keys named as the signer's and any address for
-// them. It keeps the new agent's token, which it issues, and reads all it carries. It cannot
+// them. It keeps the new agent's token. We conservatively give the relay the original
+// proof replay choices even for encrypted requests. We assume ideal HPKE. It cannot
 // sign with an agent's keys (P-1), make an HMAC without the secret, get the secret back from its
 // hash or from an HMAC, or find other keys with the line's FP. The model assumes those of
 // SHA-256, HMAC-SHA256 and ML-DSA-65, and of the 160 bits of FP.
@@ -93,6 +94,15 @@ module joining {
   pure def lineOf(secret: int, maker: Keys): Line = { secret: secret, fp: fingerprint(maker) }
   pure val LINE: Line = lineOf(SECRET, INVITER)
 
+  // The signer's pair, either half replaced, the relay's pair or another agent's pair.
+  pure val SIGNERS: Set[Keys] = Set(INVITER, { sign: 1, box: RELAYS_OWN }, { sign: RELAYS_OWN, box: 1 }, RELAYS, TRUE_KEYS.get("b"))
+
+  // A failed lookup ends this attempt without publishing a request.
+  pure def inviterKeys(line: Line, offered: Keys): Keys =
+    if (fingerprint(offered) == line.fp) offered else NO_KEYS
+
+  pure val RECIPIENTS = SIGNERS.map(k => inviterKeys(LINE, k)).exclude(Set(NO_KEYS))
+
   // REQUEST. The machine id and the names in it are left out: the proof covers them as it
   // covers the keys, and the relay's answers do not depend on them here.
   type Request = { invite: int, keys: Keys }
@@ -104,7 +114,7 @@ module joining {
   pure def proofOf(secret: int, r: Request): Proof = { key: secret, covers: r }
 
   // What the relay reads of the invite that the inviting machine makes, and of a request. It
-  // reads every field. An HMAC shows nothing of its key.
+  // reads the routing fields. Neither the invitation nor the request discloses the secret.
   pure def readOfInvite(secret: int): Set[int] = Set(inviteId(secret))
   pure def readOfRequest(r: Request): Set[int] = Set(r.invite)
 
@@ -194,6 +204,7 @@ module joining {
   // What has happened so far. `holdersKeys` are the keys that a holder of a line of the inviting
   // machine made: the new computer, and the computer that joined by the earlier line.
   var holdersKeys: Set[Keys]
+  var sealedFor: Set[Keys]
   var personApproved: Set[{ join: int, keys: Keys }]
   var declined: Set[int]
   var lineRanOut: bool
@@ -217,7 +228,7 @@ module joining {
     joinedBy' = NO_STATEMENT,
     relayRead' = readOfInvite(LINE.secret),
     proofs' = Set(proofOf(EARLIER_SECRET, { invite: inviteId(EARLIER_SECRET), keys: EARLIER_KEYS })),
-    holdersKeys' = Set(EARLIER_KEYS),
+    holdersKeys' = Set(EARLIER_KEYS), sealedFor' = Set(),
     personApproved' = Set({ join: EARLIER_JOIN, keys: EARLIER_KEYS }),
     declined' = Set(),
     lineRanOut' = false,
@@ -226,7 +237,7 @@ module joining {
   }
 
   action inviterUnchanged = all { prepared' = prepared, inviterPins' = inviterPins, held' = held, answered' = answered, signed' = signed, personApproved' = personApproved, declined' = declined, signedAfterItRanOut' = signedAfterItRanOut }
-  action newComputerUnchanged = all { status' = status, join' = join, newKeys' = newKeys, asked' = asked, pins' = pins, joinedBy' = joinedBy, holdersKeys' = holdersKeys }
+  action newComputerUnchanged = all { status' = status, join' = join, newKeys' = newKeys, asked' = asked, pins' = pins, joinedBy' = joinedBy, holdersKeys' = holdersKeys, sealedFor' = sealedFor }
 
   // The new computer asks to join. setup --invite makes keys, or keeps the ones it made when it
   // asks again, and posts its request and proof. The relay gives the request any id.
@@ -239,6 +250,8 @@ module joining {
       Set("none", "declined", "expired", "refused").contains(status),
       asked < ASKS,
       status' = "waiting", join' = id, newKeys' = k, asked' = asked + 1,
+      RECIPIENTS != Set(),
+      sealedFor' = sealedFor.union(RECIPIENTS),
       holdersKeys' = holdersKeys.union(Set(k)),
       pins' = pins, joinedBy' = joinedBy,
       relayRead' = relayRead.union(readOfRequest(r)),
@@ -313,9 +326,6 @@ module joining {
     { join: join, invite: inviteId(SECRET), keys: newKeys, agents: Set({ address: "a", keys: INVITER }, { address: "b", keys: RELAYS }, { address: "c", keys: RELAYS }) },
     { join: join, invite: inviteId(SECRET), keys: newKeys, agents: Set({ address: "a", keys: { sign: 1, box: RELAYS_OWN } }) },
   )
-  // The signer's pair, either half replaced, the relay's pair or another agent's pair.
-  pure val SIGNERS: Set[Keys] = Set(INVITER, { sign: 1, box: RELAYS_OWN }, { sign: RELAYS_OWN, box: 1 }, RELAYS, TRUE_KEYS.get("b"))
-
   // The relay answers the new computer's poll with "approved" and an approval of its choice.
   // A signature by the inviting agent is one only over a statement that it signed.
   action relayHandsAnApproval = {
@@ -330,7 +340,7 @@ module joining {
       status' = if (ok) "joined" else "refused",
       pins' = if (ok) pinsOf(a) else pins,
       joinedBy' = if (ok) st else joinedBy,
-      join' = join, newKeys' = newKeys, asked' = asked, holdersKeys' = holdersKeys,
+      join' = join, newKeys' = newKeys, asked' = asked, holdersKeys' = holdersKeys, sealedFor' = sealedFor,
       inviterUnchanged,
       relayRead' = relayRead, proofs' = proofs, lineRanOut' = lineRanOut, relayHasTheLine' = relayHasTheLine,
     }
@@ -343,7 +353,7 @@ module joining {
     all {
       status == "waiting",
       status' = answer,
-      join' = join, newKeys' = newKeys, asked' = asked, holdersKeys' = holdersKeys, pins' = pins, joinedBy' = joinedBy,
+      join' = join, newKeys' = newKeys, asked' = asked, holdersKeys' = holdersKeys, sealedFor' = sealedFor, pins' = pins, joinedBy' = joinedBy,
       inviterUnchanged,
       relayRead' = relayRead, proofs' = proofs, lineRanOut' = lineRanOut, relayHasTheLine' = relayHasTheLine,
     }
@@ -441,9 +451,16 @@ module joining {
     status == "joined" implies not(declined.contains(join)),
   }
 
+  // P-25: check both components before sending, even on a retry.
+  val checksBeforeSending = and {
+    SIGNERS.forall(k => inviterKeys(LINE, k) == (if (k == INVITER) INVITER else NO_KEYS)),
+    sealedFor == (if (asked == 0) Set() else Set(INVITER)),
+  }
+
   // P-24: with an authentic, confidential line the inviter pins only the
   // requested pair. Once published it is present even without a relay reply.
   val authenticatedPairs = and {
+    checksBeforeSending,
     inviterPins.forall(e => and {
       e.address == "n",
       e.keys == prepared.keys,
@@ -462,6 +479,7 @@ module joining {
   }
 
   val allRules = and {
+    checksBeforeSending,
     not(relayHasTheLine) implies authenticatedPairs,
     joinedOnlyByTheLinesMachine,
     approvedOnlyTheLineHolder,

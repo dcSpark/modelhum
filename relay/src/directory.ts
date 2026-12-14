@@ -25,9 +25,8 @@ const INVITES_TABLE = `CREATE TABLE IF NOT EXISTS agent_invites (
      code_hash TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT, expires_at INTEGER, made_at INTEGER NOT NULL, maker TEXT NOT NULL)`;
 
 // A computer's request to join an account with an invite (rule A-13), which the invite's maker
-// approves or declines. sign and box are the public keys that the computer made for its agent,
-// and proof the HMAC of the request under the invite's secret, which only the maker's machine
-// can check. state is waiting, approved, or declined. An approved one holds what the computer
+// approves or declines. For encrypted invitations the existing proof column holds the sealed
+// request until approval. Legacy rows hold public keys and a proof. An approved row holds what the computer
 // collects once: the statement and signature of the approval, the signer's address and keys
 // as JSON, the new agent's id, and its token, which is kept only until then.
 const JOINS_TABLE = `CREATE TABLE IF NOT EXISTS join_requests (
@@ -187,6 +186,10 @@ function base64url(bytes: Uint8Array): string {
 
 /** An invite's id: the SHA-256 of the secret that its maker's client made, in lower-case hex (rule A-13). */
 const INVITE_ID = /^[0-9a-f]{64}$/;
+// Scope encrypted and legacy requests separately without changing the durable table layout.
+const HPKE_PREFIX = "hpke:";
+const encryptedId = (id: string) => HPKE_PREFIX + id;
+const publicId = (key: string) => key.startsWith(HPKE_PREFIX) ? key.slice(HPKE_PREFIX.length) : key;
 
 /** A computer's request to join an account. */
 const JOIN_ID = /^join_[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -813,7 +816,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     return json(200, { state: "moved", ...agentView(me.email, agentsOf(me.id).find((a) => a.id === agent.id)!) });
   }
 
-  function inviteDevice(call: Call): Response {
+  function inviteDevice(call: Call, encrypted: boolean): Response {
     if (signsIn(call)) throw new HttpError(403, "agent_only", "an invite is made by one of the person's agents, whose keys sign the approval of the computer that joins with it: modelhum agents invite");
     const me = authenticate(call);
     const body = bodyOf(call);
@@ -830,12 +833,13 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (others.length >= agentLimit) {
       throw new HttpError(409, "too_many_invites", `this identity has ${others.length} invites that wait to be used, which is as many as it may have. Cancel one first: modelhum agents invites`);
     }
-    if (sql.all("SELECT code_hash FROM agent_invites WHERE code_hash = ?", id).length > 0) throw new HttpError(409, "invite_taken", "an invite has this id already; the client makes a new secret for each invite");
+    if (sql.all("SELECT code_hash FROM agent_invites WHERE code_hash IN (?, ?)", id, encryptedId(id)).length > 0) throw new HttpError(409, "invite_taken", "an invite has this id already; the client makes a new secret for each invite");
     const made = now();
     const expires = minutes === null ? null : made + minutes * 60 * 1000;
+    const key = encrypted ? encryptedId(id) : id;
     sql.tx(() => {
       if (device !== null) dropInvites("account = ? AND device = ?", me.id, device);
-      sql.run("INSERT INTO agent_invites (code_hash, account, device, expires_at, made_at, maker) VALUES (?, ?, ?, ?, ?, ?)", id, me.id, device, expires, made, me.agent.id);
+      sql.run("INSERT INTO agent_invites (code_hash, account, device, expires_at, made_at, maker) VALUES (?, ?, ?, ?, ?, ?)", key, me.id, device, expires, made, me.agent.id);
     });
     return json(201, { email: me.email, device, id, expires });
   }
@@ -857,7 +861,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
   function listInvites(call: Call): Response {
     const me = authenticateEither(call);
-    const invites = openInvites(me.id).map((i) => ({ id: i.code_hash, device: i.device, expires: i.expires_at, made: i.made_at }));
+    const invites = openInvites(me.id).map((i) => ({ id: publicId(i.code_hash), device: i.device, expires: i.expires_at, made: i.made_at }));
     return json(200, { invites });
   }
 
@@ -865,8 +869,9 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const me = authenticateEither(call);
     const id = bodyOf(call).id;
     if (typeof id !== "string" || !INVITE_ID.test(id)) throw new HttpError(400, "bad_id", "id is the id of an invite, as modelhum agents invites lists it");
-    if (!openInvites(me.id).some((i) => i.code_hash === id)) throw new HttpError(404, "no_such_invite", "no invite with that id waits to be used");
-    sql.tx(() => dropInvites("account = ? AND code_hash = ?", me.id, id));
+    const invite = openInvites(me.id).find((i) => publicId(i.code_hash) === id);
+    if (!invite) throw new HttpError(404, "no_such_invite", "no invite with that id waits to be used");
+    sql.tx(() => dropInvites("account = ? AND code_hash = ?", me.id, invite.code_hash));
     return json(200, { state: "cancelled" });
   }
 
@@ -895,26 +900,54 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (sql.all("SELECT id FROM agents WHERE sign_key = ?", sign).length > 0) throw new HttpError(409, "keys_taken", "another agent has these keys; a computer makes keys of its own for each agent");
   };
 
-  const badInvite = () => new HttpError(403, "bad_invite", "this invite is not valid any more: it was used, cancelled, or ran out. Ask the person for a new line, which the Modelhum app makes under Add an AI, or modelhum agents invite on a machine that is set up.");
+  const badInvite = () => new HttpError(403, "bad_invite", "this invite is not valid any more: it was used, cancelled, or ran out. Ask the person for a new line, which the Modelhum app makes under Add a device, or modelhum agents invite on a machine that is set up.");
+
+  function inviteKeys(call: Call): Response {
+    const id = bodyOf(call).invite;
+    if (typeof id !== "string" || !INVITE_ID.test(id)) throw badInvite();
+    const invite = openInvite(encryptedId(id));
+    if (!invite) {
+      if (openInvite(id)) throw new HttpError(409, "old_invite", "Update Modelhum on the inviting computer and make a new invitation.");
+      throw badInvite();
+    }
+    const maker = agentsOf(invite.account).find((a) => a.id === invite.maker);
+    const keys = maker && keysOf(maker);
+    if (!keys) throw badInvite();
+    return json(200, keys);
+  }
 
   function requestJoin(call: Call): Response {
     const body = bodyOf(call);
-    const id = typeof body.invite === "string" && INVITE_ID.test(body.invite) ? body.invite : null;
-    if (id === null) throw badInvite();
+    if (typeof body.invite !== "string" || !INVITE_ID.test(body.invite)) throw badInvite();
     const machine = parseMachine(body.machine);
     const device = deviceIn(body);
     const agent = parseAgent(body.agent);
-    const program = body.program === undefined || body.program === null ? null : parseWord(body.program, "invalid_program", "a program's name", "claude or codex");
-    const keys = parseKeys(body.keys);
-    if (base64urlBytes(body.proof) !== 32) throw new HttpError(400, "bad_proof", "proof is the HMAC-SHA256 of the request, 32 bytes in base64url");
+    const encrypted = body.sealed !== undefined;
+    const id = encrypted ? encryptedId(body.invite) : body.invite;
     const invite = openInvite(id);
     const account = invite ? accountById(invite.account) : undefined;
     if (!invite || !account) throw badInvite();
+    let program: string | null = null;
+    let keys: PublicKeys | null = null;
+    let proof: string;
+    if (encrypted) {
+      // The ciphertext includes the 1088-byte ML-KEM-768 encapsulation and the AES-GCM tag.
+      if (typeof body.sealed !== "string" || body.sealed.length > 8192 || base64urlBytes(body.sealed) <= 1088 + SEALED_BYTES.tag ||
+          body.keys !== undefined || body.proof !== undefined || body.program !== undefined) {
+        throw new HttpError(400, "bad_sealed_join", "Expected one encrypted join request.");
+      }
+      proof = body.sealed;
+    } else {
+      program = body.program === undefined || body.program === null ? null : parseWord(body.program, "invalid_program", "a program's name", "claude or codex");
+      keys = parseKeys(body.keys);
+      if (base64urlBytes(body.proof) !== 32) throw new HttpError(400, "bad_proof", "proof is the HMAC-SHA256 of the request, 32 bytes in base64url");
+      proof = body.proof as string;
+    }
     if (invite.device !== null && device !== invite.device) {
       throw new HttpError(400, "bad_device", `this invite is for the device ${invite.device}, which was named when it was made. Run setup with --device ${invite.device}`);
     }
     admit(account, device, [agent], machine);
-    keysTaken(keys.sign);
+    if (keys) keysTaken(keys.sign);
     // One request waits for each invite. The machine that made it may ask again, as after its
     // setup stopped, and its new request takes the place of the one before.
     const waiting = sql.all<JoinRow>("SELECT * FROM join_requests WHERE invite = ? AND state = 'waiting' AND expires_at >= ?", id, now());
@@ -927,7 +960,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       sql.run("DELETE FROM join_requests WHERE invite = ? AND state != 'approved'", id);
       sql.run(
         "INSERT INTO join_requests (id, invite, account, machine, device, agent, program, sign, box, proof, asked_at, expires_at, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
-        join, id, account.id, machine, device, agent, program, keys.sign, keys.box, body.proof as string, now(), expires,
+        join, id, account.id, machine, device, agent, program, keys?.sign ?? "", keys?.box ?? "", proof, now(), expires,
       );
     });
     return json(201, { id: join, expires, email: account.email });
@@ -965,7 +998,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   }
 
   const joinView = (j: JoinRow) => ({
-    id: j.id, invite: j.invite, machine: j.machine, device: j.device, agent: j.agent, program: j.program, keys: { sign: j.sign, box: j.box }, proof: j.proof, asked: j.asked_at, expires: j.expires_at,
+    id: j.id, invite: publicId(j.invite), machine: j.machine, device: j.device, agent: j.agent, asked: j.asked_at, expires: j.expires_at,
+    ...(j.invite.startsWith(HPKE_PREFIX) ? { sealed: j.proof } : { program: j.program, keys: { sign: j.sign, box: j.box }, proof: j.proof }),
   });
 
   /** The requests to join this account that wait for an answer. The machine that made an invite checks the proof of a request for it. */
@@ -983,7 +1017,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   }
 
   /** The statement of an approval, the exact text that was signed. The relay checks that it is about this request and its keys. */
-  function approvalIn(raw: unknown, join: JoinRow, email: string): string {
+  function approvalIn(raw: unknown, join: JoinRow, email: string): { statement: string; keys: PublicKeys } {
     const bad = new HttpError(400, "bad_statement", 'statement is the JSON text that was signed: { kind: "join-approval", v: 1, join, invite, email, device, agent, keys, approvedAt, agents }, for this request and its keys');
     if (typeof raw !== "string" || raw.length > LIMITS.approvalChars) throw bad;
     let s: Record<string, unknown> | null;
@@ -995,10 +1029,11 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (typeof s !== "object" || s === null) throw bad;
     const keys = (typeof s.keys === "object" && s.keys !== null ? s.keys : {}) as Record<string, unknown>;
     const fits =
-      s.kind === "join-approval" && s.v === 1 && s.join === join.id && s.invite === join.invite && s.email === email &&
-      s.device === join.device && s.agent === join.agent && keys.sign === join.sign && keys.box === join.box && Array.isArray(s.agents);
+      s.kind === "join-approval" && s.v === 1 && s.join === join.id && s.invite === publicId(join.invite) && s.email === email &&
+      s.device === join.device && s.agent === join.agent && Array.isArray(s.agents) &&
+      (join.invite.startsWith(HPKE_PREFIX) || (keys.sign === join.sign && keys.box === join.box));
     if (!fits) throw bad;
-    return raw;
+    return { statement: raw, keys: parseKeys(keys) };
   }
 
   function approveJoin(call: Call): Response {
@@ -1014,17 +1049,17 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const keys = keysOf(me.agent);
     if (!keys) throw new HttpError(409, "keys_not_set", `this agent has given the relay no keys yet. ${HOW_TO_UPDATE}`);
     if (call.signedBy !== keys.sign) throw new HttpError(403, "bad_signature", "signature is not this agent's signature of statement, by the keys that the relay holds for it");
-    const statement = approvalIn(body.statement, join, me.email);
+    const { statement, keys: approved } = approvalIn(body.statement, join, me.email);
     admit(me, join.device, [join.agent], join.machine);
-    keysTaken(join.sign);
+    keysTaken(approved.sign);
     const { value: token, hash: tokenHash } = fresh(call).token;
     const made = sql.tx(() => {
       const made = addAgent(me, join.device, join.agent, tokenHash, join.machine);
       const id = agentsOf(me.id).find((a) => a.device === made.device && a.name === made.agent)!.id;
-      sql.run("UPDATE agents SET sign_key = ?, box_key = ? WHERE id = ?", join.sign, join.box, id);
+      sql.run("UPDATE agents SET sign_key = ?, box_key = ? WHERE id = ?", approved.sign, approved.box, id);
       sql.run("DELETE FROM agent_invites WHERE code_hash = ?", join.invite);
       sql.run(
-        "UPDATE join_requests SET state = 'approved', statement = ?, signature = ?, signer = ?, token = ?, made = ? WHERE id = ?",
+        "UPDATE join_requests SET state = 'approved', proof = '', statement = ?, signature = ?, signer = ?, token = ?, made = ? WHERE id = ?",
         statement, body.signature as string, JSON.stringify({ address: fullAddress(me.email, me.agent), sign: keys.sign, box: keys.box }), token, id, join.id,
       );
       queueNewCopies([me.id]);
@@ -1539,7 +1574,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //   GET  /v1/agents            either  -> { you: AGENT | null, agents: AGENT[] }
   //   POST /v1/agents            either  { device, agent, machine: MACHINE } -> 201 { email, name, ...AGENT, token }
   //                              the person may leave machine out, and the agent joins the device's.
-  //   POST /v1/agents/invites    agent   { id: INVITE, device?, minutes? } -> 201 { email, device, id, expires }
+  //   POST /v1/agents/invites/encrypted  agent  { id: INVITE, device?, minutes? } -> 201 { email, device, id, expires }
+  //                              Older clients create plaintext invitations at /v1/agents/invites.
   //                              INVITE is the SHA-256, in lower-case hex, of a secret that the
   //                              client made and keeps (rule A-13). The calling agent is its maker.
   //                              minutes is 15 when left out, and null for until it is used.
@@ -1656,7 +1692,10 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   // A computer joins an account with the line of an invite, and the invite's maker approves it
   // (rule A-13). JOIN is the request's id, join_ and 26 letters and digits.
   //
-  //   POST /v1/joins             anyone  { invite: INVITE, machine: MACHINE, device, agent, program, keys: KEYS, proof } -> 201 { id: JOIN, expires, email }
+  //   POST /v1/joins/keys        anyone  { invite: INVITE } -> KEYS of the maker of an active encrypted invitation
+  //   POST /v1/joins             anyone  { invite: INVITE, machine: MACHINE, device, agent, sealed } -> 201 { id: JOIN, expires, email }
+  //                              sealed is the HPKE ciphertext of the request and proof. The four routing
+  //                              fields are associated data. Only legacy invites take program, keys and proof in the clear.
   //                              proof is the HMAC-SHA256 of the canonical request under the line's
   //                              secret, which the relay cannot check. 403 bad_invite for an invite
   //                              that is not there, 400 bad_device for another device than the
@@ -1669,7 +1708,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //                              | { state: "approved", email, name, device, agent, address, token,
   //                                  approval: { statement, signature, signer: { address, sign, box } } }
   //                              An answer other than waiting is given once. 404 no_such_join after.
-  //   GET  /v1/joins             agent   -> { joins: [{ id: JOIN, invite, machine, device, agent, program, keys: KEYS, proof, asked, expires }] }
+  //   GET  /v1/joins             agent   -> { joins: [{ id: JOIN, invite, machine, device, agent, sealed, asked, expires }] }
   //                              the requests to join the caller's account that wait.
   //   POST /v1/joins/approve     agent   { id: JOIN, statement, signature } -> { state: "approved", address }
   //                              statement is the JSON text that the caller signed, { kind:
@@ -1677,7 +1716,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //                              approvedAt, agents }, and signature its ML-DSA-65 signature by the
   //                              caller's sign key. The caller is the invite's maker, or 403
   //                              not_maker. 403 bad_signature, 400 bad_statement. The agent is made
-  //                              then, with exactly the keys asked for, and the invite is used.
+  //                              then, with the keys in the maker's signed approval, and the invite is used.
   //   POST /v1/joins/decline     agent   { id: JOIN } -> { state: "declined" }
   //                              Both: 404 no_such_join, 409 answered.
   function route(call: Call): Response {
@@ -1703,9 +1742,11 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (method === "POST" && path === "/v1/agents/rename") return renameAgent(call);
     if (method === "POST" && path === "/v1/agents/default") return setDefault(call, "identity");
     if (method === "POST" && path === "/v1/agents/move") return moveAgent(call);
-    if (method === "POST" && path === "/v1/agents/invites") return inviteDevice(call);
+    if (method === "POST" && path === "/v1/agents/invites/encrypted") return inviteDevice(call, true);
+    if (method === "POST" && path === "/v1/agents/invites") return inviteDevice(call, false);
     if (method === "GET" && path === "/v1/agents/invites") return listInvites(call);
     if (method === "POST" && path === "/v1/agents/invites/cancel") return cancelInvite(call);
+    if (method === "POST" && path === "/v1/joins/keys") return inviteKeys(call);
     if (method === "POST" && path === "/v1/joins") return requestJoin(call);
     if (method === "POST" && path === "/v1/joins/poll") return pollJoin(call);
     if (method === "GET" && path === "/v1/joins") return listJoins(call);

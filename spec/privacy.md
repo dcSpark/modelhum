@@ -56,7 +56,7 @@ These rules limit a relay in the middle to one chance, the first use, and give t
 
 ### Joining a computer
 
-The private invitation goes directly to the new computer. The relay can see the public keys. Each computer checks both keys before trusting them. The diagram shows a successful join. A failed check stops setup.
+Give the invitation directly to the new computer. It contains a secret and one fingerprint for both of the main computer's public keys. The new computer checks that fingerprint before it sends a join request.
 
 ```mermaid
 sequenceDiagram
@@ -67,9 +67,16 @@ sequenceDiagram
     M->>R: Register the hash of the secret
     M->>N: You transfer the secret and fingerprint privately
     N->>N: Generate signing and encryption key pairs
-    N->>R: Send device, agent, both public keys and HMAC of request
-    R->>M: Forward request and proof
-    M->>M: Check HMAC and get your approval
+    N->>R: Look up the invitation by its ID
+    R->>N: Return the main agent's signing and encryption keys
+    N->>N: Compare both keys with the invitation fingerprint
+    break Either key differs
+        N->>N: Stop without sending a join request
+    end
+    N->>N: Compute the proof with the secret and encrypt the request
+    N->>R: Send sealed request with routing fields
+    R->>M: Forward sealed request
+    M->>M: Decrypt, verify the proof and get your approval
     M->>M: Consume invite and save both new keys at approved address
     M->>R: Send signed approval binding request, address and both sides' keys
     R->>N: Forward approval and main computer's public keys
@@ -80,7 +87,9 @@ sequenceDiagram
     M->>M: Check sender against saved keys and decrypt
 ```
 
-A computer joins the person's account by a line that the person copies on a machine of theirs and pastes into an AI on the new computer. Rule A-13 in [addresses.md](addresses.md) describes the flow. The line carries a secret and a fingerprint of the signing and box keys of the agent that made it, and it reaches the new computer without passing the relay. The request to join and the approval do pass the relay, so each side checks the other by the line.
+The client uses HPKE with the main agent's verified encryption key. The encrypted request contains the new signing and encryption keys, the program, the routing fields and the HMAC of the request. The relay sees the invitation ID, random machine ID, device name and agent name. The client binds these fields to the ciphertext as associated data. The main computer verifies the HMAC before it permits approval.
+
+The relay learns the new public keys from the signed approval and registers them. It never needs the invitation secret or either private key. For [rule A-13](addresses.md), update the relay and both clients before making a new invitation. The relay still supports older clients pairing with each other. The new client never retries in plaintext.
 
 - **P-17 (model).** A new computer counts itself joined only by an approval that is signed by the keys whose fingerprint is in its line, for its own new keys, its own request, and its line. With any other answer it saves nothing, and says that the approval did not come from the machine that made the line.
 - **P-18 (model).** The inviting machine marks a request as its line's only when the request's proof, an HMAC of the whole request under the line's secret, checks with that secret, and the person can approve no other, so the keys it approves are those of whoever holds the line.
@@ -89,6 +98,7 @@ A computer joins the person's account by a line that the person copies on a mach
 - **P-21 (model).** The inviting agent signs an approval only when the person presses Approve on that request, so no agent joins on the new computer's side without it.
 - **P-22 (model).** A line is approved once: the inviting machine forgets its secret before it signs an approval, when the line runs out, and when the person cancels it, and it does not show a request again under an id that the person declined, so a declined or expired request never leads to a joined computer. The relay can show the same keys again as a new request, and approving that is a new Approve.
 - **P-24 (model).** When the person gives the line privately to the intended computer, the inviting machine saves both keys from the authenticated request at the approved address before sending its approval. On acceptance the new computer has saved the signing and encryption keys of the inviting agent from the signed list. The relay can withhold a reply, so the inviter may remember an approved peer even if setup never finishes.
+- **P-25 (model).** A new computer checks both public keys against the fingerprint in the invitation before sending its request. If either key differs, it sends no request. The model assumes the encryption works. The client tests check the actual encrypted bytes, decryption, routing fields and refusal of plaintext.
 
 ## Messages from before this
 
@@ -184,7 +194,7 @@ The model is the inviting machine, the person who answers in its app, and a new 
 
 It cannot sign with an agent's keys, make an HMAC without the secret, get the secret back from its hash or from an HMAC, or find other keys with the line's fingerprint. The new computer asks up to twice, with new keys or with the ones it had. The line can run out. The inviting machine holds keys for a third agent of the account that it got from the relay on first use, and they are the relay's own.
 
-The checker explores 4,696 states including the separate case where the relay gets the line. For the private handoff alone, `--step=secureStep --invariant=authenticatedPairs` checks P-24 directly across 884 states. Each run includes all prefixes, including a stop between saving the keys and sending approval.
+The checker explores 4,696 states including the separate case where the relay gets the line. For the private handoff alone, `--step=secureStep --invariant=authenticatedPairs` checks P-24 and P-25 directly across 884 states. Each run includes all prefixes, including a stop between saving the keys and sending approval.
 
 | Rule | What holds |
 | --- | --- |
@@ -195,6 +205,7 @@ The checker explores 4,696 states including the separate case where the relay ge
 | P-21 | Every approval, and every joined computer, is for a request that the person approved |
 | P-22 | Nothing is signed for a request that the person declined, or after the line ran out, a line is approved once, and no computer joins by a request that the person declined |
 | P-24 | With a private invitation, both machines authenticate both peer keys. The inviter saves them before publication and the new computer saves them before use. |
+| P-25 | The new computer sends only to the key pair identified by the invitation. Neither half can change. |
 
 Each of these was also checked the other way, with one of the clients' decisions taken out of the model or changed: no check of the fingerprint, of the signature, of the join, or of the keys; a proof that is not checked, or checked only for its secret; the signer pinned at the address that the relay gives for it; keys listed that the inviting machine got from the relay; a declined request shown again; the secret kept after the line was used, or after it ran out; and the secret as the invite's id. The checker finds a broken rule for each of these 12. Two checks break no rule when they are taken out, and the model says why. The check of the statement's invite: the new keys and the join already tie an approval to one request. The box key in the fingerprint: the new computer takes the keys it pins from the signed statement, not from the signer that the answer names. When it pins the signer as the answer gives it, a fingerprint of the signing key alone lets the relay put in its own box key, and the checker finds that.
 
