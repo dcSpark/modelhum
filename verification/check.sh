@@ -16,15 +16,7 @@ if grep -En "$forbidden" *.dfy */*.dfy; then
   echo 'Review the proof. Assumptions, includes and verifier attributes are prohibited.' >&2
   exit 1
 fi
-node --input-type=module <<'CHECK'
-import { readFileSync } from "node:fs";
-import assert from "node:assert/strict";
-const read = path => readFileSync(path,"utf8");
-const specs = read("../spec/privacy.md") + "\n" + read("../spec/addresses.md") + "\n" + read("../spec/scale.md");
-const rules = Array.from(specs.matchAll(/^- \*\*([APS]-\d+)\b/gm),m => m[1]);
-assert(rules.length > 0);
-assert.deepEqual(new Set(read("coverage.md").match(/\b[APS]-\d+\b/g)),new Set(rules));
-CHECK
+python3 claims.py
 for dir in */; do
   proofs=("$dir"*.dfy)
   if (( ${#proofs[@]} )); then

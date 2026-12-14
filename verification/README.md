@@ -128,7 +128,7 @@ following the old timeout rule or external removal of live markers is covered.
 A process killed during staging can leave an unpublished empty marker in a private
 temporary directory. It holds no credentials and does not own the lock.
 
-[Coverage by rule](coverage.md) lists every numbered privacy and address rule, the applicable results and the remaining limits.
+[Coverage by rule](coverage.md) lists every numbered privacy, address and scale rule. [The proof index](claims.md) links all Quint rules, the three stronger claims and the TLA+ invariants to their corresponding Dafny results and limits.
 
 [The byte-level model](wire/README.md) supplies a parsing and field binding
 proof for canonical client documents. [The directory model](directory/README.md)
