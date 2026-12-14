@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { test } from "node:test";
-import { approvable, canonical, checkApproval, checkProof, fingerprint, inviteId, listedAgents, parseToken, pinsOf, proofOf, requestOf, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type KnownAgent } from "../client/src/join.ts";
+import { openJoin, sealJoin, approvable, canonical, checkApproval, checkProof, fingerprint, inviteId, listedAgents, parseToken, pinsOf, proofOf, requestOf, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type KnownAgent } from "../client/src/join.ts";
 import { newAgentKeys, publicKeysOf, type AgentKeys } from "../client/src/seal.ts";
 import type { Pin } from "../client/src/trust.ts";
 
@@ -45,6 +45,47 @@ test("A-13: canonical JSON sorts every object's keys and has no spaces", () => {
 });
 
 const ask = { machine: "machine-1", device: "grok-vm", agent: "grok", program: "grok" };
+
+test("P-25: only the verified inviter opens the request with its original routing fields", () => {
+  const maker = newAgentKeys();
+  const other = newAgentKeys();
+  const keys = publicKeysOf(maker);
+  const line = parseToken(tokenOf(newSecret(), fingerprint(keys)))!;
+  const r = requestOf(line, ask, publicKeysOf(other));
+  const post = sealJoin(line, keys, r);
+  assert.deepEqual(Object.keys(post).sort(), ["agent", "device", "invite", "machine", "sealed"]);
+  assert.deepEqual(openJoin(maker, post, post.sealed), { ...r, proof: proofOf(line.secret, r) });
+  assert.notEqual(post.sealed, sealJoin(line, keys, r).sealed);
+  assert.equal(openJoin(other, post, post.sealed), null);
+  for (const field of ["machine", "device", "agent", "invite"] as const) {
+    assert.equal(openJoin(maker, { ...post, [field]: "changed" }, post.sealed), null);
+  }
+  for (const part of ["sign", "box"] as const) {
+    assert.throws(() => sealJoin(line, { ...keys, [part]: other[part].public }, r), /invitation/);
+  }
+  const changed = Buffer.from(post.sealed, "base64url");
+  changed[changed.length - 1] = changed[changed.length - 1]! ^ 1;
+  for (const invalid of [changed.toString("base64url"), post.sealed.slice(1), "", null, "a".repeat(8193)]) {
+    assert.equal(openJoin(maker, post, invalid), null);
+  }
+});
+
+test("P-25: sealed requests have one length for all programs and valid name lengths", () => {
+  const maker = newAgentKeys();
+  const keys = publicKeysOf(maker);
+  const line = parseToken(tokenOf(newSecret(), fingerprint(keys)))!;
+  const sizes = new Set<number>();
+  for (const program of [null, "codex", "claude", "grok", "hermes", "antigravity", "x".repeat(24)]) {
+    for (const name of ["a", "z".repeat(24)]) {
+      const r = requestOf(line, { device: name, agent: name, program, machine: "m".repeat(64) }, publicKeysOf(newAgentKeys()));
+      const post = sealJoin(line, keys, r);
+      sizes.add(post.sealed.length);
+      assert.ok(post.sealed.length <= 8192);
+      assert.deepEqual(openJoin(maker, post, post.sealed), { ...r, proof: proofOf(line.secret, r) });
+    }
+  }
+  assert.equal(sizes.size, 1);
+});
 
 test("P-18: a request's proof checks only with the line's secret and for the request as it was made", () => {
   const secret = newSecret();

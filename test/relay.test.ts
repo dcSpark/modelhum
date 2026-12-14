@@ -981,6 +981,26 @@ test("long-poll: mail for one agent does not end another agent's wait", async ()
   assert.equal(relay.waiting(), 0);
 });
 
+test("P-25: only an active encrypted invite returns the maker's two public keys", async () => {
+  const { call, join, tick } = start();
+  const maker = await join("maker@acme.test");
+  const keys = publicKeysOf(machines.get(maker)!);
+  const lookup = (invite: string) => call("POST", "/v1/joins/keys", { body: { invite } });
+  const legacy = await invite(call, maker);
+  assert.equal((await lookup(legacy.id)).body.error, "old_invite");
+  const id = inviteId(newSecret());
+  const create = () => call("POST", "/v1/agents/invites/encrypted", { token: maker, body: { id } });
+  assert.equal((await lookup(id)).body.error, "bad_invite");
+  assert.equal((await create()).status, 201);
+  assert.deepEqual((await lookup(id)).body, keys);
+  assert.equal((await call("POST", "/v1/agents/invites", { token: maker, body: { id } })).body.error, "invite_taken");
+  assert.equal((await call("POST", "/v1/agents/invites/cancel", { token: maker, body: { id } })).status, 200);
+  assert.equal((await lookup(id)).body.error, "bad_invite");
+  assert.equal((await create()).status, 201);
+  tick(LIMITS.inviteMinutes * 60_000 + 1);
+  assert.equal((await lookup(id)).body.error, "bad_invite");
+});
+
 test("A-13: a computer asks to join with an invite, and the invite's maker approves it with a statement signed by its own keys", async () => {
   const sql = sqliteSql(":memory:");
   // A computer that joins needs no join code: the invite and the approval stand in for it.
