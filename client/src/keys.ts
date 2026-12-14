@@ -79,10 +79,13 @@ function writePins(own: Pins, pins: Pins): void {
  * the lock.
  */
 export async function updatePins(change: (pins: Pins) => Pins): Promise<void> {
-  await locked(async () => {
-    const own = ownPins(loadStored());
-    writePins(own, change(pinsWith(own, readPins())));
-  });
+  await locked(async () => updatePinsLocked(change));
+}
+
+/** Caller holds the config lock until the associated enrollment is saved. */
+export function updatePinsLocked(change: (pins: Pins) => Pins): void {
+  const own = ownPins(loadStored());
+  writePins(own, change(pinsWith(own, readPins())));
 }
 
 type LookUp = { do: "look up"; keys: PublicKeys };

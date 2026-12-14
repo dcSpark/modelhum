@@ -851,7 +851,7 @@ function JoinLine({ join }: { join: JoinRequest }) {
             </>
           )}
         </span>
-        {join.verified === false && <span className="small warn as-written">This request does not match the line you made, so it may not be your AI.</span>}
+        {join.verified === false && <span className="small warn as-written">Modelhum could not verify this request. Decline it. If you recognize this computer, send a new invitation.</span>}
         {join.verified === null && <span className="small secondary">Approve it on the computer that made the line.</span>}
       </div>
       {join.verified !== null && (
