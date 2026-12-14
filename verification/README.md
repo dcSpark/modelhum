@@ -157,6 +157,26 @@ properties honest clients can enforce locally.
 | [ApplicationExample](Admission.dfy) | A signed request from an external agent and a matching approval produce the requested seat. |
 | [RoomExample](Witnesses.dfy) | Two members can appear in a signed room that a client adopts and uses to broadcast. |
 
+## Setup and software updates
+
+[Onboarding](local/Onboarding.dfy) follows file checks, program selection,
+rejection, timeout, retry and later additions. The reference flow starts
+with no prior install. It treats approval as the person's decision, assumes
+the version barrier works and requires a skill provider for each program.
+[HiddenBrowserSelection](local/Onboarding.dfy) proves why the client cannot
+infer that decision from the polling reply alone. [MissingSkill](local/Onboarding.dfy)
+shows where a plugin, existing copy or other provider is needed.
+
+[Release](local/Release.dfy) checks update scheduling, including a preference
+change or a second look between the first check and the lock. Turning updates
+off prevents a new automatic start. It does not cancel a running installer.
+[The source check](local/source.mjs) reads the two look intervals, translates
+the scheduling guards, and checks the relative order of selected installer
+statements on each platform. The update proof assumes the client runs the
+intended installer. A successful exit and a version string cannot prove
+installation of an authentic release. The bundle condition applies when a
+bundle is required. A command-line-only installation needs no app.
+
 ## Mail delivery
 
 The [reference service](service/) has separate checks for routing, directory copies,
@@ -275,7 +295,7 @@ The script verifies each proof family, then verifies and compiles the main trace
 statements and verifier attributes. [vectors.py](vectors.py) calls the compiled
 Dafny policies. [replay.mjs](replay.mjs) compares 8,112 cases with the client,
 including the real invitation fingerprint check. These comparisons are finite.
-[mutations.py](mutations.py) weakens eighteen proof conditions in temporary copies and ten TypeScript expressions in memory. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
+[mutations.py](mutations.py) weakens eighteen proof conditions in temporary copies and eleven TypeScript expressions in memory. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
 
 Run one proof during development with
 

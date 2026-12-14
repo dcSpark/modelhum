@@ -62,6 +62,7 @@ for name, before, after, proof in cases:
 source_tests = [
     (".", ["SourceStart", "SourceKeyMatch", "SourceSignedRequestId", "SourceSight", "SourceSender"]),
     ("wire", ["KeyDocUnique", "ApprovalDocUnique"]),
+    ("local", ["SourceAutoUpdate"]),
     ("groups", ["SourceWake"]),
     ("service", ["SourceReply"]),
     ("authority", ["SourceRelease"]),
