@@ -732,3 +732,59 @@ boolCheck("RoomInstruction",groupLevel,{
   current:"verifiedRoomTrust(end?.trust, verified.current, config.email, pins)",
   original:"verifiedRoomTrust(end?.trust, epochEntry.body, config.email, pins)"
 }, "current && original");
+
+const ownSeat = fn(rooms,"hasOwnKeys").statements[0];
+assert(ts.isReturnStatement(ownSeat));
+prove("OwnKeys","applicant: Pair, member: Pair",lower(ownSeat.expression,{
+  "member.sign":"member.sign", "member.box":"member.box",
+  "config.keys.sign.public":"applicant.sign","config.keys.box.public":"applicant.box",
+}),"AcceptKeys(member,applicant)");
+const saveSeat = fn(rooms,"saveJoinedEnd");
+const rejectSeat = only(saveSeat.statements.filter(n=>ts.isIfStatement(n) &&
+  n.expression.getText().includes("memberKey(m)")), "signed seat");
+assert(ts.isThrowStatement(rejectSeat.thenStatement.statements[0]));
+assert(rejectSeat.end < variable(saveSeat,"seq").pos);
+assert.equal(variable(saveSeat,"expected").getText(),"memberKey({ address: fullAddress(config), seat: opts.seat })");
+const membershipTest = rejectSeat.expression.operand;
+assert.equal(membershipTest.expression.getText(),"verified.current.members.some");
+boolCheck("SameSeat",membershipTest.arguments[0].body,{
+  exact:"memberKey(m) === expected", pair:"hasOwnKeys(m, config)",
+},"exact && pair");
+const checkedRequest = fn(rooms,"requestGrant");
+assert.equal(checkedRequest.statements[0].thenStatement.getText(),"return undefined;");
+boolCheck("SignedRequestId",checkedRequest.statements[0].expression,{
+  form:"req?.body", changed:"req.id !== req.body.id", moved:"req.room !== req.body.room",
+},"!form || changed || moved");
+const certified = checkedRequest.statements[2].expression;
+assert.equal(certified.whenTrue.getText(),"grant");
+assert.equal(certified.whenFalse.getText(),"undefined");
+boolCheck("RequestGrant",certified.condition,{
+  found:"grant", signed:"verifyRoomJoinRequest(req, grant)",
+},"found && signed");
+const signedPetition = fn(file("rooms"),"verifyRoomJoinRequest").statements.at(-1);
+boolCheck("BothPetitionSignatures",signedPetition.expression,{
+  applicant:"signatureHolds(b.sign, bytes, req.signature)",
+  invite:"signatureHolds(grant.body.invitePub, bytes, req.inviteSignature)",
+},"applicant && invite");
+const applyGate = fn(rooms,"requireLiveGrant").statements[0];
+assert(ts.isThrowStatement(applyGate.thenStatement.statements[0]));
+prove("GrantTime","now: nat, expires: nat",lower(applyGate.expression,{
+  "grant.body.expiresAt":"expires","Date.now()":"now",
+}),"!(now < expires)");
+for (const [op,call] of [["approveRoomJoin","signMembership"],["joinRoomWithSeed","signMembership"],
+                         ["joinRoomWithSeed","signRoomJoinRequest"]]) {
+  const signer = nested(fn(rooms,op), n=>ts.isCallExpression(n) && n.expression.getText()===call,op+" "+call);
+  const statement = signer.parent.parent.parent;
+  const stmts = statement.parent.statements;
+  const i = stmts.indexOf(statement);
+  assert.equal(stmts[i-1].getText(),"requireLiveGrant(grant);");
+  assert.equal(stmts[i-2].getText(),"assertNotClosedRoom(verified.current, roomId);");
+}
+const ack = fn(rooms,"recordMembership").statements[0];
+assert(ts.isThrowStatement(ack.thenStatement.statements[0]));
+boolCheck("MembershipReply",ack.expression,{
+  wrongRoom:"res.room !== body.room", wrongEpoch:"res.epoch !== body.epoch",
+  wrongSize:"res.membersCount !== body.members.length", wrongMode:"res.mode !== body.policy.mode",
+  wrongClosure:"res.closesAt !== (body.closesAt ?? null)", integer:"Number.isSafeInteger(res.seq)",
+  behind:"res.seq < body.epoch",
+},"!(integer && !behind && !wrongRoom && !wrongEpoch && !wrongSize && !wrongMode && !wrongClosure)");

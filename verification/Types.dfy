@@ -12,7 +12,8 @@ datatype End = End(self: Peer, session: nat)
 datatype Mode = Direct | Mention | Coordinator | Pipeline
 datatype Role = Admin | Member | Coord
 datatype Action = Create | Promote | Add | Remove | Leave | Policy | Close
-datatype Grant = Grant(room: nat, issuer: Peer, token: nat, account: nat, role: Role, limit: nat)
+datatype Grant = Grant(room: nat, issuer: Peer, token: Key, account: nat, role: Role, limit: nat, expires: nat)
+datatype Petition = Petition(target: nat, nonce: nat, candidate: End, token: Key, askedAt: nat)
 datatype Deadline = Never | AtTime(at: real)
 datatype Change = Change(room: nat, action: Action, actor: Peer, subject: End,
                          roster: map<End,Role>, mode: Mode, openInvite: bool,
@@ -44,7 +45,9 @@ datatype Event =
   | Hold(p: Peer, mid: nat) | Dismiss(p: Peer, mid: nat, marked: bool, harness: bool)
   | ViewHistory(p: Peer, marked: bool, harness: bool, json: bool, terminal: bool)
   | Launch(letter: Letter, limits: Limits)
-  | Issue(grant: Grant) | SignChange(history: Chain, change: Change)
+  | Issue(grant: Grant) | GiveSeed(token: Key, channelId: nat, side: End)
+  | ApplyToRoom(form: Petition) | UseSeed(history: Chain, change: Change, token: Key)
+  | SignChange(history: Chain, change: Change)
   | Adopt(p: Peer, history: Chain)
   | Broadcast(post: RoomPost) | ReadRoom(post: RoomPost, side: End)
   | Notify(post: RoomPost, side: End, wake: Wake)

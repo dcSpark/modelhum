@@ -63,7 +63,15 @@ ghost predicate Enabled(t: Trace, e: Event) {
     case Dismiss(p,id,marked,harness) => Active(t,p) && Hold(p,id) in t && CanPutAway(marked,harness)
     case ViewHistory(p,marked,harness,json,terminal) => Active(t,p) && PersonView(marked,harness,json,terminal)
     case Launch(m,l) => CanLaunch(t,m,l)
-    case Issue(g) => Active(t,g.issuer)
+    case Issue(g) => Active(t,g.issuer) && g.token.Local? && g.limit > 0 &&
+      (forall n: nat :: n < |t| && t[n].Issue? ==> t[n].grant.token != g.token)
+    case GiveSeed(k,id,x) => Active(t,x.self) &&
+      (k.Foreign? || exists g: Grant :: Issue(g) in t && g.token == k && g.room == id)
+    case ApplyToRoom(q) => Active(t,q.candidate.self) &&
+      GiveSeed(q.token,q.target,q.candidate) in t &&
+      (forall n: nat :: n < |t| && t[n].ApplyToRoom? ==> t[n].form.nonce != q.nonce)
+    case UseSeed(h,c,k) => c.action == Add && c.subject.self == c.actor &&
+      SignChange(h,c) in t && GiveSeed(k,c.room,c.subject) in t
     case SignChange(h,c) => Active(t,c.actor)
     case Adopt(p,h) => MayAdopt(t,p,h)
     case Broadcast(post) => Current(t,post.writer.self,post.view) &&

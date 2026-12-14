@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { signInviteGrant, type SignedInviteGrant } from "../client/src/rooms.ts";
+import type { RoomJoinWire, RoomStateResponse } from "../client/src/room-client.ts";
+import { relayAndMachines } from "./harness.ts";
+import { lyingRelay } from "./lying-relay.ts";
+
+const { relay, machine } = relayAndMachines();
+const session = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "here" };
+
+async function room(t: TestContext, name: string) {
+  const admin = machine(name);
+  const guest = machine(name + "-guest");
+  const front = lyingRelay();
+  await front.start(relay.url);
+  t.after(() => front.stop());
+  await admin.ok(["setup", "--email", name + "@acme.test", "--relay", front.url], undefined, session);
+  await guest.ok(["setup", "--email", name + "@partner.test", "--relay", front.url], undefined, session);
+  const out = await admin.ok(["create-channel-here", "--mode", "mention"], undefined, session);
+  const match = /connect-to-channel (\S+) (thr_[0-9A-Z]{26}) --join ([\w-]{43})/.exec(out);
+  assert.ok(match);
+  const channel = match[2]!;
+  const path = "/v1/rooms/" + channel;
+  const joinArgs = ["connect-to-channel", match[1]!, channel, "--join", match[3]!];
+  const submit = async () => {
+    const output = await guest.ok(joinArgs, undefined, session);
+    return /rjn_[0-9A-Z]{26}/.exec(output)![0];
+  };
+  const approve = (id: string) => admin.run(["channel", "approve", channel, id], undefined, session);
+  return { admin, guest, front, channel, path, joinArgs, submit, approve };
+}
+
+for (const wait of [false, true]) {
+  test("the joining agent checks its signed membership after " + (wait ? "polling" : "submission"), async t => {
+    const { guest, front, channel, path, joinArgs } = await room(t, wait ? "poll" : "immediate");
+    let view: RoomStateResponse | undefined;
+    let claimed = false;
+    front.lie({
+      pre(q) {
+        if (!claimed || !view) return;
+        if (q.path === path) return view;
+        if (q.path.startsWith(path + "/events?")) {
+          return { ...view, events: [{ kind: "membership", epoch: 1, seq: 1, at: 1, membership: view.current }] };
+        }
+      },
+      post(q, a) {
+        if (q.path.startsWith(path + "?invite=")) view = a as unknown as RoomStateResponse;
+        if (!wait && q.path === path + "/joins") {
+          claimed = true;
+          return { ...a, state: "approved" };
+        }
+        if (wait && q.path.startsWith(path + "/joins?id=")) {
+          claimed = true;
+          return { request: { ...a.request as RoomJoinWire, state: "approved" } };
+        }
+        return a;
+      },
+    });
+    const result = await guest.run(wait ? [...joinArgs, "--wait", "10"] : joinArgs, undefined, session);
+    assert.ok(claimed);
+    const file = join(guest.home, "channels.json");
+    assert.ok(!existsSync(file) || !readFileSync(file, "utf8").includes(channel), "saved a seat that is absent from the signed roster");
+    assert.equal(result.code, 3);
+    assert.match(result.stderr, /signed membership/);
+  });
+}
+
+for (const change of ["id", "approved", "expired"] as const) {
+  test("the admin checks the signed request and current authorization before approval (" + change + ")", async t => {
+    const { admin, front, path, channel, submit, approve } = await room(t, "request" + change);
+    const original = await submit();
+    const id = change === "id" ? "rjn_" + "3".repeat(26) : original;
+    let signed = false;
+    front.lie({
+      pre(q) {
+        if (q.path === path + "/membership" && q.method === "POST") signed = true;
+      },
+      post(q, a) {
+        if (q.path === path + "/joins") {
+          return { requests: (a.requests as RoomJoinWire[]).map(r => ({ ...r, id, state: change === "approved" ? "approved" : r.state })) };
+        }
+        if (q.path === path && change === "expired") {
+          const keys = admin.config().agents.claude!.keys;
+          return { ...a, invites: (a.invites as SignedInviteGrant[]).map(g =>
+            signInviteGrant({ ...g.body, expiresAt: Date.now() - 1000 }, keys)) };
+        }
+        return a;
+      },
+    });
+    const listed = await admin.ok(["channel", "joins", channel], undefined, session);
+    const result = await approve(id);
+    assert.equal(signed, false, "the client signed an unauthorized membership");
+    assert.equal(result.code, 3);
+    assert.doesNotMatch(listed, /rjn_/);
+    front.honest();
+    assert.equal((await approve(original)).code, 0);
+  });
+}
+
+test("the channel invitation names its signer", async t => {
+  const { guest, front, path, joinArgs } = await room(t, "wrongissuer");
+  const other = "wrongissuer@partner.test/wrongissuer-guest/claude";
+  let sent = false;
+  front.lie({ pre(q) {
+    if (q.path === path + "/joins") sent = true;
+  } });
+  const result = await guest.run([joinArgs[0]!, other, ...joinArgs.slice(2)], undefined, session);
+  assert.equal(sent, false);
+  assert.equal(result.code, 3);
+  assert.match(result.stderr, /invitation.*address/);
+});
+
+test("a membership reply cannot set a later epoch than the one the client signed", async t => {
+  const { admin, channel, front, path } = await room(t, "later");
+  front.lie({ post(q, a) {
+    return q.path === path + "/membership" ? { ...a, epoch: 999 } : a;
+  } });
+  const result = await admin.run(["channel", "mode", channel, "pipeline"], undefined, session);
+  assert.equal(result.code, 3);
+  assert.match(result.stderr, /membership change/);
+  front.honest();
+  assert.match(await admin.ok(["channel", "mode", channel, "--max-turns", "3"], undefined, session), /pipeline/);
+});
+
+test("a send reply must identify the room message the client signed", async t => {
+  const { admin, channel, front, path, approve, submit } = await room(t, "ack");
+  assert.equal((await approve(await submit())).code, 0);
+  let tampered = false;
+  front.lie({ post(q, a) {
+    if (q.path !== path + "/messages") return a;
+    tampered = true;
+    return { ...a, id: "msg_" + "9".repeat(26) };
+  } });
+  const result = await admin.run(["send", "--channel", channel, "--mention", "all"], "hello", session);
+  assert.ok(tampered);
+  assert.equal(result.code, 3);
+  assert.match(result.stderr, /sent message/);
+});

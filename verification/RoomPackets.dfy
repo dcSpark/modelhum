@@ -1,11 +1,11 @@
-// The relay can present any previously observed grant or membership
-// signature. A bearer may be hostile, so possession of a grant seed is
-// deliberately unrestricted in this upper bound on accepted self-joins.
+// The holder and issuer sign different statements. The holder signs
+// the exact successor. The grant issuer signs the policy for that key.
 ghost predicate DeliveredGrant(t: Trace, h: Chain, c: Change, g: Grant)
   requires |h| > 0
 {
-  GrantPolicy(h,c,g) &&
-  exists r: Recipe :: Learn(t,r) == Signature(g.issuer.keys.sign,Issue(g))
+  GrantPolicy(h,c,g) && c.via == {g} &&
+  (exists r: Recipe :: Learn(t,r) == Signature(g.issuer.keys.sign,Issue(g))) &&
+  (exists r: Recipe :: Learn(t,r) == Signature(g.token,UseSeed(h,c,g.token)))
 }
 
 ghost predicate DeliveredChange(t: Trace, h: Chain, c: Change) {

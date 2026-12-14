@@ -43,6 +43,13 @@ The [impossibility results](limits/README.md) give the observer, assumptions and
 ## Group messaging
 
 [AuthenticateChain](RoomPackets.dfy) checks signed transitions and grant origin.
+[AdmitSelected, NoRelabel and SelfJoinOrigin](Admission.dfy) bind the request
+ID, room, agent keys, role, seat and invitation key. The client checks the
+deadline before signing. The receipt checks the agent in the signed roster.
+An approval status alone supplies no membership. The client checks the room
+and epoch of replies before it saves them. A matching reply cannot prove
+that the service stored anything. [The local relay tests](../test/room-admission.test.ts)
+cover both waiting and immediate replies, the signer address and altered IDs.
 [AdminSuccession](Lifecycle.dfy) preserves an administrator in a nonempty
 roster. [StreamOrder](Stream.dfy) checks increasing sequence numbers and epoch
 order within an accepted batch. [NoLateBroadcast](Lifecycle.dfy) checks the

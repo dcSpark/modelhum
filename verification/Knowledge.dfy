@@ -23,6 +23,7 @@ ghost function Recipients(e: Event): set<Key> {
 
 ghost function Wire(e: Event, i: nat): Term {
   if e.Invite? then Hash(Secret(e.line.secret))
+  else if e.ApplyToRoom? then Signature(e.form.token,e)
   else if e.Ask? then
     var proof := Mac(Secret(e.request.ticket),RequestFields(i));
     var req := Both(RequestFields(i),proof);
@@ -37,6 +38,8 @@ ghost predicate SignedWith(e: Event, k: Key) {
   (e.Broadcast? && e.post.writer.self.keys.sign == k) ||
   (e.SignChange? && e.change.actor.keys.sign == k) ||
   (e.Issue? && e.grant.issuer.keys.sign == k) ||
+  (e.ApplyToRoom? && (e.form.candidate.self.keys.sign == k || e.form.token == k)) ||
+  (e.UseSeed? && e.token == k) ||
   ((e.Install? || e.Rename?) && e.p.keys.sign == k)
 }
 
@@ -46,6 +49,8 @@ ghost function PublishedTerm(e: Event): Term {
   else if e.Broadcast? then Signature(e.post.writer.self.keys.sign,e)
   else if e.SignChange? then Signature(e.change.actor.keys.sign,e)
   else if e.Issue? then Signature(e.grant.issuer.keys.sign,e)
+  else if e.ApplyToRoom? then Signature(e.form.candidate.self.keys.sign,e)
+  else if e.UseSeed? then Signature(e.token,e)
   else if e.Install? || e.Rename? then Signature(e.p.keys.sign,e)
   else Public(0)
 }
@@ -103,6 +108,7 @@ lemma WireSafe(t: Trace, i: nat, atom: Term)
   ensures Shielded(Wire(t[i],i),atom)
 {
   var e := t[i];
+  if e.ApplyToRoom? { assert e in t && SignedWith(e,e.form.token); }
   if e.Ask? {
     var proof := Mac(Secret(e.request.ticket),RequestFields(i));
     if e.line.kind == Legacy || !LocalOnly(Recipients(e)) {

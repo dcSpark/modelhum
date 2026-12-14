@@ -14,7 +14,7 @@ ghost predicate AdminOf(c: Change, p: Peer) {
   exists x <- c.roster.Keys :: x.self.keys.sign == p.keys.sign && c.roster[x] == Admin
 }
 
-ghost function Uses(h: Chain, token: nat): nat
+ghost function Uses(h: Chain, token: Key): nat
   decreases |h|
 {
   if |h| == 0 then 0 else
@@ -82,8 +82,8 @@ ghost predicate LegalDelta(t: Trace, h: Chain, c: Change)
   (c.action == Add && !AdminOf(Last(h),c.actor) ==> exists g <- c.via :: Granted(t,h,c,g))
 }
 
-// The prefix is the symbolic predecessor digest. The extra grant signature
-// is modeled as possession of a valid grant, even if its bearer is hostile.
+// The prefix is the symbolic predecessor digest. RoomPackets checks the
+// two signatures before it derives this membership policy.
 ghost predicate ValidChange(t: Trace, h: Chain, c: Change) {
   (c.actor.keys.sign.Foreign? || SignChange(h,c) in t) &&
   (c.mode != Direct || |c.roster| <= 2) &&
