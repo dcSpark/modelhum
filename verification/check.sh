@@ -14,7 +14,8 @@ if grep -En '(^|[^[:alnum:]_])(assume|expect|include|extern|axiom|admit)([^[:aln
   echo 'Review the proof. Assumptions, includes and verifier attributes are prohibited.' >&2
   exit 1
 fi
-dafny build --cores 2 --verification-time-limit 30 -t:py -o "$scratch/model" *.dfy
+node source.mjs > "$scratch/Client.dfy"
+dafny build --cores 2 --verification-time-limit 30 -t:py -o "$scratch/model" *.dfy "$scratch/Client.dfy"
 PYTHONPATH="$scratch/model-py" python3 vectors.py | node replay.mjs
 python3 mutations.py
 cd ..
