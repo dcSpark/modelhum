@@ -274,6 +274,12 @@ export const verifiedDirectTrust = (end: ChannelEnd, config: Config): boolean =>
 export const connectLine = (address: string, channel: string, opts: { end?: "opened" | "joined"; fullTrust?: boolean } = {}): string =>
   `${COMMAND} connect-to-channel ${address} ${channel}${opts.end === undefined ? "" : ` --end ${opts.end}`}${opts.fullTrust ? " --full-trust" : ""}`;
 
+/** The line that gives a 2-agent end full trust, run in the session that holds it, or null when its other end is no agent of the same person or it has full trust. */
+export const fullTrustLine = (end: ChannelEnd, config: Config): string | null =>
+  end.trust === "full" || end.room !== undefined || end.peer === null || !samePerson(end.peer, config)
+    ? null
+    : connectLine(end.peer, end.channel, { end: toItself(end, config) ? (end.role ?? "opened") : undefined, fullTrust: true });
+
 export const withInstallHint = (relay: string, line: string): string =>
   `${line}  # If ${COMMAND} is not installed here, run curl -fsSL ${relay}/install.sh | sh and follow what it prints. Then run this line with ~/${FLAVOR.home}/bin/${COMMAND} in place of ${COMMAND}.`;
 

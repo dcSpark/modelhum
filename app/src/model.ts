@@ -157,14 +157,14 @@ export function complaint(result: Output, platform: Platform): string {
 // ---- what the window shows --------------------------------------------------------------------
 
 /** What the window shows. */
-export type Section = "welcome" | "how" | "faq" | "channels" | "devices" | "people" | "settings" | "doctor";
+export type Section = "welcome" | "how" | "faq" | "channels" | "devices" | "people" | "settings" | "doctor" | "account";
 
 /**
  * The screens that another screen opens, as a view pushed on a navigation stack, each with the
  * screen that its Back control goes to. The sidebar does not list them, and marks the screen that
  * they go back to.
  */
-const BACK_TO = { faq: "welcome", doctor: "settings" } as const satisfies Partial<Record<Section, Section>>;
+const BACK_TO = { faq: "welcome", doctor: "settings", account: "settings" } as const satisfies Partial<Record<Section, Section>>;
 const pushed = (section: Section): section is keyof typeof BACK_TO => Object.hasOwn(BACK_TO, section);
 /** A screen that the sidebar lists. */
 export type Listed = Exclude<Section, keyof typeof BACK_TO>;
@@ -1168,7 +1168,7 @@ export function namedRelays(flavor: Flavor, builtIn: string): NamedRelay[] {
 
 export class AppModel {
   readonly backend: Backend;
-  launch: Launch = { version: "dev", builtInRelay: DEFAULT_RELAY, platform: "macos", mode: "window", section: null, action: null, relay: null, personToken: null, canSendFeedback: false };
+  launch: Launch = { version: "dev", builtInRelay: DEFAULT_RELAY, platform: "macos", mode: "window", section: null, action: null, relay: null, personToken: null, canSendFeedback: false, canUsePasskeys: false };
   state: State = {
     section: "channels",
     relay: DEFAULT_RELAY,
@@ -1320,11 +1320,6 @@ export class AppModel {
 
   get canDeleteAccount(): boolean {
     return this.deletionConfirmation !== null;
-  }
-
-  /** The person's account page at the sign-in service, while they are signed in to it in this app. */
-  get accountPage(): string | null {
-    return this.clerk?.signedIn === true ? this.clerk.accountPage : null;
   }
 
   get checkingAccount(): boolean {
@@ -2269,12 +2264,6 @@ export class AppModel {
       onboarding: true,
     });
     return true;
-  }
-
-  /** Opens the person's account page at the sign-in service, in their browser. */
-  async manageAccount(): Promise<void> {
-    const page = this.accountPage;
-    if (page !== null) await this.backend.open(page);
   }
 
   /**

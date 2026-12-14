@@ -51,7 +51,7 @@ test("the app signs in only at the relays built into it: Modelhum Dev at its own
   const production = flavorNamed("production");
   const dev = flavorNamed("dev");
   const SELF_HOSTED = "https://relay.example.com";
-  const launch = (builtInRelay: string): Launch => ({ version: "dev", builtInRelay, platform: "macos", mode: "window", section: null, action: null, relay: null, personToken: null, canSendFeedback: false });
+  const launch = (builtInRelay: string): Launch => ({ version: "dev", builtInRelay, platform: "macos", mode: "window", section: null, action: null, relay: null, personToken: null, canSendFeedback: false, canUsePasskeys: false });
 
   assert.equal(refusesSignIn(dev.relay, launch(dev.relay), dev), null);
   assert.equal(refusesSignIn(`${production.relay}/`, launch(dev.relay), dev), null, "Default relay, with a slash at its end");

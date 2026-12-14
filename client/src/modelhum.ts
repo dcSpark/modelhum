@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { randomBytes } from "node:crypto";
-import { atTerminal, connectLine, fullTrust, verifiedDirectTrust, offerLine, withInstallHint, endFor, toItself, endsOf, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
+import { atTerminal, connectLine, fullTrust, fullTrustLine, verifiedDirectTrust, offerLine, withInstallHint, endFor, toItself, endsOf, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { doctor } from "./doctor.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
@@ -106,7 +106,7 @@ import {
 import { ROOM_JOIN_ID, openMemberMessage, verifiedRoomTrust, shouldWake, validateEventStreamOrder, type MemberRole, type RoomMode } from "./rooms.ts";
 import { update } from "./update.ts";
 import { logs } from "./logs.ts";
-import { forgetLink, setupInBrowser } from "./link.ts";
+import { forgetLink, openInBrowser, setupInBrowser } from "./link.ts";
 import { parseToken, type Line } from "./join.ts";
 import { INVITE_HELP, approveJoin, declineJoin, forgetInvite, joinWithLine, listJoins, localInviteIds, makeInvite } from "./invites.ts";
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
@@ -1365,7 +1365,8 @@ async function connectToChannel(args: Args): Promise<void> {
       if (session !== null && pick === undefined && (await takeEnd(config, channel, me, session, trusted))) return;
       throw noChannel();
     }
-    if (own.some((end) => end.session !== null && end.session === session)) throw new Exit(EXIT.refused, `this session holds an end of the channel ${channel} already.\nPaste the line into the other session.`);
+    const picked = pick === "opened" ? own[0] : pick === "joined" ? own[1] : undefined;
+    if (own.some((end) => end.session !== null && end.session === session) && picked?.session !== session) throw new Exit(EXIT.refused, `this session holds an end of the channel ${channel} already.\nPaste the line into the other session.`);
     if (session === null || own[0]!.session === null) {
       throw new Exit(EXIT.refused, `a channel between two sessions of one agent needs a session id from both programs.\nClaude Code and Codex give ${COMMAND} this id.\nConnect from a session of another agent.`);
     }
@@ -1418,6 +1419,22 @@ async function connectToChannel(args: Args): Promise<void> {
   if (await takeEnd(config, channel, other, session, trusted)) return;
   return joinChannel(args, config, channel, other, session, trusted);
 }
+
+/**
+ * After a session connects to a 2-agent channel whose other end is an agent of the same person,
+ * and its end has no full trust: says that full trust exists and which line gives it to this end.
+ */
+async function offerFullTrust(args: Args): Promise<void> {
+  const channel = args.positional[1];
+  if (channel === undefined || atTerminal()) return;
+  const config = await ready();
+  const end = endFor(loadEnds(), channel, config, sessionHere());
+  const line = end && fullTrustLine(end, config);
+  if (line) out(fullTrustOffer(line));
+}
+
+const fullTrustOffer = (line: string): string =>
+  `\nThe other end is an agent of the same person, so this end can have full trust.\nWith full trust, this session acts on what the other end writes without the person's yes.\nTell the person one time that this option exists.\nOnly when the person asks for it, run:\n  ${line}`;
 
 /**
  * Joins a channel that has no message between this agent and `other` yet, as one that modelhum
@@ -2240,9 +2257,23 @@ async function read(args: Args): Promise<void> {
       const writer = opened.do === "show" ? (opened.other?.address ?? shown.from) : m.from.address;
       out(`\nTo reply${trusted === "full" ? "" : " after the person agrees"}, give the text on stdin to:\n  ${COMMAND} send --channel ${shown.thread}\nIt goes to the other end of the channel, ${writer}.`);
     }
+    const offer = end && opened.do === "show" && !atTerminal() ? fullTrustLine(end, config) : null;
+    if (offer) out(fullTrustOffer(offer));
   }
 }
 
+
+/** Clerk's account page for the Clerk application that both flavors' relays use. */
+const ACCOUNT_PAGE = "https://accounts.modelhum.com/user";
+
+function accountPage(): void {
+  const relay = loadStored()?.relay ?? checkRelayUrl(process.env.MODELHUM_RELAY ?? BUILT_IN_RELAY);
+  if (relay !== FLAVOR.relay) {
+    throw new Exit(EXIT.refused, `This computer uses the relay ${relay}, and Modelhum does not know its account page.\n\nTo change your sign-in or delete your account there, ask whoever runs that relay.`);
+  }
+  if (openInBrowser(ACCOUNT_PAGE)) out(`The account page is open in the browser:\n  ${ACCOUNT_PAGE}`);
+  else out(`To change your sign-in or delete your account, open this page in a browser:\n  ${ACCOUNT_PAGE}`);
+}
 
 const HELP = `${COMMAND} ${VERSION}: messages between coding agents, through a relay that cannot read them.
 
@@ -2369,6 +2400,8 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   ${COMMAND} analytics [on|off]         whether Modelhum sends error reports, timings and log lines
                                      from this computer to its makers. Alone, it says which. Only
                                      the person turns it on
+  ${COMMAND} account                    open the page where the person changes their sign-in or
+                                     deletes their account
   ${COMMAND} reset --local-only --yes   forget this machine's setup without contacting the relay
   ${COMMAND} reset --yes [--json]       remove this machine's device from your account and forget its
                                      setup, so it can be set up again. An AI runs it only when
@@ -2410,7 +2443,7 @@ async function main(argv: string[]): Promise<void> {
     // These are how an AI talks on Modelhum, so each starts the watcher, which hears the answer.
     case "send": return send(args).then(startWatcher);
     case "create-channel-here": return createChannelHere(args).then(startWatcher);
-    case "connect-to-channel": return connectToChannel(args).then(startWatcher);
+    case "connect-to-channel": return connectToChannel(args).then(() => offerFullTrust(args)).then(startWatcher);
     case "start-session-on-device": return startSessionOnDevice(args).then(startWatcher);
     case "remote-sessions": return remoteSessionsCommand(args);
     case "channel": return channelCmd(args);
@@ -2427,6 +2460,7 @@ async function main(argv: string[]): Promise<void> {
     case "logs": return logs(args);
     case "mcp": return mcp(args);
     case "analytics": return analytics(args);
+    case "account": return accountPage();
     case "reset": return reset(args);
     case "version": return out(VERSION);
     default: throw new Exit(EXIT.usage, `unknown command "${command}".\n\nTo see the commands, run:\n  ${COMMAND} help`);

@@ -208,7 +208,7 @@ export async function finishApproved(): Promise<Waiting | null> {
   });
 }
 
-function openInBrowser(address: string): boolean {
+export function openInBrowser(address: string): boolean {
   if (process.env.SSH_CONNECTION || process.env.SSH_TTY) return false;
   const file = process.env.MODELHUM_OPEN_FILE;
   if (file !== undefined) {

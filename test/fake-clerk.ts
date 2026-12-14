@@ -1,4 +1,4 @@
-import { createSign, generateKeyPairSync, type KeyObject } from "node:crypto";
+import { createHmac, createSign, generateKeyPairSync, type KeyObject } from "node:crypto";
 import type { ClerkOptions } from "../relay/src/clerk.ts";
 
 const clerkKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -26,4 +26,20 @@ export function signedToken(claims: Record<string, unknown>, how: { key?: KeyObj
 export function signedIn(now: () => number, email: string, changes: Record<string, unknown> = {}, how: Parameters<typeof signedToken>[1] = {}): string {
   const seconds = Math.floor(now() / 1000);
   return signedToken({ iss: ISSUER, aud: "modelhum", sub: `user_${email}`, email, email_verified: true, name: "Ana Pérez", exp: seconds + 60, nbf: seconds - 5, ...changes }, how);
+}
+
+export const WEBHOOK_SECRET = `whsec_${Buffer.from("the signing secret of the test webhook").toString("base64")}`;
+
+/** A call from Clerk to the relay's webhook, signed as Svix signs it. */
+export function clerkWebhook(now: () => number, event: object, how: { secret?: string; at?: number; body?: string } = {}): Request {
+  const id = `msg_${Math.random().toString(36).slice(2)}`;
+  const timestamp = String(Math.floor((how.at ?? now()) / 1000));
+  const body = how.body ?? JSON.stringify(event);
+  const key = Buffer.from((how.secret ?? WEBHOOK_SECRET).replace(/^whsec_/, ""), "base64");
+  const signature = createHmac("sha256", key).update(`${id}.${timestamp}.${body}`).digest("base64");
+  return new Request("https://relay.test/clerk/webhook", {
+    method: "POST",
+    headers: { "content-type": "application/json", "svix-id": id, "svix-timestamp": timestamp, "svix-signature": `v1,${b64("an old one")} v1,${signature}` },
+    body,
+  });
 }
