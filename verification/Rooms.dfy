@@ -131,6 +131,6 @@ ghost predicate CanWake(post: RoomPost, side: End, w: Wake, receiver: Chain)
   requires SameEpoch(post,receiver) && side in receiver[|post.view|-1].roster
 {
   var c := receiver[|post.view|-1];
-  WakeAllowed(c.mode, c.roster[side] == Admin,c.roster[side] == Coord,
+  |post.view| == |receiver| && WakeAllowed(c.mode, c.roster[side] == Admin,c.roster[side] == Coord,
               Coord in c.roster.Values, side == post.writer, w)
 }

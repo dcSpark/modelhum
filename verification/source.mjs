@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const negativeTests = new Map([
+  ["room-client", ["req.room !== req.body.room", "false"]],
   ["trust", ["a.sign === b.sign && a.box === b.box", "a.sign === b.sign"]],
   ["start-session", ["if (!f.compared)", "if (false)"]],
 ]);
@@ -838,3 +839,24 @@ for (const [module,uses] of [[cli,2],[rooms,1],[file("conversations"),1]]) {
   visit(module);
   assert.deepEqual(calls,Array(uses).fill("openMemberMessage"));
 }
+
+const eventLoop = fn(rooms,"syncRoomEvents");
+const wakeField = nested(eventLoop,n=>ts.isPropertyAssignment(n)&&n.name.getText()==="wake","wake flag");
+const activeEpoch = nested(eventLoop,n=>ts.isVariableDeclaration(n)&&n.name.getText()==="active","current epoch");
+const isActive = lower(activeEpoch.initializer,{"event.epoch":"epoch", "verified.current.epoch":"latest"});
+prove("CurrentWake","epoch: nat, latest: nat, wake: bool",
+  lower(wakeField.initializer,{"active":isActive, "decision.wake":"wake"}),"epoch == latest && wake");
+const mark = fn(rooms,"recordRoomWatermark");
+const claimPosition = nested(mark,n=>ts.isIfStatement(n)&&n.expression.getText().startsWith("msg.seq <= first"),"position change");
+assert(ts.isThrowStatement(claimPosition.thenStatement.statements[0]));
+const positionCheck = nested(claimPosition,n=>ts.isConditionalExpression(n),"occupancy");
+const known = lower(positionCheck.condition,{"prior === undefined":"!known"});
+const occupied = lower(positionCheck.whenTrue,{"occupied.has(msg.seq)":"occupied"});
+const moved = lower(positionCheck.whenFalse,{"prior":"prior","msg.seq":"seqno"});
+prove("Position","known: bool, occupied: bool, prior: nat, seqno: nat, first: nat",
+  lower(claimPosition.expression,{"first":"first","msg.seq":"seqno",
+    [positionCheck.getText()]:"(if "+known+" then "+occupied+" else "+moved+")"}),
+  "!(seqno > first && (if known then prior == seqno else !occupied))");
+const beforeUse = nested(eventLoop,n=>ts.isAwaitExpression(n)&&n.expression.expression?.getText()==="recordRoomWatermark","pin before wake");
+assert.equal(beforeUse.parent, eventLoop.statements.at(-2));
+assert(ts.isReturnStatement(eventLoop.statements.at(-1)));

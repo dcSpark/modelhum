@@ -34,6 +34,7 @@ lemma NoRollbackAtWake(t: Trace, i: nat, j: nat)
   requires t[i].p == t[j].side.self && |t[i].history| > 0 && |t[j].localView| > 0
   requires Last(t[i].history).room == Last(t[j].localView).room
   ensures t[i].history <= t[j].localView
+  ensures |t[j].post.view| == |t[j].localView|
   ensures SameEpoch(t[j].post,t[j].localView)
   ensures t[j].side in Last(t[j].post.view).roster && t[j].post.writer in Last(t[j].post.view).roster
   ensures |t[j].post.view| <= |t[i].history| ==> SameEpoch(t[j].post,t[i].history)

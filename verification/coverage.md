@@ -51,7 +51,9 @@ and epoch of replies before it saves them. A matching reply cannot prove
 that the service stored anything. [The local relay tests](../test/room-admission.test.ts)
 cover both waiting and immediate replies, the signer address and altered IDs.
 [AdminSuccession](Lifecycle.dfy) preserves an administrator in a nonempty
-roster. [StreamOrder](Stream.dfy) checks increasing sequence numbers and epoch
+roster. [SeatUnique and RemoveOne](groups/Order.dfy) prove the ordering
+of address and seat keys, the first eligible successor, and preservation
+of both keys and the introduction record. [StreamOrder](Stream.dfy) checks increasing sequence numbers and epoch
 order within an accepted batch. [NoLateBroadcast](Lifecycle.dfy) checks the
 last signed closure deadline. [SameEmailAlone](Boundary.dfy) constructs a
 roster whose address labels all match yet contains a foreign key. It is a
@@ -67,7 +69,13 @@ The room confidentiality theorem requires matched keys for every other member.
 [HistoricalReceipt and RoomHold](RoomDelivery.dfy) bind the sender to the
 seat at the message epoch and reject either disputed key. The inbox, read
 command and app use the same check. [NoRollbackAtWake](Lifecycle.dfy)
-requires extension of the locally accepted chain, even when reading old mail.
+requires extension of the locally accepted chain. [NoRepeatWake](groups/Positions.dfy)
+covers changes of position after a read and [SupersededSilent](groups/Wake.dfy)
+excludes earlier epochs. [SourceWake](groups/source.mjs) checks every branch
+of the wake decision given the sender, mention and stage matches.
+[BoundedTurns](groups/Wake.dfy) counts automatic turns under a serial schedule
+between signed human events. It does not bound the number of attempts to notify
+a program that never reads its mail.
 
 [SingleLineage and ForkedUse](Forks.dfy) separate the bound for one
 signed chain from a global bound. Both holders of the same one-use

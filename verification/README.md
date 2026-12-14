@@ -12,6 +12,19 @@ have a different signed policy for that epoch. It can also read a message
 from a prior epoch after the roster changes. The origin trace attached to each
 signature serves as a proof witness. The receiver only sees the signed fields.
 
+**Room notifications.** [The translator](groups/source.mjs) reads the control
+flow of the client wake decision. [Wake](groups/Wake.dfy) checks the result
+for every routing input and turn count. The model trusts the signed sender
+flag for human input. It cannot determine who was at the keyboard.
+[Positions](groups/Positions.dfy) checks messages across retries, reads,
+interruptions and changes of membership. The client stores IDs and their
+positions on this device for the current epoch. It discards the positions
+when a later verified epoch replaces it. Earlier messages remain available
+in history and with `inbox --all` without causing an automatic notification.
+A first unseen position is still a relay claim. The read guarantee applies
+while the seat and its local record persist, starting with IDs the client
+has recorded.
+
 **Full trust.** [Instructions](Instructions.dfy) checks the authority to treat
 a message as a request from the person. A shared email alone cannot grant
 that authority. The client requires both keys to match the local record of a
@@ -142,7 +155,7 @@ valid histories to machines that have no common later checkpoint.
 | Device invitations, P-17 to P-22, P-24 and P-25 | [Pairing](Pairing.dfy), [Protocol](Protocol.dfy), [Knowledge](Knowledge.dfy) and [Lifecycle](Lifecycle.dfy) check both keys, request and approval origins, consent, pin-before-publication, single publication and the signed own-agent list. | [join.ts](../client/src/join.ts) and [invites.ts](../client/src/invites.ts) implement the actual cryptography and storage. The HMAC covers the machine and program. The signed approval omits them. [JoinCodec](JoinCodec.dfy) checks the two projections, local legacy choice and resume. [Storage](Storage.dfy) models interleaved commit points. Relay-assigned IDs, local expiry and decline are inputs. Padding, parsing and the timing of actual disk operations remain outside the proof. |
 | Addressing, trust and reset, P-4 to P-12 and P-14 to P-16 | [Trust](Trust.dfy) checks address scope, key continuity after verification, local erasure effects, and rollback of a stored room view. [Security](Security.dfy) checks display labels, hold and unsigned restrictions. [Opening](Opening.dfy) derives origin for a remembered key and for the sender’s copy, and secrecy for honest recipient signing keys with signed address statements. | [trust.ts](../client/src/trust.ts) also merges pin sets, handles explicit replacements, allows re-comparison and processes older messages. [Pins](Pins.dfy) checks an account-scoped map through displacement, later comparison and replacement. `SendWithBook` connects its trusted keys to confidentiality. The original trace retains persistent blocks. Actual map construction, malformed or duplicate disk entries and multi-file races remain separate. |
 | Channels and remote sessions, A-21 and A-23 | [Channels](Channels.dfy) checks session visibility after filtering by channel and owner, peer continuity and promotion. [Lifecycle](Lifecycle.dfy) checks launch provenance. [Security](Security.dfy) checks mode, freshness, limits and duplicate launch IDs. | [channels.ts](../client/src/channels.ts) and [start-session.ts](../client/src/start-session.ts) also maintain files, choose sessions and spawn processes. Session zero denotes an absent ID. [Reservations](Reservations.dfy) checks that a repeated signed request cannot pass the age test after ordinary 24-hour pruning. It assumes a retained answer until pruning. Actual process liveness, failed launches and counter sampling remain external inputs. |
-| Rooms | [Rooms](Rooms.dfy), [Stream](Stream.dfy) and [Lifecycle](Lifecycle.dfy) check authorized membership changes, admin succession, grants, local view extension, event order, sender membership and notification restrictions. | [rooms.ts](../client/src/rooms.ts) and [room-client.ts](../client/src/room-client.ts) handle precise seat ordering. [Admission](Admission.dfy) checks the applicant and invitation signatures, signed role, request ID, current deadline and seat receipt. A fresh grant key and private distribution to intended holders are necessary. The core model permits any eligible admin successor. The last signed close sets the send deadline. History remains readable. The time in the proof is the time of the client check, independent of relay delivery time. Stream checks are a separate theorem on accepted batches. |
+| Rooms | [Rooms](Rooms.dfy), [Stream](Stream.dfy) and [Lifecycle](Lifecycle.dfy) check authorized membership changes, admin succession, grants, local view extension, event order, sender membership and notification restrictions. | [rooms.ts](../client/src/rooms.ts) and [room-client.ts](../client/src/room-client.ts) handle precise seat ordering. [Admission](Admission.dfy) checks the applicant and invitation signatures, signed role, request ID, current deadline and seat receipt. A fresh grant key and private distribution to intended holders are necessary. The core permits any eligible successor. [Order](groups/Order.dfy) proves the exact first-seat choice and preservation of the other entries. The last signed close sets the send deadline. History remains readable. The time in the proof is the time of the client check, independent of relay delivery time. Stream checks are a separate theorem on accepted batches. |
 | Browser setup, defaults, account actions | [Recovery](Recovery.dfy) checks restart of local file deletion, account and device checks on registration retry, and the limit on externally confirming relay deletion. Login alone cannot create a match. | [link.ts](../client/src/link.ts), relay-side identity, billing, recovery, deletion, global names, quotas, token issuance and installer authenticity have no end-to-end proof here. A malicious relay can violate server-only guarantees. |
 
 The authentication rules in `Enabled` work on typed events. They use earlier signing
@@ -205,7 +218,7 @@ The script verifies each proof family, then verifies and compiles the main trace
 statements and verifier attributes. [vectors.py](vectors.py) calls the compiled
 Dafny policies. [replay.mjs](replay.mjs) compares 8,112 cases with the client,
 including the real invitation fingerprint check. These comparisons are finite.
-[mutations.py](mutations.py) weakens fifteen proof conditions in temporary copies and four TypeScript expressions in memory. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
+[mutations.py](mutations.py) weakens eighteen proof conditions in temporary copies and six TypeScript expressions in memory. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
 
 Run one proof during development with
 

@@ -1911,14 +1911,6 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
         `channel ${roomId} event stream ended at epoch ${order.finalEpoch}, but verified membership is at epoch ${verified.current.epoch}.\nTell the person.`,
       );
     }
-    await recordRoomWatermark(roomId, config.keys.sign.public, {
-      epoch: verified.current.epoch,
-      epochHash: verified.hash,
-      epochSeqs: order.epochSeqs,
-      lastSeq: order.finalSeq,
-      epochAtLastSeq: order.finalEpoch,
-    });
-
     const ownEnds = endsOf(loadEnds(), roomId, config);
     let end: ChannelEnd | undefined;
     if (!terminal) {
@@ -1958,6 +1950,15 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
       }
       throw e;
     }
+    await recordRoomWatermark(roomId, config.keys.sign.public, {
+      epoch: verified.current.epoch,
+      epochHash: verified.hash,
+      epochSeqs: order.epochSeqs,
+      messages: [targetEvent],
+      lastSeq: order.finalSeq,
+      epochAtLastSeq: order.finalEpoch,
+    });
+
     const { payload, sender: senderRecord } = opened;
     const myMembers = verified.current.members.filter((m) => m.sign === config.keys.sign.public);
     const viewerSeat = end?.seat ?? (myMembers.length === 1 ? myMembers[0]!.seat : undefined);
@@ -2031,6 +2032,7 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
             if (ep && turns > ep.body.policy.maxAutoTurns) turns = ep.body.policy.maxAutoTurns;
             continue;
           }
+          if (ev.epoch !== verified.current.epoch) continue;
           const ep = verified.byEpoch.get(ev.envelope.epoch);
           const sender = ep?.body.members.find((m) => keyHash(m.sign) === ev.envelope.fromSign);
           if (!ep || !sender || !isSealedV5(ev.sealed) || !ev.sealed.keys.some((k) => k.box === keyHash(config.keys.box.public))) continue;

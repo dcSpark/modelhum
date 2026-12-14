@@ -3,8 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { signInviteGrant, type SignedInviteGrant } from "../client/src/rooms.ts";
-import type { RoomJoinWire, RoomStateResponse } from "../client/src/room-client.ts";
-import { relayAndMachines } from "./harness.ts";
+import type { RoomJoinWire, RoomStateResponse, RoomEventsResponse, RoomRef } from "../client/src/room-client.ts";
+import { messageId, relayAndMachines } from "./harness.ts";
 import { lyingRelay } from "./lying-relay.ts";
 
 const { relay, machine } = relayAndMachines();
@@ -175,4 +175,60 @@ test("a reported key mismatch holds group text in history and suppresses the inb
   await admin.ok(["contacts", "verify", address, "--same"]);
   assert.ok((await view()).includes(content));
   assert.match(await admin.ok(["inbox", "--channel", channel], undefined, session), new RegExp(id));
+});
+
+async function connected(t: TestContext, name: string) {
+  const pair = await room(t, name);
+  assert.equal((await pair.approve(await pair.submit())).code, 0);
+  await pair.guest.ok(pair.joinArgs, undefined, session);
+  const action = ["send", "--channel", pair.channel, "--mention", "all"];
+  const id = messageId(await pair.admin.ok(action, "previous activity", session));
+  const inbox = ["inbox", "--channel", pair.channel];
+  return { ...pair, action, id, inbox };
+}
+
+test("a message from an earlier membership stays in history without waking a session", async t => {
+  const { admin, guest, channel, id, inbox, action } = await connected(t, "pastview");
+  await admin.ok(["channel", "mode", channel, "coordinator"], undefined, session);
+  const after = await guest.ok(inbox, undefined, session);
+  assert.doesNotMatch(after, new RegExp(id));
+  assert.match(await guest.ok([...inbox, "--all"], undefined, session), new RegExp(id));
+  assert.match(await guest.ok(["read", id], undefined, session), /previous activity/);
+  const next = messageId(await admin.ok(action, "new activity", session));
+  assert.match(await guest.ok(inbox, undefined, session), new RegExp(next));
+});
+
+test("a message that this agent read cannot wake it at a new sequence number", async t => {
+  const { guest, front, path, id, inbox, admin, action } = await connected(t, "movedpost");
+  let original: RoomEventsResponse | undefined;
+  front.lie({ post(q, a) {
+    if (q.path.startsWith(path + "/events?")) original = a as unknown as RoomEventsResponse;
+    return a;
+  } });
+  assert.match(await guest.ok(["read", id], undefined, session), /previous activity/);
+  assert.ok(original);
+  const event = original.events.find(e => e.kind === "message" && e.id === id)!;
+  assert.ok(event);
+  let delivered = false;
+  front.lie({
+    pre(q) {
+      if (q.path.startsWith(path + "/events?")) {
+        delivered = true;
+        return { ...original, events: [{ ...event, seq: event.seq + 1 }], lastSeq: event.seq + 1 };
+      }
+    },
+    post(q, a) {
+      if (q.path === "/v1/channels") {
+        return { ...a, rooms: (a.rooms as RoomRef[]).map(r => ({ ...r, lastSeq: event.seq + 1, unread: 1 })) };
+      }
+      return a;
+    },
+  });
+  const changed = await guest.run(inbox, undefined, session);
+  assert.ok(delivered);
+  assert.doesNotMatch(changed.stdout, new RegExp(id));
+  assert.equal(changed.code, 3);
+  front.honest();
+  const fresh = messageId(await admin.ok(action, "new activity", session));
+  assert.match(await guest.ok(inbox, undefined, session), new RegExp(fresh));
 });

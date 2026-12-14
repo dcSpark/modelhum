@@ -93,6 +93,7 @@ export type WakeReason =
   | "sender"
   | "fyi"
   | "turn_limit"
+  | "history"
   | "direct"
   | "mentioned"
   | "not_mentioned"
@@ -501,6 +502,7 @@ export interface RoomWatermarkData {
   epoch: number;
   epochHash: string | null;
   epochSeqs: Record<string, number>;
+  messageSeqs?: Record<string, number>;
   lastSeq: number;
   epochAtLastSeq: number;
 }
@@ -552,6 +554,7 @@ export function validateEventStreamOrder(params: {
   let prevSeq = params.afterSeq;
   let activeEpoch = params.initialEpoch;
   const epochSeqs: Record<string, number> = {};
+  const ids = new Set<string>();
 
   for (const event of params.events) {
     if (!Number.isSafeInteger(event.seq) || event.seq <= prevSeq || event.seq <= params.afterSeq) {
@@ -591,6 +594,8 @@ export function validateEventStreamOrder(params: {
     }
 
     if (event.kind === "message") {
+      if (ids.has(event.id)) return { ok: false, reason: "the same message appeared twice", badSeq: event.seq };
+      ids.add(event.id);
       if (activeEpoch < 1) {
         return {
           ok: false,

@@ -143,7 +143,7 @@ ghost predicate SafeStep(t: Trace, e: Event) {
     e.side in e.localView[|e.post.view|-1].roster && e.post.writer in e.localView[|e.post.view|-1].roster &&
     ExtendsViews(t,e.side.self,e.localView) &&
     (e.post.writer.self.keys.sign.Local? ==> Broadcast(e.post) in t))) &&
-  (e.Notify? ==> e.side != e.post.writer && !e.wake.silent && (e.wake.human || e.wake.remaining > 0))
+  (e.Notify? ==> |e.post.view| == |e.localView| && e.side != e.post.writer && !e.wake.silent && (e.wake.human || e.wake.remaining > 0))
 }
 
 lemma Preservation(t: Trace, e: Event)

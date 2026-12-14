@@ -4,6 +4,9 @@ import subprocess
 import tempfile
 
 cases = [
+    ("groups/Positions", "m.positions[note.id] == note.seqno", "true", "PositionStep"),
+    ("Admission", "r.wireId == q.nonce", "true", "AdmitSelected"),
+    ("RoomDelivery", "k.sign == p.keys.sign || k.box == p.keys.box", "k.sign == p.keys.sign", "RoomHold"),
     ("Expiry", "(l.device == 0 || l.device == device)", "true", "ClaimEligibility"),
     ("History", "case ReceiveList(_) => v", "case ReceiveList(ids) => if v.file.Corrupt? then v else v.(file:=HistoryFile(v.file.hidden*ids))", "NoRemoteExpiry"),
     ("JoinOwnership", "if Owns(s,p) then Enrollment", "if s.configured.NoWork? then Enrollment", "EnrollmentStep"),
@@ -33,6 +36,9 @@ for name, before, after, proof in cases:
         changed = Path(tmp) / original.name
         changed.write_text(text.replace(before, after))
         modules = {
+            "groups/Positions": [name],
+            "Admission": [*core, "RoomPackets", "Lifecycle", name],
+            "RoomDelivery": [f.stem for f in sorted(Path(".").glob("*.dfy"))],
             "Locks": ["Locks"], "Expiry": ["Types", "Expiry", "JoinCodec"] + [m for m in core if m != "Types"],
             "History": [*core, "History"], "JoinOwnership": [*core, "JoinCodec", "JoinOwnership"],
             "directory/Link": [name], "limits/Experiments": ["limits/Observation", name], "wire/Strings": [name],
@@ -52,7 +58,7 @@ for name, before, after, proof in cases:
         print(f"{proof} rejected mutation of {before!r}", flush=True)
 
 # Change the TypeScript input before translation. Require failure at the exact
-# postconditions for both selected decisions, independent of the model edits.
+# postconditions for the selected decisions, independent of the model edits.
 with tempfile.TemporaryDirectory() as tmp:
     source = subprocess.check_output(["node", "source.mjs", "--negative"], text=True)
     changed = Path(tmp) / "Changed.dfy"
@@ -63,9 +69,9 @@ with tempfile.TemporaryDirectory() as tmp:
          "--filter-position=Changed.dfy", *files, str(changed)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
-    if check.returncode != 4 or "2 errors" not in check.stdout or "timed out" in check.stdout:
+    if check.returncode != 4 or "3 errors" not in check.stdout or "timed out" in check.stdout:
         raise SystemExit(check.stdout)
-    for name in ("SourceStart", "SourceKeyMatch"):
+    for name in ("SourceStart", "SourceKeyMatch", "SourceSignedRequestId"):
         pos = source.index("lemma " + name + "(")
         line = source.count("\n", 0, source.index("{}", pos)) + 1
         if f"Changed.dfy({line},0): Error: a postcondition could not be proved" not in check.stdout:
@@ -91,3 +97,18 @@ with tempfile.TemporaryDirectory() as tmp:
         if f"WireChanged.dfy({line},0): Error: a postcondition could not be proved" not in check.stdout:
             raise SystemExit(check.stdout)
         print(f"{name} rejected a TypeScript field substitution", flush=True)
+
+with tempfile.TemporaryDirectory() as tmp:
+    source = subprocess.check_output(["node", "groups/source.mjs", "--negative"], text=True)
+    changed = Path(tmp) / "WakeChanged.dfy"
+    changed.write_text(source)
+    check = subprocess.run(
+        ["dafny", "verify", "--cores", "2", "--verification-time-limit", "30",
+         "--filter-position=WakeChanged.dfy", *sorted(Path("groups").glob("*.dfy")), str(changed)],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    line = len(source.splitlines())
+    if check.returncode != 4 or "1 error" not in check.stdout or "timed out" in check.stdout or (
+            f"WakeChanged.dfy({line},0): Error: a postcondition could not be proved" not in check.stdout):
+        raise SystemExit(check.stdout)
+    print("SourceWake rejected a free automated turn", flush=True)

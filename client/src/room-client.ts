@@ -17,7 +17,7 @@ import {
   type RoomState,
 } from "./channels.ts";
 import { listInbox } from "./inbox.ts";
-import { currentPins, decided, keysAt, THREAD_ID } from "./keys.ts";
+import { currentPins, decided, keysAt, MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import {
   api,
   BODY_BYTES,
@@ -262,6 +262,12 @@ function isWatermark(raw: unknown): raw is RoomWatermarkData {
     typeof w.epochAtLastSeq !== "number" || !Number.isInteger(w.epochAtLastSeq) || w.epochAtLastSeq < 0 ||
     typeof w.epochSeqs !== "object" || w.epochSeqs === null || Array.isArray(w.epochSeqs)
   ) return false;
+  if (w.messageSeqs !== undefined) {
+    if (typeof w.messageSeqs !== "object" || w.messageSeqs === null || Array.isArray(w.messageSeqs)) return false;
+    for (const [id, seq] of Object.entries(w.messageSeqs)) {
+      if (!MESSAGE_ID.test(id) || !Number.isSafeInteger(seq) || seq <= 0) return false;
+    }
+  }
   for (const [k, v] of Object.entries(w.epochSeqs)) {
     if (!/^[1-9]\d*$/.test(k) || typeof v !== "number" || !Number.isInteger(v) || v < 1) return false;
   }
@@ -294,6 +300,7 @@ function loadAllWatermarks(): Record<string, RoomWatermarkData> {
       epoch: v.epoch,
       epochHash: v.epochHash,
       epochSeqs: { ...v.epochSeqs },
+      messageSeqs: { ...v.messageSeqs },
       lastSeq: v.lastSeq,
       epochAtLastSeq: v.epochAtLastSeq,
     };
@@ -312,6 +319,7 @@ export async function recordRoomWatermark(
     epoch: number;
     epochHash: string;
     epochSeqs?: Record<string, number>;
+    messages?: readonly { id: string; seq: number; epoch: number }[];
     lastSeq?: number;
     epochAtLastSeq?: number;
   },
@@ -351,6 +359,21 @@ export async function recordRoomWatermark(
         mergedSeqs[ep] = seq;
       }
     }
+    const messageSeqs = update.epoch === prev.epoch ? { ...prev.messageSeqs } : {};
+    const occupied = new Set(Object.values(messageSeqs));
+    const first = mergedSeqs[String(update.epoch)] ?? update.epoch;
+    if (Object.values(messageSeqs).some(seq => seq <= first)) {
+      throw new Exit(EXIT.refused, "The relay moved a message before its membership change.\n\nTell the person.");
+    }
+    for (const msg of update.messages ?? []) {
+      if (msg.epoch !== update.epoch) continue;
+      const prior = messageSeqs[msg.id];
+      if (msg.seq <= first || (prior === undefined ? occupied.has(msg.seq) : prior !== msg.seq)) {
+        throw new Exit(EXIT.refused, "The relay changed the order of channel messages.\n\nTell the person.");
+      }
+      messageSeqs[msg.id] = msg.seq;
+      occupied.add(msg.seq);
+    }
     let nextLastSeq = prev.lastSeq;
     let nextEpochAtLastSeq = prev.epochAtLastSeq;
     if (update.lastSeq !== undefined && update.lastSeq >= prev.lastSeq) {
@@ -361,6 +384,7 @@ export async function recordRoomWatermark(
       epoch: Math.max(prev.epoch, update.epoch),
       epochHash: update.epoch > prev.epoch || prev.epochHash === null ? update.epochHash : prev.epochHash,
       epochSeqs: mergedSeqs,
+      messageSeqs,
       lastSeq: nextLastSeq,
       epochAtLastSeq: nextEpochAtLastSeq,
     };
@@ -554,6 +578,7 @@ export async function fetchVerifiedRoom(
         epoch: checked.current.epoch,
         epochHash: checked.hash,
         epochSeqs: prev?.epochSeqs ?? {},
+        messageSeqs: prev?.epoch === checked.current.epoch ? prev.messageSeqs : {},
         lastSeq: prev?.lastSeq ?? 0,
         epochAtLastSeq: prev?.epochAtLastSeq ?? 0,
       };
@@ -1003,9 +1028,9 @@ async function saveJoinedEnd(
       epochHash: verified.hash,
       mode: verified.current.policy.mode,
       membersCount: verified.current.members.length,
-      lastSeq: Math.max(verified.raw.lastSeq, seq),
-      readSeq: seq,
-      autoTurns: verified.current.policy.maxAutoTurns,
+      lastSeq: Math.max(match?.room?.lastSeq ?? 0, verified.raw.lastSeq, seq),
+      readSeq: Math.max(match?.room?.readSeq ?? 0, seq),
+      autoTurns: Math.min(match?.room?.autoTurns ?? verified.current.policy.maxAutoTurns, verified.current.policy.maxAutoTurns),
     };
     const trust = opts.fullTrust && roomFullTrust("full", verified.current, config.email) ? ("full" as const) : undefined;
     if (match) {
@@ -1551,6 +1576,7 @@ export async function sendRoomMessage(
       await recordRoomWatermark(roomId, config.keys.sign.public, {
         epoch: verified.current.epoch,
         epochHash: verified.hash,
+        messages: [res],
         lastSeq: res.seq,
         epochAtLastSeq: res.epoch,
       });
@@ -1652,14 +1678,6 @@ export async function syncRoomEvents(
     );
   }
 
-  await recordRoomWatermark(roomId, config.keys.sign.public, {
-    epoch: verified.current.epoch,
-    epochHash: verified.hash,
-    epochSeqs: order.epochSeqs,
-    lastSeq: order.finalSeq,
-    epochAtLastSeq: order.finalEpoch,
-  });
-
   const viewerAddress = fullAddress(config);
   const myMembers = verified.current.members.filter((m) => hasOwnKeys(m, config));
   const viewerSeat = end?.seat ?? (myMembers.length === 1 ? myMembers[0]!.seat : undefined);
@@ -1723,8 +1741,11 @@ export async function syncRoomEvents(
       viewerSeat,
       autoTurnsRemaining: turns,
     });
-    turns = decision.nextAutoTurns;
-    if (decision.reason === "turn_limit") turnLimited = true;
+    const active = event.epoch === verified.current.epoch;
+    if (active) {
+      turns = decision.nextAutoTurns;
+      if (decision.reason === "turn_limit") turnLimited = true;
+    }
 
     messages.push({
       seq: event.seq,
@@ -1734,19 +1755,28 @@ export async function syncRoomEvents(
       bytes: Buffer.from(sealed.text, "base64url").length,
       envelope,
       payload,
-      wake: decision.wake,
-      wakeReason: decision.reason,
-      nextAutoTurns: decision.nextAutoTurns,
+      wake: active && decision.wake,
+      wakeReason: active || decision.reason === "sender" ? decision.reason : "history",
+      nextAutoTurns: turns,
       ...(currentSender?.introducedBy ? { introducedBy: currentSender.introducedBy } : {}),
       effectiveFullTrust: effectiveFullTrust && verifiedRoomTrust(end?.trust, epochEntry.body, config.email, pins),
     });
   }
 
+  await recordRoomWatermark(roomId, config.keys.sign.public, {
+    epoch: verified.current.epoch,
+    epochHash: verified.hash,
+    epochSeqs: order.epochSeqs,
+    messages,
+    lastSeq: order.finalSeq,
+    epochAtLastSeq: order.finalEpoch,
+  });
+
   return {
     verified,
     lastSeq: eventsRes.lastSeq,
     readSeq: eventsRes.readSeq,
-    closesAt: eventsRes.closesAt,
+    closesAt: verified.current.closesAt ?? null,
     messages,
     endAutoTurns: turns,
     turnLimited,
@@ -1776,6 +1806,7 @@ export async function markRoomRead(
       : ownEnds;
     for (const target of targets) {
       if (meta) {
+        if (target.room && (target.room.epoch > meta.epoch || target.room.readSeq >= seq)) continue;
         const epochHash = meta.epochHash ?? (target.room?.epoch === meta.epoch ? target.room.epochHash : undefined);
         target.room = {
           epoch: meta.epoch,
