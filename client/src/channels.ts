@@ -181,7 +181,7 @@ export function noteOpened(config: Config, sent: { id: string; thread: string; t
     );
     kept.push({ channel: sent.thread, owner: config.keys.sign.public, peer: sent.to, peerKeys: sent.peerKeys, last: sent.id, at: Date.now() });
     writeAtomic(openedFile(), `${JSON.stringify(kept, null, 2)}\n`);
-  }, true);
+  });
 }
 
 export function updateEnds<T>(change: (ends: ChannelEnd[], pending: PendingJoin[]) => T): Promise<T> {
@@ -199,7 +199,7 @@ export function updateEnds<T>(change: (ends: ChannelEnd[], pending: PendingJoin[
     const pending = joins.filter((join) => !ends.some((end) => end.channel === join.channel && end.owner === join.owner && end.role === "joined"));
     writeAtomic(endsFile(), `${JSON.stringify([...ends, ...pending], null, 2)}\n`);
     return result;
-  }, true);
+  });
 }
 
 const ownsEnd = (end: ChannelEnd, config: Config) => end.owner === config.keys.sign.public;

@@ -222,7 +222,6 @@ function changeAuto<T>(change: (state: AutoUpdate) => T): Promise<T> {
       writeAtomic(autoFile(), JSON.stringify(state));
       return result;
     },
-    true,
   );
 }
 

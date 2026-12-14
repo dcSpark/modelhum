@@ -119,7 +119,7 @@ function changeSetting(change: (setting: { on: boolean; modes: boolean }) => voi
     const setting = remoteSessions();
     change(setting);
     writeAtomic(settingFile(), JSON.stringify({ ...(setting.on ? {} : { off: true }), ...(setting.modes ? { modes: true } : {}) }));
-  }, true);
+  });
 }
 
 function readSessions(): SessionsFile {
@@ -144,7 +144,7 @@ function changeSessions<T>(change: (file: SessionsFile) => T): Promise<T> {
     file.answered = file.answered.filter((a) => a.at > kept);
     writeAtomic(sessionsFile(), JSON.stringify(file));
     return result;
-  }, true);
+  });
 }
 
 function alive(pid: number): boolean {

@@ -33,14 +33,14 @@ lemma ReserveCapacity(active: nat, recent: nat, pending: nat)
 }
 
 // A timestamp cannot distinguish a slow process from a crashed one.
-// Evaluate the same stale-file rule that guards config.lock.
-predicate MayReap(live: bool, elapsed: nat) {
+// Keep the old 120-second rule as a negative control for LockSafety.
+predicate OldMayReap(live: bool, elapsed: nat) {
   !live || elapsed > 120000
 }
 
 datatype ClaimState = ClaimState(owner: nat, readers: set<nat>, secretAvailable: bool, winners: set<nat>)
 ghost function Enter(s: ClaimState, worker: nat, elapsed: nat): ClaimState {
-  if s.owner == 0 || MayReap(true,elapsed) then
+  if s.owner == 0 || OldMayReap(true,elapsed) then
     s.(owner := worker, readers := if s.secretAvailable then s.readers + {worker} else s.readers)
   else s
 }
@@ -51,7 +51,7 @@ ghost function Complete(s: ClaimState, worker: nat): ClaimState {
   else s
 }
 
-lemma LiveOwnerTimeout() returns (s: ClaimState)
+lemma OldLiveOwnerTimeout() returns (s: ClaimState)
   ensures s.winners == {1,2}
 {
   var empty := ClaimState(0,{},true,{});

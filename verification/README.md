@@ -4,12 +4,21 @@
 The core result is conditional on correct client checks and trusted endpoints. The proof build translates selected TypeScript guards and tests additional client decisions. A proof that every
 production execution implements this model remains open.
 
-**A concrete limit on single-use approval.** [LiveOwnerTimeout](Reservations.dfy)
-exhibits two writers that can both consume one earlier snapshot. [locked](../client/src/lib.ts)
-permits another process to remove a live config lock older than 120 seconds. A separate
-local check with an aged lock observed overlapping entries. That check did not send
-approvals. The single-claim result in [Storage](Storage.dfy) requires exclusive file
-updates. It cannot establish that property for the running client under arbitrary pauses.
+**Single-use approval.** The previous client could replace a live config lock
+after two minutes. [OldLiveOwnerTimeout](Reservations.dfy) retains the counterexample.
+[LockSafety](Locks.dfy) checks the replacement under arbitrary acquisition, pause,
+exit, cleanup and retry orders. Each successful acquisition publishes a fresh marker.
+Only the owner or a process that found the owner dead can unlink that exact marker.
+A delayed directory removal succeeds only when the directory is empty.
+[The regression tests](../test/lock-ownership.test.ts) exercise live owners,
+process death and competing recovery in private homes.
+
+This requires atomic local directory rename, non-replacement of nonempty directories,
+exclusive creation, correct process-death detection and fresh marker names.
+PID reuse can delay recovery. No shared filesystem across hosts, older writers
+following the old timeout rule or external removal of live markers is covered.
+A process killed during staging can leave an unpublished empty marker in a private
+temporary directory. It holds no credentials and does not own the lock.
 
 ## What to review first
 

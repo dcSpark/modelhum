@@ -292,13 +292,39 @@ for (const f of stateFiles) {
 }
 console.log("  assert path in order; assert order[..|order|] == order; ResetPrefix(files,order,|order|,path); }");
 
-const reap = nested(fn(lib,"locked"), n => ts.isIfStatement(n) &&
-  n.expression.getText().includes("statSync(lock).mtimeMs"),"config lock");
-assert.equal(reap.thenStatement.getText(), "rmSync(lock, { force: true });");
-prove("Lease","live: bool, elapsed: nat",lower(reap.expression,{
-  'alive(Number(readFileSync(lock, "utf8")))': "live",
-  "Date.now() - statSync(lock).mtimeMs": "elapsed",
-}),"MayReap(live,elapsed)");
+const locks = file("state-lock");
+const exited = fn(locks, "ownerExited");
+const probe = nested(exited, n => ts.isTryStatement(n), "owner liveness");
+assert.equal(probe.tryBlock.statements[0].getText(), "process.kill(pid, 0);");
+assert.equal(probe.tryBlock.statements[1].getText(), "return false;");
+const gone = only(probe.catchClause.block.statements,"dead owner decision").expression;
+prove("OwnerExited","gone: bool",lower(gone,{
+  '(error as NodeJS.ErrnoException).code === "ESRCH"':"gone",
+}), "CanRecover(gone)");
+const recovery = fn(locks,"recover");
+const guard = only(recovery.statements.filter(n => ts.isIfStatement(n) &&
+  n.thenStatement.getText() === "removeMarker(lock, marker);"),"reclaim");
+boolCheck("Reclaim",guard.expression,{
+  single: "files.length === 1", tagged: "owner", dead: "ownerExited(Number(owner[1]))",
+}, "single && tagged && CanRecover(dead)");
+const cleanup = fn(locks,"removeMarker");
+assert.equal(cleanup.statements[0].tryBlock.statements[0].getText(),"unlinkSync(join(lock, marker));");
+assert.equal(cleanup.statements[1].tryBlock.statements[0].getText(),"rmdirSync(lock);");
+const acquire = fn(locks,"acquire");
+const publish = nested(acquire,n => ts.isCallExpression(n) && n.expression.getText() === "renameSync","publish");
+const stage = nested(acquire,n => ts.isCallExpression(n) && n.expression.getText() === "writeFileSync","stage");
+assert(stage.pos < publish.pos && publish.getText() === "renameSync(stage, lock)");
+assert.equal(stage.arguments[0].getText(),"join(stage, marker)");
+assert(!locks.getText().includes("rmSync("));
+for (const name of ["locked","withLock"]) {
+  const body = fn(lib,name);
+  const release = variable(body,"release");
+  assert(ts.isAwaitExpression(release) && release.expression.expression.getText() === "acquire");
+  const run = only(body.statements.filter(ts.isTryStatement),name);
+  assert(run.pos > release.pos && run.finallyBlock.statements[0].getText() === "release();");
+  assert(ts.isAwaitExpression(run.tryBlock.statements.at(-1).expression));
+}
+assert(!files.some(f => f.endsWith(".lock") || f === "session-locks"));
 
 const sessions = fn(start,"changeSessions");
 const cutoff = nested(sessions, n => ts.isVariableDeclaration(n) && n.name.getText() === "kept","retention").initializer;

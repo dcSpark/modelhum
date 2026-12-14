@@ -363,7 +363,7 @@ export async function recordRoomWatermark(
     store[key] = next;
     writeAtomic(watermarksFile(), `${JSON.stringify(store, null, 2)}\n`);
     return next;
-  }, true);
+  });
 }
 
 function watermarkFromEnds(roomId: string, config: Config): Pick<RoomWatermarkData, "epoch" | "epochHash"> | null {
@@ -540,7 +540,7 @@ export async function fetchVerifiedRoom(
       };
       writeAtomic(watermarksFile(), `${JSON.stringify(store, null, 2)}\n`);
     }
-  }, true);
+  });
 
   const needsEndHash = endsOf(loadEnds(), roomId, config).some(
     (e) => e.room !== undefined && (e.room.epoch < checked.current.epoch || e.room.epochHash !== checked.hash),

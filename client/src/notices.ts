@@ -540,7 +540,8 @@ function loadSession(id: string): SessionState {
 }
 
 function updateSession<T>(id: string, change: (state: SessionState) => T): Promise<T> {
-  return withLock(join(sessionsDir(), `${id}.lock`), () => {
+  mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
+  return withLock(join(home(), "session-locks", `${id}.lock`), () => {
     const state = loadSession(id);
     const result = change(state);
     writeAtomic(sessionFile(id), JSON.stringify(state));
