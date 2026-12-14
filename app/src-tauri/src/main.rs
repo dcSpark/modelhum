@@ -30,6 +30,7 @@ mod login_item;
 mod logs;
 mod net;
 mod notices;
+mod passkey;
 mod place;
 mod register;
 mod scrub;
@@ -61,6 +62,7 @@ struct Launch {
     /// MODELHUM_APP_PERSON_TOKEN: a token given from outside, which is how the tests stand in for a signed-in person.
     person_token: Option<String>,
     can_send_feedback: bool,
+    can_use_passkeys: bool,
 }
 
 impl Launch {
@@ -84,6 +86,7 @@ impl Launch {
             relay: place::variable("MODELHUM_RELAY"),
             person_token: place::variable("MODELHUM_APP_PERSON_TOKEN"),
             can_send_feedback: telemetry::feedback_address(mode == "do").is_some(),
+            can_use_passkeys: mode != "do" && passkey::available(),
         }
     }
 }
@@ -473,6 +476,7 @@ fn main() {
             http,
             clerk,
             clerk_forget,
+            passkey::passkey,
             sign_in_return,
             open,
             reveal,

@@ -35,7 +35,7 @@ const isAgentVariable = (name: string) => name === "CLAUDECODE" || ["CLAUDE_CODE
 /**
  * A stand-in for Clerk's Frontend API, as far as the app uses it (app/src/signin.ts): what it
  * offers, an emailed code, a service's page and the way back from it, the tokens of a session,
- * signing out, and the person's own account under /me. It is this project's reading of that API
+ * signing out, and the person's own account under /me, with its passkeys. It is this project's reading of that API
  * (Clerk's OpenAPI document of it, https://clerk.com/docs/reference/spec/fapi/latest.json), so
  * it checks the app's own steps and their order, and not Clerk. The tokens it gives are signed as
  * fake-clerk.ts signs them, which the tests' relay takes for a signed-in person.
@@ -46,6 +46,16 @@ export function fakeClerk(people: Record<string, string> = {}) {
   let session: { id: string; email: string } | null = null;
   let next = 1;
   const attempts = new Map<string, { email: string; service: boolean }>();
+  const challenge = () => Buffer.from(`challenge-${next++}`).toString("base64url");
+  let asked = "";
+  /** The credential, when its client data answers the request for `ceremony` that was made last. */
+  const answering = (credential: string | undefined, ceremony: "get" | "create"): { id: string } | null => {
+    const read = JSON.parse(credential ?? "null") as { id: string; response: { clientDataJSON: string } } | null;
+    const data = read && (JSON.parse(Buffer.from(read.response.clientDataJSON, "base64url").toString()) as { type: string; challenge: string });
+    return data?.type === `webauthn.${ceremony}` && data.challenge === asked ? read : null;
+  };
+  /** The passkeys that Clerk is still waiting for. */
+  const unmade = new Set<string>();
   const users = new Map<string, FakeUser>();
   const client = () => ({ object: "client", id: "client_1", sessions: session ? [{ id: session.id, status: "active" }] : [], last_active_session_id: session?.id ?? null });
   const answer = (response: object): HttpAnswer => ({ status: 200, body: JSON.stringify({ response, client: client() }) });
@@ -67,6 +77,7 @@ export function fakeClerk(people: Record<string, string> = {}) {
         emails: [{ id, address: email, verified: true, from: [] }],
         connections: [],
         password: null,
+        passkeys: [],
         devices: [{ id: `sess_${next++}`, last_active_at: Date.UTC(2026, 11, 13, 9, 30), latest_activity: { device_type: "Macintosh", browser_name: "Chrome", browser_version: "143.0.0.0", city: "Lisbon", country: "PT" } }],
       };
       users.set(email, user);
@@ -81,6 +92,7 @@ export function fakeClerk(people: Record<string, string> = {}) {
     password_enabled: user.password !== null,
     email_addresses: user.emails.map((email) => ({ id: email.id, object: "email_address", email_address: email.address, verification: { status: email.verified ? "verified" : "unverified", strategy: "email_code" }, linked_to: email.from.map((id) => ({ type: "oauth", id })) })),
     external_accounts: user.connections.map(connectionJSON),
+    passkeys: user.passkeys.map(({ credential, ...passkey }) => ({ object: "passkey", verification: { status: "verified" }, ...passkey })),
   });
   const connectionJSON = (connection: FakeUser["connections"][number]) => ({
     object: "external_account",
@@ -107,6 +119,7 @@ export function fakeClerk(people: Record<string, string> = {}) {
       last_name: { enabled: true },
       email_address: { enabled: true, used_for_first_factor: true, first_factors: ["email_code"], verifications: ["email_code"] },
       password: { enabled: true },
+      passkey: { enabled: true, used_for_first_factor: true },
     } as Record<string, object>,
     /** Whether a change to the account asks the person to confirm who they are first, until they do. */
     asksToConfirm: false,
@@ -130,6 +143,14 @@ export function fakeClerk(people: Record<string, string> = {}) {
     },
     /** Whether the app was told to forget the client's token, as at sign-out. */
     forgotten: false,
+    /** The passkeys that Clerk has but that were never made. */
+    get unfinished() {
+      return unmade.size;
+    },
+    /** Signs the app in, as a sign-in from before it started. */
+    startSession(email: string) {
+      begin(email);
+    },
     /** The people whose account the app deleted. */
     deleted: [] as string[],
     /** How long a token lasts. The app asks for a new one 15 seconds before a token ends. */
@@ -202,6 +223,27 @@ export function fakeClerk(people: Record<string, string> = {}) {
             if ((form.new_password ?? "").length < 8) return refuse(422, "form_password_length_too_short", "Passwords must be 8 characters or more.");
             user.password = form.new_password!;
             return answer(userJSON(user));
+          case "POST /me/passkeys": {
+            const id = `idn_${next++}`;
+            unmade.add(id);
+            asked = challenge();
+            return answer({ id, object: "passkey", verification: { status: "unverified", nonce: JSON.stringify({ challenge: asked, rp: { id: "clerk.modelhum.test" }, user: { id: "dXNlcg", name: session.email } }) } });
+          }
+          case "POST /me/passkeys/idn_ID/attempt_verification": {
+            const id = path.split("/")[3]!;
+            const credential = answering(form.public_key_credential, "create");
+            if (!unmade.has(id) || !credential) return refuse(422, "passkey_verification_failed", "That passkey was not accepted.");
+            unmade.delete(id);
+            user.passkeys.push({ id, name: `Passkey ${user.passkeys.length + 1}`, created_at: Date.now(), last_used_at: null, credential: credential.id });
+            return answer({ id, object: "passkey", verification: { status: "verified" } });
+          }
+          case "DELETE /me/passkeys/idn_ID": {
+            const id = path.split("/")[3]!;
+            const at = user.passkeys.findIndex((one) => one.id === id);
+            if (at >= 0) user.passkeys.splice(at, 1);
+            else if (!unmade.delete(id)) return refuse(404, "resource_not_found", "No such passkey.");
+            return answer({ object: "passkey", id, deleted: true });
+          }
           case "GET /me/sessions/active":
             return { status: 200, body: JSON.stringify([{ id: session.id, object: "session", status: "active", last_active_at: Date.now(), latest_activity: { device_type: null, browser_name: null } }, ...user.devices.map((device) => ({ object: "session", status: "active", ...device }))]) };
           case "POST /me/sessions/sess_ID/revoke": {
@@ -235,6 +277,11 @@ export function fakeClerk(people: Record<string, string> = {}) {
           return { status: 200, body: JSON.stringify({ response: client(), client: null }) };
         case "POST /client/sign_ins": {
           const id = `sia_${next++}`;
+          if (form.strategy === "passkey") {
+            attempts.set(id, { email: "", service: false });
+            asked = challenge();
+            return answer({ id, status: "needs_identifier", created_session_id: null, first_factor_verification: { status: "unverified", nonce: JSON.stringify({ challenge: asked, rpId: "clerk.modelhum.test", userVerification: "required" }) } });
+          }
           if (form.strategy?.startsWith("oauth_")) {
             attempts.set(id, { email: Object.keys(people)[0] ?? "", service: true });
             return answer({ id, status: "needs_first_factor", created_session_id: null, first_factor_verification: { status: "unverified", external_verification_redirect_url: `https://accounts.service.test/sign-in?attempt=${id}&back=${encodeURIComponent(form.redirect_url ?? "")}` } });
@@ -255,6 +302,16 @@ export function fakeClerk(people: Record<string, string> = {}) {
         case "POST /client/sign_ins/sia_ID/attempt_first_factor":
         case "POST /client/sign_ups/sua_ID/attempt_verification": {
           if (!made) return refuse(404, "resource_not_found", "No such attempt.");
+          if (form.strategy === "passkey") {
+            const id = answering(form.public_key_credential, "get")?.id;
+            for (const [email, user] of users) {
+              const used = user.passkeys.find((one) => one.credential === id);
+              if (!used) continue;
+              used.last_used_at = Date.now();
+              return answer({ id: attempt, status: "complete", created_session_id: begin(email) });
+            }
+            return refuse(422, "passkey_not_registered", "No account has that passkey.");
+          }
           if (form.code !== CODE) return refuse(422, "form_code_incorrect", "That code is not the one that was sent.");
           people[made.email] ??= made.email;
           return answer({ id: attempt, status: "complete", created_session_id: begin(made.email) });
@@ -299,12 +356,41 @@ export interface FakeUser {
   password: string | null;
   /** The person's other sessions, on other devices. */
   devices: { id: string; last_active_at: number; latest_activity: Record<string, string | null> }[];
+  passkeys: { id: string; name: string; created_at: number; last_used_at: number | null; credential: string }[];
+}
+
+/**
+ * A stand-in for the system's passkey dialog (Backend.passkey): it keeps the passkeys that it
+ * made, and signs with the last one. A dialog with no passkey to sign with is one that the person
+ * closes.
+ */
+export function fakeAuthenticator() {
+  const held: string[] = [];
+  const fake = {
+    /** The person closes the dialog. */
+    closes: false,
+    /** The dialog signs another request than the one it was given, which Clerk refuses. */
+    stale: false,
+    asked: [] as string[],
+    async ask({ ceremony, options }: { ceremony: "get" | "create"; options: string }): Promise<string | null> {
+      fake.asked.push(ceremony);
+      if (fake.closes) return null;
+      const { challenge } = JSON.parse(options) as { challenge: string };
+      const clientDataJSON = Buffer.from(JSON.stringify({ type: `webauthn.${ceremony}`, challenge: fake.stale ? "stale" : challenge })).toString("base64url");
+      if (ceremony === "create") held.push(`credential-${held.length + 1}`);
+      const id = held.at(-1);
+      return id === undefined ? null : JSON.stringify({ type: "public-key", id, rawId: id, response: { clientDataJSON } });
+    },
+  };
+  return fake;
 }
 
 /** What a test can put in the place of the stand-in's own: a sign-in service, and the relay the app counts as the one it was built for. */
 export interface Instead {
   clerk?: ReturnType<typeof fakeClerk>;
   builtInRelay?: string;
+  /** With it, the system can use a passkey. */
+  passkeys?: ReturnType<typeof fakeAuthenticator>;
   /** What the program gives as the way back from a sign-in service. Null, the app's own address, when not set. */
   signInReturn?: string;
   /** Each tray that the app sets, newest last. */
@@ -333,6 +419,7 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
         relay: env.MODELHUM_RELAY ?? null,
         personToken: env.MODELHUM_APP_PERSON_TOKEN || null,
         canSendFeedback: feedbackAddress !== null,
+        canUsePasskeys: instead.passkeys !== undefined,
         ...how,
       };
     },
@@ -361,6 +448,10 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
     async clerk(request) {
       if (!instead.clerk) throw new Error("this test has no stand-in for the sign-in service");
       return instead.clerk.ask(request);
+    },
+    async passkey(request) {
+      if (!instead.passkeys) throw new Error("this test has no stand-in for the passkey dialog");
+      return instead.passkeys.ask(request);
     },
     async clerkForget() {
       if (instead.clerk) instead.clerk.forgotten = true;

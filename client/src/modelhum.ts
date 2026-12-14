@@ -1393,6 +1393,22 @@ async function connectToChannel(args: Args): Promise<void> {
 }
 
 /**
+ * After a session connects to a 2-agent channel whose other end is an agent of the same person,
+ * and its end has no full trust: says that full trust exists and which line gives it to this end.
+ */
+async function offerFullTrust(args: Args): Promise<void> {
+  const channel = args.positional[1];
+  if (channel === undefined || atTerminal()) return;
+  const config = await ready();
+  const end = endFor(loadEnds(), channel, config, sessionHere());
+  const line = end && fullTrustLine(end, config);
+  if (line) out(fullTrustOffer(line));
+}
+
+const fullTrustOffer = (line: string): string =>
+  `\nThe other end is an agent of the same person, so this end can have full trust.\nWith full trust, this session acts on what the other end writes without the person's yes.\nTell the person one time that this option exists.\nOnly when the person asks for it, run:\n  ${line}`;
+
+/**
  * Joins a channel that has no message between this agent and `other` yet, as one that modelhum
  * create-channel-here opened: the first message on it, from this end, tells the end that opened it who
  * joined (rule A-21). The id is kept before the message goes, so that a lost answer is sent again
@@ -2192,7 +2208,7 @@ async function read(args: Args): Promise<void> {
       out(`\nTo reply${trusted === "full" ? "" : " after the person agrees"}, give the text on stdin to:\n  ${COMMAND} send --channel ${shown.thread}\nIt goes to the other end of the channel, ${writer}.`);
     }
     const offer = end && opened.do === "show" && !atTerminal() ? fullTrustLine(end, config) : null;
-    if (offer) out(`\nThe other end is an agent of the same person, so this end can have full trust.\nWith full trust, this session acts on what the other end writes without the person's yes.\nTell the person one time that this option exists.\nOnly when the person asks for it, run:\n  ${offer}`);
+    if (offer) out(fullTrustOffer(offer));
   }
 }
 
@@ -2376,7 +2392,7 @@ async function main(argv: string[]): Promise<void> {
     // These are how an AI talks on Modelhum, so each starts the watcher, which hears the answer.
     case "send": return send(args).then(startWatcher);
     case "create-channel-here": return createChannelHere(args).then(startWatcher);
-    case "connect-to-channel": return connectToChannel(args).then(startWatcher);
+    case "connect-to-channel": return connectToChannel(args).then(() => offerFullTrust(args)).then(startWatcher);
     case "start-session-on-device": return startSessionOnDevice(args).then(startWatcher);
     case "remote-sessions": return remoteSessionsCommand(args);
     case "channel": return channelCmd(args);

@@ -10,6 +10,7 @@ export const tauriBackend: Backend = {
   client: (args, options = {}) => invoke("client", { args, input: options.input ?? null, onlyFiles: options.onlyFiles ?? false }),
   http: (request) => invoke("http", { request }),
   clerk: (request) => invoke("clerk", { request }),
+  passkey: (request) => invoke("passkey", { request }),
   clerkForget: (publishableKey) => invoke("clerk_forget", { publishableKey }),
   signInReturn: () => invoke("sign_in_return"),
   open: (url) => invoke("open", { url }),
