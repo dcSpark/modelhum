@@ -25,6 +25,8 @@ following the old timeout rule or external removal of live markers is covered.
 A process killed during staging can leave an unpublished empty marker in a private
 temporary directory. It holds no credentials and does not own the lock.
 
+[Coverage by rule](coverage.md) lists every numbered privacy and address rule, the applicable results and the remaining limits.
+
 ## What to review first
 
 1. Read [Enabled and Run](Protocol.dfy) for the exact client checks and the actions an honest endpoint may take.

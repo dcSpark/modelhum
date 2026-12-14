@@ -14,6 +14,15 @@ if grep -En '(^|[^[:alnum:]_])(assume|expect|include|extern|axiom|admit)([^[:aln
   echo 'Review the proof. Assumptions, includes and verifier attributes are prohibited.' >&2
   exit 1
 fi
+node --input-type=module <<'CHECK'
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+const read = path => readFileSync(path,"utf8");
+const specs = read("../spec/privacy.md") + "\n" + read("../spec/addresses.md");
+const rules = Array.from(specs.matchAll(/^- \*\*([AP]-\d+)\b/gm),m => m[1]);
+assert(rules.length > 0);
+assert.deepEqual(new Set(read("coverage.md").match(/\b[AP]-\d+\b/g)),new Set(rules));
+CHECK
 node source.mjs > "$scratch/Client.dfy"
 dafny build --cores 2 --verification-time-limit 30 -t:py -o "$scratch/model" *.dfy "$scratch/Client.dfy"
 PYTHONPATH="$scratch/model-py" python3 vectors.py | node replay.mjs

@@ -15,6 +15,10 @@ cases = [
     ("Protocol", "&& ExtendsViews(t,p,h)", "", "LocalRollback"),
 ]
 
+# Only load a changed proof and its dependencies for a negative run. The
+# positive build already verified the whole program, including witnesses.
+core = ["Boundary", "Encoding", "Knowledge", "Pairing", "Protocol", "Rooms", "Security", "Trust", "Types"]
+
 for name, before, after, proof in cases:
     with tempfile.TemporaryDirectory() as tmp:
         original = Path(name + ".dfy")
@@ -22,7 +26,9 @@ for name, before, after, proof in cases:
         assert text.count(before) == 1, before
         changed = Path(tmp) / original.name
         changed.write_text(text.replace(before, after))
-        files = [str(changed if f == original else f) for f in sorted(Path(".").glob("*.dfy"))]
+        modules = ["Locks"] if name == "Locks" else core
+        assert name in modules
+        files = [str(changed) if f == name else f + ".dfy" for f in modules]
         result = subprocess.run(
             ["dafny", "verify", "--cores", "2", "--verification-time-limit", "30",
              "--filter-symbol=" + proof, *files],

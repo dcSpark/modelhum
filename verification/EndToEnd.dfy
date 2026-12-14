@@ -14,6 +14,7 @@ lemma PriorWrite(ops: seq<Operation>, n: nat, job: Job, sender: bool) returns (i
   ensures i < n && ops[i] == SaveAction(job,sender)
   decreases n
 {
+  reveal Replay();
   if n == 0 {
     assert Replay(ops,0).journal == Initial();
     assert false;
@@ -33,6 +34,7 @@ lemma PublicationOrder(ops: seq<Operation>, ticket: nat, send: nat, owner: Job) 
   ensures i < send && ops[i] == Persist(SavePeer(owner))
   ensures Replay(ops,send).journal.spent
 {
+  reveal Admitted();
   SingleUse(ops,ticket,send);
   var s := Replay(ops,send);
   assert Allowed(s,ops[send],ticket);
@@ -45,6 +47,7 @@ lemma InstallationOrder(ops: seq<Operation>, ticket: nat, done: nat, joiner: Job
   requires Admitted(ops,ticket) && done < |ops| && ops[done] == Persist(Enroll(joiner))
   ensures i < done && ops[i] == Persist(SaveRoster(joiner))
 {
+  reveal Admitted();
   SingleUse(ops,ticket,done);
   var s := Replay(ops,done);
   assert Allowed(s,ops[done],ticket);
@@ -100,6 +103,7 @@ lemma SamePrefix(xs: seq<Operation>, ys: seq<Operation>, n: nat)
   ensures Replay(xs,n) == Replay(ys,n)
   decreases n
 {
+  reveal Replay();
   if n > 0 {
     assert xs[n-1] == ys[n-1];
     assert xs[..n-1] == ys[..n-1];
@@ -112,6 +116,7 @@ lemma AppendOp(xs: seq<Operation>, ticket: nat, op: Operation) returns (ys: seq<
   ensures ys == xs+[op] && Admitted(ys,ticket)
   ensures Replay(ys,|ys|) == ApplyOp(Replay(xs,|xs|),op)
 {
+  reveal Admitted(), Replay();
   ys := xs+[op];
   assert ys[..|xs|] == xs;
   SamePrefix(xs,ys,|xs|);
@@ -126,29 +131,49 @@ lemma AppendOp(xs: seq<Operation>, ticket: nat, op: Operation) returns (ys: seq<
   }
 }
 
+lemma PrepareClaim(a: Approval, h: Trace, ask: Recipe) returns (ops: seq<Operation>)
+  requires Run(h) && PacketStep(h,PinBeforeSend(a),ask)
+  ensures |ops| == 4 && Admitted(ops,a.req.ticket)
+  ensures Replay(ops,4).journal == Initial().(pending := {a},spent := true,claimed := {Job(1,a)})
+{
+  var ticket := a.req.ticket;
+  ops := [];
+  assert Replay(ops,0) == State(Idle(),Initial()) by { reveal Replay(); }
+  assert Admitted(ops,ticket) by { reveal Admitted(); }
+  ops := AppendOp(ops,ticket,Persist(SaveRequest(Job(2,a))));
+  ops := AppendOp(ops,ticket,FileStep(Acquire(1)));
+  ops := AppendOp(ops,ticket,FileStep(Inspect(1)));
+  assert 1 in Replay(ops,|ops|).lock.loaded;
+  ops := AppendOp(ops,ticket,Persist(Claim(Job(1,a),h,ask)));
+}
+
+lemma ExamplePublication(a: Approval, before: Trace, ask: Recipe) returns (ops: seq<Operation>)
+  requires Run(before) && PacketStep(before,PinBeforeSend(a),ask)
+  ensures |ops| == 8 && Admitted(ops,a.req.ticket) && ops[7] == Persist(SendApproval(Job(1,a)))
+  ensures Replay(ops,8).journal.pending == {a}
+  ensures !Replay(ops,8).journal.reset && Replay(ops,8).journal.stopped == {}
+  ensures |Replay(ops,8).journal.configs| == 0 && Replay(ops,8).journal.rosters == {}
+{
+  var ticket := a.req.ticket;
+  var m := Job(1,a);
+  ops := PrepareClaim(a,before,ask);
+  ops := AppendOp(ops,ticket,FileStep(Release(1)));
+  ops := AppendOp(ops,ticket,Persist(RecordAnswer(m)));
+  ops := AppendOp(ops,ticket,Persist(SavePeer(m)));
+  ops := AppendOp(ops,ticket,Persist(SendApproval(m)));
+}
+
 lemma ExampleWrites(a: Approval, before: Trace, ask: Recipe, after: Trace, answer: Recipe) returns (ops: seq<Operation>)
   requires Run(before) && PacketStep(before,PinBeforeSend(a),ask)
   requires Run(after) && PacketStep(after,Finish(a),answer)
   ensures Admitted(ops,a.req.ticket) && Corresponds(ops,a,7,10)
 {
-  var ticket := a.req.ticket;
-  var m := Job(1,a);
   var n := Job(2,a);
-  ops := [];
-  assert Replay(ops,0) == State(Idle(),Initial());
-  ops := AppendOp(ops,ticket,Persist(SaveRequest(n)));
-  ops := AppendOp(ops,ticket,FileStep(Acquire(1)));
-  ops := AppendOp(ops,ticket,FileStep(Inspect(1)));
-  assert 1 in Replay(ops,|ops|).lock.loaded;
-  ops := AppendOp(ops,ticket,Persist(Claim(m,before,ask)));
-  ops := AppendOp(ops,ticket,FileStep(Release(1)));
-  ops := AppendOp(ops,ticket,Persist(RecordAnswer(m)));
-  ops := AppendOp(ops,ticket,Persist(SavePeer(m)));
-  ops := AppendOp(ops,ticket,Persist(SendApproval(m)));
-  ops := AppendOp(ops,ticket,Persist(ConsumeReply(n,after,answer)));
-  ops := AppendOp(ops,ticket,Persist(SaveRoster(n)));
-  ops := AppendOp(ops,ticket,Persist(Enroll(n)));
-  assert ops[7] == Persist(SendApproval(m)) && ops[10] == Persist(Enroll(n));
+  ops := ExamplePublication(a,before,ask);
+  ops := AppendOp(ops,a.req.ticket,Persist(ConsumeReply(n,after,answer)));
+  ops := AppendOp(ops,a.req.ticket,Persist(SaveRoster(n)));
+  ops := AppendOp(ops,a.req.ticket,Persist(Enroll(n)));
+  assert ops[7] == Persist(SendApproval(Job(1,a))) && ops[10] == Persist(Enroll(n));
 }
 
 lemma CompleteExample(kind: Kind, relay: Recipe) returns (t: Trace, ops: seq<Operation>)

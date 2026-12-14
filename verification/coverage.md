@@ -1,0 +1,50 @@
+# Protocol security claims
+
+This index uses the identifiers in [Privacy](../spec/privacy.md) and
+[Addresses](../spec/addresses.md). A row describes the exact part checked.
+A counterexample is a successful proof that a stronger claim fails. A relay
+obligation is a server behavior that a hostile server can violate.
+
+## Privacy
+
+| Rules | Client result | Limits |
+| --- | --- | --- |
+| P-1, P-2 | [NoDerivation](Knowledge.dfy) excludes recovery of honest private capabilities. Public data is available to the relay. | Key generation, key storage and authentic client distribution are trusted. A hostile directory can disclose public keys. |
+| P-3, P-4 | [DirectWire](Opening.dfy) derives recipient key origin from a signed address and excludes plaintext recovery when the signing key is honest. [RoomKeys](Security.dfy) checks every recipient. | [FirstContact](Witnesses.dfy) exposes the payload when the person accepts a relay key. A recipient can copy plaintext. |
+| P-5, P-6 | [PacketRefines](Transport.dfy), [RememberedDelivery](Opening.dfy) and [PayloadUnique](Boundary.dfy) check signature origin, labels, signer continuity and field boundaries. | A replay of an authentic packet is authentic. The theorem prevents relabelling. It does not promise exactly-once delivery. |
+| P-7, P-8, P-9, P-10 | [PinChange and TrustedKeys](Pins.dfy) check address displacement, comparison, first-use status and replacement. [SourceSendDecision](source.mjs) checks the client refusal branches. | Human code comparison, local sequence of decisions and normalized lookups are inputs. Old and new identity records must be parsed correctly. |
+| P-11, P-12 | [LocalErasure](Trust.dfy) excludes subsequent action under the retired local generation. [HiddenRetirement](Witnesses.dfy) shows why the sender can still use an old key. | Suppression of pending traffic, delivery status and deletion by the relay are relay obligations. Physical erasure is outside the model. |
+| P-13, P-16 | [CallerIsolation and HeldMessage](Boundary.dfy) restrict person-only history, dismissal and held display. The build reads the CLI guards. | This requires correct harness identification. An unmarked process that looks like a person is indistinguishable. A hostile relay can lie about read status. Terminal sanitization and UI rendering are outside the proof. |
+| P-14 | [AddressOrigin](Transport.dfy) authenticates the two keys at the signed address. Placement checks statement age and the previous holder's move. | A valid statement alone cannot establish that the relay returned the newest statement. |
+| P-15 | [LegacyDisplay](Trust.dfy) and the source early returns restrict unsigned text to the legacy window and unknown identity. | Local upgrade time and clock are inputs. Unsigned text has no authenticated origin. |
+| P-17, P-18, P-19 | [DeliveredJoinOrigin, DeliveredApprovalOrigin and ProofOrigin](Knowledge.dfy) derive origins of delivered evidence. [RouteBinding](JoinCodec.dfy) binds the route to encrypted request fields. | Requires the private handoff and an honest installer. A legacy request discloses its proof. |
+| P-20, P-21 | [MutualAuthentication](Protocol.dfy) and [PairedTransport](EndToEnd.dfy) derive consent, the signed list, durable writes and confidentiality. The build checks the agent key-code requirement. | The human decision and how the agent obtained its comparison code are external. This proves approval of keys. Ownership of an email account requires independent evidence. |
+| P-22 | [SingleUse](Claim.dfy) and [LockSafety](Locks.dfy) bound publication to one under competing writes. Local expiration, cancellation and decline events affect claim eligibility. | A crash can prevent publication after consumption. Expiration inputs, garbage collection of answered IDs, and actual filesystem behavior are outside these proofs. |
+| P-23 | [PayloadUnique](Boundary.dfy) separates client version, title and multiline body. The client tests exercise what the person and agent see. | The complete display path has tests only. |
+| P-24, P-25 | [CompleteExample](EndToEnd.dfy) supplies both pairing variants. [NoDowngrade](JoinCodec.dfy) and the packet proof cover lookup, encrypted delivery, approval and the first paired message. | Length, traffic timing, and routing metadata are public. Normalization, cryptographic implementations and OS entropy are trusted. |
+
+## Addressing and authority
+
+| Rules | Client result | Limits |
+| --- | --- | --- |
+| A-1, A-2, A-3, A-4, A-5, A-6, A-7 | [AddressPolicy](Lifecycle.dfy) checks exact components. [AmbiguousDefault](Trust.dfy) supplies two valid answers to a shortened lookup. The encrypted recipient is fixed at send time. | Global uniqueness, current defaults, their stability and remote authorization of default changes require an honest directory or independent evidence. |
+| A-8, A-11, A-12, A-15 | Registration retry binds the stored account, device, agent and machine in [RecoveryBinding](Recovery.dfy). | Quotas, device-name allocation, unique physical machines and normalization are external to the security proof. |
+| A-9, A-10, A-16, A-17 | [UpgradeResume](JoinCodec.dfy) checks outstanding invitations. No authentication claim depends on a legacy server enforcing minimum versions. | Migration of pre-device accounts and historical routing remain in the existing model and tests. |
+| A-13, A-18 | [PairedTransport](EndToEnd.dfy) checks authenticated device enrollment. [SignInCannotAuthorize](Recovery.dfy) shows that a login alone introduces no compared key. | A relay cannot attest to its own honesty. Browser login, identity-provider ownership and token issuance remain external. |
+| A-14, A-21 | [ChannelPeer, Promotion and SessionIsolation](Channels.dfy) and [DeliveryOrigin](Stream.dfy) check session filtering, promotion and local ordering. | Remote fan-out, assignment of fresh IDs, reports of unread messages and enforcement of direct-channel closure are relay obligations. |
+| A-19, A-20 | [LocalSelection](Boundary.dfy) checks the program selection priority. | Explicit local agent selection, harness environment variables, installer files and skill installation are trusted local inputs or side effects. |
+| A-22 | [RestartReset, ClearKeysBeforeReservations and NoInheritedGrant](Recovery.dfy) check deletion order and permission reset. [RemoteDeletionLimit](Recovery.dfy) constructs identical observations for a relay that retained a record and one that erased it. | Local deletion assumes the absence of concurrent recreation. Reset cannot certify remote erasure or remove backups. |
+| A-23 | [NoRelayAuthority](Lifecycle.dfy), [CannotReplay](Reservations.dfy) and the client start decision check origin, consent, freshness, replay retention and limits. | Actual process identity, PID liveness, available programs and folders, counter collection and process creation are external. |
+
+## Group messaging
+
+[AuthenticateChain](RoomPackets.dfy) checks signed transitions and grant origin.
+[AdminSuccession](Lifecycle.dfy) preserves an administrator in a nonempty
+roster. [StreamOrder](Stream.dfy) checks increasing sequence numbers and epoch
+order within an accepted batch. [NoLateBroadcast](Lifecycle.dfy) checks the
+last signed closure deadline. [SameEmailAlone](Boundary.dfy) constructs a
+roster whose address labels all match yet contains a foreign key. It is a
+counterexample to deriving cryptographic ownership from the full-trust label
+alone. It does not show a relay bypassing a signed membership transition.
+The room confidentiality theorem requires matched keys for every other member.
+Independent clients can receive divergent valid histories.

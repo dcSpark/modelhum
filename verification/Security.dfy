@@ -129,6 +129,8 @@ ghost predicate SafeStep(t: Trace, e: Event) {
     Bound(t,e.side,e.letter.from,e.letter.thread) &&
     Hold(e.side.self,e.letter.id) !in t &&
     (Matched(t,e.letter.dest,e.letter.from) ==> Send(e.letter) in t))) &&
+  (e.Dismiss? ==> !e.marked && !e.harness && Hold(e.p,e.mid) in t) &&
+  (e.ViewHistory? ==> !e.marked && !e.harness && (e.json || e.terminal) && Active(t,e.p)) &&
   (e.Launch? ==> StartSafe(t,e.letter,e.limits)) &&
   (e.Adopt? ==> GroupSafe(t,e.history) && ExtendsViews(t,e.p,e.history)) &&
   (e.Broadcast? ==> (

@@ -55,14 +55,14 @@ lemma Linearize(s: PairingState, op: Operation, ticket: nat)
   }
 }
 
-ghost function Replay(ops: seq<Operation>, n: nat): PairingState
+opaque ghost function Replay(ops: seq<Operation>, n: nat): PairingState
   requires n <= |ops|
   decreases n
 {
   if n == 0 then State(Idle(),Initial()) else ApplyOp(Replay(ops,n-1),ops[n-1])
 }
 
-ghost predicate Admitted(ops: seq<Operation>, ticket: nat) {
+opaque ghost predicate Admitted(ops: seq<Operation>, ticket: nat) {
   forall i: nat :: i < |ops| ==> Allowed(Replay(ops,i),ops[i],ticket)
 }
 
@@ -73,6 +73,7 @@ lemma SingleUse(ops: seq<Operation>, ticket: nat, n: nat)
   ensures |Replay(ops,n).lock.inside| <= 1
   decreases n
 {
+  reveal Replay(), Admitted();
   if n == 0 {
     assert Replay(ops,n) == State(Idle(),Initial());
   } else {

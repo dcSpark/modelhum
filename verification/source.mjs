@@ -510,3 +510,57 @@ assert.equal(settings.elseStatement.getText(),"writeAtomic(settings, JSON.string
 const readSetting = fn(start,"remoteSessions").statements.at(-1).expression;
 assert.deepEqual(extractFields(readSetting),{on:"raw.off !== true", modes:"raw.modes === true"});
 console.log("lemma SourcePolicy(on: bool) ensures (if on then RemotePolicy(true,false) else RemotePolicy(false,false)) == ResetPolicy(!on) {}");
+
+const history = fn(file("conversations"), "conversations");
+const historyGuards = history.statements.filter(ts.isIfStatement);
+const restricted = historyGuards.find(n => n.expression.getText() === "action !== null");
+const actionRejection = only(restricted.thenStatement.statements.filter(n =>
+  ts.isIfStatement(n) && n.expression.getText().includes("markedBy()")), "person-only action");
+const callerRejection = only(historyGuards.filter(n => n.expression.getText().includes("markedBy()")), "person-only history");
+const pipeRejection = only(historyGuards.filter(n => n.expression.getText().includes("stdin.isTTY")), "history input");
+const caller = {
+  "markedBy() !== null":"marked", "harness() !== null":"harness",
+  json:"json", "process.stdin.isTTY":"terminal",
+};
+for (const stmt of [actionRejection,callerRejection,pipeRejection]) {
+  assert(!stmt.elseStatement && ts.isThrowStatement(stmt.thenStatement.statements[0]));
+}
+prove("HistoryAccess","marked: bool, harness: bool, json: bool, terminal: bool",
+  "!(" + lower(callerRejection.expression,caller) + " || " + lower(pipeRejection.expression,caller) + ")",
+  "PersonView(marked,harness,json,terminal)");
+prove("PutAway","marked: bool, harness: bool",
+  "!(" + lower(actionRejection.expression,caller) + ")", "CanPutAway(marked,harness)");
+const program = fn(lib,"agentForProgram");
+assert.equal(variable(program,"names").getText(),"Object.keys(stored.agents)");
+assert.equal(variable(program,"bound").body.getText(),"stored.agents[name]!.for");
+const choices = [];
+function choiceArms(expr) {
+  if (ts.isParenthesizedExpression(expr)) return choiceArms(expr.expression);
+  if (ts.isBinaryExpression(expr) && expr.operatorToken.getText() === "??") {
+    choiceArms(expr.left);
+    choiceArms(expr.right);
+  } else if (expr.kind !== ts.SyntaxKind.NullKeyword) {
+    assert.equal(expr.expression.getText(),"names.find");
+    choices.push(lower(expr.arguments[0].body, {
+      "bound(name)":"a.program", "name":"a.name", "program":"p", undefined:"0", "name in PROGRAMS":"a.reserved",
+    }));
+  }
+}
+choiceArms(program.statements.at(-1).expression);
+assert.equal(choices.length,3);
+const priority = choices.reduceRight((rest, cond, i) => "(if " + cond + " then " + i + " else " + rest + ")", "3");
+console.log("lemma SourceAgentPriority(a: LocalAgent, p: nat) requires p > 0 ensures " + priority + " == Rank(a,p) {}");
+
+const requireCode = nested(file("modelhum"), n => ts.isIfStatement(n) &&
+  n.expression.getText().includes('flag(args, "key-code") === undefined'),"approval code");
+const compareCode = nested(approve, n => ts.isIfStatement(n) &&
+  n.expression.getText().includes("digits(seen)"),"key comparison");
+assert(ts.isThrowStatement(requireCode.thenStatement.statements[0]));
+assert(ts.isThrowStatement(compareCode.thenStatement.statements[0]));
+const keyFacts = {
+  "atTerminal()":"human", 'flag(args, "key-code") === undefined':"(!supplied)",
+  "seen !== undefined":"supplied", "digits(seen) !== digits(keyCode(join.keys))":"(!matches)",
+};
+prove("ApprovalCode","human: bool, supplied: bool, matches: bool",
+  "!(" + lower(requireCode.expression,keyFacts) + " || " + lower(compareCode.expression,keyFacts) + ")",
+  "(!supplied && human) || (supplied && matches)");

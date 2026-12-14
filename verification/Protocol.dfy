@@ -60,7 +60,8 @@ ghost predicate Enabled(t: Trace, e: Event) {
       exists q: Peer :: q.addr.account == account && (Recorded(t,p,q) || FirstUse(p,q) in t))
     case Display(m,side,reportedEnvelope) => AuthenticSend(t,m) && LocalDisplay(t,m,side,reportedEnvelope)
     case Hold(p,id) => Active(t,p)
-    case Dismiss(p,id) => Active(t,p) && Hold(p,id) in t
+    case Dismiss(p,id,marked,harness) => Active(t,p) && Hold(p,id) in t && CanPutAway(marked,harness)
+    case ViewHistory(p,marked,harness,json,terminal) => Active(t,p) && PersonView(marked,harness,json,terminal)
     case Launch(m,l) => CanLaunch(t,m,l)
     case Issue(g) => Active(t,g.issuer)
     case SignChange(h,c) => Active(t,c.actor)
