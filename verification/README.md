@@ -1,9 +1,15 @@
 # Modelhum protocol proofs
 
 **Scope.** Dafny checks safety of an abstract client protocol against an active relay.
-The core result is conditional on correct client checks and trusted endpoints. A separate
-test compares selected decisions with the shipping TypeScript. A proof that every
+The core result is conditional on correct client checks and trusted endpoints. The proof build translates selected TypeScript guards and tests additional client decisions. A proof that every
 production execution implements this model remains open.
+
+**A concrete limit on single-use approval.** [LiveOwnerTimeout](Reservations.dfy)
+exhibits two writers that can both consume one earlier snapshot. [locked](../client/src/lib.ts)
+permits another process to remove a live config lock older than 120 seconds. A separate
+local check with an aged lock observed overlapping entries. That check did not send
+approvals. The single-claim result in [Storage](Storage.dfy) requires exclusive file
+updates. It cannot establish that property for the running client under arbitrary pauses.
 
 ## What to review first
 
@@ -70,11 +76,11 @@ valid histories to machines that have no common later checkpoint.
 
 | Area | Checked in Dafny | Abstraction or remaining work |
 | --- | --- | --- |
-| Device invitations, P-17 to P-22, P-24 and P-25 | [Pairing](Pairing.dfy), [Protocol](Protocol.dfy), [Knowledge](Knowledge.dfy) and [Lifecycle](Lifecycle.dfy) check both keys, request and approval origins, consent, pin-before-publication, single publication and the signed own-agent list. | [join.ts](../client/src/join.ts) and [invites.ts](../client/src/invites.ts) implement the actual cryptography and storage. The signed projection omits program and machine labels. The relay assigns the join ID. Expiry and decline are events. Legacy and encrypted runs represent distinct handoffs. Upgrade storage, concurrency, padding and parsing need refinement. |
-| Addressing, trust and reset, P-4 to P-12 and P-14 to P-16 | [Trust](Trust.dfy) checks address scope, key continuity after verification, local erasure effects, and rollback of a stored room view. [Security](Security.dfy) checks display labels, hold and unsigned restrictions. | [trust.ts](../client/src/trust.ts) also merges pin sets, handles explicit replacements, allows re-comparison and processes older messages. The trace uses persistent blocks and abstracts those paths. `MayPlace` separately checks normalized send conditions. A reset retires one generation at a time. |
-| Channels and remote sessions, A-21 and A-23 | [Channels](Channels.dfy) checks session visibility after filtering by channel and owner, peer continuity and promotion. [Lifecycle](Lifecycle.dfy) checks launch provenance. [Security](Security.dfy) checks mode, freshness, limits and duplicate launch IDs. | [channels.ts](../client/src/channels.ts) and [start-session.ts](../client/src/start-session.ts) also maintain files, choose sessions and spawn processes. Session zero denotes an absent ID. The model takes normalized facts as input and keeps launch IDs across crashes. It does not verify those files or determine the actual counters. |
+| Device invitations, P-17 to P-22, P-24 and P-25 | [Pairing](Pairing.dfy), [Protocol](Protocol.dfy), [Knowledge](Knowledge.dfy) and [Lifecycle](Lifecycle.dfy) check both keys, request and approval origins, consent, pin-before-publication, single publication and the signed own-agent list. | [join.ts](../client/src/join.ts) and [invites.ts](../client/src/invites.ts) implement the actual cryptography and storage. The HMAC covers the machine and program. The signed approval omits them. [JoinCodec](JoinCodec.dfy) checks the two projections, local legacy choice and resume. [Storage](Storage.dfy) models interleaved commit points. Relay-assigned IDs, local expiry and decline are inputs. Padding, parsing and the timing of actual disk operations remain outside the proof. |
+| Addressing, trust and reset, P-4 to P-12 and P-14 to P-16 | [Trust](Trust.dfy) checks address scope, key continuity after verification, local erasure effects, and rollback of a stored room view. [Security](Security.dfy) checks display labels, hold and unsigned restrictions. | [trust.ts](../client/src/trust.ts) also merges pin sets, handles explicit replacements, allows re-comparison and processes older messages. [Pins](Pins.dfy) checks an account-scoped map through displacement, later comparison and replacement. `SendWithBook` connects its trusted keys to confidentiality. The original trace retains persistent blocks. Actual map construction, malformed or duplicate disk entries and multi-file races remain separate. |
+| Channels and remote sessions, A-21 and A-23 | [Channels](Channels.dfy) checks session visibility after filtering by channel and owner, peer continuity and promotion. [Lifecycle](Lifecycle.dfy) checks launch provenance. [Security](Security.dfy) checks mode, freshness, limits and duplicate launch IDs. | [channels.ts](../client/src/channels.ts) and [start-session.ts](../client/src/start-session.ts) also maintain files, choose sessions and spawn processes. Session zero denotes an absent ID. [Reservations](Reservations.dfy) checks that a repeated signed request cannot pass the age test after ordinary 24-hour pruning. It assumes a retained answer until pruning. Actual process liveness, failed launches and counter sampling remain external inputs. |
 | Rooms | [Rooms](Rooms.dfy), [Stream](Stream.dfy) and [Lifecycle](Lifecycle.dfy) check authorized membership changes, admin succession, grants, local view extension, event order, sender membership and notification restrictions. | [rooms.ts](../client/src/rooms.ts) and [room-client.ts](../client/src/room-client.ts) handle precise seat ordering and invite signatures. The model permits any eligible admin successor and abstracts invite possession. The last signed close sets the send deadline. History remains readable. The time in the proof is the time of the client check, independent of relay delivery time. Stream checks are a separate theorem on accepted batches. |
-| Browser setup, defaults, account actions | Login alone cannot create a match. Account labels are untrusted. Only local retirement affects the key generation. | [link.ts](../client/src/link.ts), relay-side identity, billing, recovery, deletion, global names, quotas, token issuance and installer authenticity have no end-to-end proof here. A malicious relay can violate server-only guarantees. |
+| Browser setup, defaults, account actions | [Recovery](Recovery.dfy) checks restart of local file deletion, account and device checks on registration retry, and the limit on externally confirming relay deletion. Login alone cannot create a match. | [link.ts](../client/src/link.ts), relay-side identity, billing, recovery, deletion, global names, quotas, token issuance and installer authenticity have no end-to-end proof here. A malicious relay can violate server-only guarantees. |
 
 The authentication rules in `Enabled` work on typed events. They use earlier signing
 or request events as the ideal verification condition. `SignatureOrigin`,
@@ -82,12 +88,42 @@ or request events as the ideal verification condition. `SignatureOrigin`,
 symbolically constructed packets. [PacketSecurity](Transport.dfy) proves the same
 safety result from a packet history. For approval, completion, direct display, remote
 launch, room read and wake, the input is a relay computation over the prefix.
-The proof derives the required prior actions from the authenticated terms. Other
-steps, including roster validation and local inputs, still use `Enabled` directly.
+The proof derives the required prior actions from the authenticated terms. [RoomPackets](RoomPackets.dfy) also derives each accepted membership signature and each non-admin grant from relay computations. Other steps, including local inputs, use `Enabled` directly.
 There is no general wire-parser-to-trace refinement.
 Several clauses of `SafeStep` directly audit a specified guard. Others require proof
 across many actions, such as deriving recipient key origin from pairing and deriving
 payload secrecy from those keys.
+
+## Source and storage boundary
+
+[The TypeScript reader](source.mjs) uses the TypeScript syntax tree to produce
+additional Dafny lemmas at build time. It translates logical operators, comparisons,
+integer constants and early returns for the start decision. For selected expressions
+in larger functions it maps exact calls, validated fields and shape tests to inputs.
+Dafny checks the resulting formula for every value of those inputs. The dictionaries
+and the reader are trusted. Some conditions have one atomic input and serve as
+source change checks. Unsupported expressions in a selected guard fail the build.
+The tool also checks the named calls and their await order in enrollment, the
+signed envelope templates, request field projection, and HPKE input selection.
+It cannot prove the runtime meaning of each mapped expression or of omitted code.
+
+[Encoding](Encoding.dfy) proves that delimited field sequences have unique boundaries
+when fields exclude the delimiter. It covers the newline framing of both envelope
+versions and the colon between a room key and its wrap. The wire proof assumes
+valid UTF-8, validated field syntax and canonical JSON. It does not prove the JS
+parser, the cryptographic libraries or operating-system storage.
+
+[Storage](Storage.dfy) considers arbitrary worker interleavings for a single
+invitation. It distinguishes durable effects from a process that dies before its
+next write. An upgrade preserves a pending request. A process stop after consuming
+an invitation can leave it unusable without publishing an approval. Retry safety
+does not imply successful recovery. Proofs are per generation and assume a working
+exclusive update, atomic replacement, no physical rollback, and no use of a
+retired generation after a reset. The local reset theorem allows an interruption
+after any deletion and restart with the remaining files. It assumes no concurrent
+file creation. It checks the named setup paths extracted from the client. The
+current reset list omits `remote-sessions.json` and `started-sessions.json`.
+It gives no assurance of erasing those files, temporary copies or backups.
 
 ## Reproduce
 
@@ -104,8 +140,7 @@ statements and verifier attributes. [vectors.py](vectors.py) calls the compiled
 Dafny policies. [replay.mjs](replay.mjs) compares 8,112 cases with the client,
 including the real invitation fingerprint check. These comparisons are finite.
 [mutations.py](mutations.py) weakens seven rules in temporary copies and requires
-a failing proof in each case. The script also runs the join, trust, room-core and
-sealing tests in an isolated home.
+a failing proof in each case. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
 
 Run one proof during development with
 
@@ -114,9 +149,9 @@ cd verification
 dafny verify --filter-symbol=PairedMessage *.dfy
 ```
 
-Keep the project's Quint models and replay tests. To close the implementation gap,
-first connect packet decoding and local state persistence to the transition relation.
-Then prove that every accepted client action preserves that relation, including
-upgrade, concurrent approval, crash recovery, key replacement and storage of closure deadlines.
-Report any stronger identity or availability requirement separately with the
-additional trust assumption it requires.
+The existing Quint models and their replay tests remain independent checks. Full
+production refinement still requires a semantics for the remaining TypeScript, byte
+decoders, lock and disk behavior, binders for all account and client entry points,
+and a correspondence proof for every accepted path. Server-only identity,
+availability, deletion and globally current defaults require independent evidence
+or a stronger trust assumption. A malicious relay alone cannot supply it.

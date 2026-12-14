@@ -296,3 +296,40 @@ const retention = lower(cutoff.right, {HOUR:lower(variable(start,"HOUR"),{})});
 const pruning = nested(sessions,n => ts.isBinaryExpression(n) && n.left.getText() === "file.answered","pruning");
 assert.equal(pruning.right.getText(), "file.answered.filter((a) => a.at > kept)");
 console.log("lemma SourceRetention() ensures " + retention + " > 600000 {}");
+
+function extractFields(object) {
+  if (ts.isParenthesizedExpression(object)) return extractFields(object.expression);
+  assert(ts.isObjectLiteralExpression(object));
+  const fields = {};
+  for (const item of object.properties) {
+    assert(ts.isPropertyAssignment(item));
+    const name = item.name.getText();
+    assert(!Object.hasOwn(fields,name));
+    fields[name] = ts.isObjectLiteralExpression(item.initializer)
+      ? extractFields(item.initializer) : item.initializer.getText();
+  }
+  return fields;
+}
+const route = { invite: "r.invite", machine: "r.machine", device: "r.device", agent: "r.agent" };
+assert.deepEqual(extractFields(variable(join,"routeOf").body),route);
+assert.deepEqual(extractFields(variable(join,"requestPart").body),{
+  ...route, program: "r.program", keys: {sign: "r.keys.sign",box: "r.keys.box"},
+});
+assert.deepEqual(extractFields(variable(join,"requestOf").body),{
+  invite:"line.invite", machine:"ask.machine", device:"ask.device", agent:"ask.agent",
+  program:"ask.program", keys:{sign:"mine.sign",box:"mine.box"},
+});
+assert.equal(variable(join,"proofOf").body.getText(),
+  'createHmac("sha256", raw(secret)).update(canonical(requestPart(request))).digest("base64url")');
+assert.equal(variable(fn(join,"sealJoin"),"sealed").getText(),
+  "hpkeSeal(raw(maker.box), JOIN_INFO, Buffer.from(canonical(route)), padded)");
+assert.equal(nested(fn(join,"openJoin"), n => ts.isCallExpression(n) && n.expression.getText() === "hpkeOpen",
+  "join decryption").getText(), "hpkeOpen(keys.box, JOIN_INFO, Buffer.from(canonical(routeOf(route))), bytes)");
+const checkRoute = nested(fn(invites,"waitingOf"), n => ts.isIfStatement(n) &&
+  n.expression.getText().includes("inner.invite"), "join fields");
+boolCheck("RequestBody", checkRoute.expression, {
+  present: "inner", ticket: "inner.invite !== j.invite", machine: "inner.machine !== j.machine",
+  device: "inner.device !== j.device", agent: "inner.agent !== j.agent",
+  none: "inner.program === null", word: "word(inner.program)", validKeys: "isPublicKeys(inner.keys)",
+  badType: 'typeof inner.proof !== "string"', proof: "/^[A-Za-z0-9_-]{43}$/.test(inner.proof)",
+}, "!(present && !ticket && !machine && !device && !agent && (none || word) && validKeys && !badType && proof)");
