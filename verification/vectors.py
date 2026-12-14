@@ -48,3 +48,15 @@ for flags in product(bits, repeat=9):
 
 for flags in product(bits, repeat=2):
     case("legacy", flags, policy.LegacyDisplay(*flags))
+
+seats = list(product((0, 1, 2), bits, bits))
+for count in range(3):
+    for slots in product(seats, repeat=count):
+        ends = _dafny.Seq([m.Seat_Seat(*s) for s in slots])
+        for viewer in ("person", 0, 1, 2):
+            person = viewer == "person"
+            sight = policy.Visibility(ends, person, 0 if person else viewer)
+            case("sight", [slots, viewer], type(sight).__name__.split("_")[-1].lower())
+
+for flags in product(bits, repeat=3):
+    case("direct", flags, policy.DirectTrust(*flags))

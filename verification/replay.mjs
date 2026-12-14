@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createInterface } from "node:readline";
+import { fullTrust, sight } from "../client/src/channels.ts";
 import { fingerprint, inviterKeys, parseToken, tokenOf } from "../client/src/join.ts";
 import { defaultPolicy, roomFullTrust, shouldWake } from "../client/src/rooms.ts";
 import { newAgentKeys, publicKeysOf, signStatement } from "../client/src/seal.ts";
@@ -55,6 +56,16 @@ const decisions = {
     return decideSend(pins, route ? viewerAddress : writer, answer,
       { newAgent, writer: matches ? mine : theirs, incumbent }).do === "send";
   },
+  sight(slots, viewer) {
+    const ends = slots.map(([session, self, sent]) => ({
+      channel: "t", owner: mine.sign, session: session || null, peerKeys: self ? mine : theirs, sent: sent ? ["m"] : [],
+    }));
+    return sight(ends, { keys: me }, { id: "m", thread: "t" }, viewer === "person" ? viewer : { session: viewer || null });
+  },
+  direct(explicit, known, same) {
+    return fullTrust({ trust: explicit ? "full" : undefined, peer: known ? address(same ? 1 : 2, 1, 1) : null },
+      { email: "u1@example.test" });
+  },
   legacy(plainAllowed, known) {
     const pins = known ? [pin(theirs, writer, false)] : [];
     const message = { form: "plain", content: { title: "", text: "" },
@@ -69,5 +80,5 @@ for await (const row of createInterface({ input: process.stdin })) {
   assert.equal(decisions[name](...args), expected, row);
   counts[name] = (counts[name] ?? 0) + 1;
 }
-assert.deepEqual(counts, { start: 4608, wake: 2304, pair: 4, trust: 20, route: 24, send: 512, legacy: 4 });
+assert.deepEqual(counts, { start: 4608, wake: 2304, pair: 4, trust: 20, route: 24, send: 512, legacy: 4, sight: 628, direct: 8 });
 console.log("Client decisions matching Dafny", counts);

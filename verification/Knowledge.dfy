@@ -2,11 +2,13 @@
 // Public metadata is unrestricted. A Box abstracts the AEAD and every
 // recipient's HPKE wrap of the fresh content key, including the sender's.
 datatype Term = Public(n: nat) | Secret(n: nat) | Private(k: Key)
+  | Signature(key: Key, claim: Event)
   | Content(n: nat) | RequestFields(n: nat)
   | Hash(arg: Term) | Mac(arg: Term, data: Term)
   | Both(left: Term, right: Term) | Box(slots: set<Key>, data: Term)
 
 datatype Recipe = Observe(index: nat) | Guess(n: nat) | Own(serial: nat)
+  | Published(index: nat) | Sign(left: Recipe, claim: Event)
   | Combine(left: Recipe, right: Recipe) | Project(left: Recipe, first: bool)
   | Digest(left: Recipe) | Authenticate(left: Recipe, right: Recipe)
   | Encrypt(keys: set<Key>, left: Recipe) | Decrypt(left: Recipe, right: Recipe)
@@ -29,11 +31,34 @@ ghost function Wire(e: Event, i: nat): Term {
   else Public(i)
 }
 
+ghost predicate SignedWith(e: Event, k: Key) {
+  (e.Publish? && e.approval.signer.keys.sign == k) ||
+  (e.Send? && e.letter.from.keys.sign == k) ||
+  (e.Broadcast? && e.post.writer.self.keys.sign == k) ||
+  (e.SignChange? && e.change.actor.keys.sign == k) ||
+  (e.Issue? && e.grant.issuer.keys.sign == k) ||
+  ((e.Install? || e.Rename?) && e.p.keys.sign == k)
+}
+
+ghost function PublishedTerm(e: Event): Term {
+  if e.Publish? then Signature(e.approval.signer.keys.sign,e)
+  else if e.Send? then Signature(e.letter.from.keys.sign,e)
+  else if e.Broadcast? then Signature(e.post.writer.self.keys.sign,e)
+  else if e.SignChange? then Signature(e.change.actor.keys.sign,e)
+  else if e.Issue? then Signature(e.grant.issuer.keys.sign,e)
+  else if e.Install? || e.Rename? then Signature(e.p.keys.sign,e)
+  else Public(0)
+}
+
 ghost function Learn(t: Trace, r: Recipe): Term
   decreases r
 {
   match r
     case Observe(i) => if i < |t| then Wire(t[i],i) else Public(0)
+    case Published(i) => if i < |t| then PublishedTerm(t[i]) else Public(0)
+    case Sign(a,e) =>
+      var key := Learn(t,a);
+      if key.Private? then Signature(key.k,e) else Public(0)
     case Guess(n) => Public(n)
     case Own(n) => Private(Foreign(n))
     case Combine(a,b) => Both(Learn(t,a),Learn(t,b))
@@ -62,6 +87,11 @@ ghost predicate Shielded(x: Term, atom: Term)
 }
 
 ghost predicate Protected(t: Trace, atom: Term) {
+  (atom.Signature? && atom.key.Local? && (atom.claim !in t || !SignedWith(atom.claim,atom.key))) ||
+  (atom.Mac? && atom.arg.Secret? && atom.data.RequestFields? &&
+    (atom.data.n >= |t| || !t[atom.data.n].Ask? ||
+     t[atom.data.n].request.ticket != atom.arg.n ||
+     (t[atom.data.n].line.kind == Encrypted && LocalOnly(Recipients(t[atom.data.n]))))) ||
   atom.Secret? || (atom.Private? && atom.k.Local?) ||
   (atom.Content? && atom.n < |t| && LocalOnly(Recipients(t[atom.n]))) ||
   (atom.RequestFields? && atom.n < |t| && t[atom.n].Ask? &&
@@ -91,6 +121,16 @@ lemma NoDerivation(t: Trace, r: Recipe, atom: Term)
 {
   match r
     case Observe(i) => if i < |t| { WireSafe(t,i,atom); }
+    case Published(i) =>
+      if i < |t| {
+        var x := PublishedTerm(t[i]);
+        if x.Signature? {
+          assert SignedWith(t[i],x.key);
+          assert t[i] in t;
+        }
+      }
+    case Sign(a,e) =>
+      NoDerivation(t,a,atom);
     case Guess(n) =>
     case Own(n) =>
     case Combine(a,b) =>
@@ -99,6 +139,9 @@ lemma NoDerivation(t: Trace, r: Recipe, atom: Term)
     case Project(a,f) => NoDerivation(t,a,atom);
     case Digest(a) =>
     case Authenticate(a,b) =>
+      if atom.Mac? && atom.arg.Secret? {
+        NoDerivation(t,a,atom.arg);
+      }
     case Encrypt(keys,a) => NoDerivation(t,a,atom);
     case Decrypt(a,b) =>
       NoDerivation(t,a,atom);
@@ -119,4 +162,95 @@ lemma UnverifiedRecipientCanRead(t: Trace, i: nat, n: nat)
   assert Learn(t,Observe(i)) == Both(Public(i),Box(Recipients(t[i]),Content(i)));
   assert Learn(t,Project(Observe(i),false)) == Box(Recipients(t[i]),Content(i));
   assert Learn(t,Own(n)) == Private(Foreign(n));
+}
+
+lemma SignatureOrigin(t: Trace, r: Recipe, k: Key, e: Event)
+  requires k.Local? && Learn(t,r) == Signature(k,e)
+  ensures e in t && SignedWith(e,k)
+{
+  if e !in t || !SignedWith(e,k) {
+    NoDerivation(t,r,Signature(k,e));
+  }
+}
+
+lemma ProofOrigin(t: Trace, r: Recipe, n: nat, i: nat)
+  requires Run(t) && Learn(t,r) == Mac(Secret(n),RequestFields(i))
+  ensures i < |t| && t[i].Ask? && t[i].request.ticket == n && t[i].line.kind == Legacy
+{
+  var atom := Mac(Secret(n),RequestFields(i));
+  if Protected(t,atom) { NoDerivation(t,r,atom); }
+  if t[i].line.kind == Encrypted {
+    AtStep(t,i);
+    Preservation(t[..i],t[i]);
+    assert LocalOnly(Recipients(t[i]));
+  }
+}
+
+// The relay can deliver a box without decrypting it. Check tags inside it too.
+ghost predicate TagsIssued(t: Trace, x: Term)
+  decreases x
+{
+  (x.Mac? && x.arg.Secret? ==> (x.data.RequestFields? && x.data.n < |t| &&
+                              t[x.data.n].Ask? && t[x.data.n].request.ticket == x.arg.n)) &&
+  (x.Both? ==> TagsIssued(t,x.left) && TagsIssued(t,x.right)) &&
+  (x.Box? ==> TagsIssued(t,x.data))
+}
+
+lemma RelayTags(t: Trace, r: Recipe)
+  ensures TagsIssued(t,Learn(t,r))
+  decreases r
+{
+  match r
+    case Observe(i) =>
+      if i < |t| && t[i].Ask? {
+        var tag := Mac(Secret(t[i].request.ticket),RequestFields(i));
+        assert TagsIssued(t,tag);
+        assert TagsIssued(t,Both(RequestFields(i),tag));
+      }
+    case Published(i) =>
+    case Guess(n) =>
+    case Own(n) =>
+    case Combine(a,b) => RelayTags(t,a); RelayTags(t,b);
+    case Project(a,f) => RelayTags(t,a);
+    case Encrypt(keys,a) => RelayTags(t,a);
+    case Decrypt(a,b) => RelayTags(t,a);
+    case Digest(a) =>
+    case Sign(a,e) =>
+    case Authenticate(a,b) =>
+      if Learn(t,a).Secret? {
+        NoDerivation(t,a,Learn(t,a));
+      }
+}
+
+lemma DeliveredJoinOrigin(t: Trace, r: Recipe, k: Key, i: nat, ticket: nat)
+  requires Run(t)
+  requires Learn(t,r) == Box({k},Both(RequestFields(i),Mac(Secret(ticket),RequestFields(i))))
+  ensures i < |t| && t[i].Ask? && t[i].request.ticket == ticket
+  ensures Issued(t,t[i].request) && Genuine(t[i].request.newcomer)
+{
+  RelayTags(t,r);
+  assert TagsIssued(t,Both(RequestFields(i),Mac(Secret(ticket),RequestFields(i))));
+  assert TagsIssued(t,Mac(Secret(ticket),RequestFields(i)));
+  AtStep(t,i);
+  var e := t[i];
+  assert Ask(e.line,e.request,e.offered,e.joinId) in t;
+  assert Issued(t,e.request);
+  RequestOrigin(t,e.request);
+}
+
+lemma DeliveredApprovalOrigin(t: Trace, r: Recipe, a: Approval)
+  requires Run(t) && Pending(t,a)
+  requires Learn(t,r) == Signature(a.signer.keys.sign,Publish(a))
+  ensures Publish(a) in t && PinBeforeSend(a) in t
+  ensures Consent(a) in t && Genuine(a.req.newcomer) && Genuine(a.signer)
+  ensures forall q <- a.own :: Genuine(q)
+{
+  var l: Line, k: Pair :| Ask(l,a.req,k,a.id) in t && AcceptKeys(l.maker.keys,a.signer.keys);
+  var i := Origin(t,Ask(l,a.req,k,a.id));
+  var j := Origin(t[..i],Invite(l));
+  LocalOrigin(t[..i][..j],l.maker);
+  SignatureOrigin(t,r,a.signer.keys.sign,Publish(a));
+  var pub := Origin(t,Publish(a));
+  assert PinBeforeSend(a) in t;
+  PinOrigin(t,a);
 }
