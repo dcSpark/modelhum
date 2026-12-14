@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
+import { currentPins, MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { idTime, isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./seal.ts";
 import { FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
 import type { RoomMode } from "./rooms.ts";
-import { emailOf, sameKeys } from "./trust.ts";
+import { emailOf, isMatched, sameKeys } from "./trust.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
 export interface RoomState {
@@ -253,6 +253,9 @@ export const toItself = (end: ChannelEnd, config: Config): boolean =>
 export const samePerson = (address: string, config: Config): boolean => emailOf(address).toLowerCase() === config.email.toLowerCase();
 
 export const fullTrust = (end: ChannelEnd, config: Config): boolean => end.trust === "full" && (end.peer === null || samePerson(end.peer, config));
+
+export const verifiedDirectTrust = (end: ChannelEnd, config: Config): boolean =>
+  fullTrust(end, config) && (end.peer === null || (end.peerKeys !== undefined && isMatched(currentPins(), config.email, end.peerKeys)));
 
 export const connectLine = (address: string, channel: string, opts: { end?: "opened" | "joined"; fullTrust?: boolean } = {}): string =>
   `${COMMAND} connect-to-channel ${address} ${channel}${opts.end === undefined ? "" : ` --end ${opts.end}`}${opts.fullTrust ? " --full-trust" : ""}`;

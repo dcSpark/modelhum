@@ -2,7 +2,7 @@ import { FULL_ADDRESS, THREAD_ID } from "./wire-format.ts";
 import { createHash } from "node:crypto";
 import { canonical } from "./join.ts";
 import { AT, isBoxKey, isSignKey, keyHash, MAX_ROOM_MEMBERS, signatureHolds, signWith, signWithSeed, type AgentKeys, type MessageKind } from "./seal.ts";
-import { emailOf } from "./trust.ts";
+import { emailOf, isMatched, type Pins } from "./trust.ts";
 
 export { canonical };
 
@@ -649,6 +649,11 @@ export function roomFullTrust(localTrust: "full" | undefined, membership: Member
   if (localTrust !== "full" || ownEmail === "" || membership.members.length === 0) return false;
   const mine = ownEmail.toLowerCase();
   return membership.members.every((m) => emailOf(m.address).toLowerCase() === mine);
+}
+
+export function verifiedRoomTrust(localTrust: "full" | undefined, membership: MembershipBody, ownEmail: string, pins: Pins): boolean {
+  return roomFullTrust(localTrust, membership, ownEmail) &&
+    membership.members.every(member => isMatched(pins, ownEmail, member));
 }
 
 const targetOf = (m: Pick<RoomMember, "address" | "seat">): string =>

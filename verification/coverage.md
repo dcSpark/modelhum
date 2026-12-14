@@ -50,5 +50,11 @@ last signed closure deadline. [SameEmailAlone](Boundary.dfy) constructs a
 roster whose address labels all match yet contains a foreign key. It is a
 counterexample to deriving cryptographic ownership from the full-trust label
 alone. It does not show a relay bypassing a signed membership transition.
+[DirectInstruction and RoomInstruction](Instructions.dfy) require an explicit
+grant and key evidence from a comparison, authenticated enrollment or this
+computer. Direct messages must match the bound peer. Room messages must pass
+for both the sending roster and the current roster. [The client tests](../test/verified-trust.test.ts)
+check that matching email alone leaves full trust off, then compare the keys
+and check the same messages again.
 The room confidentiality theorem requires matched keys for every other member.
 Independent clients can receive divergent valid histories.

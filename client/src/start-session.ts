@@ -18,7 +18,7 @@ import {
 import { atOf, keyHash, newId, sealMessage, type Content, type PublicKeys } from "./seal.ts";
 import { listChannelsAndRooms } from "./room-client.ts";
 import { folderHere } from "./sessions.ts";
-import { decideOpen, decideSend, emailOf, sameKeys, type Pins } from "./trust.ts";
+import { decideOpen, decideSend, emailOf, isMatched } from "./trust.ts";
 import { COMMAND } from "./flavor.ts";
 
 interface Starter {
@@ -283,8 +283,6 @@ async function sendSealed(config: Config, to: string, box: string, content: Cont
   await api(config.relay, "POST", "/v1/messages", { token: config.token, body: { envelope, sealed: sealMessage(content, envelope, config.keys, box, VERSION), channel: route.channel } });
   return envelope.id;
 }
-
-const isMatched = (pins: Pins, email: string, keys: PublicKeys) => pins.some((pin) => pin.email === email && pin.comparison === "matched" && sameKeys(pin.keys, keys));
 
 const howToVerify = (address: string) => `To compare its key code and remember its keys, run on this machine:\n  ${COMMAND} contacts verify ${address}`;
 

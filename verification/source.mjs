@@ -697,3 +697,38 @@ assert(ts.isIfStatement(sigGate) && sigGate.thenStatement.getText() === "return 
 boolCheck("RoomSigGate",sigGate.expression,{
   header:"isRoomEnvelope(envelope)", body:"isSealedV5(sealed)"
 },"!(header && body)");
+
+const matched = variable(trust,"isMatched").body;
+assert.equal(matched.expression.getText(),"pins.some");
+boolCheck("MatchedPin",matched.arguments[0].body,{
+  owner:"pin.email === email", placed:"pin.address !== null", compared:'pin.comparison === "matched"', pair:"sameKeys(pin.keys, keys)",
+}, "owner && placed && compared && pair");
+
+const cli = file("modelhum");
+const directLevel = nested(cli, n=>ts.isVariableDeclaration(n) && n.name.getText()==="trusted" &&
+  n.initializer?.getText().includes("opened.signer"),"direct instruction").initializer;
+const instructionInputs = {
+  'end?.trust !== "full"':"(!granted)", "samePerson(shown.from, config)":"ours",
+  'opened.do !== "show"':"(!signed)", "fullTrust(end, config)":"eligible", "end.peerKeys":"bound",
+  "sameKeys(end.peerKeys, opened.signer)":"same",
+  "isMatched(currentPins(), config.email, opened.signer)":"compared",
+};
+function permits(expr) {
+  if (ts.isConditionalExpression(expr)) {
+    return "(if "+lower(expr.condition,instructionInputs)+" then "+permits(expr.whenTrue)+" else "+permits(expr.whenFalse)+")";
+  }
+  assert(['"normal"','"full"','"unchecked"','null'].includes(expr.getText()));
+  return String(expr.getText() === '"full"');
+}
+prove("DirectInstruction","granted: bool, ours: bool, signed: bool, eligible: bool, bound: bool, same: bool, compared: bool",
+  permits(directLevel), "granted && ours && signed && eligible && bound && same && compared");
+const grantedRoom = fn(file("rooms"),"verifiedRoomTrust").statements[0].expression;
+boolCheck("VerifiedRoster",grantedRoom,{
+  consent:"roomFullTrust(localTrust, membership, ownEmail)", checked:"membership.members.every(member => isMatched(pins, ownEmail, member))",
+}, "consent && checked");
+const groupLevel = nested(cli, n=>ts.isVariableDeclaration(n)&&n.name.getText()==="effectiveFullTrust"&&
+  n.initializer?.getText().includes("epochEntry"),"group instruction").initializer;
+boolCheck("RoomInstruction",groupLevel,{
+  current:"verifiedRoomTrust(end?.trust, verified.current, config.email, pins)",
+  original:"verifiedRoomTrust(end?.trust, epochEntry.body, config.email, pins)"
+}, "current && original");

@@ -1,9 +1,10 @@
 import { platform } from "node:os";
 import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, hintOwnAgent, home, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, PROGRAMS, programsHere, ready, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
 import { analyticsState } from "./telemetry.ts";
-import { connectLine, fullTrust, heldBy, loadEnds, sessionHere, withInstallHint } from "./channels.ts";
+import { connectLine, fullTrust, verifiedDirectTrust, heldBy, loadEnds, sessionHere, withInstallHint } from "./channels.ts";
 import { listChannelsAndRooms, tryFetchVerifiedRoom, type ChannelsResponse } from "./room-client.ts";
-import { roomFullTrust, type RoomMode } from "./rooms.ts";
+import { currentPins } from "./keys.ts";
+import { verifiedRoomTrust, type RoomMode } from "./rooms.ts";
 import { fingerprint } from "./join.ts";
 import { keyCode, publicKeysOf } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
@@ -163,7 +164,7 @@ async function gather(): Promise<Status> {
               id: end.channel,
               mode: verified.current.policy.mode,
               membersCount: verified.current.members.length,
-              fullTrust: roomFullTrust(end.trust, verified.current, config.email),
+              fullTrust: verifiedRoomTrust(end.trust, verified.current, config.email, currentPins()),
               closesAt: verified.current.closesAt ?? ref?.closesAt ?? null,
             });
           } else {
@@ -240,7 +241,7 @@ export async function status(args: Args): Promise<void> {
         const ref = roomRefs.get(end.channel);
         if (end.room !== undefined || ref) {
           const verified = await tryFetchVerifiedRoom(config, end.channel).catch(() => null);
-          const ft = verified ? roomFullTrust(end.trust, verified.current, config.email) : false;
+          const ft = verified ? verifiedRoomTrust(end.trust, verified.current, config.email, currentPins()) : false;
           const membersCount = verified ? verified.current.members.length : (ref?.membersCount ?? end.room?.membersCount ?? 1);
           const mode = verified ? verified.current.policy.mode : (ref?.mode ?? end.room?.mode ?? "mention");
           const closesAt = verified?.current.closesAt ?? ref?.closesAt ?? null;
@@ -249,7 +250,7 @@ export async function status(args: Args): Promise<void> {
           out(`${holds} (${membersCount} ${membersCount === 1 ? "member" : "members"}, mode: ${mode}).${when}`);
           continue;
         }
-        const holds = `${end.session === null ? "Every session of this agent holds" : "This session holds"} the channel ${end.channel}${fullTrust(end, config) ? " (full trust)" : ""}`;
+        const holds = `${end.session === null ? "Every session of this agent holds" : "This session holds"} the channel ${end.channel}${verifiedDirectTrust(end, config) ? " (full trust)" : ""}`;
         const peer = end.peer === fullAddress(config) ? "another session of this agent" : end.peer;
         const closesAt = closing.find((c) => c.thread === end.channel)?.closesAt ?? null;
         const when = closesAt === null ? "" : closesAt <= Date.now() ? `\nIt was closed at ${new Date(closesAt).toISOString()}.` : `\nIt closes at ${new Date(closesAt).toISOString()}.`;

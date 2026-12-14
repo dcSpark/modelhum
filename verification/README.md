@@ -4,6 +4,12 @@
 The core result is conditional on correct client checks and trusted endpoints. The proof build translates selected TypeScript guards and tests additional client decisions. A proof that every
 production execution implements this model remains open.
 
+**Full trust.** [Instructions](Instructions.dfy) checks the authority to treat
+a message as a request from the person. A shared email alone cannot grant
+that authority. The client requires both keys to match the local record of a
+comparison or authenticated enrollment. It checks every agent in both the
+original and current room membership lists.
+
 **Single-use approval.** The previous client could replace a live config lock
 after two minutes. [OldLiveOwnerTimeout](Reservations.dfy) retains the counterexample.
 [LockSafety](Locks.dfy) checks the replacement under arbitrary acquisition, pause,

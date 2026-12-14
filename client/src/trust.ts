@@ -17,6 +17,9 @@ export interface KeyAnswer {
 }
 
 export const sameKeys = (a: PublicKeys, b: PublicKeys) => a.sign === b.sign && a.box === b.box;
+export const isMatched = (pins: Pins, email: string, keys: PublicKeys) =>
+  pins.some(pin => pin.email === email && pin.address !== null && pin.comparison === "matched" && sameKeys(pin.keys, keys));
+
 export const emailOf = (address: string) => address.split("/")[0]!;
 
 export function reaches(asked: string, address: string): boolean {

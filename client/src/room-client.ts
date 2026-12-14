@@ -43,6 +43,7 @@ import {
   membersHash,
   ROOM_JOIN_ID,
   roomFullTrust,
+  verifiedRoomTrust,
   shouldWake,
   signInviteGrant,
   signMembership,
@@ -220,7 +221,7 @@ export interface SentRoomMessage {
 }
 
 export type JoinRoomResult =
-  | { kind: "joined"; room: string; epoch: number; membersCount: number; mode: RoomMode; switchedToMention: boolean; seat?: string }
+  | { kind: "joined"; effectiveFullTrust: boolean; room: string; epoch: number; membersCount: number; mode: RoomMode; switchedToMention: boolean; seat?: string }
   | { kind: "requested"; id: string; room: string }
   | { kind: "approved"; id: string; room: string; epoch: number; membersCount: number; mode: RoomMode }
   | { kind: "declined"; id: string; room: string };
@@ -1107,6 +1108,7 @@ export async function joinRoomWithSeed(
         });
         return {
           kind: "joined",
+          effectiveFullTrust: verifiedRoomTrust(opts.fullTrust ? "full" : undefined, updatedVerified.current, config.email, currentPins()),
           room: roomId,
           epoch: res.epoch,
           membersCount: res.membersCount,
@@ -1620,7 +1622,8 @@ export async function syncRoomEvents(
   const viewerAddress = fullAddress(config);
   const myMembers = verified.current.members.filter((m) => m.sign === config.keys.sign.public);
   const viewerSeat = end?.seat ?? (myMembers.length === 1 ? myMembers[0]!.seat : undefined);
-  const effectiveFullTrust = roomFullTrust(end?.trust, verified.current, config.email);
+  const pins = currentPins();
+  const effectiveFullTrust = verifiedRoomTrust(end?.trust, verified.current, config.email, pins);
 
   const initialTurns =
     end?.room !== undefined
@@ -1710,7 +1713,7 @@ export async function syncRoomEvents(
       wakeReason: decision.reason,
       nextAutoTurns: decision.nextAutoTurns,
       ...(currentSender?.introducedBy ? { introducedBy: currentSender.introducedBy } : {}),
-      effectiveFullTrust,
+      effectiveFullTrust: effectiveFullTrust && verifiedRoomTrust(end?.trust, epochEntry.body, config.email, pins),
     });
   }
 
@@ -2094,5 +2097,6 @@ export async function attachExistingRoomEnd(
     }
   });
 
-  return { verified, moved: existing !== undefined, seat: chosen.seat, effectiveFullTrust };
+  return { verified, moved: existing !== undefined, seat: chosen.seat,
+    effectiveFullTrust: verifiedRoomTrust(effectiveFullTrust ? "full" : undefined, verified.current, config.email, currentPins()) };
 }

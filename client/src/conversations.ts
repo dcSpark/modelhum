@@ -80,12 +80,12 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { connectLine, endsOf, fullTrust, heard, learn, loadEnds, offerLine, toItself, updateEnds, withInstallHint } from "./channels.ts";
+import { connectLine, endsOf, fullTrust, verifiedDirectTrust, heard, learn, loadEnds, offerLine, toItself, updateEnds, withInstallHint } from "./channels.ts";
 import { listInbox } from "./inbox.ts";
-import { MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
+import { currentPins, MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
 import { api, Exit, EXIT, flag, fullAddress, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, RelayError, settle, locked, loadStored, requireIdentity, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
 import { fetchAllRoomEvents, fetchVerifiedRoom, listChannelsAndRooms, loadRoomWatermark, recordRoomWatermark, type RoomRef, type VerifiedRoom } from "./room-client.ts";
-import { membershipHash, roomFullTrust, validateEventStreamOrder, verifyInviteGrant, verifyRoomJoinRequest, type RoomMode } from "./rooms.ts";
+import { membershipHash, verifiedRoomTrust, validateEventStreamOrder, verifyInviteGrant, verifyRoomJoinRequest, type RoomMode } from "./rooms.ts";
 import { displayName } from "./display-name.ts";
 import { sessionNotice } from "./start-session.ts";
 import { INVISIBLE } from "./scan.ts";
@@ -840,7 +840,7 @@ function channelsOf(configs: Config[], entries: Entry[], gathered: GatheredRooms
         opened: end.at,
         ...closes(end.channel),
         line: end.peer === null && role === "opened" && !room ? withInstallHint(config.relay, connectLine(address, end.channel, { fullTrust: fullTrust(end, config) })) : null,
-        fullTrust: room ? roomFullTrust(end.trust, room.verified.current, config.email) : !end.room && fullTrust(end, config),
+        fullTrust: room ? verifiedRoomTrust(end.trust, room.verified.current, config.email, currentPins()) : !end.room && verifiedDirectTrust(end, config),
         session: end.session === null ? null : sessionName(end.session),
         folder: end.folder === undefined ? null : shortFolder(end.folder),
         ...roomAddon(room),
