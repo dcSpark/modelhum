@@ -1,7 +1,7 @@
-import { createVerifier, TokenError, type Person } from "./clerk.ts";
+import { createVerifier, TokenError, webhookHolds, type Person } from "./clerk.ts";
 import {
   answerWithin, AT, agentHashOf, agentsView, agentView, base64urlBytes, bearerOf, CALL_DEADLINE_MS, checkProtocol, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, FIRST_AGENT, fullAddress,
-  HOW_TO_UPDATE, HttpError, internalError, json, KEY_BYTES, keysOf, LIMITS, NoAnswer, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, SEALED_BYTES, signatureHolds, olderRelayLeft, sha256Hex, signsIn,
+  HOW_TO_UPDATE, HttpError, internalError, json, parseJsonObject, readText, KEY_BYTES, keysOf, LIMITS, NoAnswer, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, SEALED_BYTES, signatureHolds, olderRelayLeft, sha256Hex, signsIn,
   updateRequired, type AccountFacts, type AccountId, type Agent, type Directory, type FormerAgent, type Copy, type Mailboxes, type OwnAgent, type PublicAgent,
   type PublicKeys, type RelayOptions, type RoomDirectory, type Sql, type SqlValue, type Statement,
 } from "./core.ts";
@@ -62,6 +62,8 @@ const SCHEMA = [
 ];
 
 /** Each column of the directory that names an account, with its table. An account's deletion takes each row that names it. */
+const CLERK_WEBHOOK = "/clerk/webhook";
+
 const ACCOUNT_COLUMNS = [
   ["agents", "account"],
   ["former_agents", "account"],
@@ -654,6 +656,10 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     }
     const call: Call = { request, from, url: new URL(request.url), bearer, agentHash, person, body: {}, fresh: null, signedBy: null, linkHash: null, pollHash: null, asker: null, undo: null, adding: null };
     if (request.method !== "POST") return call;
+    if (pathOf(call.url) === CLERK_WEBHOOK) {
+      call.body = await clerkEvent(request);
+      return call;
+    }
     try {
       call.body = await readJson(request);
     } catch (e) {
@@ -679,6 +685,19 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       if (key !== null && (await signatureHolds(key, new TextEncoder().encode(statement), signature))) call.signedBy = key;
     }
     return call;
+  }
+
+  /** The body of a call to the Clerk webhook, once its signature holds. */
+  async function clerkEvent(request: Request): Promise<Record<string, unknown> | HttpError> {
+    if (opts.clerkWebhookSecret === undefined) return new HttpError(404, "not_found");
+    try {
+      const text = await readText(request);
+      if (!(await webhookHolds(opts.clerkWebhookSecret, request.headers, text, now()))) return new HttpError(401, "bad_signature", "this call is not signed with the relay's Clerk webhook secret");
+      return parseJsonObject(text);
+    } catch (e) {
+      if (e instanceof HttpError) return e;
+      throw e;
+    }
   }
 
   function bodyOf(call: Call): Record<string, unknown> {
@@ -1314,14 +1333,39 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       if (deletedMailboxWaits()) throw changeWaits();
       return json(200, { state: "deleted" });
     }
+    call.asker = removeAccount(account);
+    return json(200, { state: "deleted" });
+  }
+
+  /**
+   * Clerk tells the relay that a person's sign-in was deleted, also on the account page in a
+   * browser. Each account that the sign-in made goes, as in deleteAccount. Clerk sends a call again
+   * until it gets a 2xx answer, so an answer that the change waits makes Clerk send it again later.
+   * The answer waits for one mailbox only, so a sign-in with more than one account answers that the
+   * change waits, and the call again answers so until each of their mailboxes forgot.
+   * Other events are ignored.
+   */
+  function clerkUserDeleted(call: Call): Response {
+    const event = bodyOf(call);
+    if (event.type !== "user.deleted") return json(200, { state: "ignored" });
+    const data = event.data;
+    const sub = typeof data === "object" && data !== null && typeof (data as { id?: unknown }).id === "string" ? (data as { id: string }).id : "";
+    if (sub === "") throw new HttpError(400, "bad_event", "a user.deleted event names the user in data.id");
+    const accounts = sql.all<Account>("SELECT id, email, name, verified_at, terms_at FROM accounts WHERE clerk_sub = ?", sub);
+    for (const account of accounts) removeAccount(account);
+    if (accounts.length > 1 || (accounts.length === 0 && deletedMailboxWaits())) throw changeWaits();
+    call.asker = (accounts[0]?.id as AccountId | undefined) ?? null;
+    return json(200, { state: "deleted" });
+  }
+
+  function removeAccount(account: Account): AccountId {
     const id = account.id as AccountId;
     sql.tx(() => {
       queueNewCopies([id, ...showing(id).map((other) => other.id)], { others: false });
       for (const [table, column] of ACCOUNT_COLUMNS) sql.run(`DELETE FROM ${table} WHERE ${column} = ?`, id);
       sql.run("DELETE FROM contact_requests WHERE to_email = ?", account.email);
     });
-    call.asker = id;
-    return json(200, { state: "deleted" });
+    return id;
   }
 
   function requestContact(call: Call): Response {
@@ -1590,6 +1634,10 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //   POST /v1/accounts/delete   person  {} -> { state: "deleted" }   the account, its agents, contacts and requests, and its mailbox.
   //                              Also for an account that is gone. 503 change_waits while its mailbox, or that of any
   //                              deleted account, has yet to forget.
+  //   POST /clerk/webhook        Clerk   a Clerk event, signed with MODELHUM_CLERK_WEBHOOK_SECRET as Svix signs it
+  //                              -> { state: "deleted" } for user.deleted, each account of that Clerk user deleted as
+  //                              above, also when it has none. { state: "ignored" } for other events. 401
+  //                              bad_signature, 404 without the secret, 503 change_waits as above.
   //   POST /v1/agents/rename     either  { device, agent, to } -> { state: "renamed", ...AGENT }
   //   POST /v1/agents/default    either  { device, agent } -> { state: "default", ...AGENT }   the email now reaches it
   //   POST /v1/agents/move       agent   { device, machine: MACHINE } -> { state: "moved", ...AGENT }
@@ -1730,6 +1778,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (method === "GET" && path === "/v1/config") return config(url);
     if (method === "GET" && path === "/link") return linkPage(url);
     if (method === "GET" && (path === "/terms" || path === "/privacy")) return legalText(path === "/terms" ? opts.legal?.terms : opts.legal?.privacy);
+    if (method === "POST" && path === CLERK_WEBHOOK) return clerkUserDeleted(call);
     if (path.startsWith("/v1/")) checkProtocol(request, call.bearer);
     if (method === "GET" && path === "/v1/person") return personProfile(call);
     if (method === "POST" && path === "/v1/person") return signUp(call);

@@ -87,6 +87,14 @@ The new Worker gets its own Durable Objects, so its accounts and messages are no
 
 The dev relay uses the same Clerk application as production's relay, through the variable `MODELHUM_CLERK_PUBLISHABLE_KEY`. In the Clerk dashboard, under Native applications, "Allowlist for mobile SSO redirect" has `io.dcspark.modelhum.dev://callback` next to `io.dcspark.modelhum://callback`, and each flavor's `signInReturn` from `flavors.json`: `http://127.0.0.1:47615/callback` and `http://127.0.0.1:47616/callback`. The app listens at its `signInReturn` while a person signs in with Google or GitHub, so that the browser tab ends on the app's own page. When that port is not free, the app uses its own `://callback` address. Without these, sign-in with Google or GitHub in the app fails. The dev relay's page needs no setting while Domains, "Allowed subdomains" is off. If you turn it on, add `relay.modelhum.com` and `relay-dev.modelhum.com`.
 
+When a person deletes their account on Clerk's account page, a Clerk webhook tells the relay, and the relay deletes the account too. Each relay needs its own endpoint, made one time. In the Clerk dashboard, under Webhooks, add an endpoint at `<relay>/clerk/webhook`, for example `https://relay.modelhum.com/clerk/webhook`, with only the event `user.deleted`. Then put its signing secret on that relay's Worker, which keeps it through later deploys. `FLAVOR_WORKER` in the output of `node client/names.ts <flavor>` gives the Worker's name:
+
+```sh
+cd relay
+npx wrangler secret put MODELHUM_CLERK_WEBHOOK_SECRET --name <worker>
+```
+ Without the secret, the relay refuses the webhook, and an account that a person deletes on Clerk's page stays on the relay.
+
 ### GitHub
 
 Nothing is new. Both flavors use the secrets and variables that production uses: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `MODELHUM_JOIN_CODE`, `SENTRY_AUTH_TOKEN`, `MODELHUM_RELAY_URL`, `MODELHUM_CLERK_PUBLISHABLE_KEY`, `MODELHUM_RELAY_SENTRY_DSN`, and the signing secrets. The checks of pull requests keep their names. Only a person with write access can start Release, Dev, and Relay deploy. A build of main signs and notarizes Modelhum Dev, as a release does, so each push to main uses the macOS runner and Apple's notary service.

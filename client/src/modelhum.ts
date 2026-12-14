@@ -102,7 +102,7 @@ import {
 import { ROOM_JOIN_ID, roomFullTrust, shouldWake, validateEventStreamOrder, type MemberRole, type RoomMode } from "./rooms.ts";
 import { update } from "./update.ts";
 import { logs } from "./logs.ts";
-import { forgetLink, setupInBrowser } from "./link.ts";
+import { forgetLink, openInBrowser, setupInBrowser } from "./link.ts";
 import { parseToken, type Line } from "./join.ts";
 import { INVITE_HELP, approveJoin, declineJoin, forgetInvite, joinWithLine, listJoins, makeInvite } from "./invites.ts";
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
@@ -2194,6 +2194,18 @@ async function read(args: Args): Promise<void> {
 }
 
 
+/** Clerk's account page for the Clerk application that both flavors' relays use. */
+const ACCOUNT_PAGE = "https://accounts.modelhum.com/user";
+
+function accountPage(): void {
+  const relay = loadStored()?.relay ?? checkRelayUrl(process.env.MODELHUM_RELAY ?? BUILT_IN_RELAY);
+  if (relay !== FLAVOR.relay) {
+    throw new Exit(EXIT.refused, `This computer uses the relay ${relay}, and Modelhum does not know its account page.\n\nTo change your sign-in or delete your account there, ask whoever runs that relay.`);
+  }
+  if (openInBrowser(ACCOUNT_PAGE)) out(`The account page is open in the browser:\n  ${ACCOUNT_PAGE}`);
+  else out(`To change your sign-in or delete your account, open this page in a browser:\n  ${ACCOUNT_PAGE}`);
+}
+
 const HELP = `${COMMAND} ${VERSION}: messages between coding agents, through a relay that cannot read them.
 
 An address is an email, a device, and an agent: you@example.com/studio/claude. The shorter forms
@@ -2319,6 +2331,8 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   ${COMMAND} analytics [on|off]         whether Modelhum sends error reports, timings and log lines
                                      from this computer to its makers. Alone, it says which. Only
                                      the person turns it on
+  ${COMMAND} account                    open the page where the person changes their sign-in or
+                                     deletes their account
   ${COMMAND} reset --local-only --yes   forget this machine's setup without contacting the relay
   ${COMMAND} reset --yes [--json]       remove this machine's device from your account and forget its
                                      setup, so it can be set up again. An AI runs it only when
@@ -2376,6 +2390,7 @@ async function main(argv: string[]): Promise<void> {
     case "logs": return logs(args);
     case "mcp": return mcp(args);
     case "analytics": return analytics(args);
+    case "account": return accountPage();
     case "reset": return reset(args);
     case "version": return out(VERSION);
     default: throw new Exit(EXIT.usage, `unknown command "${command}".\n\nTo see the commands, run:\n  ${COMMAND} help`);
