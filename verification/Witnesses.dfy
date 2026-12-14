@@ -1,20 +1,3 @@
-lemma Extend(t: Trace, e: Event)
-  requires Run(t) && Enabled(t,e)
-  ensures Run(t + [e])
-{
-  reveal Run();
-  var s := t + [e];
-  forall j: nat | j < |s|
-    ensures Enabled(s[..j],s[j])
-  {
-    if j == |t| {
-      assert s[..j] == t && s[j] == e;
-    } else {
-      assert s[..j] == t[..j] && s[j] == t[j];
-    }
-  }
-}
-
 ghost function ExamplePeer(n: nat): Peer {
   Peer(At(1,n,1),Keys(Local(n),Local(n)))
 }
@@ -50,7 +33,7 @@ ghost function ExampleTrace(kind: Kind, a: Approval): Trace {
 
 lemma PairingExample(kind: Kind) returns (t: Trace, a: Approval)
   ensures Run(t) && Finish(a) in t && |t| == 8 && t == ExampleTrace(kind,a)
-  ensures a.own == {ExamplePeer(1)}
+  ensures a.own == {ExamplePeer(1)} && a.req == Request(42,ExamplePeer(2))
   ensures t[3].Ask? && t[3].line.kind == kind
   ensures a.signer == ExamplePeer(1) && a.req.newcomer == ExamplePeer(2)
 {
@@ -76,7 +59,7 @@ lemma PairingExample(kind: Kind) returns (t: Trace, a: Approval)
   t := t + [Consent(a)];
   assert Ask(l,q,x.keys,3) in t;
   assert Issued(t,q);
-  assert ProofChecks(t,a);
+  assert HeldLine(t,a,l);
   assert !Used(t,42);
   assert CanPin(t,a);
   Extend(t,PinBeforeSend(a));
@@ -134,6 +117,8 @@ lemma PairToLaunch(kind: Kind, r: Recipe) returns (t: Trace)
   ensures Run(t) && |t| == 10
   ensures t[7].Finish? && t[8].Send? && t[9].Launch? && t[8].letter == t[9].letter
   ensures Learn(t,r) != Content(8)
+  ensures t[..8] == ExampleTrace(kind,t[7].approval)
+  ensures t[7].approval.signer == ExamplePeer(1) && t[7].approval.req == Request(42,ExamplePeer(2))
 {
   var s,a := PairingExample(kind);
   var x := ExamplePeer(1);
@@ -199,4 +184,42 @@ lemma HiddenRetirement(r: Recipe) returns (t: Trace)
   assert Retire(q) in t;
   assert ProtectedSend(t[..4],t[4]);
   ModelhumSecurity(t,4,r,0);
+}
+
+lemma PacketExample(kind: Kind) returns (t: Trace, packets: seq<Recipe>)
+  ensures PacketRun(t,packets) && |t| == 10 && t[7].Finish? && t[9].Launch?
+  ensures t[3].Ask? && t[3].line.kind == kind
+{
+  t := PairToLaunch(kind,Guess(0));
+  var g := Guess(0);
+  packets := [g,g,g,g,g,Project(Observe(3),false),g,Published(6),g,Published(8)];
+  var a := t[7].approval;
+  var l := Line(42,ExamplePeer(1),kind);
+  assert t[3] == Ask(l,a.req,l.maker.keys,3);
+  assert t[5] == PinBeforeSend(a);
+  assert t[6] == Publish(a);
+  assert t[..5][3] == t[3];
+  assert Learn(t[..5],packets[5]) == Presented(l,3);
+  assert t[..5] == t[..8][..5];
+  assert t[..5][2] == Invite(l);
+  assert HeldLine(t[..5],a,l);
+  assert Decodes(t[..5],3,a.req);
+  forall i: nat | i < |t|
+    ensures PacketStep(t[..i],t[i],packets[i])
+  {
+    AtStep(t,i);
+    if i == 5 {
+      assert PacketStep(t[..5],t[5],packets[5]);
+    } else if i == 7 {
+      assert t[..i][6] == Publish(a);
+      assert Learn(t[..i],packets[i]) == Signature(a.signer.keys.sign,Publish(a));
+    } else if i == 9 {
+      assert t[..i][8] == Send(t[i].letter);
+      assert Learn(t[..i],packets[i]) == Signature(t[i].letter.from.keys.sign,Send(t[i].letter));
+    } else {
+      assert i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 6 || i == 8;
+      assert !t[i].PinBeforeSend? && !t[i].Finish? && !t[i].Display? &&
+             !t[i].Launch? && !t[i].ReadRoom? && !t[i].Notify?;
+    }
+  }
 }

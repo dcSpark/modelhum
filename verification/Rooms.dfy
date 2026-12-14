@@ -94,10 +94,13 @@ ghost predicate Current(t: Trace, p: Peer, h: Chain) {
   !(exists i: nat :: i < |h| && h[i].action == Close)
 }
 
-ghost predicate CanReadRoom(t: Trace, post: RoomPost, side: End) {
+ghost predicate LocalReader(t: Trace, post: RoomPost, side: End) {
   Current(t,side.self,post.view) && side in Last(post.view).roster &&
-  post.writer in Last(post.view).roster &&
-  (post.writer.self.keys.sign.Foreign? || Broadcast(post) in t)
+  post.writer in Last(post.view).roster
+}
+
+ghost predicate CanReadRoom(t: Trace, post: RoomPost, side: End) {
+  LocalReader(t,post,side) && (post.writer.self.keys.sign.Foreign? || Broadcast(post) in t)
 }
 
 ghost predicate CanWake(post: RoomPost, side: End, w: Wake)

@@ -8,9 +8,10 @@ production execution implements this model remains open.
 ## What to review first
 
 1. Read [Enabled and Run](Protocol.dfy) for the exact client checks and the actions an honest endpoint may take.
-2. Read [Learn](Knowledge.dfy) for the relay's powers and [SafeStep and ModelhumSecurity](Security.dfy) for the conclusion.
-3. Read [Witnesses](Witnesses.dfy) for reachable executions, including counterexamples.
-4. Compare the checks with the [privacy rules](../spec/privacy.md) and [address rules](../spec/addresses.md).
+2. Read [PacketStep](Transport.dfy) for incoming packet checks and the proof that a symbolic packet history gives a valid client history.
+3. Read [Learn](Knowledge.dfy) for the relay's powers and [SafeStep and ModelhumSecurity](Security.dfy) for the conclusion.
+4. Read [Witnesses](Witnesses.dfy) for reachable executions, including counterexamples.
+5. Compare the checks with the [privacy rules](../spec/privacy.md) and [address rules](../spec/addresses.md).
 
 For every finite execution of arbitrary length, every index in it, every natural number
 and every finite relay computation, `ModelhumSecurity` proves the following.
@@ -34,7 +35,7 @@ finish setup.
 | [FirstContact](Witnesses.dfy) | An opt-in first send to a relay-controlled key is readable with that key. The proof gives the exact decryption computation. |
 | [HiddenRetirement](Witnesses.dfy) | A sender can still use a previously compared key after its owner retires it. The relay can withhold that fact. The modeled ciphertext stays secret. |
 | [AmbiguousDefault](Trust.dfy) | Two distinct signed full addresses can both satisfy the same account or device lookup. An address signature alone cannot establish the current default. |
-| [PairToLaunch](Witnesses.dfy) | Both pairing variants can finish. The new device can then send a confidential request that the inviting machine accepts for launch. |
+| [PairToLaunch](Witnesses.dfy) | Both pairing variants can finish. The new device can send a confidential request that the inviter accepts for launch. `PacketExample` supplies relay computations for those deliveries. |
 | [RoomExample](Witnesses.dfy) | Two members can appear in a signed room that a client adopts and uses to broadcast. |
 
 ## Threat model
@@ -78,7 +79,12 @@ valid histories to machines that have no common later checkpoint.
 The authentication rules in `Enabled` work on typed events. They use earlier signing
 or request events as the ideal verification condition. `SignatureOrigin`,
 `DeliveredJoinOrigin` and `DeliveredApprovalOrigin` justify individual conditions for
-symbolically constructed packets. There is no general wire-parser-to-trace refinement.
+symbolically constructed packets. [PacketSecurity](Transport.dfy) proves the same
+safety result from a packet history. For approval, completion, direct display, remote
+launch, room read and wake, the input is a relay computation over the prefix.
+The proof derives the required prior actions from the authenticated terms. Other
+steps, including roster validation and local inputs, still use `Enabled` directly.
+There is no general wire-parser-to-trace refinement.
 Several clauses of `SafeStep` directly audit a specified guard. Others require proof
 across many actions, such as deriving recipient key origin from pairing and deriving
 payload secrecy from those keys.

@@ -22,9 +22,8 @@ ghost predicate Used(t: Trace, id: nat) {
 
 // A MAC under a secret delivered only to an honest joiner can be replayed.
 // Verification binds the canonical request, but not the relay-assigned join ID.
-ghost predicate ProofChecks(t: Trace, a: Approval) {
-  Issued(t,a.req) &&
-  exists l: Line :: Invite(l) in t && l.secret == a.req.ticket &&
+ghost predicate HeldLine(t: Trace, a: Approval, l: Line) {
+  Invite(l) in t && l.secret == a.req.ticket &&
     l.maker.keys == a.signer.keys && Cancel(l) !in t && Expire(l) !in t && Decline(l,a.id) !in t
 }
 
@@ -32,8 +31,8 @@ ghost predicate SignedApproval(t: Trace, a: Approval) {
   a.signer.keys.sign.Foreign? || Publish(a) in t
 }
 
-ghost predicate CanPin(t: Trace, a: Approval) {
-  Consent(a) in t && ProofChecks(t,a) && !Used(t,a.req.ticket) &&
+ghost predicate LocalPin(t: Trace, a: Approval) {
+  Consent(a) in t && !Used(t,a.req.ticket) &&
   Active(t,a.signer) && a.signer in a.own &&
   a.signer.addr.account == a.req.newcomer.addr.account &&
   a.signer.addr.device != a.req.newcomer.addr.device &&
@@ -41,8 +40,16 @@ ghost predicate CanPin(t: Trace, a: Approval) {
     other.addr.account == a.signer.addr.account && other.addr.device == a.signer.addr.device)
 }
 
+ghost predicate CanPin(t: Trace, a: Approval) {
+  LocalPin(t,a) && Issued(t,a.req) && exists l: Line :: HeldLine(t,a,l)
+}
+
 ghost predicate CanFinish(t: Trace, a: Approval) {
-  Pending(t,a) && SignedApproval(t,a) && a.signer in a.own &&
+  LocalFinish(t,a) && SignedApproval(t,a)
+}
+
+ghost predicate LocalFinish(t: Trace, a: Approval) {
+  Pending(t,a) && a.signer in a.own &&
   Active(t,a.req.newcomer) && Finish(a) !in t
 }
 
@@ -79,7 +86,11 @@ ghost predicate Bound(t: Trace, s: End, peer: Peer, c: nat) {
 }
 
 ghost predicate CanLaunch(t: Trace, m: Letter, l: Limits) {
-  Active(t,m.dest) && !Blocked(t,m.dest,m.from) && AuthenticSend(t,m) && m.body.Start? && m.thread != m.body.channel &&
+  AuthenticSend(t,m) && LocalLaunch(t,m,l)
+}
+
+ghost predicate LocalLaunch(t: Trace, m: Letter, l: Limits) {
+  Active(t,m.dest) && !Blocked(t,m.dest,m.from) && m.body.Start? && m.thread != m.body.channel &&
   CanStart(l.on,l.wide,m.from.addr.account == m.dest.addr.account,
            m.from.addr.device != m.dest.addr.device,Matched(t,m.dest,m.from),
            Distance(l.now,m.sentAt),m.body.wide,

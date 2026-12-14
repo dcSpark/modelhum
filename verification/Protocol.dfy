@@ -22,6 +22,11 @@ ghost predicate MayAdopt(t: Trace, p: Peer, h: Chain) {
         a.self == p && b.self == t[i].other)))
 }
 
+ghost predicate LocalDisplay(t: Trace, m: Letter, side: End, reportedEnvelope: Envelope) {
+  reportedEnvelope == Label(m) && m.dest == side.self && Active(t,side.self) &&
+  Bound(t,side,m.from,m.thread) && !Blocked(t,m.dest,m.from) && Hold(m.dest,m.id) !in t
+}
+
 ghost predicate Enabled(t: Trace, e: Event) {
   match e
     case Install(p) => Genuine(p) && Fresh(t,p)
@@ -49,9 +54,7 @@ ghost predicate Enabled(t: Trace, e: Event) {
     case Send(m) => CanAddress(t,m.from,m.dest)
     case Unsigned(p,account,window) => Active(t,p) && LegacyDisplay(window,
       exists q: Peer :: q.addr.account == account && (Recorded(t,p,q) || FirstUse(p,q) in t))
-    case Display(m,side,reportedEnvelope) => reportedEnvelope == Label(m) && m.dest == side.self && Active(t,side.self) &&
-      AuthenticSend(t,m) && Bound(t,side,m.from,m.thread) &&
-      !Blocked(t,m.dest,m.from) && Hold(m.dest,m.id) !in t
+    case Display(m,side,reportedEnvelope) => AuthenticSend(t,m) && LocalDisplay(t,m,side,reportedEnvelope)
     case Hold(p,id) => Active(t,p)
     case Dismiss(p,id) => Active(t,p) && Hold(p,id) in t
     case Launch(m,l) => CanLaunch(t,m,l)
@@ -167,4 +170,21 @@ lemma MutualAuthentication(t: Trace, a: Approval)
   assert t[i] == PinBeforeSend(a) && t[j] == Publish(a) && t[k] == Finish(a);
   assert PinBeforeSend(a) in t;
   PinOrigin(t,a);
+}
+
+lemma Extend(t: Trace, e: Event)
+  requires Run(t) && Enabled(t,e)
+  ensures Run(t + [e])
+{
+  reveal Run();
+  var s := t + [e];
+  forall j: nat | j < |s|
+    ensures Enabled(s[..j],s[j])
+  {
+    if j == |t| {
+      assert s[..j] == t && s[j] == e;
+    } else {
+      assert s[..j] == t[..j] && s[j] == t[j];
+    }
+  }
 }
