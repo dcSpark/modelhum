@@ -315,6 +315,7 @@ fn method(method: &str) -> &'static str {
     match method {
         "GET" => "GET",
         "POST" => "POST",
+        "PATCH" => "PATCH",
         "DELETE" => "DELETE",
         _ => "other",
     }

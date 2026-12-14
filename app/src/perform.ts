@@ -29,7 +29,6 @@
 //   delete <thread-id>|<message-id>               removes it from this computer, as the person confirmed it
 //   close-channel <channel-id> [<when>]           closes or leaves a channel, now or at <when>: 1h, 1d, or 2026-11-20T18:00
 //   factory-reset                                 Restore to factory settings, as the person confirmed it
-//   manage-account                                opens the person's account page at the sign-in service
 //   delete-account                                deletes the person's account, as the person confirmed it
 //   finish-onboarding                             leaves the setup screen for Devices
 //   close-notice                                  closes the notice under One more step
@@ -164,9 +163,6 @@ export async function perform(model: AppModel, action: string, values: string[])
       break;
     case "factory-reset":
       await model.factoryReset();
-      break;
-    case "manage-account":
-      await model.manageAccount();
       break;
     case "delete-account":
       await model.deleteAccount();

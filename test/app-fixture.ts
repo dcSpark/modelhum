@@ -98,6 +98,7 @@ await call(ana.token, "POST", "/v1/agents", { device: "laptop", agent: "claude" 
 const desk = machine("desk");
 await desk.setUp(bob, "main");
 await desk.run(null, ["agents", "add", "codex"]);
+await call(erin, "POST", "/v1/person", {});
 await call(erin, "POST", "/v1/agents", { device: "laptop", agent: "main" });
 
 await call(ana.token, "POST", "/v1/contacts", { email: "bob@example.com" });
@@ -216,6 +217,19 @@ if (folder === undefined) {
   await ready(signIn);
   await signIn.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Sign in").click()`);
   await save(signIn, "sign-in");
+  // Manage account in Settings, and the screen it opens, with a stand-in for the sign-in service.
+  const service = fakeClerk({ [ana.email]: ana.name });
+  service.signedInBefore(ana.email);
+  const user = service.user(ana.email);
+  user.connections.push({ id: "eac_1", identification: "idn_google", provider: "oauth_google", email: ana.email, verified: true, back: "" });
+  user.emails[0]!.from.push("idn_google");
+  user.emails.push({ id: "idn_gmail", address: "ana.perez@gmail.com", verified: false, from: [] });
+  const account = await browser.open(served.page({ ...studio.env, MODELHUM_BIN: bin }, "settings", null, { clerk: service, builtInRelay: address }, "window"), { width: size.width, height: 940 });
+  await ready(account);
+  await eventually(() => account.run<boolean>(`document.body.textContent.includes("Manage account")`), "Settings, signed in");
+  await account.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Manage account").click()`);
+  await eventually(() => account.run<boolean>(`document.body.textContent.includes("Signed-in devices")`), "the account screen");
+  await save(account, "account");
   await browser.close();
   await served.close();
   server.closeAllConnections();
