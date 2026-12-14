@@ -41,8 +41,16 @@ lemma FirstContact() returns (t: Trace)
   UnverifiedRecipientCanRead(t,2,2);
 }
 
+ghost function ExampleTrace(kind: Kind, a: Approval): Trace {
+  var x := ExamplePeer(1);
+  var y := ExamplePeer(2);
+  var l := Line(42,x,kind);
+  [Install(x),Install(y),Invite(l),Ask(l,Request(42,y),x.keys,3),Consent(a),PinBeforeSend(a),Publish(a),Finish(a)]
+}
+
 lemma PairingExample(kind: Kind) returns (t: Trace, a: Approval)
-  ensures Run(t) && Finish(a) in t && |t| == 8
+  ensures Run(t) && Finish(a) in t && |t| == 8 && t == ExampleTrace(kind,a)
+  ensures a.own == {ExamplePeer(1)}
   ensures t[3].Ask? && t[3].line.kind == kind
   ensures a.signer == ExamplePeer(1) && a.req.newcomer == ExamplePeer(2)
 {
@@ -120,4 +128,41 @@ lemma RoomExample() returns (t: Trace, post: RoomPost)
   }
   Extend(t,Broadcast(post));
   t := t + [Broadcast(post)];
+}
+
+lemma PairToLaunch(kind: Kind, r: Recipe) returns (t: Trace)
+  ensures Run(t) && |t| == 10
+  ensures t[7].Finish? && t[8].Send? && t[9].Launch? && t[8].letter == t[9].letter
+  ensures Learn(t,r) != Content(8)
+{
+  var s,a := PairingExample(kind);
+  var x := ExamplePeer(1);
+  var y := ExamplePeer(2);
+  var m := Letter(7,1,y,x,0,100,Start(1,2,false,3),8);
+  var limits := Limits(true,false,0,0,101);
+  assert s[7] == Finish(a);
+  assert PairEvidence(s[7],y,x);
+  assert Recorded(s,y,x);
+  forall i: nat, prior: Peer | i < |s| && PairEvidence(s[i],y,prior)
+    ensures prior == x
+  {
+    assert i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7;
+  }
+  assert Statement(s,x);
+  assert !Blocked(s,y,x);
+  assert CanLearn(s,y,x);
+  Extend(s,Send(m));
+  var u := s + [Send(m)];
+  assert PairEvidence(u[5],x,y);
+  assert Recorded(u,x,y);
+  forall i: nat | i < |u|
+    ensures !u[i].Launch?
+  {
+    assert i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7 || i == 8;
+  }
+  assert CanLaunch(u,m,limits);
+  Extend(u,Launch(m,limits));
+  t := u + [Launch(m,limits)];
+  assert t[..8] == s;
+  PairedMessage(t,8,a,r);
 }
