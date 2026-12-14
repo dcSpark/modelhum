@@ -20,7 +20,11 @@ import {
   configPath,
   day,
   deviceName,
-  enroll,
+  addressConflict,
+  addressMatches,
+  enrollLocked,
+  locked,
+  requireIdentity,
   Exit,
   EXIT,
   flag,
@@ -275,8 +279,14 @@ async function setup(args: Args): Promise<SetupOutcome> {
   if (!email) throw new Exit(EXIT.usage, usage);
   const machine = newMachineId();
   try {
-    const made = await api<Identity>(relay, "POST", "/v1/accounts", { body: { email, name: flag(args, "name"), joinCode: flag(args, "join-code"), device: device ?? deviceName(), machine, agent } });
-    await enroll({ relay, email: made.email, name: made.name, device: made.device, machine, ...(made.id ? { accountId: made.id } : {}), agents: {} }, { [made.agent]: { token: made.token, ...(program ? { for: program } : {}) } });
+    const requested = device ?? deviceName();
+    const made = await locked(async () => {
+      if (loadStored()) throw new Exit(EXIT.refused, "This computer was already set up.\nCheck My Devices.");
+      const reply = await api<Identity>(relay, "POST", "/v1/accounts", { body: { email, name: flag(args, "name"), joinCode: flag(args, "join-code"), device: requested, machine, agent } });
+      if (!addressMatches(reply, email, requested, agent ?? FIRST_AGENT)) throw addressConflict();
+      await enrollLocked({ relay, email, name: reply.name, device: requested, machine, ...(reply.id ? { accountId: reply.id } : {}), agents: {} }, { [reply.agent]: { token: reply.token, ...(program ? { for: program } : {}) } }, () => false);
+      return reply;
+    });
     out(`Ready. You are ${who(made)} on ${relay}.\n`);
     out(NEXT);
     return "made-ready";
@@ -363,10 +373,15 @@ async function agents(args: Args): Promise<void> {
     const stored = loadStored()!;
     if (stored.agents[name]?.registered) return out(`This machine already has the agent ${fullAddress({ ...config, agent: name })}.`);
     const made = await post<Identity>("/v1/agents", { device: config.device, agent: name, machine: config.machine });
+    if (!addressMatches(made, config.email, config.device, name)) throw addressConflict();
     const fromName = Object.keys(PROGRAMS).find((known) => name === known || name.startsWith(`${known}-`));
     const wanted = flag(args, "for")?.toLowerCase() ?? fromName ?? (names.length === 0 ? program : undefined);
     const mine = wanted && !Object.entries(stored.agents).some(([other, entry]) => other !== name && entry.for === wanted) ? wanted : undefined;
-    await enroll({ ...stored, device: config.device }, { [made.agent]: { token: made.token, ...(mine ? { for: mine } : {}) } });
+    await locked(async () => {
+      const current = requireIdentity(loadStored(), config);
+      if (current.agents[name]?.registered) throw addressConflict();
+      await enrollLocked(current, { [name]: { token: made.token, ...(mine ? { for: mine } : {}) } }, () => true);
+    });
     out(`Added the agent ${made.address}.`);
     if (mine) out(`Commands run from ${PROGRAMS[mine] ?? mine} on this machine now act as it.`);
     else out(`To act as it, run:\n  ${COMMAND} --as ${made.agent} <command>`);
@@ -463,8 +478,9 @@ async function agents(args: Args): Promise<void> {
     const from = ownAgent(names[0], config, usage);
     const to = word(names[1], usage);
     const renamed = await post<AgentView>("/v1/agents/rename", { ...from, to });
+    if (renamed.agent !== to || renamed.device !== from.device || renamed.address !== fullAddress({ email: config.email, device: from.device, agent: to })) throw addressConflict();
     if (from.device === config.device) {
-      await updateStored((stored) => {
+      await updateStored(config, (stored) => {
         if (stored.agents[from.agent] && !stored.agents[to]) stored.agents = Object.fromEntries(Object.entries(stored.agents).map(([name, entry]) => [name === from.agent ? to : name, entry]));
       });
       await signAddresses();
@@ -480,7 +496,7 @@ async function agents(args: Args): Promise<void> {
       throw new Exit(EXIT.refused, `${gone.agent} is the agent that this command acts as.\n\nTo remove it, run this as another agent:\n  ${COMMAND} --as <other agent> agents remove ${gone.agent}`);
     }
     await post("/v1/agents/remove", gone);
-    if (gone.device === config.device) await updateStored((stored) => void delete stored.agents[gone.agent]);
+    if (gone.device === config.device) await updateStored(config, (stored) => void delete stored.agents[gone.agent]);
     out(`Removed the agent ${fullAddress({ email: config.email, ...gone })}.\nIts unread messages are lost, and their senders see them as undelivered.`);
     return;
   }
@@ -498,8 +514,9 @@ async function devices(args: Args): Promise<void> {
   if (action === "rename" && (names.length === 1 || names.length === 2)) {
     const [from, to] = names.length === 1 ? [config.device, word(names[0], usage)] : [word(names[0], usage), word(names[1], usage)];
     const renamed = await post<{ device: string; agents: AgentView[] }>("/v1/devices/rename", { device: from, to });
+    if (renamed.device !== to) throw addressConflict();
     if (from === config.device) {
-      await updateStored((stored) => void (stored.device = renamed.device));
+      await updateStored(config, (stored) => void (stored.device = renamed.device));
       await signAddresses();
     }
     out(`The device ${from} is now ${renamed.device}.`);

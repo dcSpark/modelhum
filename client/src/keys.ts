@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { api, Exit, EXIT, FULL_ADDRESS, fullAddress, home, loadStored, locked, RelayError, writeAtomic, type Config, type MessageInfo, type Stored } from "./lib.ts";
+import { api, Exit, EXIT, FULL_ADDRESS, fullAddress, home, loadStored, locked, RelayError, requireIdentity, writeAtomic, type Config, type MessageInfo, type Stored } from "./lib.ts";
 import { AT, isDigest, isPublicKeys, isSealed, isStatement, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
 import { decideOpen, decideSend, sameKeys, type KeyAnswer, type OpenDecision, type Pin, type Pins, type Received, type RelaySays } from "./trust.ts";
 import { COMMAND } from "./flavor.ts";
@@ -94,7 +94,7 @@ export async function decided<D extends { do: string; pins?: Pins }>(config: Con
   let incumbent: KeyAnswer | null | undefined;
   for (let asked = 0; asked < 3; asked++) {
     const decision = await locked(async () => {
-      const own = ownPins(loadStored());
+      const own = ownPins(requireIdentity(loadStored(), config));
       const pins = pinsWith(own, readPins());
       const made = decide(pins, incumbent);
       if (made.pins !== undefined && made.pins !== pins) writePins(own, made.pins);

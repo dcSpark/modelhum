@@ -19,7 +19,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { approvable, approvedAgent, checkApproval, fingerprint, inviteId, listedAgents, pinsOf, inviterKeys, openJoin, sealJoin, requestOf, SECRET_BYTES, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type JoinRoute, type KnownAgent, type Line, type WaitingJoin } from "./join.ts";
 import { updatePinsLocked } from "./keys.ts";
-import { AGENT_NAME, api, enrollLocked, Exit, EXIT, fullAddress, home, identities, loadStored, locked, newMachineId, NEXT, out, RelayError, throughOutages, who, writeAtomic, type Config, type Machine } from "./lib.ts";
+import { AGENT_NAME, api, enrollLocked, Exit, EXIT, fullAddress, home, identities, loadStored, locked, newMachineId, NEXT, out, RelayError, requireIdentity, throughOutages, who, writeAtomic, type Config, type Machine } from "./lib.ts";
 import { atOf, isBoxKey, isSignKey, isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type PublicKeys, type AgentKeys } from "./seal.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
@@ -91,16 +91,6 @@ function noteAnsweredLocked(id: string): void {
   writeAtomic(answeredPath(), JSON.stringify({ ...answeredAt(), [id]: Date.now() }, null, 2) + "\n", 0o600);
 }
 
-function currentMaker(config: Config): Machine {
-  const stored = loadStored();
-  const keys = stored?.agents[config.agent]?.keys;
-  if (!stored || stored.email !== config.email || stored.relay !== config.relay || stored.device !== config.device ||
-      stored.machine !== config.machine || !keys || fingerprint(publicKeysOf(keys)) !== fingerprint(publicKeysOf(config.keys))) {
-    throw new Exit(EXIT.refused, "This computer’s setup changed.\nCheck My Devices and try again.");
-  }
-  return stored as Machine;
-}
-
 export function invitationDeadline(start: number, minutes: number | null, remote: number | null): number | null {
   if (minutes === null) return remote;
   const local = start + minutes * 60_000;
@@ -144,7 +134,7 @@ export async function makeInvite(config: Config, device: string | undefined, min
   const expires = invitationDeadline(start, minutes === undefined ? 15 : minutes, made.expires);
   const fp = fingerprint(publicKeysOf(config.keys));
   await locked(async () => {
-    currentMaker(config);
+    requireIdentity(loadStored(), config);
     if (expires !== null && expires < Date.now()) throw new Exit(EXIT.refused, "The invitation expired.\nCreate another invitation.");
     const kept = keptInvites();
     if (device !== undefined) {
@@ -265,7 +255,7 @@ export async function approveJoin(machine: Machine, asking: Config, id: string, 
   if (join.device === machine.device) throw new Exit(EXIT.refused, "Both computers have the same name.\nChoose a different device name on the new computer and retry.");
   const peer = approvedAgent(machine.email, join);
   const { statement, signature } = await locked(async () => {
-    const active = currentMaker(maker);
+    const active = requireIdentity(loadStored(), maker);
     const current = keptInvites();
     const invite = current[join.invite];
     const now = Date.now();
@@ -291,7 +281,7 @@ export async function approveJoin(machine: Machine, asking: Config, id: string, 
 /** Declines a request. The id is noted as answered first, so this machine never shows it again. */
 export async function declineJoin(config: Config, id: string): Promise<void> {
   await locked(async () => {
-    currentMaker(config);
+    requireIdentity(loadStored(), config);
     noteAnsweredLocked(id);
   });
   await api(config.relay, "POST", "/v1/joins/decline", { token: config.token, body: { id } });

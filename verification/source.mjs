@@ -194,7 +194,7 @@ function ordered(scope, names) {
 const approve = fn(invites, "approveJoin");
 ordered(approve, ["await locked", "await api"]);
 const publication = nested(approve, n => ts.isCallExpression(n) && n.expression.getText() === "locked", "approval lock").arguments[0].body;
-ordered(publication, ["currentMaker","keptInvites","statementFor","saveInvitesLocked","noteAnsweredLocked","updatePinsLocked","signApproval"]);
+ordered(publication, ["requireIdentity","keptInvites","statementFor","saveInvitesLocked","noteAnsweredLocked","updatePinsLocked","signApproval"]);
 const recheck = only(publication.statements.filter(ts.isIfStatement),"recheck");
 assert(ts.isThrowStatement(recheck.thenStatement.statements[0]));
 boolCheck("ClaimRefusal", recheck.expression, {
@@ -276,15 +276,42 @@ function nested(parent, predicate, name) {
   return only(matches, name);
 }
 const lib = file("lib");
+const namesMatch = fn(lib,"addressMatches").statements[0];
+assert(ts.isReturnStatement(namesMatch));
+boolCheck("AddressComponents",namesMatch.expression,{
+  account: "reply.email === email", device: "reply.device === device", agent: "reply.agent === agent",
+  address: "reply.address === fullAddress({ email, device, agent })", syntax: "FULL_ADDRESS.test(reply.address)",
+}, "account && device && agent && address && syntax");
+
 const binding = nested(fn(lib,"settleLocked"), n => ts.isIfStatement(n) &&
-  n.expression.getText().includes("me.email !== stored.email"), "bound registration");
+  n.expression.getText().startsWith("!addressMatches(me, stored.email"), "bound registration");
 assert(ts.isThrowStatement(binding.thenStatement.statements[0]));
 boolCheck("Registration", binding.expression, {
-  configured: "stored.device", identified: "stored.machine", keyPresent: "agent.keys",
-  accountChange: "me.email !== stored.email", deviceChange: "me.device !== stored.device",
-  agentChange: "me.agent !== name", machineChange: "me.machine !== stored.machine", legacy: "me.old",
-}, "configured && identified && keyPresent && (accountChange || deviceChange || agentChange || machineChange || legacy)");
-
+  nameOK: "addressMatches(me, stored.email, me.device, name)",
+  configured: "stored.device !== undefined", identified: "stored.machine !== undefined",
+  keyPresent: "agent.keys !== undefined", hasMachine: "me.machine !== null", noMachine: "me.machine === null",
+  notText: 'typeof me.machine !== "string"', wellFormed: "MACHINE_ID.test(me.machine)",
+  deviceChange: "me.device !== stored.device", machineChange: "me.machine !== stored.machine", legacy: "me.old",
+}, "!nameOK || (hasMachine && (notText || !wellFormed)) || (configured && !legacy && deviceChange) || (identified && hasMachine && machineChange) || (configured && identified && keyPresent && (legacy || noMachine))");
+const localBinding = only(fn(lib,"requireIdentity").statements.filter(ts.isIfStatement),"owner guard");
+assert(ts.isThrowStatement(localBinding.thenStatement.statements[0]));
+boolCheck("LocalOwner",localBinding.expression,{
+  present:"stored", otherRelay:"stored.relay !== config.relay", otherEmail:"stored.email !== config.email",
+  otherDevice:"stored.device !== config.device", otherMachine:"stored.machine !== config.machine",
+  enrolled:"local?.registered", keys:"local.keys", otherToken:"local.token !== config.token",
+  matched:"sameRegisteredKeys(publicKeysOf(local.keys), publicKeysOf(config.keys))",
+}, "!(present && !otherRelay && !otherEmail && !otherDevice && !otherMachine && enrolled && keys && !otherToken && matched)");
+const who = fn(lib,"whoAmI");
+const renameCheck = who.statements[1];
+assert(ts.isIfStatement(renameCheck) && ts.isThrowStatement(renameCheck.thenStatement.statements[0]));
+boolCheck("RemoteRename",renameCheck.expression,{
+  local:"addressMatches(me, config.email, me.device, me.agent)", moved:"me.machine !== config.machine", legacy:"me.old",
+}, "!(local && !moved && !legacy)");
+const renameLock = nested(who,n => ts.isCallExpression(n) && n.expression.getText() === "locked","rename lock").arguments[0].body;
+const register = nested(renameLock,n => ts.isCallExpression(n) && n.expression.getText() === "registration","address signer");
+assert.deepEqual(register.arguments.map(n => n.getText()),["config.keys","me.address"]);
+assert.equal(variable(renameLock,"stored").getText(),"requireIdentity(loadStored(), config)");
+assert(register.pos > renameCheck.end && register.pos > variable(renameLock,"stored").end);
 const app = file("../../app/src/model");
 const method = name => nested(app, n => ts.isMethodDeclaration(n) && n.name.getText() === name, name).body;
 const changing = method("setUpForSignedIn");
@@ -573,7 +600,7 @@ function choiceArms(expr) {
   } else if (expr.kind !== ts.SyntaxKind.NullKeyword) {
     assert.equal(expr.expression.getText(),"names.find");
     choices.push(lower(expr.arguments[0].body, {
-      "bound(name)":"a.program", "name":"a.name", "program":"p", undefined:"0", "name in PROGRAMS":"a.reserved",
+      "bound(name)":"a.program", "name":"a.name", "program":"p", undefined:"0", "Object.hasOwn(PROGRAMS, name)":"a.reserved",
     }));
   }
 }

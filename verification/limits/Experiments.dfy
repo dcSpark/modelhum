@@ -129,3 +129,18 @@ lemma AfterRemovalPair() returns (a: World, b: World)
   a := Normal(clean,log);
   b := Normal(leaked,log);
 }
+
+lemma RemoteNamePair() returns (a: World, b: World)
+  ensures Possible(a) && Possible(b) && a.seen == b.seen
+  ensures a.issued == b.issued && a.owners == b.owners
+  ensures Bind(25,2,B()) in a.hidden && Bind(25,2,B()) in b.hidden
+  ensures Authorize(Bob,25) in a.hidden && Authorize(Bob,25) !in b.hidden
+{
+  var view := [Local(Status,20),Report(Status,[2,25]),Clock(15)];
+  var approved := [Bind(20,2,B()),Authorize(Bob,25),Bind(25,2,B())];
+  var unrequested := [Bind(20,2,B()),Bind(25,2,B())];
+  Realize(approved,view);
+  Realize(unrequested,view);
+  a := Normal(approved,view);
+  b := Normal(unrequested,view);
+}

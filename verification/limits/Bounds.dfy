@@ -1,5 +1,5 @@
 datatype EndpointFact =
-  OwnsOnFirstUse | LatestAddress | LatestRoster | WasDelivered | WasRead | NoReadAfterRetirement
+  OwnsOnFirstUse | LatestAddress | LatestRoster | WasDelivered | WasRead | RemoteNameApproved | NoReadAfterRetirement
 
 ghost function Truth(d: EndpointFact, w: World): bool {
   match d
@@ -9,6 +9,7 @@ ghost function Truth(d: EndpointFact, w: World): bool {
     case LatestRoster => Root() in w.issued &&
       !(exists c <- w.issued :: c.Roster? && c.room == 8 && c.predecessor == 1)
     case WasDelivered => Deliver(B(),7) in w.hidden
+    case RemoteNameApproved => Authorize(Bob,25) in w.hidden
     case WasRead => Opened(B(),7) in w.hidden
     case NoReadAfterRetirement =>
       forall i: nat, j: nat :: i < j < |w.hidden| && w.hidden[i] == Retire(B()) ==> w.hidden[j] != Opened(B(),7)
@@ -34,6 +35,8 @@ lemma EndpointLimit(d: EndpointFact, observer: Observer, tape: nat, tapes: seq<n
       assert Roster(A(),8,1,{A()}) in b.issued;
     case WasDelivered =>
       a,b := DeliveryPair(false);
+    case RemoteNameApproved =>
+      a,b := RemoteNamePair();
     case WasRead =>
       a,b := DeliveryPair(true);
     case NoReadAfterRetirement =>

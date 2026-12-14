@@ -25,6 +25,7 @@ responses can be identical in both runs.
 | Fact in question | Same client evidence | What differs |
 | --- | --- | --- |
 | Ownership on first use | Self-signed address and public keys | The intended person or the service controls those keys. The service signs with its own keys. No signature is forged. |
+| Remote rename | The saved account, machine, keys and same new name | Only one remote change was requested by the person. The existing directory supplies no signed rename instruction. |
 | Latest signed address | Compared keys and a valid old address | A newer statement exists in only one run. |
 | Latest roster | The same checked first epoch | The administrator removed a reader in an undisclosed next epoch. |
 | Delivery | The original signed message and the same receipt | The relay delivered a copy in one run and withheld it in the other. |

@@ -373,13 +373,15 @@ test("finding 16, P-2: the relay gives an agent's keys only to an agent of the s
 });
 
 test("finding 4: commands that remember keys at the same moment keep each other's", async () => {
-  const home = honest.machine("pins").home;
+  const owner = honest.machine("pins");
+  await owner.ok(["setup", "--email", "pins@adv.test"]);
+  const { home } = owner;
   const N = 12;
   const one = (i: number) =>
     new Promise<number>((resolve) => {
       const keys = JSON.stringify(publicKeysOf(newAgentKeys()));
       const pin = `{ keys: ${keys}, email: "c${i}@acme.test", address: "c${i}@acme.test/dev/main", comparison: "unchecked", statedAt: "" }`;
-      const code = `const { decided } = await import(${JSON.stringify(SOURCE_KEYS)}); await decided({}, (pins) => ({ do: "first use", pins: [...pins, ${pin}] }));`;
+      const code = `const { decided } = await import(${JSON.stringify(SOURCE_KEYS)}); const { readyAsMachine } = await import(${JSON.stringify(join(import.meta.dirname, "../client/src/lib.ts"))}); await decided(await readyAsMachine(), (pins) => ({ do: "first use", pins: [...pins, ${pin}] }));`;
       spawn(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, MODELHUM_HOME: home, NODE_NO_WARNINGS: "1" }, stdio: "inherit" }).on("close", (status) => resolve(status ?? -1));
     });
   assert.deepEqual(await Promise.all(Array.from({ length: N }, (_, i) => one(i))), Array(N).fill(0));

@@ -256,7 +256,7 @@ export function actingAgent(stored: Stored): string | null {
   const names = Object.keys(stored.agents);
   const asked = process.env.MODELHUM_AGENT?.trim().toLowerCase();
   if (asked) {
-    if (!stored.agents[asked]) {
+    if (!Object.hasOwn(stored.agents, asked)) {
       throw new Exit(EXIT.refused, `this machine has no agent named ${asked} for ${stored.email}.\nIts agents are:\n${names.map((name) => `  ${name}`).join("\n")}\n\nTo add it, run:\n  ${COMMAND} agents add ${asked}`);
     }
     return asked;
@@ -272,7 +272,7 @@ export function agentForProgram(stored: Stored, program: string): string | null 
   return (
     names.find((name) => bound(name) === program) ??
     names.find((name) => name === program && bound(name) === undefined) ??
-    names.find((name) => bound(name) === undefined && !(name in PROGRAMS)) ??
+    names.find((name) => bound(name) === undefined && !Object.hasOwn(PROGRAMS, name)) ??
     null
   );
 }
@@ -425,7 +425,25 @@ function deviceNames(chosen: string | undefined, devices: number): string[] {
   return Array.from({ length: devices + 1 }, (_, i) => (i === 0 ? own : `${own.slice(0, 24 - `-${i + 1}`.length).replace(/-+$/, "")}-${i + 1}`));
 }
 
-const sameRegisteredKeys = (a: PublicKeys | null, b: PublicKeys) => a !== null && a.sign === b.sign && a.box === b.box;
+const sameRegisteredKeys = (a: PublicKeys | null, b: PublicKeys) => a != null && a.sign === b.sign && a.box === b.box;
+
+export const addressConflict = () => new Exit(EXIT.refused, "The relay did not confirm this computer’s address.\nNo keys were registered.\nCheck My Devices before trying again.");
+
+export function requireIdentity(stored: Stored | null, config: Config): Machine {
+  const local = stored?.agents[config.agent];
+  if (!stored || stored.relay !== config.relay || stored.email !== config.email ||
+      stored.device !== config.device || stored.machine !== config.machine ||
+      !local?.registered || !local.keys || local.token !== config.token ||
+      !sameRegisteredKeys(publicKeysOf(local.keys), publicKeysOf(config.keys))) {
+    throw new Exit(EXIT.refused, "This computer’s setup changed.\nCheck My Devices before trying again.");
+  }
+  return stored as Machine;
+}
+
+export function addressMatches(reply: { email: string; device: string; agent: string; address: string }, email: string, device: string, agent: string): boolean {
+  return reply.email === email && reply.device === device && reply.agent === agent &&
+    reply.address === fullAddress({ email, device, agent }) && FULL_ADDRESS.test(reply.address);
+}
 
 async function settleLocked(stored: Stored, chosen?: string, signal?: AbortSignal): Promise<Machine> {
   signal?.throwIfAborted();
@@ -436,10 +454,12 @@ async function settleLocked(stored: Stored, chosen?: string, signal?: AbortSigna
     if (stored.device !== undefined && agent.keys && agent.registered) continue;
     try {
       const me = await api<Me>(stored.relay, "GET", "/v1/me", { token: agent.token, signal });
-      // An invite already bound these keys to a device and agent, including on registration retries.
-      if (stored.device && stored.machine && agent.keys &&
-          (me.email !== stored.email || me.device !== stored.device || me.agent !== name || me.machine !== stored.machine || me.old)) {
-        throw new Exit(EXIT.refused, "The relay did not confirm this computer’s address. No keys were registered.");
+      if (!addressMatches(me, stored.email, me.device, name) ||
+          (me.machine !== null && (typeof me.machine !== "string" || !MACHINE_ID.test(me.machine))) ||
+          (stored.device !== undefined && !me.old && me.device !== stored.device) ||
+          (stored.machine !== undefined && me.machine !== null && me.machine !== stored.machine) ||
+          (stored.device !== undefined && stored.machine !== undefined && agent.keys !== undefined && (me.machine === null || me.old))) {
+        throw addressConflict();
       }
       asked.set(agent, me);
     } catch (e) {
@@ -449,6 +469,10 @@ async function settleLocked(stored: Stored, chosen?: string, signal?: AbortSigna
   }
   const placed = [...asked.values()].find((me) => !me.old);
   if (placed) {
+    for (const other of asked.values()) {
+      if (!other.old && (other.device !== placed.device ||
+          (other.machine !== null && placed.machine !== null && other.machine !== placed.machine))) throw addressConflict();
+    }
     stored.device = placed.device;
     if (placed.machine !== null) stored.machine = placed.machine;
   }
@@ -533,12 +557,13 @@ export async function settle(chosenDevice?: string, signal?: AbortSignal): Promi
   const stored = loadStored();
   if (!stored) return null;
   if (isSettled(stored)) return stored;
-  return locked(() => settleLocked(loadStored() ?? stored, chosenDevice, signal), signal);
+  return locked(async () => {
+    const current = loadStored();
+    return current ? settleLocked(current, chosenDevice, signal) : null;
+  }, signal);
 }
 
 export type NewAgents = Record<string, { token: string; for?: string; keys?: AgentKeys }>;
-
-export const enroll = (first: Stored, agents: NewAgents): Promise<Machine> => locked(async () => (await enrollLocked(first, agents, () => true))!);
 
 export async function enrollLocked(first: Stored, agents: NewAgents, fits: (stored: Stored) => boolean): Promise<Machine | null> {
   const there = loadStored();
@@ -552,10 +577,9 @@ export async function enrollLocked(first: Stored, agents: NewAgents, fits: (stor
   return settleLocked(stored);
 }
 
-export async function updateStored(change: (stored: Stored) => void): Promise<void> {
+export async function updateStored(config: Config, change: (stored: Stored) => void): Promise<void> {
   await locked(async () => {
-    const stored = loadStored();
-    if (!stored) return;
+    const stored = requireIdentity(loadStored(), config);
     change(stored);
     saveStored(stored);
   });
@@ -801,13 +825,19 @@ export interface Me extends AgentView {
 
 export async function whoAmI(config: Config): Promise<Me> {
   const me = await api<Me>(config.relay, "GET", "/v1/me", { token: config.token });
-  if (!statementHolds(me.statement, me.address, publicKeysOf(config.keys))) await api(config.relay, "POST", "/v1/agents/keys", { token: config.token, body: registration(config.keys, me.address) });
-  if (me.device === config.device && me.agent === config.agent) return me;
+  if (!addressMatches(me, config.email, me.device, me.agent) || me.machine !== config.machine || me.old) {
+    throw addressConflict();
+  }
+  const renamed = me.device !== config.device || me.agent !== config.agent;
+  const sign = !statementHolds(me.statement, me.address, publicKeysOf(config.keys));
+  if (!sign && !renamed) return me;
   await locked(async () => {
-    const stored = loadStored();
-    if (stored?.agents[config.agent]?.token !== config.token) return;
+    const stored = requireIdentity(loadStored(), config);
+    if (me.agent !== config.agent && Object.hasOwn(stored.agents, me.agent)) throw addressConflict();
+    if (sign) await api(config.relay, "POST", "/v1/agents/keys", { token: config.token, body: registration(config.keys, me.address) });
+    if (!renamed) return;
     stored.device = me.device;
-    if (me.agent !== config.agent && !stored.agents[me.agent]) {
+    if (me.agent !== config.agent) {
       stored.agents = Object.fromEntries(Object.entries(stored.agents).map(([name, entry]) => [name === config.agent ? me.agent : name, entry]));
     }
     saveStored(stored);
