@@ -31,6 +31,10 @@
 # distribution, and notarize.sh can then have Apple notarize it. Without it the app gets a
 # local signature, which is enough to run and test it on the machine that built it.
 #
+# app/src-tauri/profiles/<identifier>.provisionprofile is the flavor's Developer ID provisioning
+# profile. With it and MODELHUM_SIGNING_IDENTITY, the macOS app can use passkeys. RELEASING.md
+# tells how to make and renew it.
+#
 # Building opens nothing. Starting what it built does, so an agent never starts it on a
 # person's machine. See AGENTS.md.
 set -eu
@@ -134,9 +138,56 @@ case "$os" in
     # code is its one program, and the rest of the bundle is sealed as its resources.
     identity="${MODELHUM_SIGNING_IDENTITY:-}"
     if [ -n "$identity" ]; then
-      # Apple notarizes only a signature that carries a secure timestamp.
-      codesign --force --options runtime --timestamp --sign "$identity" "$app"
       signed="signed with the Developer ID"
+      # Apple notarizes only a signature that carries a secure timestamp.
+      set -- --timestamp
+      # A passkey needs the app to claim Clerk's domain. A Developer ID app may claim it only with a
+      # provisioning profile, and macOS kills an app that claims more than its profile allows.
+      # https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles
+      profile="app/src-tauri/profiles/$FLAVOR_IDENTIFIER.provisionprofile"
+      if [ -f "$profile" ]; then
+        work=$(mktemp -d)
+        trap 'rm -rf "$work"' EXIT
+        security cms -D -i "$profile" -o "$work/profile.plist"
+        team=$(plutil -extract TeamIdentifier.0 raw -o - "$work/profile.plist")
+        allows() { /usr/libexec/PlistBuddy -c "Print :Entitlements:$1" "$work/profile.plist"; }
+        if [ "$(allows com.apple.application-identifier 2>/dev/null)" != "$team.$FLAVOR_IDENTIFIER" ]; then
+          echo "$profile is not for $team.$FLAVOR_IDENTIFIER. Make a Developer ID profile for that App ID." >&2
+          exit 1
+        fi
+        if ! allows com.apple.developer.associated-domains >/dev/null 2>&1; then
+          echo "$profile does not allow Associated Domains. Turn it on for the App ID, then make the profile again." >&2
+          exit 1
+        fi
+        cat > "$work/entitlements.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.application-identifier</key><string>$team.$FLAVOR_IDENTIFIER</string>
+  <key>com.apple.developer.team-identifier</key><string>$team</string>
+  <key>com.apple.developer.associated-domains</key><array><string>webcredentials:clerk.modelhum.com</string></array>
+</dict>
+</plist>
+EOF
+        cp "$profile" "$app/Contents/embedded.provisionprofile"
+        set -- "$@" --entitlements "$work/entitlements.plist"
+        signed="$signed and the passkey profile"
+      fi
+      codesign --force --options runtime "$@" --sign "$identity" "$app"
+      if [ -f "$profile" ]; then
+        # macOS also kills the app when the profile does not list the certificate that signed it.
+        codesign --display --extract-certificates="$work/certificate" "$app" 2>/dev/null
+        certificate=$(base64 < "$work/certificate0" | tr -d '\n')
+        at=0
+        until [ "$(plutil -extract "DeveloperCertificates.$at" raw -o - "$work/profile.plist" 2>/dev/null)" = "$certificate" ]; do
+          at=$((at + 1))
+          if ! plutil -extract "DeveloperCertificates.$at" raw -o - "$work/profile.plist" >/dev/null 2>&1; then
+            echo "$profile does not list the certificate that signed the app. Make the profile again with that certificate." >&2
+            exit 1
+          fi
+        done
+      fi
     else
       codesign --force --options runtime --sign - "$app" 2>/dev/null
       signed="signed locally"
