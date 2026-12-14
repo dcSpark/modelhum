@@ -114,7 +114,9 @@ lemma LocalOrigin(t: Trace, p: Peer)
 lemma RequestOrigin(t: Trace, r: Request)
   requires Run(t) && Issued(t,r)
   ensures Genuine(r.newcomer)
-  ensures exists l: Line, offered: Pair, id: nat :: Ask(l,r,offered,id) in t && Invite(l) in t && Genuine(l.maker) && l.secret == r.ticket && (l.kind == Encrypted ==> offered == l.maker.keys)
+  ensures exists l: Line, offered: Pair, id: nat :: (
+    Ask(l,r,offered,id) in t && Invite(l) in t && Genuine(l.maker) &&
+    l.secret == r.ticket && (l.kind == Encrypted ==> offered == l.maker.keys))
 {
   var l: Line, k: Pair, id: nat :| Ask(l,r,k,id) in t && l.secret == r.ticket;
   var i := Origin(t,Ask(l,r,k,id));

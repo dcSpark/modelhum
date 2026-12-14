@@ -115,14 +115,32 @@ ghost predicate SafeStep(t: Trace, e: Event) {
   (e.Ask? && e.line.kind == Encrypted ==> e.offered == e.line.maker.keys) &&
   (e.PinBeforeSend? ==> UniqueApproval(t,e.approval) && Consent(e.approval) in t && Issued(t,e.approval.req)) &&
   (e.Publish? ==> PinBeforeSend(e.approval) in t && Publish(e.approval) !in t) &&
-  (e.Finish? ==> Publish(e.approval) in t && PinBeforeSend(e.approval) in t && Consent(e.approval) in t && Genuine(e.approval.signer) && Genuine(e.approval.req.newcomer)) &&
+  (e.Finish? ==> (
+    Publish(e.approval) in t &&
+    PinBeforeSend(e.approval) in t &&
+    Consent(e.approval) in t &&
+    Genuine(e.approval.signer) &&
+    Genuine(e.approval.req.newcomer))) &&
   (e.Send? ==> Active(t,e.letter.from) && Distrust(e.letter.from,e.letter.dest) !in t) &&
   (e.Unsigned? ==> e.window && (forall q: Peer :: q.addr.account == e.account ==> !Recorded(t,e.p,q))) &&
-  (e.Display? ==> e.reportedEnvelope == Label(e.letter) && e.side.self == e.letter.dest && Bound(t,e.side,e.letter.from,e.letter.thread) && Hold(e.side.self,e.letter.id) !in t && (Matched(t,e.letter.dest,e.letter.from) ==> Send(e.letter) in t)) &&
+  (e.Display? ==> (
+    e.reportedEnvelope == Label(e.letter) &&
+    e.side.self == e.letter.dest &&
+    Bound(t,e.side,e.letter.from,e.letter.thread) &&
+    Hold(e.side.self,e.letter.id) !in t &&
+    (Matched(t,e.letter.dest,e.letter.from) ==> Send(e.letter) in t))) &&
   (e.Launch? ==> StartSafe(t,e.letter,e.limits)) &&
   (e.Adopt? ==> GroupSafe(t,e.history) && ExtendsViews(t,e.p,e.history)) &&
-  (e.Broadcast? ==> GroupSafe(t,e.post.view) && e.post.writer in Last(e.post.view).roster && ExtendsViews(t,e.post.writer.self,e.post.view)) &&
-  ((e.ReadRoom? || e.Notify?) ==> GroupSafe(t,e.post.view) && e.side in Last(e.post.view).roster && e.post.writer in Last(e.post.view).roster && ExtendsViews(t,e.side.self,e.post.view) && (e.post.writer.self.keys.sign.Local? ==> Broadcast(e.post) in t)) &&
+  (e.Broadcast? ==> (
+    GroupSafe(t,e.post.view) &&
+    e.post.writer in Last(e.post.view).roster &&
+    ExtendsViews(t,e.post.writer.self,e.post.view))) &&
+  ((e.ReadRoom? || e.Notify?) ==> (
+    GroupSafe(t,e.post.view) &&
+    e.side in Last(e.post.view).roster &&
+    e.post.writer in Last(e.post.view).roster &&
+    ExtendsViews(t,e.side.self,e.post.view) &&
+    (e.post.writer.self.keys.sign.Local? ==> Broadcast(e.post) in t))) &&
   (e.Notify? ==> e.side != e.post.writer && !e.wake.silent && (e.wake.human || e.wake.remaining > 0))
 }
 

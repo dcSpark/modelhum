@@ -91,3 +91,35 @@ lemma FullTrustRequiresLocalConsent(flag: bool, account: nat, roster: map<End,Ro
   ensures flag && viewer.self.addr.account == account && account != 0
 {
 }
+
+// An address signature covers one full name. For a shorter lookup the relay
+// can choose between two authentic statements under the same prefix.
+lemma AmbiguousDefault(depth: nat) returns (t: Trace, a: Peer, b: Peer)
+  requires depth == 1 || depth == 2
+  ensures Run(t) && Statement(t,a) && Statement(t,b)
+  ensures Genuine(a) && Genuine(b) && a.keys != b.keys
+  ensures Reaches(a.addr,depth,b.addr) && Reaches(a.addr,depth,a.addr) && !Reaches(a.addr,3,b.addr)
+{
+  a := Peer(At(1,1,1),Keys(Local(10),Local(10)));
+  b := Peer(At(1,1,2),Keys(Local(11),Local(11)));
+  t := [];
+  assert Run(t) by { reveal Run(); }
+  Extend(t,Install(a));
+  t := t + [Install(a)];
+  Extend(t,Install(b));
+  t := t + [Install(b)];
+}
+
+lemma LoginCannotCompare(t: Trace, p: Peer, q: Peer, account: nat)
+  ensures Recorded(t + [Login(p,account)],p,q) <==> Recorded(t,p,q)
+{
+  var u := t + [Login(p,account)];
+  if Recorded(u,p,q) {
+    var i: nat :| i < |u| && PairEvidence(u[i],p,q);
+    assert i < |t| && u[i] == t[i];
+  }
+  if Recorded(t,p,q) {
+    var i: nat :| i < |t| && PairEvidence(t[i],p,q);
+    assert u[i] == t[i];
+  }
+}

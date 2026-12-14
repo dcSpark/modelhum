@@ -166,3 +166,37 @@ lemma PairToLaunch(kind: Kind, r: Recipe) returns (t: Trace)
   assert t[..8] == s;
   PairedMessage(t,8,a,r);
 }
+
+lemma HiddenRetirement(r: Recipe) returns (t: Trace)
+  ensures Run(t) && |t| == 5 && t[3].Retire? && t[4].Send?
+  ensures t[4].letter.dest == t[3].p && !Live(t,t[3].p)
+  ensures Learn(t,r) != Content(4)
+{
+  var p := ExamplePeer(1);
+  var q := ExamplePeer(2);
+  var m := Letter(1,2,p,q,0,3,Text,4);
+  t := [];
+  assert Run(t) by { reveal Run(); }
+  Extend(t,Install(p));
+  t := t + [Install(p)];
+  Extend(t,Install(q));
+  t := t + [Install(q)];
+  Extend(t,Compare(p,q));
+  t := t + [Compare(p,q)];
+  Extend(t,Retire(q));
+  t := t + [Retire(q)];
+  forall i: nat, prior: Peer | i < |t| && PairEvidence(t[i],p,prior)
+    ensures prior == q
+  {
+    assert i == 0 || i == 1 || i == 2 || i == 3;
+  }
+  assert PairEvidence(t[2],p,q);
+  assert Recorded(t,p,q);
+  assert !Blocked(t,p,q);
+  assert Statement(t,q);
+  Extend(t,Send(m));
+  t := t + [Send(m)];
+  assert Retire(q) in t;
+  assert ProtectedSend(t[..4],t[4]);
+  ModelhumSecurity(t,4,r,0);
+}
