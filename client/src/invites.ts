@@ -19,7 +19,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { approvable, approvedAgent, checkApproval, fingerprint, inviteId, listedAgents, pinsOf, inviterKeys, openJoin, sealJoin, requestOf, SECRET_BYTES, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type JoinRoute, type KnownAgent, type Line, type WaitingJoin } from "./join.ts";
 import { updatePinsLocked } from "./keys.ts";
-import { AGENT_NAME, api, enrollLocked, Exit, EXIT, fullAddress, home, identities, loadStored, locked, newMachineId, NEXT, out, RelayError, requireIdentity, throughOutages, who, writeAtomic, type Config, type Machine } from "./lib.ts";
+import { AGENT_NAME, api, enrollLocked, Exit, EXIT, fullAddress, home, identities, loadStored, locked, newMachineId, numberedDevice, NEXT, out, RelayError, requireIdentity, throughOutages, who, writeAtomic, type Config, type Machine } from "./lib.ts";
 import { atOf, isBoxKey, isSignKey, isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type PublicKeys, type AgentKeys } from "./seal.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
@@ -335,9 +335,6 @@ export interface Asked {
   chosen: boolean;
 }
 
-/** A device's name with a number, such as studio-2, cut so that it stays a name (rules A-11 and A-15). */
-const numbered = (name: string, n: number) => (n === 1 ? name : `${name.slice(0, 24 - `-${n}`.length).replace(/-+$/, "")}-${n}`);
-
 /** The request that this computer makes, as join.json holds it. */
 const requestFor = (p: Pending): JoinRequest => requestOf({ secret: "", fingerprint: p.fingerprint, invite: p.invite }, p, publicKeysOf(p.keys));
 
@@ -369,7 +366,7 @@ async function fetchInviter(relay: string, line: Line): Promise<PublicKeys> {
 
 /** Asks the relay to join with the line, as the device asked for, or, for a name that the computer gave and another machine has, that name with -2, -3 and so on (rule A-15). */
 async function ask(p: Pending, line: Line, chosen: boolean, maker: PublicKeys): Promise<Pending> {
-  const names = chosen ? [p.device] : Array.from({ length: 11 }, (_, i) => numbered(p.device, i + 1));
+  const names = chosen ? [p.device] : Array.from({ length: 11 }, (_, i) => numberedDevice(p.device, i + 1));
   for (const device of names) {
     const next = { ...p, device };
     const request = requestFor(next);

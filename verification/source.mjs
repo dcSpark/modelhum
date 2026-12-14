@@ -112,8 +112,8 @@ prove("Deadline", "d: Deadline, now: nat", lower(close[0].expression, {
 
 boolCheck("Link", variable(fn(file("link"), "settleLink"), "fits").body, {
   relayOK: "stored.relay === link.relay", accountOK: "stored.email === answer.email",
-  unnamed: "stored.device === undefined", deviceOK: "stored.device === answer.device",
-}, "relayOK && accountOK && (unnamed || deviceOK)");
+  machineOK: "stored.machine === machine", unnamed: "stored.device === undefined", deviceOK: "stored.device === answer.device",
+}, "relayOK && accountOK && machineOK && (unnamed || deviceOK)");
 
 boolCheck("Resume", variable(fn(invites,"beginJoinLocked"),"same"), {
   pending: "p !== null", relayOK: "p.relay === relay", ticket: "p.invite === line.invite",
@@ -622,3 +622,41 @@ const keyFacts = {
 prove("ApprovalCode","human: bool, supplied: bool, matches: bool",
   "!(" + lower(requireCode.expression,keyFacts) + " || " + lower(compareCode.expression,keyFacts) + ")",
   "(!supplied && human) || (supplied && matches)");
+
+const links = file("link");
+const selection = fn(links,"validSelection");
+const [shape, candidates, device, beforeIndex, tokenSet, scan, accepted] = selection.statements;
+assert.equal(selection.statements.length,7);
+for (const rejection of [shape,device]) {
+  assert(ts.isIfStatement(rejection) && !rejection.elseStatement && rejection.thenStatement.getText() === "return false;");
+}
+boolCheck("LinkShape",shape.expression,{
+  other:'answer.state !== "approved"', noMail:'typeof answer.email !== "string"', noName:'typeof answer.name !== "string"',
+  noDevice:'typeof answer.device !== "string"', syntax:"AGENT_NAME.test(answer.device)", list:"Array.isArray(answer.agents)",
+  empty:"answer.agents.length === 0", extra:"answer.agents.length > link.agents.length",
+}, "other || noMail || noName || noDevice || !syntax || !list || empty || extra");
+assert.equal(variable(selection,"candidates").getText(),"link.chosen ? [link.device] : Array.from({ length: 11 }, (_, i) => numberedDevice(link.device, i + 1))");
+assert.equal(device.expression.getText(),"!candidates.includes(answer.device)");
+assert.equal(variable(selection,"previous").getText(),"-1");
+assert.equal(variable(selection,"tokens").getText(),"new Set<string>()");
+assert(ts.isForOfStatement(scan) && scan.expression.getText() === "answer.agents");
+assert.deepEqual(scan.statement.statements.slice(1).map(n => n.getText()),[
+  "const index = link.agents.findIndex(a => a.agent === item.agent);", "if (index <= previous) return false;",
+  "previous = index;", "tokens.add(item.token);",
+]);
+assert.equal(accepted.getText(),"return true;");
+const perAgent = scan.statement.statements[0];
+assert(ts.isIfStatement(perAgent) && perAgent.thenStatement.getText() === "return false;");
+boolCheck("LinkAgent",perAgent.expression,{
+  noAgent:'typeof item?.agent !== "string"', syntax:"AGENT_NAME.test(item.agent)", noToken:'typeof item.token !== "string"',
+  token:"/^hk_[A-Za-z0-9_-]{43}$/.test(item.token)", seen:"tokens.has(item.token)",
+  inconsistent:"item.address !== fullAddress({ email: answer.email, device: answer.device, agent: item.agent })",
+  address:"FULL_ADDRESS.test(item.address)",
+}, "noAgent || !syntax || noToken || !token || seen || inconsistent || !address");
+const checkedLink = fn(links,"settleLink");
+const checkedReply = nested(checkedLink, n => ts.isIfStatement(n) && n.expression.getText().startsWith("!validSelection"),"link reply");
+assert(ts.isThrowStatement(checkedReply.thenStatement.statements.at(-1)));
+assert(checkedReply.end < variable(checkedLink,"joined").pos);
+prove("LinkExpiry","valid: bool, now: nat, limit: nat", lower(checkedReply.expression,{
+  "validSelection(link, answer)":"valid", "Date.now()":"now", "link.expires":"limit",
+}), "!valid || now > limit + 600000");

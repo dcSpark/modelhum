@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { platform } from "node:os";
 import { join } from "node:path";
 import { chooseAnalytics } from "./analytics.ts";
-import { api, enrollLocked, Exit, EXIT, giveSkill, home, loadStored, locked, newMachineId, NEXT, out, PROGRAMS, RelayError, tellSkill, throughOutages, unmarked, who, writeAtomic, type NewAgents, type Stored } from "./lib.ts";
+import { AGENT_NAME, api, enrollLocked, FULL_ADDRESS, fullAddress, numberedDevice, Exit, EXIT, giveSkill, home, loadStored, locked, newMachineId, NEXT, out, PROGRAMS, RelayError, tellSkill, throughOutages, unmarked, who, writeAtomic, type NewAgents, type Stored } from "./lib.ts";
 import { COMMAND } from "./flavor.ts";
 
 export interface AskedAgent {
@@ -49,7 +49,9 @@ function kept(): Kept | null {
       Array.isArray(link.agents) &&
       link.agents.length > 0 &&
       link.agents.every((a) => text(a?.agent));
-    if (text(file.machine) && Array.isArray(file.links) && file.links.every(whole)) return file as Kept;
+    if (text(file.machine) && Array.isArray(file.links) && file.links.every(whole)) {
+      return { machine: file.machine!, links: file.links.map(link => ({ ...link, page: link.relay + "/link" })) };
+    }
   } catch {
   }
   return null;
@@ -68,7 +70,10 @@ function drop(link: Link): void {
   if (file) keep(file.machine, file.links.filter((other) => other.poll !== link.poll));
 }
 
-const isKept = (link: Link) => kept()?.links.some((other) => other.poll === link.poll) === true;
+function isKept(link: Link, machine: string): boolean {
+  const saved = kept();
+  return saved?.machine === machine && saved.links.some(other => other.relay === link.relay && other.poll === link.poll);
+}
 
 const covers = (link: Link, relay: string, asked: Asked) =>
   link.relay === relay && link.device === asked.device && link.chosen === asked.chosen && link.agents.some((a) => a.agent === asked.agents[0]!.agent);
@@ -85,7 +90,33 @@ async function poll(link: Link): Promise<Answer | null> {
   }
 }
 
+function validSelection(link: Link, answer: Approved): boolean {
+  if (answer.state !== "approved" || typeof answer.email !== "string" || typeof answer.name !== "string" ||
+      typeof answer.device !== "string" || !AGENT_NAME.test(answer.device) || !Array.isArray(answer.agents) ||
+      answer.agents.length === 0 || answer.agents.length > link.agents.length) return false;
+  const candidates = link.chosen ? [link.device] : Array.from({ length: 11 }, (_, i) => numberedDevice(link.device, i + 1));
+  if (!candidates.includes(answer.device)) return false;
+  let previous = -1;
+  const tokens = new Set<string>();
+  for (const item of answer.agents) {
+    if (typeof item?.agent !== "string" || !AGENT_NAME.test(item.agent) || typeof item.token !== "string" ||
+        !/^hk_[A-Za-z0-9_-]{43}$/.test(item.token) || tokens.has(item.token) ||
+        item.address !== fullAddress({ email: answer.email, device: answer.device, agent: item.agent }) || !FULL_ADDRESS.test(item.address)) return false;
+    const index = link.agents.findIndex(a => a.agent === item.agent);
+    if (index <= previous) return false;
+    previous = index;
+    tokens.add(item.token);
+  }
+  return true;
+}
+
+const badLink = () => new Exit(EXIT.refused, "The relay’s reply does not match this setup request.\nNothing was added.\nCheck My Devices before trying again.");
+
 async function settleLink(link: Link, machine: string, ask: (link: Link) => Promise<Answer | null> = poll): Promise<Outcome | null> {
+  if (Date.now() > link.expires + 600_000) {
+    drop(link);
+    return null;
+  }
   const answer = await ask(link);
   if (!answer) {
     drop(link);
@@ -95,10 +126,20 @@ async function settleLink(link: Link, machine: string, ask: (link: Link) => Prom
     drop(link);
     throw new Exit(EXIT.refused, DECLINED);
   }
-  if (answer.state === "waiting") return answer;
+  if (answer.state === "waiting") {
+    if (link.expires < Date.now()) {
+      drop(link);
+      return null;
+    }
+    return { state: "waiting", expires: link.expires };
+  }
+  if (!validSelection(link, answer) || Date.now() > link.expires + 600_000) {
+    drop(link);
+    throw badLink();
+  }
   const programOf = (agent: string) => link.agents.find((a) => a.agent === agent)?.program ?? null;
   const agents: NewAgents = Object.fromEntries(answer.agents.map((a) => [a.agent, { token: a.token, ...(programOf(a.agent) ? { for: programOf(a.agent)! } : {}) }]));
-  const fits = (stored: Stored) => stored.relay === link.relay && stored.email === answer.email && (stored.device === undefined || stored.device === answer.device);
+  const fits = (stored: Stored) => stored.relay === link.relay && stored.email === answer.email && stored.machine === machine && (stored.device === undefined || stored.device === answer.device);
   const joined = await enrollLocked({ relay: link.relay, email: answer.email, name: answer.name, device: answer.device, machine, agents: {} }, agents, fits);
   drop(link);
   if (!joined) {
@@ -132,12 +173,16 @@ function request(relay: string, asked: Asked): Promise<{ link: Link; machine: st
     const before = file?.links.find((link) => covers(link, relay, asked));
     const outcome = before ? await settleLink(before, machine) : null;
     if (before && outcome) return { link: before, machine, outcome, fresh: false };
-    const made = await api<{ code: string; poll: string; page: string; expires: number }>(relay, "POST", "/v1/links", {
+    const start = Date.now();
+    const made = await api<{ code: string; poll: string; expires: number }>(relay, "POST", "/v1/links", {
       body: { agents: asked.agents.map((a) => ({ agent: a.agent, ...(a.program ? { for: a.program } : {}) })), device: asked.device, chosen: asked.chosen, machine },
     });
-    const link: Link = { ...asked, relay, poll: made.poll, code: made.code, page: made.page, expires: made.expires };
+    if (typeof made.code !== "string" || !/^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/.test(made.code) ||
+        typeof made.poll !== "string" || !/^hl_[A-Za-z0-9_-]{43}$/.test(made.poll) || !Number.isSafeInteger(made.expires) ||
+        made.expires < Date.now() || file?.links.some(other => other.poll === made.poll)) throw badLink();
+    const link: Link = { ...asked, relay, poll: made.poll, code: made.code, page: relay + "/link", expires: Math.min(start + 600_000, made.expires) };
     keep(machine, [...(kept()?.links ?? []), link]);
-    return { link, machine, outcome: { state: "waiting", expires: made.expires }, fresh: true };
+    return { link, machine, outcome: { state: "waiting", expires: link.expires }, fresh: true };
   });
 }
 
@@ -233,7 +278,7 @@ async function approval(link: Link, machine: string, expires: number, fresh: boo
       );
     }
     await sleep(Math.min(POLL_MS, until - Date.now()));
-    const outcome = await locked(async () => (isKept(link) ? ((await settleLink(link, machine, (kept) => keepWaiting(() => poll(kept)))) ?? "expired") : ({ state: "elsewhere" } as const)));
+    const outcome = await locked(async () => (isKept(link, machine) ? ((await settleLink(link, machine, (kept) => keepWaiting(() => poll(kept)))) ?? "expired") : ({ state: "elsewhere" } as const)));
     if (outcome === "expired") throw new Exit(EXIT.refused, `the code ${link.code} expired before anyone approved it.\n\nTo get a new code, run:\n  ${COMMAND} setup`);
     if (outcome.state !== "waiting") return outcome;
   }

@@ -27,11 +27,13 @@ The [impossibility results](limits/README.md) give the observer, assumptions and
 
 ## Addressing and authority
 
+[Directory and browser enrollment](directory/README.md) defines the reference service and the endpoint guarantees separately.
+
 | Rules | Client result | Limits |
 | --- | --- | --- |
-| A-1, A-2, A-3, A-4, A-5, A-6, A-7 | [AddressPolicy](Lifecycle.dfy) checks exact components. [AmbiguousDefault](Trust.dfy) supplies two valid answers to a shortened lookup. The encrypted recipient is fixed at send time. | Global uniqueness, current defaults, their stability and remote authorization of default changes require an honest directory or independent evidence. |
-| A-8, A-11, A-12, A-15 | Registration retry binds the stored account, device, agent and machine in [RecoveryBinding](Recovery.dfy). | Quotas, device-name allocation, unique physical machines and normalization are external to the security proof. |
-| A-9, A-10, A-16, A-17 | [UpgradeResume](JoinCodec.dfy) checks outstanding invitations. No authentication claim depends on a legacy server enforcing minimum versions. | Migration of pre-device accounts and historical routing remain in the existing model and tests. |
+| A-1, A-2, A-3, A-4, A-5, A-6, A-7 | [AddressPolicy](Lifecycle.dfy) checks exact components. [AmbiguousDefault](Trust.dfy) supplies two valid answers to a shortened lookup. [Resolution, Addition, Removal and ChooseWithinScope](directory/Defaults.dfy) establish default behavior. [SentOnce](directory/Migration.dfy) freezes the recipient. | Global uniqueness, current defaults, their stability and remote authorization of default changes require an honest directory or independent evidence. |
+| A-8, A-11, A-12, A-15 | Registration retry binds the stored account, device, agent and machine in [RecoveryBinding](Recovery.dfy). | [AtomicReservation and CannotStealSlot](directory/Reservations.dfy) require an honest allocating service. Physical machine identity requires independent evidence. |
+| A-9, A-10, A-16, A-17 | [UpgradeResume](JoinCodec.dfy) checks outstanding invitations. No authentication claim depends on a legacy server enforcing minimum versions. | [LegacyName, InterruptedMove, HistoricalMail and VersionBarrier](directory/Migration.dfy) check the reference migration and old-client refusal. A hostile relay can retain a different mapping. |
 | A-13, A-18 | [PairedTransport](EndToEnd.dfy) checks authenticated device enrollment. [SignInCannotAuthorize](Recovery.dfy) shows that a login alone introduces no compared key. | A relay cannot attest to its own honesty. Browser login, identity-provider ownership and token issuance remain external. |
 | A-14, A-21 | [ChannelPeer, Promotion and SessionIsolation](Channels.dfy) and [DeliveryOrigin](Stream.dfy) check session filtering, promotion and local ordering. | Remote fan-out, assignment of fresh IDs, reports of unread messages and enforcement of direct-channel closure are relay obligations. |
 | A-19, A-20 | [LocalSelection](Boundary.dfy) checks the program selection priority. | Explicit local agent selection, harness environment variables, installer files and skill installation are trusted local inputs or side effects. |

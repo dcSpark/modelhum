@@ -1,0 +1,32 @@
+# Directory and browser enrollment
+
+These are two distinct questions. What would a service following the
+protocol do? What can an honest endpoint verify from an arbitrary response?
+The first set of results supplies a reference for interpreting the second.
+The security theorem in the parent directory does not assume service compliance.
+
+| File | Verified reference behavior |
+| --- | --- |
+| [Defaults](Defaults.dfy) | One account has a map of agents ranked by creation time and the row ID tie-breaker. Select the explicit default if it is eligible. Otherwise choose the minimum rank. Adding a fresh rank preserves every successful resolution. Deleting agents preserves the live selection, or promotes the oldest remaining candidate. |
+| [Migration](Migration.dfy) | The old address names a single-agent device. Moving any subset and resuming with the same target yields the same slots as a complete move. Historical mail already open to all stays shared. A pending recipient becomes fixed when the first default exists. A version barrier permits updating an old client without granting message access. |
+| [Reservations](Reservations.dfy) | All active and promised slots count toward capacity. An accepted batch reserves exactly the shown addresses, excludes another known machine from that device, and leaves each other reservation collectable. Collection consumes the reservation once. |
+| [Link](Link.dfy) | A person can answer a live code once. The tenth recent miss blocks an answer. An approved code gives the holder of the poll secret a second ten-minute window. Recollection rotates only the surviving agents' credentials. The pending queue has a global bound of 1000 and a per-network bound of five when a caller is known. |
+
+The assumed local inputs include the setup process's chosen relay and device,
+the list of programs, the clock, and fresh machine IDs. The browser link uses
+the configured relay's origin and its /link endpoint. A public URL override
+cannot send this client to a different origin. The client permits a nonempty
+ordered subset of the programs it requested, on an eligible device, with
+distinct agent names and tokens. A saved setup must agree with the reply and
+the original machine. The ten-minute approval deadline and the outer
+twenty-minute collection deadline are capped from local creation. The
+[translated checks](../source.mjs) and [relay tests](../../test/link-authority.test.ts)
+exercise the client side of these conditions.
+
+The client cannot see which boxes the person checked on a web page controlled
+by the service. The machine can bound the reply to its request, but cannot
+authenticate the selection or its time from this exchange. A poll secret
+issued by the service is known to that service. Browser enrollment does not
+establish matched peer keys. [The counterexamples](../limits/README.md) cover
+the missing evidence. The directory proofs do not attest to a running
+database, its query plan or its transaction implementation.

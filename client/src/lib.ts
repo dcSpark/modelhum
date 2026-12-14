@@ -419,10 +419,16 @@ export async function withLock<T>(lock: string, work: () => T): Promise<T> {
 const isSettled = (stored: Stored): stored is Machine =>
   stored.device !== undefined && stored.machine !== undefined && stored.accountId !== undefined && Object.values(stored.agents).every((agent) => agent.keys !== undefined && agent.registered === true);
 
+export function numberedDevice(name: string, n: number): string {
+  if (n === 1) return name;
+  const suffix = "-" + n;
+  return name.slice(0, 24 - suffix.length).replace(/-+$/, "") + suffix;
+}
+
 function deviceNames(chosen: string | undefined, devices: number): string[] {
   if (chosen !== undefined) return [chosen];
   const own = deviceName();
-  return Array.from({ length: devices + 1 }, (_, i) => (i === 0 ? own : `${own.slice(0, 24 - `-${i + 1}`.length).replace(/-+$/, "")}-${i + 1}`));
+  return Array.from({ length: Math.min(devices, 10) + 1 }, (_, i) => numberedDevice(own, i + 1));
 }
 
 const sameRegisteredKeys = (a: PublicKeys | null, b: PublicKeys) => a != null && a.sign === b.sign && a.box === b.box;
