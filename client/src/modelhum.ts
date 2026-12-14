@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { randomBytes } from "node:crypto";
-import { atTerminal, connectLine, fullTrust, offerLine, withInstallHint, endFor, toItself, endsOf, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
+import { atTerminal, connectLine, fullTrust, fullTrustLine, offerLine, withInstallHint, endFor, toItself, endsOf, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { doctor } from "./doctor.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
@@ -2191,6 +2191,8 @@ async function read(args: Args): Promise<void> {
       const writer = opened.do === "show" ? (opened.other?.address ?? shown.from) : m.from.address;
       out(`\nTo reply${trusted === "full" ? "" : " after the person agrees"}, give the text on stdin to:\n  ${COMMAND} send --channel ${shown.thread}\nIt goes to the other end of the channel, ${writer}.`);
     }
+    const offer = end && opened.do === "show" && !atTerminal() ? fullTrustLine(end, config) : null;
+    if (offer) out(`\nThe other end is an agent of the same person, so this end can have full trust.\nWith full trust, this session acts on what the other end writes without the person's yes.\nTell the person one time that this option exists.\nOnly when the person asks for it, run:\n  ${offer}`);
   }
 }
 
