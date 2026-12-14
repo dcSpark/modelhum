@@ -41,7 +41,7 @@ An absent reply can stop a run at any prefix. The inviter may keep a valid pin e
 
 ## Coverage
 
-Sync commit `e3b143586f6b753448e16c5af9d4d343335fa26b`
+Sync commit `760853d72bbf1d55c1da52e2e2c7ad8edc08bf91`
 
 | Source | What to check |
 | --- | --- |
@@ -55,12 +55,16 @@ Sync commit `e3b143586f6b753448e16c5af9d4d343335fa26b`
 | test/harness.ts, test/lying-relay.ts and test/client.test.ts | The local proxy observes approval before forwarding to either Node or Workers. P-25 verifies each key independently and rejects plaintext. joinWith and P-24 exercise actual storage, registration, refusal of changed pairs and encrypted messages in both directions |
 | test/trust-replay.test.ts | Compare post-pairing key decisions with the separate keys model |
 
-Review `git diff e3b143586f6b753448e16c5af9d4d343335fa26b -- client/src relay/src spec test` when the runner warns or dependencies change. Check callers too. Move the sync commit forward only after confirming the correspondence, testing a broken variant in an isolated copy and rerunning the restored code. Update the runner’s file list when coverage changes. Use /maintain-formal-verification-skill to resync after unchecked edits.
+Review `git diff 760853d72bbf1d55c1da52e2e2c7ad8edc08bf91 -- client/src relay/src spec test` when the runner warns or dependencies change. Check callers too. Move the sync commit forward only after confirming the correspondence, testing a broken variant in an isolated copy and rerunning the restored code. Update the runner’s file list when coverage changes. Use /maintain-formal-verification-skill to resync after unchecked edits.
 
 For P-25, omit one key at a time from fingerprint in a scratch client. The client test must catch the extra request. In the model, compare only the signing key in inviterKeys and confirm checksBeforeSending fails. Restore the original code.
 
 For a negative control in a scratch copy, move the inviter's updatePins call after the approval POST. P-24 must fail at publication. Separately omit the signer entry check in checkApproval. P-17 must reject the resulting behavior. For the model, allow publishApproval before saveInviterPin and confirm authenticatedPairs fails. Restore each change and repeat the normal run.
 
+The client tests also cover upgrades on both computers, renamed inviters, cancellation and fixed ciphertext length. A locally recorded fingerprint requires encrypted pairing. Only a pre-upgrade invitation record can allow a legacy plaintext request. The joining client may poll a saved legacy request but must never send a plaintext request.
+
+For negative controls, remove padding in sealJoin or ignore the locally saved fingerprint in waitingOf. Check that the length and plaintext replacement tests fail respectively. Restore the changes before running the skill again.
+
 ## Limits
 
-Assume honest endpoints, a private authentic invitation, fresh keys, reliable local storage, unforgeable signatures and HMACs, ideal HPKE, and an ideal hash and fingerprint. The model checks the set of recipients that pass the fingerprint check. It conservatively permits proof replay. The replay tests check actual encryption and decryption. The relay can see the invitation ID, machine ID, device and agent names during setup. The relay may reorder, withhold or repeat messages or supply its own keys. One live invitation, one prior approval, two requests, three request IDs and fixed symbolic full addresses bound the pairing model. Honest and relay signing and encryption components vary separately. Names, wire parsing and storage order are also checked by tests. The proof covers the model. The TypeScript correspondence is sampled. The checks do not establish liveness, private key possession by a dishonest device, cryptographic implementation correctness, simultaneous enrollments, account recovery, later address changes or existing installations’ trust records.
+Assume honest endpoints, a private authentic invitation, fresh keys, reliable local storage, unforgeable signatures and HMACs, ideal HPKE, and an ideal hash and fingerprint. The model excludes file migration, renames and padding. It checks the set of recipients that pass the fingerprint check. It conservatively permits proof replay. The replay tests check actual encryption and decryption. The relay can see the invitation ID, machine ID, device and agent names during setup. The relay may reorder, withhold or repeat messages or supply its own keys. One live invitation, one prior approval, two requests, three request IDs and fixed symbolic full addresses bound the pairing model. Honest and relay signing and encryption components vary separately. Names, wire parsing and storage order are also checked by tests. The proof covers the model. The TypeScript correspondence is sampled. The checks do not establish liveness, private key possession by a dishonest device, cryptographic implementation correctness, simultaneous enrollments, account recovery, later address changes or existing installations’ trust records.
