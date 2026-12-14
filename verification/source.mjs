@@ -339,7 +339,17 @@ const files = variable(reset,"SETUP_STATE").elements.map(n => {
 const stateFiles = ["started-sessions.json","config.json","keys.json","invites.json","answered.json","join.json",
   "link.json","room-watermarks.json","channels.json","opened.json","watch.json","relay-check.json","active-session","sessions","deleted.json"];
 const deletion = nested(fn(reset,"forgetSetup"), n => ts.isForOfStatement(n) && n.expression.getText() === "forgot","reset");
-assert.equal(deletion.statement.getText(),"rmSync(join(home(), name), { recursive: true, force: true });");
+const eraseBindings = fn(reset,"forgetSetup");
+const intent = nested(eraseBindings,n=>ts.isCallExpression(n)&&n.getText()==="writeAtomic(configPath(), ERASING)","retire setup");
+assert.equal(deletion.statement.statements[0].getText(),'if (name !== "config.json") rmSync(join(home(), name), { recursive: true, force: true });');
+const finishReset = eraseBindings.statements.at(-2);
+assert.equal(finishReset.getText(),"rmSync(configPath(), { force: true });");
+assert(intent.end < deletion.pos && deletion.end < finishReset.end);
+const resumeReset = fn(reset,"recoverReset");
+assert.equal(resumeReset.statements[0].getText(),"if (!interrupted()) return;");
+assert.equal(resumeReset.statements[1].expression.expression.arguments[0].body.statements[0].getText(),"if (interrupted()) await finishLocalReset();");
+const commandList = fn(file("modelhum"),"main").statements;
+assert.equal(commandList[commandList.findIndex(ts.isSwitchStatement)-1].getText(),"await recoverReset();");
 console.log("lemma SourceReset(files: Files, path: string)");
 console.log("  requires path in {" + stateFiles.map(f => JSON.stringify(f)).join(",") + "}");
 console.log("  ensures path !in AfterReset(files," + JSON.stringify(files) + "," + files.length + ")");

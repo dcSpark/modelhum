@@ -112,7 +112,7 @@ assert.deepEqual(call(setup,"withSetupState").arguments[0].body.statements.map(t
   "requireIdentity(loadStored(), config);","return work();",
 ]);
 assert.equal(call(fn(lib,"withSetupState"),"withLock").arguments[0].getText(),'join(home(), "setup-state.lock")');
-assert.equal(call(fn(module("reset"),"reset"),"withSetupState").arguments[0].getText(),"forgetSetup");
+assert.equal(call(fn(module("reset"),"finishLocalReset"),"withSetupState").arguments[0].getText(),"forgetSetup");
 assert.equal(call(fn(lib,"updateSetupFile"),"withLock").arguments[1].body.getText(),"withCurrentSetup(config, work)");
 for (const [file,names] of [["channels",["updateEnds","noteOpened"]],["room-client",["fetchVerifiedRoom","recordRoomWatermark"]],["notices",["updateSession"]]]) {
   const ast = module(file);

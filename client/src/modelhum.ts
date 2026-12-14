@@ -5,7 +5,7 @@ import { atTerminal, connectLine, fullTrust, verifiedDirectTrust, offerLine, wit
 import { conversations } from "./conversations.ts";
 import { doctor } from "./doctor.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
-import { reset } from "./reset.ts";
+import { recoverReset, reset } from "./reset.ts";
 import { currentPins, decided, howToTrust, keysAt, keysOfKey, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
 import { comparisonPin, decideCompared, decideSend, decideTrust, emailOf, isMatched, pinAt, reaches, sameKeys, type SendRefusal } from "./trust.ts";
 import {
@@ -2349,6 +2349,7 @@ async function main(argv: string[]): Promise<void> {
   const program = harness();
   begin({ command: helps ? "help" : ran, version: VERSION, home: home(), relay: BUILT_IN_RELAY, harness: program === null ? "none" : Object.hasOwn(PROGRAMS, program) ? program : "other" });
   if (helps) return out(HELP);
+  await recoverReset();
   switch (command) {
     case "setup":
       if ((await setup(args)) === "made-ready") await analyticsAfterSetup();

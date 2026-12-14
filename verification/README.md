@@ -218,11 +218,16 @@ next write. An upgrade preserves a pending request. A process stop after consumi
 an invitation can leave it unusable without publishing an approval. Retry safety
 does not imply successful recovery. Proofs are per generation and assume a working
 exclusive update, atomic replacement, no physical rollback, and no use of a
-retired generation after a reset. The local reset theorem allows an interruption
-after any deletion and restart with the remaining files. [FromReset](authority/Generation.dfy) checks delayed writers and account
+retired generation after a reset. The client first replaces its configuration with a reset marker.
+It removes that marker last. The next stateful command rechecks it while
+holding the setup lock and completes the authorized local deletions without
+repeating the remote operation. [FinishReset](authority/Generation.dfy)
+and [RestartReset](Recovery.dfy) check interruption and retry with any
+remaining subset of the files. [A process test](../test/put-away.test.ts)
+stops the client after key retirement, then sets up a different account. [FromReset](authority/Generation.dfy) checks delayed writers and account
 replacement for a fresh setup identity. It uses the same exclusion boundary
 as the lock proof. The build checks the named setup paths extracted from the client. Reset removes the
-launch records, including pending reservation IDs, after removing the configuration.
+launch records, including pending reservation IDs, after retiring the configuration.
 It clears the grant for wider modes and preserves an explicit opt-out from remote
 starts. Reset does not terminate running AI processes. Their records disappear,
 so Modelhum can no longer stop them by channel ID. The proof covers the named

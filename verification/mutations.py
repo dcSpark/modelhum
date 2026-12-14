@@ -83,7 +83,7 @@ for directory, claims in source_tests:
             raise SystemExit(log)
         for name in claims:
             start = source.index("lemma " + name + "(")
-            line = source.count("\n", 0, source.index("{", start)) + 1
+            line = source.count("\n", 0, source.index("\n{", start)) + 2
             if f"Changed.dfy({line},0): Error: a postcondition could not be proved" not in log:
                 raise SystemExit(log)
             print(f"{name} rejected TypeScript mutation", flush=True)
