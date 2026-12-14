@@ -9,9 +9,9 @@ datatype Evidence =
   | Claim(request: Submission)
   | Install(confirmation: Confirmation, files: FileHistory)
   | DestinationCheck(target: Destination)
-  | Show(direct: SealedLetter, session: Session)
+  | Show(direct: SealedLetter, session: Session, rules: Rules, peer: ChannelPeer)
   | Launch(direct: SealedLetter, gate: LaunchState)
-  | Group(group: RoomPacket, notice: Notice)
+  | Group(group: RoomPacket, notice: Notice, rules: Rules)
 
 ghost predicate Sees(s: Session, m: C.Letter, side: C.End) {
   var x := C.ChannelAfter(s.dialog,s.log);
@@ -40,11 +40,16 @@ ghost predicate Transition(t: C.Trace, e: C.Event, r: C.Recipe, w: Evidence) {
     w.DestinationCheck? && Target(t,e.letter,r,w.target)
   else if e.Display? then
     w.Show? && C.LocalDisplay(t,e.letter,e.side,e.reportedEnvelope) &&
-    AcceptedLetter(t,e.letter,r,w.direct) && Sees(w.session,e.letter,e.side)
+    AcceptedLetter(t,e.letter,r,w.direct) && Sees(w.session,e.letter,e.side) &&
+    C.PinSources(t,e.side.self,w.rules.compared) &&
+    (w.rules.grant ==> C.Bind(e.side,e.letter.from,e.letter.thread,true) in t)
   else if e.Launch? then
     w.Launch? && ExecutedLaunch(t,e.letter,e.limits,w.gate) && AcceptedLetter(t,e.letter,r,w.direct)
   else if e.ReadRoom? || e.Notify? then
     w.Group? && C.LocalReader(t,e.post,e.side,e.localView) && AcceptedGroup(t,e.post,r,w.group) &&
+    C.PinSources(t,e.side.self,w.rules.compared) &&
+    C.AcceptGroupText(w.rules.contacts,e.post.writer,e.side.self.keys,
+      e.localView[|e.post.view|-1].roster,e.post.writer.session) &&
     (e.Notify? ==> WakeWith(e.post,e.side,e.localView,e.wake,w.notice))
   else w.LocalInput? && C.PacketStep(t,e,r)
 }
@@ -107,6 +112,7 @@ ghost predicate Participant(s: Session, m: C.Letter, side: C.End) {
 }
 
 ghost predicate Qualified(t: C.Trace, e: C.Event, w: Evidence) {
+  Accountable(t,e,w) &&
   (e.Ask? && e.line.kind == C.Encrypted ==> w.Inspect? && w.keys.answer == w.keys.maker) &&
   (e.PinBeforeSend? ==>
     w.Claim? && w.request.original == w.request.received &&
@@ -136,6 +142,7 @@ lemma StepSafety(t: C.Trace, e: C.Event, r: C.Recipe, w: Evidence)
   requires C.Run(t) && Transition(t,e,r,w)
   ensures Qualified(t,e,w)
 {
+  ReadSafety(t,e,r,w);
   if e.Ask? && e.line.kind == C.Encrypted {
     PrintedBinding(w.keys,e.line,e.offered);
   } else if e.PinBeforeSend? {

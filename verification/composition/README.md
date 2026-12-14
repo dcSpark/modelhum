@@ -33,19 +33,25 @@ The client does not require the service to be honest.
    roles, turn counts, controls and recipient selection to a trace event.
    An accepted notification belongs to the current epoch. After the local
    read, a replay cannot make this seat eligible again in that lifetime.
-5. [Packet](Packet.dfy) proves that every accepted step satisfies the packet
+5. [Reading](Reading.dfy) uses the client's direct and group trust checks
+   on the authenticated message. For an instruction, the check establishes
+   an earlier send, the local grant and a comparison for the exact sender.
+   In a room it also establishes the keys in both membership lists. The
+   [direct](ReadExample.dfy) and [group](RoomExample.dfy) examples exercise
+   a read with and without the grant, and with and without a comparison.
+6. [Packet](Packet.dfy) proves that every accepted step satisfies the packet
    semantics. The result gives trace safety, protection of private keys
    and invitation secrets, and confidentiality of protected payloads. It
    also derives the two durable pairing writes and the channel, routing
    and launch conditions in `Qualified`.
-6. [Schedule](Schedule.dfy) connects each launch to the earlier launches at
+7. [Schedule](Schedule.dfy) connects each launch to the earlier launches at
    the same destination keys. It derives the sender's authorization from
    local comparisons and completed enrollment steps. Between snapshots,
    the watcher can take any sequence of actions. From these transitions
    `NoRepeatedLaunch` proves that two releases must have distinct request
    IDs. `ScheduledRun` then establishes the inputs to
    [ProtocolSecurity](Packet.dfy).
-7. [Reachable](Witness.dfy) builds a ten-event example for each invitation
+8. [Reachable](Witness.dfy) builds a ten-event example for each invitation
    version, from installation through pairing and sending to a remote
    launch. [TwoStarts](TwoStarts.dfy) extends the example with another
    accepted request while the first program is still running. The records
@@ -63,7 +69,11 @@ allows delivery of a request any number of times. `CompareRecord` ties
 each applicable local comparison or enrollment to the packet history.
 Neither input requires a unique launch. The proof derives uniqueness from
 the worker's final check, a durable journal and the monotone local clock.
-The other submodels prove preservation under their own state transitions.
+For a read, the client supplies its own account's key decisions and the
+contact records used for conflict checks. A comparison must have a source
+such as a local key, an independent comparison or an authenticated approval.
+A notification alone conveys no authority to act. The other submodels
+prove preservation under their own state transitions.
 The proof does not reconstruct an operating system schedule or read a
 filesystem from a network transcript.
 

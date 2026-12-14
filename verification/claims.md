@@ -79,7 +79,7 @@ a human review, separate from Dafny verification.
 | --- | --- | --- | --- |
 | `chainAlwaysValid` | Client | [AuthenticateChain](RoomPackets.dfy), [Membership](Security.dfy) | Each delivered change checks its predecessor, authorization and signature in the normalized chain. |
 | `relayNeverAdmitsMember` | Conditional | [AnchoredGroup](RoomLimits.dfy), [UnanchoredRoot](RoomLimits.dfy), [GroupIssuerLimit](limits/GroupRoot.dfy) | A checked initial roster and reviewed admissions preserve key origin. A first group invitation alone cannot establish the issuer’s identity. |
-| `fullTrustOnlyOwnEmail` | Client | [AuthenticatedRoster](Instructions.dfy), [RoomInstruction](Instructions.dfy) | All members at send and read must match the local account and have compared keys to carry instructions. |
+| `fullTrustOnlyOwnEmail` | Client | [AuthenticatedRoster](Instructions.dfy), [GroupOrigin](composition/Reading.dfy), [RoomInstruction](Instructions.dfy) | All members at send and read must match the local account and have compared keys to carry instructions. |
 | `adminAlwaysExistsWhileNonEmpty` | Client | [AdminSuccession](Lifecycle.dfy), [RemoveOne](groups/Order.dfy) | A nonempty membership retains an administrator. The ordered seat calculation supplies the successor. |
 | `noDirectModeAtThreeOrMore` | Client | [Membership](Security.dfy), [MentionPath](RoomLimits.dfy) | Direct mode has at most two seats. A third seat changes that mode to mention. |
 | `turnLimitStopsAutoWake` | Client | [Notification](groups/Wake.dfy), [BoundedTurns](groups/Wake.dfy) | Automatic wake consumes the available turns. A human post can reset them. |
@@ -112,7 +112,7 @@ a human review, separate from Dafny verification.
 | --- | --- | --- | --- |
 | `NothingSentWithoutYes` | Conditional | [ThreadEndpoints](ChannelRun.dfy), [PermissionOrigin](ChannelRun.dfy), [MissingHumanDecision](ChannelEvidence.dfy) | The confirmation flow records a local grant. A message command alone cannot establish what the person said. |
 | `NeverToldOfItsOwn` | Client | [OnlyTheHolder](ChannelSight.dfy), [PostedStillMine](ChannelJournal.dfy) | The sending port does not receive its own message. |
-| `OnlyTheTwoEnds` | Client | [OnlyTheHolder](ChannelSight.dfy), [ThreadInvariant](ChannelRun.dfy) | The two ends determine who can see the local message. |
+| `OnlyTheTwoEnds` | Client | [DirectOrigin](composition/Reading.dfy), [OnlyTheHolder](ChannelSight.dfy), [ThreadInvariant](ChannelRun.dfy) | The two ends determine who can see the local message. |
 | `ANewSessionCanTakeOver` | Client | [Takeover](ChannelSight.dfy), [ResumedSession](ChannelEvidence.dfy), [ConcurrentMoves](ChannelSight.dfy) | Selecting an end preserves its mail and moves the holder. A concurrent conflict is refused. |
 
 ## [GroupChannel.tla](../spec/flows/group-channel/GroupChannel.tla)
@@ -120,7 +120,7 @@ a human review, separate from Dafny verification.
 | Rule | Scope | Proofs | Result and boundary |
 | --- | --- | --- | --- |
 | `NoColleagueWithoutApprove` | Conditional | [AnchoredMembership](RoomAuthority.dfy), [ReviewedJoin](RoomAuthority.dfy), [ReviewedExample](RoomLimits.dfy) | Admitting another account under the checked roster requires the reviewed administrator path. |
-| `FullTrustNeverWithColleague` | Client | [RoomInstruction](Instructions.dfy), [NoFirstUseAuthority](Instructions.dfy) | A roster containing another account cannot carry full-trust instructions. |
+| `FullTrustNeverWithColleague` | Client | [GroupOrigin](composition/Reading.dfy), [RoomInstruction](Instructions.dfy), [NoFirstUseAuthority](Instructions.dfy) | A roster containing another account cannot carry full-trust instructions. |
 | `UnmentionedNeverWakesAtThree` | Conditional | [MentionPath](RoomLimits.dfy), [DifferentModes](RoomLimits.dfy) | The third seat changes direct mode to mention. Explicit coordinator and pipeline settings can route unmentioned posts. |
 | `TurnCapPausesAutoWakes` | Client | [BoundedTurns](groups/Wake.dfy), [Notification](groups/Wake.dfy) | Zero remaining turns block further automatic wakes until human input. |
 | `LeaveNeverClosesChannel` | Conditional | [LeaveMaintainsDeadline](RoomLimits.dfy), [TrustedRosterStep](RoomAuthority.dfy), [TwoPartyClose](RoomLimits.dfy) | Leaving preserves the close deadline. Only admins can close at three or more seats. The client allows either member at two. |

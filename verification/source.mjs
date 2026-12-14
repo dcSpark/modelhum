@@ -4,21 +4,25 @@ import ts from "typescript";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const negativeTests = new Map([
-  ["modelhum", ["sender.session !== session", "false"]],
-  ["room-client", ["req.room !== req.body.room", "false"]],
-  ["channels", ['return holder ? "held" : notHere;', 'return holder ? "held" : "held";']],
-  ["trust", ["a.sign === b.sign && a.box === b.box", "a.sign === b.sign"]],
-  ["start-session", ["if (!f.compared)", "if (false)"]],
-]);
+const negativeTests = [
+  ["modelhum", "sender.session !== session", "false"],
+  ["modelhum", "sameKeys(end.peerKeys, opened.signer)", "true"],
+  ["modelhum", "verifiedRoomTrust(end?.trust, epochEntry.body, config.email, pins)", "true"],
+  ["room-client", "req.room !== req.body.room", "false"],
+  ["channels", 'return holder ? "held" : notHere;', 'return holder ? "held" : "held";'],
+  ["trust", "a.sign === b.sign && a.box === b.box", "a.sign === b.sign"],
+  ["start-session", "if (!f.compared)", "if (false)"],
+];
 
 function file(name) {
   const path = new URL("../client/src/" + name + ".ts", import.meta.url);
   let code = readFileSync(path, "utf8");
-  if (process.argv[2] === "--negative" && negativeTests.has(name)) {
-    const [oldText, newText] = negativeTests.get(name);
-    assert.equal(code.split(oldText).length, 2, oldText);
-    code = code.replace(oldText, newText);
+  if (process.argv[2] === "--negative") {
+    for (const [target, oldText, newText] of negativeTests) {
+      if (name !== target) continue;
+      assert.equal(code.split(oldText).length, 2, oldText);
+      code = code.replace(oldText, newText);
+    }
   }
   const ast = ts.createSourceFile(name + ".ts", code, ts.ScriptTarget.Latest, true);
   assert.equal(ast.parseDiagnostics.length, 0);
@@ -60,9 +64,15 @@ function prove(name, params, actual, spec) {
   console.log("lemma Source" + name + "(" + params + ")\n  ensures (" + actual + ") <==> (" + spec + ")\n{}\n");
 }
 
-function boolCheck(name, expression, bindings, spec) {
+function decision(name, params, actual, spec) {
+  const args = params.split(", ").map(s => s.split(":")[0]);
+  console.log("predicate Client" + name + "(" + params + ") { " + actual + " }");
+  prove(name, params, "Client" + name + "(" + args.join(", ") + ")", spec);
+}
+
+function boolCheck(name, expression, bindings, spec, emit = prove) {
   const inputs = Object.fromEntries(Object.entries(bindings).map(([name, expr]) => [expr, name]));
-  prove(name, Object.keys(bindings).map(s => s + ": bool").join(", "), lower(expression, inputs), spec);
+  emit(name, Object.keys(bindings).map(s => s + ": bool").join(", "), lower(expression, inputs), spec);
 }
 
 const start = file("start-session");
@@ -720,7 +730,7 @@ const matched = variable(trust,"isMatched").body;
 assert.equal(matched.expression.getText(),"pins.some");
 boolCheck("MatchedPin",matched.arguments[0].body,{
   owner:"pin.email === email", placed:"pin.address !== null", compared:'pin.comparison === "matched"', pair:"sameKeys(pin.keys, keys)",
-}, "owner && placed && compared && pair");
+}, "owner && placed && compared && pair", decision);
 
 const cli = file("modelhum");
 const directLevel = nested(cli, n=>ts.isVariableDeclaration(n) && n.name.getText()==="trusted" &&
@@ -738,18 +748,17 @@ function permits(expr) {
   assert(['"normal"','"full"','"unchecked"','null'].includes(expr.getText()));
   return String(expr.getText() === '"full"');
 }
-prove("DirectInstruction","granted: bool, ours: bool, signed: bool, eligible: bool, bound: bool, same: bool, compared: bool",
+decision("DirectInstruction","granted: bool, ours: bool, signed: bool, eligible: bool, bound: bool, same: bool, compared: bool",
   permits(directLevel), "granted && ours && signed && eligible && bound && same && compared");
 const grantedRoom = fn(file("rooms"),"verifiedRoomTrust").statements[0].expression;
 boolCheck("VerifiedRoster",grantedRoom,{
   consent:"roomFullTrust(localTrust, membership, ownEmail)", checked:"membership.members.every(member => isMatched(pins, ownEmail, member) && roomKeyConflict(pins, member) === null)",
-}, "consent && checked");
-const groupLevel = nested(cli, n=>ts.isVariableDeclaration(n)&&n.name.getText()==="effectiveFullTrust"&&
-  n.initializer?.getText().includes("epochEntry"),"group instruction").initializer;
+}, "consent && checked", decision);
+const groupLevel = nested(cli, n=>ts.isVariableDeclaration(n)&&n.name.getText()==="effectiveFullTrust","group instruction").initializer;
 boolCheck("RoomInstruction",groupLevel,{
   current:"verifiedRoomTrust(end?.trust, verified.current, config.email, pins)",
   original:"verifiedRoomTrust(end?.trust, epochEntry.body, config.email, pins)"
-}, "current && original");
+}, "current && original", decision);
 
 const ownSeat = fn(rooms,"hasOwnKeys").statements[0];
 assert(ts.isReturnStatement(ownSeat));
