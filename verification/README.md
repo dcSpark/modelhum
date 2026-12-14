@@ -15,6 +15,15 @@ cannot give one session both ends, even if both callers started before either
 write. The [process test](../test/channels.test.ts) pauses one transfer before
 it obtains the file lock.
 
+[ChannelJournal](ChannelJournal.dfy) follows the sending end across retries,
+receipts, process stops and changes of session. The client records a session's
+attempt before the network call and checks the current holder under the file
+lock. The sending end can therefore recognize its own mail even if the service
+delivers it without a receipt. A rejected or lost opening can leave an empty
+local end. The attempt is evidence of a local decision, never of delivery. The
+[regressions](../test/local-history.test.ts) discard the receipt after real
+delivery on a temporary relay.
+
 The confirmation flow treats permission as a local input. A command cannot
 authenticate a person's decision. [ChannelEvidence](ChannelEvidence.dfy)
 checks this limit, a working takeover after a lost response, and a split
@@ -266,7 +275,7 @@ The script verifies each proof family, then verifies and compiles the main trace
 statements and verifier attributes. [vectors.py](vectors.py) calls the compiled
 Dafny policies. [replay.mjs](replay.mjs) compares 8,112 cases with the client,
 including the real invitation fingerprint check. These comparisons are finite.
-[mutations.py](mutations.py) weakens eighteen proof conditions in temporary copies and nine TypeScript expressions in memory. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
+[mutations.py](mutations.py) weakens eighteen proof conditions in temporary copies and ten TypeScript expressions in memory. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
 
 Run one proof during development with
 

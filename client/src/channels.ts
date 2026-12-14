@@ -320,9 +320,10 @@ export async function noteSent(config: Config, session: string | null, message: 
   if (endsOf(loadEnds(), message.thread, config).length === 0) return;
   const at = Date.now();
   await updateEnds(config, (ends) => {
-    const here = endFor(ends, message.thread, config, session);
+    const original = endsOf(ends, message.thread, config).find(end => end.sent.includes(message.id));
+    const here = original ?? endFor(ends, message.thread, config, session);
     if (here) {
-      here.sent.push(message.id);
+      if (!original) here.sent.push(message.id);
       if (message.closing) (here.closingIds ??= []).push(message.id);
     }
     for (const end of endsOf(ends, message.thread, config)) {

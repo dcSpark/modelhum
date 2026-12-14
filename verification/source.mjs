@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const negativeTests = new Map([
+  ["modelhum", ["sender.session !== session", "false"]],
   ["room-client", ["req.room !== req.body.room", "false"]],
   ["channels", ['return holder ? "held" : notHere;', 'return holder ? "held" : "held";']],
   ["trust", ["a.sign === b.sign && a.box === b.box", "a.sign === b.sign"]],
@@ -409,9 +410,14 @@ function extractFields(object) {
   assert(ts.isObjectLiteralExpression(object));
   const fields = {};
   for (const item of object.properties) {
-    assert(ts.isPropertyAssignment(item));
+    assert(ts.isPropertyAssignment(item) || ts.isShorthandPropertyAssignment(item));
     const name = item.name.getText();
     assert(!Object.hasOwn(fields,name));
+    if (ts.isShorthandPropertyAssignment(item)) {
+      assert(!item.objectAssignmentInitializer);
+      fields[name] = name;
+      continue;
+    }
     fields[name] = ts.isObjectLiteralExpression(item.initializer)
       ? extractFields(item.initializer) : item.initializer.getText();
   }
@@ -953,3 +959,46 @@ function checkMoves() {
   assert.equal(variable(writer,"before").getText(), "new Map(ends.map(end => [end, end.session] as const))");
 }
 checkMoves();
+
+function checkReservation() {
+  const entry = file("modelhum");
+  const flow = fn(entry,"deliver");
+  const retry = nested(flow, ts.isForStatement, "direct send loop").statement;
+  const save = nested(retry, n => ts.isIfStatement(n) && n.thenStatement.getText().includes("await reserveSend("),
+    "durable send before publication");
+  assert.equal(save.expression.getText(), "route.id === undefined");
+  assert.equal(save.thenStatement.getText(), 'await reserveSend(config, envelope, decision.keys, route.channel === "join");');
+  const post = nested(retry,n=>ts.isCallExpression(n) && n.expression.getText() === "api" &&
+    n.arguments[2]?.getText() === '"/v1/messages"', "channel message");
+  assert(save.end < post.pos && save.parent === retry);
+  const transition = nested(fn(entry,"reserveSend"), n => ts.isCallExpression(n) &&
+    n.expression.getText() === "updateEnds", "record sending end");
+  assert(ts.isAwaitExpression(transition.parent));
+  const record = transition.arguments[1].body;
+  const guard = nested(record,n=>ts.isIfStatement(n) && n.expression.getText().startsWith("!sender ||"),
+    "recheck the current session");
+  assert(ts.isThrowStatement(only([...guard.thenStatement.statements],"refuse stale writer")));
+  const translated = lower(guard.expression, {
+    "sender":"present", "sender.room":"promoted", "terminal":"person", "sender.session":"saved",
+    "session":"sid", "null":"0",
+  });
+  prove("Sender","present: bool, promoted: bool, person: bool, saved: nat, sid: nat",
+    "!(" + translated + ")", "present && !promoted && (person || saved == 0 || saved == sid)");
+  const push = nested(record,n=>ts.isCallExpression(n) &&
+    n.expression.getText() === "ends.push","opening record");
+  const row = extractFields(push.arguments[0]);
+  assert.equal(row.sent,"[id]");
+  assert.equal(row.peerKeys,"keys");
+  assert.equal(row.owner,"config.keys.sign.public");
+  assert.equal(row.channel,"thread");
+  const remember = nested(record,n=>ts.isCallExpression(n) && n.getText() === "sender.sent.push(id)",
+    "remember an outgoing message");
+  assert(guard.end < remember.pos);
+  const connection = fn(entry,"joinChannel");
+  ordered(connection,["await reserveJoin"]);
+  const commit = nested(connection,n=>ts.isCallExpression(n) &&
+    n.expression.getText() === "deliver","connect send");
+  assert.equal(extractFields(commit.arguments[2]).id,"intent.id");
+  assert(variable(connection,"intent").end < commit.pos);
+}
+checkReservation();

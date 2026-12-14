@@ -80,7 +80,7 @@ import { mcp } from "./mcp.ts";
 import { menu, status } from "./menu.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
-import { atOf, isRoomEnvelope, isSealedV5, keyCode, keyHash, newId, publicKeysOf, SealError, sealMessage, type MessageKind, type PublicKeys } from "./seal.ts";
+import { atOf, isRoomEnvelope, isSealedV5, keyCode, keyHash, newId, SealError, sealMessage, type MessageKind, type PublicKeys } from "./seal.ts";
 import {
   approveRoomJoin,
   attachExistingRoomEnd,
@@ -746,8 +746,7 @@ async function send(args: Args): Promise<void> {
     throw e;
   }
   const toItself = sent.to.toLowerCase() === me;
-  const alsoHeld = holds ? heldBy(loadEnds(), config, session).filter((e) => e.peer === sent.to) : [];
-  if (holds) await updateEnds(config, (ends) => void ends.push({ channel: sent.thread, owner: config.keys.sign.public, session, folder: folderHere(), peer: null, last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
+  const alsoHeld = holds ? heldBy(loadEnds(), config, session).filter((e) => e.channel !== sent.thread && e.peer === sent.to) : [];
   await noteSent(config, session, sent);
   if (!holds) await noteOpened(config, sent);
   out(`Sent message ${sent.id} to ${sent.to} on the channel ${sent.thread}.`);
@@ -1572,6 +1571,33 @@ interface Draft {
   allowed: Set<string>;
 }
 
+// The relay can deliver mail before it answers, or omit the receipt entirely.
+async function reserveSend(config: Config, message: { thread: string; id: string; to: string }, keys: PublicKeys, opening: boolean): Promise<void> {
+  const { thread, id, to } = message;
+  const terminal = atTerminal();
+  if (opening && terminal) return;
+  const session = sessionHere();
+  await updateEnds(config, ends => {
+    const own = endsOf(ends, thread, config);
+    if (opening && own.length === 0) {
+      if (keys.sign === config.keys.sign.public && session === null) throw new Exit(EXIT.refused, "This channel needs a session ID.\nSend from Claude Code or Codex.");
+      ends.push({
+        channel: thread, owner: config.keys.sign.public, session, folder: folderHere(),
+        peer: to, peerKeys: keys, last: null, lastAt: 0,
+        at: Date.now(), sent: [id], role: "opened",
+      });
+      return;
+    }
+    if (terminal && own.length === 0) return;
+    const sender = endFor(own, thread, config, session);
+    if (!sender || sender.room || (!terminal && sender.session !== null && sender.session !== session)) {
+      throw new Exit(EXIT.refused, "This session does not hold the channel.\nSend from the session that holds it.");
+    }
+    if (sender.peerKeys && !sameKeys(sender.peerKeys, keys)) throw endChanged();
+    if (!sender.sent.includes(id)) sender.sent.push(id);
+  });
+}
+
 interface Route {
   /** The id of a join message that may have gone already, so that the relay keeps it once. */
   id?: string;
@@ -1623,11 +1649,17 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
   const thread = reply?.thread ?? route.thread ?? newId("thr");
 
   const asked = reply?.asked ?? route.to!;
+  let attempted: PublicKeys | undefined;
   for (let tries = 1; ; tries++) {
     const answer = await keysAt(config, asked);
     const decision = await decided(config, (pins, incumbent) => decideSend(pins, asked, answer, { newAgent: route.newAgent, writer: route.peerKeys ?? reply?.writer, incumbent }));
     if (decision.do === "refuse") refused(decision.why, asked, decision.address, re);
     const envelope = { id: route.id ?? newId("msg"), thread, from, to: decision.to, toBox: keyHash(decision.keys.box), re, at: atOf(Date.now()) };
+    if (attempted && !sameKeys(attempted, decision.keys)) {
+      throw new Exit(EXIT.refused, "The destination keys changed during this send.\nCheck the address before sending again.");
+    }
+    attempted = decision.keys;
+    if (route.id === undefined) await reserveSend(config, envelope, decision.keys, route.channel === "join");
     try {
       const receipt = await api<{ id: string; thread: string; to: { address: string } } | null>(config.relay, "POST", "/v1/messages", {
         token: config.token, body: { envelope, sealed: sealMessage({ title, body }, envelope, config.keys, decision.keys.box, VERSION), channel: route.channel },

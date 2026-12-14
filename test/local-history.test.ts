@@ -7,7 +7,7 @@ import { heardHere } from "../client/src/notices.ts";
 import { recordRoomWatermark } from "../client/src/room-client.ts";
 import { readyAsMachine } from "../client/src/lib.ts";
 import { newId, publicKeysOf } from "../client/src/seal.ts";
-import { messageId, relayAndMachines } from "./harness.ts";
+import { messageId, relayAndMachines, threadId } from "./harness.ts";
 import { lyingRelay } from "./lying-relay.ts";
 
 const { relay, machine } = relayAndMachines();
@@ -96,3 +96,71 @@ for (const replace of [false, true]) {
     }
   });
 }
+
+for (const first of [true,false]) {
+  test("A-21: a lost receipt preserves the sender of a self-channel " + (first ? "opening" : "reply"), async t => {
+    const proxy = lyingRelay();
+    await proxy.start(relay.url);
+    t.after(() => proxy.stop());
+    const label = first ? "first" : "second";
+    const desk = machine(label);
+    const me = label + "@history.test";
+    const a = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "one" };
+    const b = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "two" };
+    await desk.ok(["setup", "--email", me, "--relay", proxy.url], undefined, a);
+    const connect = (id: string) => ["connect-to-channel", me + "/" + label + "/claude", id];
+    if (!first) {
+      const opened = await desk.ok(["send","--to","claude"], "go", a);
+      await desk.ok(connect(threadId(opened)), undefined, b);
+    }
+    let id = "", channel = "";
+    proxy.lie({ post(req, answer) {
+      if (req.method !== "POST" || req.path !== "/v1/messages") return answer;
+      id = String(answer.id);
+      channel = String(answer.thread);
+      return {};
+    } });
+    const failed = await desk.run(first ? ["send","--to","claude"] : ["send"], "written before receipt", first ? a : b);
+    assert.notEqual(failed.code, 0);
+    assert.match(id, /^msg_/);
+    proxy.honest();
+    if (first) await desk.ok(connect(channel), undefined, b);
+    const own = await desk.run(["read", id], undefined, first ? a : b);
+    assert.equal(own.code, 3);
+    assert.match(own.stdout, /this session sent/);
+    const other = await desk.ok(["read", id], undefined, first ? b : a);
+    assert.match(other, /written before receipt/);
+  });
+}
+
+test("A-21: an opening with a lost receipt keeps replies in the sending session", async t => {
+  const proxy = lyingRelay();
+  await proxy.start(relay.url);
+  t.after(() => proxy.stop());
+  const desk = machine("replyowner");
+  const a = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "one" };
+  const b = { CODEX_THREAD_ID: "other" };
+  await desk.ok(["setup", "--email", "sender@history.test", "--relay", proxy.url], undefined, a);
+  await desk.ok(["agents", "add"], undefined, b);
+  let channel = "";
+  proxy.lie({ post(req, answer) {
+    if (req.method !== "POST" || req.path !== "/v1/messages") return answer;
+    channel = String(answer.thread);
+    return {};
+  } });
+  const failed = await desk.run(["send", "--to", "codex"], "before receipt", a);
+  assert.notEqual(failed.code, 0);
+  assert.match(channel, /^thr_/);
+  proxy.honest();
+  await desk.ok(["connect-to-channel", "sender@history.test/replyowner/claude", channel], undefined, b);
+  const answer = messageId(await desk.ok(["send"], "the answer", b));
+  const other = { ...a, CLAUDE_CODE_SESSION_ID: "unrelated" };
+  const unseen = await desk.run(["read", answer], undefined, other);
+  assert.equal(unseen.code, 3);
+  assert.doesNotMatch(unseen.stdout, /the answer/);
+  assert.match(await desk.ok(["read", answer], undefined, a), /the answer/);
+  const moved = await desk.ok(["connect-to-channel", "sender@history.test/replyowner/codex", channel], undefined, other);
+  assert.match(moved, /Moved/);
+  assert.equal((await desk.run(["send", "--channel", channel], "from old", a)).code, 3);
+  await desk.ok(["send", "--channel", channel], "from new", other);
+});
