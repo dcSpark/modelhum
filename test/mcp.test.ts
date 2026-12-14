@@ -107,7 +107,8 @@ test("modelhum mcp does not start without an AI program, because it never acts a
     [[], { MODELHUM_HARNESS: "none" }],
     [["--harness", "none"], {}],
   ] as [string[], Record<string, string>][]) {
-    const run = await ana.run(["mcp", ...args], `${JSON.stringify(INITIALIZE)}\n`, extra);
+    // A missing harness makes the client exit before it reads stdin.
+    const run = await ana.run(["mcp", ...args], undefined, extra);
     assert.equal(run.code, 3, JSON.stringify(extra));
     assert.equal(run.stdout, "");
     assert.match(run.stderr, /^modelhum: modelhum mcp runs only for an AI program\.\n[\s\S]*\n {2}modelhum mcp --harness claude\n$/);
