@@ -223,3 +223,60 @@ const status = only(push.arguments[0].properties.filter(n => n.name.getText() ==
 assert.equal(status.whenTrue.getText(), '"mismatched"');
 assert.equal(status.whenFalse.getText(), '"matched"');
 boolCheck("KeepMismatch", status.condition, {blocked: 'had?.comparison === "mismatched"'}, "blocked");
+
+function nested(parent, predicate, name) {
+  const matches = [];
+  function visit(n) {
+    if (predicate(n)) matches.push(n);
+    ts.forEachChild(n, visit);
+  }
+  visit(parent);
+  return only(matches, name);
+}
+const lib = file("lib");
+const binding = nested(fn(lib,"settleLocked"), n => ts.isIfStatement(n) &&
+  n.expression.getText().includes("me.email !== stored.email"), "bound registration");
+assert(ts.isThrowStatement(binding.thenStatement.statements[0]));
+boolCheck("Registration", binding.expression, {
+  configured: "stored.device", identified: "stored.machine", keyPresent: "agent.keys",
+  accountChange: "me.email !== stored.email", deviceChange: "me.device !== stored.device",
+  agentChange: "me.agent !== name", machineChange: "me.machine !== stored.machine", legacy: "me.old",
+}, "configured && identified && keyPresent && (accountChange || deviceChange || agentChange || machineChange || legacy)");
+
+const app = file("../../app/src/model");
+const method = name => nested(app, n => ts.isMethodDeclaration(n) && n.name.getText() === name, name).body;
+const changing = method("setUpForSignedIn");
+const confirmation = nested(changing,n => ts.isIfStatement(n) && n.expression.getText().includes("checkAccounts"),"confirmation");
+const switching = nested(changing,n => ts.isIfStatement(n) && n.expression.getText().includes("forgetThisComputer"),"switch");
+assert(ts.isReturnStatement(confirmation.thenStatement) && ts.isReturnStatement(switching.thenStatement));
+assert(confirmation.pos < switching.pos);
+boolCheck("Confirmation", confirmation.expression, {
+  valid: "await this.checkAccounts(expected)", changed: "this.setupConfirmation !== expected",
+}, "changed || !valid");
+boolCheck("AccountSwitch",switching.expression,{
+  completed: 'await this.forgetThisComputer(null, "switch")', changed: "session !== this.session",
+}, "changed || !completed");
+const remove = method("removeKeptDevices").statements[0];
+assert(ts.isReturnStatement(remove.thenStatement));
+boolCheck("KeepRemote",remove.expression,{
+  other: 'reset.relay !== "kept"', missing: "owner === null",
+}, "other || missing");
+const reset = file("reset");
+const files = variable(reset,"SETUP_STATE").elements.map(n => {
+  assert(ts.isStringLiteral(n) && /^[a-z.-]+$/.test(n.text));
+  return n.text;
+});
+const stateFiles = ["config.json","keys.json","invites.json","answered.json","join.json",
+  "link.json","room-watermarks.json","channels.json","opened.json","watch.json","active-session","sessions","deleted.json"];
+const deletion = nested(fn(reset,"reset"), n => ts.isForOfStatement(n) && n.expression.getText() === "forgot","reset");
+assert.equal(deletion.statement.getText(),"rmSync(join(home(), name), { recursive: true, force: true });");
+console.log("lemma SourceReset(files: Files, path: string)");
+console.log("  requires path in {" + stateFiles.map(f => JSON.stringify(f)).join(",") + "}");
+console.log("  ensures path !in AfterReset(files," + JSON.stringify(files) + "," + files.length + ")");
+console.log("{ var order := " + JSON.stringify(files) + ";");
+for (const f of stateFiles) {
+  const index = files.indexOf(f);
+  assert.notEqual(index, -1, f);
+  console.log("  if path == " + JSON.stringify(f) + " { assert order[" + index + "] == path; assert path in order; }");
+}
+console.log("  assert path in order; assert order[..|order|] == order; ResetPrefix(files,order,|order|,path); }");
