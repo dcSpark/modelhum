@@ -6,6 +6,7 @@ This rule comes first. It applies to each change, without a reminder from the pe
 
 - **Never make the relay store personal information.** That is anything about a person or their machines, their other accounts or services, and what they write.
 - **Never make the relay store a secret that it can read or use.** For example a key, a token or an address of another service. The relay keeps a hash of what it only checks, and encrypted text that it cannot open.
+  The one exception is the signing secret of the Clerk webhook, `MODELHUM_CLERK_WEBHOOK_SECRET`, with which the relay checks that a call about a deleted sign-in comes from Clerk. It opens nothing.
 - **Keep such data on the person's own machine.** The client, the watcher or the app holds it and acts with it. The relay carries only a signal.
 - **Do not add to what the relay stores today.** `spec/privacy.md` lists it under "What this does not protect". That list can get shorter. It must not get longer.
 - **If a feature seems to need storage on the relay, stop before you write code.** Tell the person what the relay would store, and give a design that stores nothing there. Build only after the person agrees. Do not build first and name the storage in the report.

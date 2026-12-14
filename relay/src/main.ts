@@ -12,6 +12,8 @@
 //   MODELHUM_CLERK_PUBLISHABLE_KEY  when set, people sign in with this Clerk application, and
 //                                  accounts are only made by signing in
 //   MODELHUM_CLERK_AUDIENCE   when set, a sign-in token must name this audience
+//   MODELHUM_CLERK_WEBHOOK_SECRET  the signing secret of a Clerk webhook for user.deleted, sent to
+//                                 /clerk/webhook. When set, a sign-in deleted in Clerk deletes its account.
 //   MODELHUM_FLAVOR           the flavor of Modelhum in flavors.json that the relay is for
 //                            (default production). /download/latest gives that flavor's newest
 //                            release, and the installers that the relay serves install that flavor.
@@ -50,6 +52,7 @@ const { server } = serve(
     flavor,
     version: env("MODELHUM_RELAY_VERSION"),
     clerk: env("MODELHUM_CLERK_PUBLISHABLE_KEY") ? clerkFromPublishableKey(env("MODELHUM_CLERK_PUBLISHABLE_KEY")!, env("MODELHUM_CLERK_AUDIENCE")) : undefined,
+    clerkWebhookSecret: env("MODELHUM_CLERK_WEBHOOK_SECRET"),
   },
   downloadsDir ? folderStore(downloadsDir) : undefined,
 );
