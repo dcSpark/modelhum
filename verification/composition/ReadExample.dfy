@@ -164,6 +164,7 @@ lemma DirectReading(compared: bool, grant: bool, r: C.Recipe)
   returns (t: C.Trace, packets: seq<C.Recipe>, ws: seq<Evidence>)
   ensures t == DirectRun(compared,grant)
   ensures Scheduled(t,packets,ws) && |t| == 7 && t[6].Display? && ws[6].Show?
+  ensures t[4] == C.Send(t[6].letter) && t[6].side.self.keys != t[6].letter.from.keys
   ensures Qualified(t[..6],t[6],ws[6]) && C.Learn(t,r) != C.Content(4)
   ensures DirectOrder(t[6].letter,ws[6].rules,ws[6].peer) == (grant && compared)
 {
@@ -187,6 +188,8 @@ lemma DirectReading(compared: bool, grant: bool, r: C.Recipe)
   assert C.MayBind(u[..5],side,m.from,1);
   ws := [LocalInput,LocalInput,LocalInput,LocalInput,send,LocalInput,show];
   assert t[..4] == p && t[..5] == u[..5] && t[..6] == u;
+  assert |p| == 4 && u[4] == C.Send(m) && t[4] == u[4];
+  assert t[6] == C.Display(m,side,C.Label(m));
   forall i: nat | i < |t|
     ensures !t[i].Launch? && Transition(t[..i],t[i],packets[i],ws[i])
   {

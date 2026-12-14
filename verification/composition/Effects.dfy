@@ -57,13 +57,13 @@ lemma RemoteMessage(q: Fact) returns (h: History, i: nat, who: C.Pair)
     var t,p,w := DirectReading(true,true,C.Guess(0));
     h := History(t,p,w); i := 6;
     who := t[i].letter.from.keys;
-    assert t[..6][4] == C.Send(t[i].letter);
+    assert t[..6][4] == t[4] == C.Send(t[6].letter);
     assert t[i].side.self.keys != who;
   } else {
     var t,p,w := RoomReading(true,true,C.Guess(0));
     h := History(t,p,w); i := 9;
     who := t[i].post.writer.self.keys;
-    assert t[..9][7] == C.Broadcast(t[i].post);
+    assert t[..9][7] == t[7] == C.Broadcast(t[9].post);
     assert t[i].side.self.keys != who;
   }
   var t := h.events;

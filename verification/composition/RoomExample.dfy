@@ -145,6 +145,7 @@ lemma RoomReading(compared: bool, grant: bool, r: C.Recipe)
   returns (t: C.Trace, packets: seq<C.Recipe>, ws: seq<Evidence>)
   ensures t == GroupRun(compared)
   ensures Scheduled(t,packets,ws) && |t| == 10 && t[8].Notify? && t[9].ReadRoom? && ws[9].Group?
+  ensures t[7] == C.Broadcast(t[9].post) && t[9].side.self.keys != t[9].post.writer.self.keys
   ensures Qualified(t[..9],t[9],ws[9]) && C.Learn(t,r) != C.Content(7)
   ensures RoomOrder(t[9].post,t[9].localView,t[9].side.self,ws[9].rules) == (grant && compared)
 {
