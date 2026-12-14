@@ -7,8 +7,9 @@ import { join, resolve } from "node:path";
 const cwd = resolve(import.meta.dirname, "../../..");
 const baseline = readFileSync(join(import.meta.dirname, "SKILL.md"), "utf8").match(/Sync commit .([0-9a-f]{40})/)?.[1];
 const files = [
-  ...["invites", "join", "lib", "keys", "seal", "trust"].map(name => `client/src/${name}.ts`),
-  "spec/joining.qnt", "spec/keys.qnt", "spec/privacy.md", "spec/addresses.md", "test/harness.ts", "test/lying-relay.ts",
+  ...["invites", "join", "lib", "keys", "seal", "trust", "pq", "modelhum"].map(name => `client/src/${name}.ts`),
+  "relay/src/directory.ts", "test/relay.test.ts", "test/harness.ts", "test/lying-relay.ts",
+  "spec/joining.qnt", "spec/keys.qnt", "spec/privacy.md", "spec/addresses.md",
   ...["client", "join", "join-replay", "trust-replay"].map(name => `test/${name}.test.ts`),
 ];
 if (!baseline || spawnSync("git", ["diff", "--quiet", baseline, "--", ...files], { cwd }).status !== 0) {
@@ -53,7 +54,7 @@ const test = (...args) => run(process.execPath, ["--test", "--test-reporter=tap"
 try {
   run(quint, [...args, "--version"], /^0\.33\.1$/m);
   test("test/join.test.ts");
-  test("--test-name-pattern=P-24:", "test/client.test.ts");
+  test("--test-name-pattern=P-24:|P-25:", "test/client.test.ts", "test/relay.test.ts");
   await verify("joining", "secureStep", "authenticatedPairs");
   await verify("joining", "step", "allRules");
   test("test/join-replay.test.ts");
