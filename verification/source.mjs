@@ -635,7 +635,7 @@ boolCheck("LinkShape",shape.expression,{
   noDevice:'typeof answer.device !== "string"', syntax:"AGENT_NAME.test(answer.device)", list:"Array.isArray(answer.agents)",
   empty:"answer.agents.length === 0", extra:"answer.agents.length > link.agents.length",
 }, "other || noMail || noName || noDevice || !syntax || !list || empty || extra");
-assert.equal(variable(selection,"candidates").getText(),"link.chosen ? [link.device] : Array.from({ length: 11 }, (_, i) => numberedDevice(link.device, i + 1))");
+assert.equal(variable(selection,"candidates").getText(),"deviceNames(link.device, link.chosen)");
 assert.equal(device.expression.getText(),"!candidates.includes(answer.device)");
 assert.equal(variable(selection,"previous").getText(),"-1");
 assert.equal(variable(selection,"tokens").getText(),"new Set<string>()");
@@ -660,3 +660,24 @@ assert(checkedReply.end < variable(checkedLink,"joined").pos);
 prove("LinkExpiry","valid: bool, now: nat, limit: nat", lower(checkedReply.expression,{
   "validSelection(link, answer)":"valid", "Date.now()":"now", "link.expires":"limit",
 }), "!valid || now > limit + 600000");
+
+const actAs = fn(lib,"actingAgent");
+assert.equal(variable(actAs,"names").getText(),"Object.keys(stored.agents)");
+assert.equal(variable(actAs,"asked").getText(),"process.env.MODELHUM_AGENT?.trim().toLowerCase()");
+const named = only(actAs.statements.filter(n => ts.isIfStatement(n) && n.expression.getText() === "asked"),"explicit agent");
+assert.equal(named.thenStatement.statements.length,2);
+const presence = named.thenStatement.statements[0];
+assert.equal(presence.expression.getText(),"!Object.hasOwn(stored.agents, asked)");
+assert(ts.isThrowStatement(presence.thenStatement.statements[0]));
+assert.equal(named.thenStatement.statements[1].getText(),"return asked;");
+assert.deepEqual(actAs.statements.slice(-3).map(s=>s.getText()),[
+  "const program = harness();","if (!program) return names.length === 1 ? names[0]! : null;", "return agentForProgram(stored, program);",
+]);
+assert.equal(variable(lib,"machineAgent").body.getText(),"actingAgent(stored) ?? Object.keys(stored.agents)[0]!");
+
+const expiryGuard = nested(fn(file("channels"),"updateEnds"),n=>ts.isIfStatement(n) &&
+  n.expression.getText().includes("end.peerKeys.sign"),"sender retention");
+boolCheck("RetainOwn",expiryGuard.expression,{
+  knownKey:"end.peerKeys", differentKey:"end.peerKeys.sign !== end.owner",
+},"knownKey && differentKey");
+assert.equal(expiryGuard.thenStatement.statements[0].getText(),"end.sent = end.sent.filter(id => idTime(id) > oldest);");

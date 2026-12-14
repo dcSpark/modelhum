@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
-import { isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./seal.ts";
+import { idTime, isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./seal.ts";
 import { FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
 import type { RoomMode } from "./rooms.ts";
 import { emailOf, sameKeys } from "./trust.ts";
@@ -186,6 +186,13 @@ export function updateEnds<T>(change: (ends: ChannelEnd[], pending: PendingJoin[
     const ends = loadEnds();
     const joins = rawEnds().filter(isPendingJoin);
     const result = change(ends, joins);
+    const oldest = Date.now() - 31 * 86_400_000;
+    for (const end of ends) {
+      // A self-channel still needs sender attribution if its peer replays an old message.
+      if (end.peerKeys && end.peerKeys.sign !== end.owner) {
+        end.sent = end.sent.filter(id => idTime(id) > oldest);
+      }
+    }
     // A pending join stays until its agent takes the joined end of its channel. On a channel to itself, the end that opened it is the agent's too.
     const pending = joins.filter((join) => !ends.some((end) => end.channel === join.channel && end.owner === join.owner && end.role === "joined"));
     writeAtomic(endsFile(), `${JSON.stringify([...ends, ...pending], null, 2)}\n`);

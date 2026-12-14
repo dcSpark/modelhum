@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { loadEnds, sight, updateEnds } from "../client/src/channels.ts";
 import { readyAsMachine } from "../client/src/lib.ts";
-import { newId } from "../client/src/seal.ts";
+import { newId, publicKeysOf } from "../client/src/seal.ts";
 import { messageId, relayAndMachines } from "./harness.ts";
 import { lyingRelay } from "./lying-relay.ts";
 
@@ -57,7 +57,7 @@ test("A-21: an old self-send remains mine when the relay replays it", async t =>
   const peer = config.email + "/" + config.device + "/" + config.agent;
   await updateEnds(ends => {
     for (const session of ["a", "b"]) ends.push({
-      channel: thread, owner: config.keys.sign.public, peer, session, last: id, at: 1, lastAt: 1,
+      channel: thread, owner: config.keys.sign.public, peer, peerKeys: publicKeysOf(config.keys), session, last: id, at: 1, lastAt: 1,
       sent: session === "a" ? [id] : [],
     });
   });

@@ -19,7 +19,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { approvable, approvedAgent, checkApproval, fingerprint, inviteId, listedAgents, pinsOf, inviterKeys, openJoin, sealJoin, requestOf, SECRET_BYTES, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type JoinRoute, type KnownAgent, type Line, type WaitingJoin } from "./join.ts";
 import { updatePinsLocked } from "./keys.ts";
-import { AGENT_NAME, api, enrollLocked, Exit, EXIT, fullAddress, home, identities, loadStored, locked, newMachineId, numberedDevice, NEXT, out, RelayError, requireIdentity, throughOutages, who, writeAtomic, type Config, type Machine } from "./lib.ts";
+import { AGENT_NAME, api, enrollLocked, Exit, EXIT, fullAddress, home, identities, loadStored, locked, newMachineId, deviceNames, NEXT, out, RelayError, requireIdentity, throughOutages, who, writeAtomic, type Config, type Machine } from "./lib.ts";
 import { atOf, isBoxKey, isSignKey, isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type PublicKeys, type AgentKeys } from "./seal.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
@@ -366,7 +366,7 @@ async function fetchInviter(relay: string, line: Line): Promise<PublicKeys> {
 
 /** Asks the relay to join with the line, as the device asked for, or, for a name that the computer gave and another machine has, that name with -2, -3 and so on (rule A-15). */
 async function ask(p: Pending, line: Line, chosen: boolean, maker: PublicKeys): Promise<Pending> {
-  const names = chosen ? [p.device] : Array.from({ length: 11 }, (_, i) => numberedDevice(p.device, i + 1));
+  const names = deviceNames(p.device, chosen);
   for (const device of names) {
     const next = { ...p, device };
     const request = requestFor(next);

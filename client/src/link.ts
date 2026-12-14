@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { platform } from "node:os";
 import { join } from "node:path";
 import { chooseAnalytics } from "./analytics.ts";
-import { AGENT_NAME, api, enrollLocked, FULL_ADDRESS, fullAddress, numberedDevice, Exit, EXIT, giveSkill, home, loadStored, locked, newMachineId, NEXT, out, PROGRAMS, RelayError, tellSkill, throughOutages, unmarked, who, writeAtomic, type NewAgents, type Stored } from "./lib.ts";
+import { AGENT_NAME, api, enrollLocked, FULL_ADDRESS, fullAddress, deviceNames, Exit, EXIT, giveSkill, home, loadStored, locked, newMachineId, NEXT, out, PROGRAMS, RelayError, tellSkill, throughOutages, unmarked, who, writeAtomic, type NewAgents, type Stored } from "./lib.ts";
 import { COMMAND } from "./flavor.ts";
 
 export interface AskedAgent {
@@ -94,7 +94,7 @@ function validSelection(link: Link, answer: Approved): boolean {
   if (answer.state !== "approved" || typeof answer.email !== "string" || typeof answer.name !== "string" ||
       typeof answer.device !== "string" || !AGENT_NAME.test(answer.device) || !Array.isArray(answer.agents) ||
       answer.agents.length === 0 || answer.agents.length > link.agents.length) return false;
-  const candidates = link.chosen ? [link.device] : Array.from({ length: 11 }, (_, i) => numberedDevice(link.device, i + 1));
+  const candidates = deviceNames(link.device, link.chosen);
   if (!candidates.includes(answer.device)) return false;
   let previous = -1;
   const tokens = new Set<string>();

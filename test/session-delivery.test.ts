@@ -91,15 +91,16 @@ test("a terminal does not send on a channel between two sessions of its agent he
   assert.match(await m.ok(["send"], "From the left session", left), new RegExp(`on the channel ${channel}\\.`));
 });
 
-test("an end forgets the ids of its messages that the relay no longer keeps", async () => {
-  const m = machine("forget");
-  await m.ok(["setup", "--email", "forget@example.test"], undefined, left);
-  const [address, channel] = line(await m.ok(["send", "--to", "claude"], "Opening the channel", left));
-  await m.ok(["connect-to-channel", address, channel], undefined, other);
+test("a channel with a different peer prunes old sent IDs", async () => {
+  const m = await programs("forget");
+  const [address, channel] = line(await m.ok(["send", "--to", "codex"], "Opening the channel", left));
+  await m.ok(["connect-to-channel", address, channel], undefined, right);
+  await m.ok(["send"], "A reply", right);
   const file = join(m.home, "channels.json");
   const sentIds = () => (JSON.parse(readFileSync(file, "utf8")) as { sent: string[] }[]).flatMap((end) => end.sent);
   const expired = newId("msg", Date.now() - 32 * 86_400_000);
   const ends = JSON.parse(readFileSync(file, "utf8")) as { sent: string[] }[];
+  assert.equal(ends.length, 2);
   for (const end of ends) end.sent.unshift(expired);
   writeFileSync(file, JSON.stringify(ends));
   const kept = messageId(await m.ok(["send"], "A new message", left));

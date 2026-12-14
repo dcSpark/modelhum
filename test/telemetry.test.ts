@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
@@ -59,8 +59,13 @@ function strings(value: unknown): string[] {
   return [];
 }
 
-async function answering(status: number, body: object): Promise<{ url: string; close: () => Promise<void> }> {
-  const server = createServer((_request, response) => response.writeHead(status, { "content-type": "application/json", ...PROTOCOL_HEADER }).end(JSON.stringify(body)));
+async function answering(status: number, body: object | ((path: string, input: string) => object)): Promise<{ url: string; close: () => Promise<void> }> {
+  const server = createServer(async (request, response) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const result = typeof body === "function" ? body(request.url!, Buffer.concat(chunks).toString()) : body;
+    response.writeHead(status, { "content-type": "application/json", ...PROTOCOL_HEADER }).end(JSON.stringify(result));
+  });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
@@ -70,6 +75,28 @@ async function answering(status: number, body: object): Promise<{ url: string; c
         server.close(() => resolve());
       }),
   };
+}
+
+// Make the next atomic save fail after a valid setup reply. The temporary
+// destination is a directory in the test harness, never the real config.
+function faultOnSave(root: string, token = "hk_" + "Q".repeat(43)) {
+  let me: { device: string; machine: string; email: string; name: string; agent: string; address: string };
+  return answering(200, (path: string, input: string) => {
+    if (path === "/v1/accounts") {
+      const { email, name, machine, device } = JSON.parse(input);
+      assert.match(device, /^[a-z]+$/);
+      me = { email, name, machine, device, agent: "main", address: email + "/" + device + "/main" };
+      return { ...me, token };
+    }
+    if (path === "/v1/me") {
+      const home = join(root, me.device);
+      const [owner] = readdirSync(join(home, "config.lock"));
+      const pid = /^([1-9]\d*)-/.exec(owner!)![1];
+      mkdirSync(join(home, "config.json." + pid + ".tmp"));
+      return { ...me, keys: null, statement: null, old: false, agents: [me] };
+    }
+    return {};
+  });
 }
 
 async function closedPort(): Promise<number> {
@@ -116,7 +143,7 @@ const released = relayAndMachines({}, undefined, withBuiltIn);
 
 test("a fault in the client sends one event with its stack, the run's trace, and one log line", async () => {
   const ingest = await startIngest();
-  const relay = await answering(200, {});
+  const relay = await faultOnSave(harnessRelay.root);
   try {
     const run = await withAnalyticsOn(machine("ana")).run(SETUP, undefined, { MODELHUM_RELAY: relay.url, MODELHUM_SENTRY_DSN: ingest.dsn });
     assert.equal(run.code, 2, run.stderr);
@@ -126,7 +153,7 @@ test("a fault in the client sends one event with its stack, the run's trace, and
     assert.ok(event);
     assert.deepEqual(more, []);
     const frames = event.exception.values[0]?.stacktrace?.frames ?? [];
-    assert.ok(frames.some((frame) => /(^|\/)client\/src\/lib\.ts$/.test(frame.filename ?? "") && frame.function === "sameRegisteredKeys" && frame.in_app), JSON.stringify(frames));
+    assert.ok(frames.some((frame) => /(^|\/)client\/src\/lib\.ts$/.test(frame.filename ?? "") && frame.function === "writeAtomic" && frame.in_app), JSON.stringify(frames));
     assert.deepEqual(event.tags, { command: "setup", exit: "2", harness: "none" });
 
     const spans = sent(ingest, "span");
@@ -152,13 +179,13 @@ test("what leaves this computer holds no email address, name, folder or token", 
   const ingest = await startIngest();
   const token = `hk_${"Q".repeat(32)}`;
   const failing = await answering(500, { error: "Quinta Zebrowski quinta@acme.test", detail: `quinta@acme.test Quinta Zebrowski ${harnessRelay.root} ${token}` });
-  const empty = await answering(200, { token, email: "quinta@acme.test", name: "Quinta Zebrowski" });
+  const faulty = await faultOnSave(harnessRelay.root, token);
   try {
     const sends = { MODELHUM_SENTRY_DSN: ingest.dsn };
     const refused = await withAnalyticsOn(machine("bea")).run(SETUP, undefined, { ...sends, MODELHUM_RELAY: failing.url });
     assert.equal(refused.code, 2, refused.stderr);
     const cid = withAnalyticsOn(machine("cid"));
-    const broken = await cid.run(SETUP, undefined, { ...sends, MODELHUM_RELAY: empty.url });
+    const broken = await cid.run(SETUP, undefined, { ...sends, MODELHUM_RELAY: faulty.url });
     assert.equal(broken.code, 2, broken.stderr);
     const hook = await cid.run(["notice", "gate"], "Quinta Zebrowski", sends);
     assert.equal(hook.code, 0, hook.stderr);
@@ -166,7 +193,7 @@ test("what leaves this computer holds no email address, name, folder or token", 
     assert.deepEqual(sent(ingest, "log").map((log) => log.body).sort(), ["modelhum notice gate exit=0 unexpected", "modelhum setup exit=2 relay 500 other", "modelhum setup exit=2 unexpected"]);
     assert.deepEqual(
       sent(ingest, "event").map((event) => event.exception.values[0]?.type),
-      ["TypeError", "SyntaxError"],
+      ["Error", "SyntaxError"],
     );
     const held = strings([ingest.envelopes(), ingest.problems()]);
     for (const secret of ["quinta@acme.test", "acme.test", "Quinta", "Zebrowski", basename(harnessRelay.root), "hk_", homedir()]) {
@@ -174,14 +201,14 @@ test("what leaves this computer holds no email address, name, folder or token", 
     }
   } finally {
     await failing.close();
-    await empty.close();
+    await faulty.close();
     await ingest.close();
   }
 });
 
 test("nothing reaches Sentry when analytics is off, when the person made no choice, or when MODELHUM_SENTRY_DSN is off", async () => {
   const ingest = await startIngest();
-  const relay = await answering(200, {});
+  const relay = await faultOnSave(harnessRelay.root);
   try {
     const dee = machine("dee");
     await dee.ok(["analytics", "off"]);
@@ -208,7 +235,7 @@ test("nothing reaches Sentry when analytics is off, when the person made no choi
 
 test("with no Sentry address, a fault loads no Sentry code", { skip: fromSource ? false : "it reads which modules Node loads, so it runs the source client" }, async () => {
   const ingest = await startIngest();
-  const relay = await answering(200, {});
+  const relay = await faultOnSave(recorded.relay.root);
   try {
     const imports = join(recorded.relay.root, "imports.log");
     const gus = recorded.machine("gus");
@@ -230,7 +257,7 @@ test("with no Sentry address, a fault loads no Sentry code", { skip: fromSource 
 });
 
 test("a client with a Sentry address built in sends nothing when the test harness starts it", { skip: builtIn ? false : "MODELHUM_TEST_BUILT_IN_DSN does not name the ingest built into this binary" }, async () => {
-  const relay = await answering(200, {});
+  const relay = await faultOnSave(released.relay.root);
   try {
     const ivy = withAnalyticsOn(released.machine("ivy"));
     const run = await ivy.run(SETUP, undefined, { MODELHUM_RELAY: relay.url });
@@ -275,7 +302,7 @@ test("delivery stops waiting on completion or at the 800 ms deadline", async (t)
 test("a failing command waits for Sentry for a moment at most", async () => {
   let received: number | undefined;
   const silent = await startIngest({ answer: "never", kept: () => { received ??= performance.now(); } });
-  const relay = await answering(200, {});
+  const relay = await faultOnSave(harnessRelay.root);
   try {
     const run = async (name: string, dsn: string) => {
       const result = await withAnalyticsOn(machine(name)).run(SETUP, undefined, { MODELHUM_RELAY: relay.url, MODELHUM_SENTRY_DSN: dsn });

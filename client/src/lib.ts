@@ -419,16 +419,15 @@ export async function withLock<T>(lock: string, work: () => T): Promise<T> {
 const isSettled = (stored: Stored): stored is Machine =>
   stored.device !== undefined && stored.machine !== undefined && stored.accountId !== undefined && Object.values(stored.agents).every((agent) => agent.keys !== undefined && agent.registered === true);
 
-export function numberedDevice(name: string, n: number): string {
+function numberedDevice(name: string, n: number): string {
   if (n === 1) return name;
   const suffix = "-" + n;
   return name.slice(0, 24 - suffix.length).replace(/-+$/, "") + suffix;
 }
 
-function deviceNames(chosen: string | undefined, devices: number): string[] {
-  if (chosen !== undefined) return [chosen];
-  const own = deviceName();
-  return Array.from({ length: Math.min(devices, 10) + 1 }, (_, i) => numberedDevice(own, i + 1));
+export function deviceNames(own: string, chosen: boolean): string[] {
+  if (chosen) return [own];
+  return [...new Set(Array.from({ length: 11 }, (_, i) => numberedDevice(own, i + 1)))];
 }
 
 const sameRegisteredKeys = (a: PublicKeys | null, b: PublicKeys) => a != null && a.sign === b.sign && a.box === b.box;
@@ -491,8 +490,7 @@ async function settleLocked(stored: Stored, chosen?: string, signal?: AbortSigna
   const moved = new Set<LocalAgent>();
   const before = [...asked].filter(([, me]) => me.old);
   if (stored.device === undefined && before.length > 0) {
-    const devices = new Set(before[0]![1].agents.map((agent) => agent.device)).size;
-    for (const name of deviceNames(chosen, devices)) {
+    for (const name of deviceNames(chosen ?? deviceName(), chosen !== undefined)) {
       const [agent] = before.find(([, me]) => me.agent === name) ?? before[0]!;
       try {
         await move(agent, name);

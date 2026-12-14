@@ -1,3 +1,4 @@
+// The sent map projects onto channels to the same signing key.
 // A relay can supply any listing, including a subset of yesterday's.
 // A local id is unique for a signed sender only under the entropy assumption.
 // A collision suppresses more messages. It cannot release a deleted id.

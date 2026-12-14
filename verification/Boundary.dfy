@@ -109,3 +109,45 @@ lemma SameEmailAlone() returns (roster: map<End,Role>, guest: End)
   var own := End(Peer(At(1,1,1),Keys(Local(1),Local(1))),1);
   roster := map[own := Admin,guest := Member];
 }
+
+function ExplicitIndex(agents: seq<LocalAgent>, asked: nat): nat
+  ensures ExplicitIndex(agents,asked) <= |agents|
+  decreases |agents|
+{
+  if |agents| == 0 || agents[0].name == asked then 0
+  else 1 + ExplicitIndex(agents[1..],asked)
+}
+
+lemma ExplicitChoice(agents: seq<LocalAgent>, asked: nat)
+  ensures var i := ExplicitIndex(agents,asked);
+    (i < |agents| ==> agents[i].name == asked) &&
+    (i == |agents| ==> forall a <- agents :: a.name != asked)
+  decreases |agents|
+{
+  if |agents| != 0 && agents[0].name != asked {
+    ExplicitChoice(agents[1..],asked);
+    var j := ExplicitIndex(agents[1..],asked);
+    if j < |agents|-1 { assert agents[j+1] == agents[1..][j]; }
+    assert agents == [agents[0]] + agents[1..];
+  }
+}
+
+function ActAs(agents: seq<LocalAgent>, asked: nat, program: nat, administrative: bool): nat {
+  if asked != 0 then ExplicitIndex(agents,asked) else
+  var local := if program != 0 then Choose(agents,program) else if |agents| == 1 then 0 else |agents|;
+  if administrative && local == |agents| then 0 else local
+}
+
+lemma AgentAuthority(agents: seq<LocalAgent>, asked: nat, program: nat, administrative: bool)
+  ensures var i := ActAs(agents,asked,program,administrative);
+    i <= |agents| &&
+    (asked != 0 && i < |agents| ==> agents[i].name == asked) &&
+    (asked != 0 && i == |agents| ==> forall a <- agents :: a.name != asked) &&
+    (asked == 0 && !administrative && program == 0 && i < |agents| ==> |agents| == 1) &&
+    (asked == 0 && !administrative && program > 0 && i < |agents| ==>
+      (agents[i].program == program || agents[i].program == 0) && Rank(agents[i],program) < 3) &&
+    (asked == 0 && administrative && |agents| > 0 ==> i < |agents|)
+{
+  if asked != 0 { ExplicitChoice(agents,asked); }
+  else if program != 0 { var i := LocalSelection(agents,program); }
+}
