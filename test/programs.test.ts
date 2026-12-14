@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { FLAVOR } from "../client/src/flavor.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { relayAndMachines, until } from "./harness.ts";
 
@@ -172,4 +173,14 @@ test("A-20: each program that gets an agent gets the Modelhum skills, from the c
   withPrograms(uma, ".claude", ".codex");
   assert.match(await setUp(uma, "uma@acme.test"), /\nClaude Code has no Modelhum skill, and this machine has no copy of it\.\nTo install it, run the Modelhum install command again\.\n/);
   assert.equal(existsSync(join(uma.userHome, ".agents")), false);
+});
+
+test("account opens Clerk's account page, and only prints it where it cannot open a browser", async () => {
+  const una = machine("una");
+  const opened = await una.run(["account"]);
+  assert.deepEqual([opened.code, opened.stdout], [0, `The account page is open in the browser:\n  ${FLAVOR.accountPage}\n`]);
+  assert.equal(readFileSync(una.env({}).MODELHUM_OPEN_FILE!, "utf8"), `${FLAVOR.accountPage}\n`);
+  const printed = await una.run(["account"], undefined, { SSH_CONNECTION: "10.0.0.1 22 10.0.0.2 22" });
+  assert.deepEqual([printed.code, printed.stdout], [0, `To change your sign-in or delete your account, open this page in a browser:\n  ${FLAVOR.accountPage}\n`]);
+  assert.equal(readFileSync(una.env({}).MODELHUM_OPEN_FILE!, "utf8"), `${FLAVOR.accountPage}\n`, "nothing more was opened");
 });

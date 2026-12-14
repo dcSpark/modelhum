@@ -41,6 +41,8 @@ export interface Flavor {
   latest: string;
   /** Where Clerk sends the browser back to after Google or GitHub: the app listens there, on this computer only. */
   signInReturn: string;
+  /** Clerk's page where the person changes their sign-in or deletes their account, for the command line. The app has its own. */
+  accountPage: string;
   /** What comes before a skill's name where both flavors put skills: a release's files and a program's skills folder. */
   skillPrefix: string;
   /** The launchd label of the watcher. */
@@ -76,6 +78,7 @@ export function flavorNamed(name: string): Flavor {
     worker: row.worker,
     latest: row.latest,
     signInReturn: row.signInReturn,
+    accountPage: row.accountPage,
     skillPrefix: flavor === "production" ? "" : `${row.command}-`,
     watchLabel: `${row.identifier}.watch`,
     watchUnit: `${row.command}-watch.service`,

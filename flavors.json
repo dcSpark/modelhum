@@ -8,7 +8,8 @@
     "site": "https://modelhum.com",
     "worker": "modelhum-relay",
     "latest": "latest",
-    "signInReturn": "http://127.0.0.1:47615/callback"
+    "signInReturn": "http://127.0.0.1:47615/callback",
+    "accountPage": "https://accounts.modelhum.com/user"
   },
   "dev": {
     "app": "Modelhum Dev",
@@ -19,6 +20,7 @@
     "site": null,
     "worker": "modelhum-relay-dev",
     "latest": "dev/latest",
-    "signInReturn": "http://127.0.0.1:47616/callback"
+    "signInReturn": "http://127.0.0.1:47616/callback",
+    "accountPage": "https://accounts.modelhum.com/user"
   }
 }
