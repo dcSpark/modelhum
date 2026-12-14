@@ -104,7 +104,7 @@ import { update } from "./update.ts";
 import { logs } from "./logs.ts";
 import { forgetLink, setupInBrowser } from "./link.ts";
 import { parseToken, type Line } from "./join.ts";
-import { INVITE_HELP, approveJoin, declineJoin, forgetInvite, joinWithLine, listJoins, makeInvite } from "./invites.ts";
+import { INVITE_HELP, approveJoin, declineJoin, forgetInvite, joinWithLine, listJoins, localInviteIds, makeInvite } from "./invites.ts";
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
 import { folderHere } from "./sessions.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
@@ -321,8 +321,8 @@ async function joinHere(args: Args, email: string, line: Line): Promise<void> {
   }
   const name = flag(args, "agent");
   await agents({ positional: ["add", ...(name ? [name] : [])], flags: new Map() });
-  await api(config.relay, "POST", "/v1/agents/invites/cancel", { token: config.token, body: { id: line.invite } });
   await forgetInvite(line.invite);
+  await api(config.relay, "POST", "/v1/agents/invites/cancel", { token: config.token, body: { id: line.invite } });
   out("Cancelled the invite, because this machine did not need it.");
 }
 
@@ -439,12 +439,12 @@ async function agents(args: Args): Promise<void> {
     if (names[0] === "cancel") {
       count(2);
       const prefix = names[1]!.toLowerCase();
-      const matched = waiting.filter((i) => i.id.startsWith(prefix));
+      const matched = [...new Set([...localInviteIds(), ...waiting.map(i => i.id)])].filter(id => /^[0-9a-f]{64}$/.test(id) && id.startsWith(prefix));
       if (matched.length !== 1) {
         throw new Exit(EXIT.refused, matched.length === 0 ? `no waiting invite has the id ${prefix}.\n\nTo list the waiting invites, run:\n  ${COMMAND} agents invites` : `${matched.length} invites have ids that start with ${prefix}.\nGive more of the id.`);
       }
-      await post("/v1/agents/invites/cancel", { id: matched[0]!.id });
-      await forgetInvite(matched[0]!.id);
+      await forgetInvite(matched[0]!);
+      await post("/v1/agents/invites/cancel", { id: matched[0]! });
       out(`Cancelled the invite ${prefix}.\nIts line no longer works.`);
       return;
     }

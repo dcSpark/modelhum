@@ -36,7 +36,7 @@ function variable(scope, name) {
   return only(defs.filter(d => d.name.getText() === name), name).initializer;
 }
 
-const ops = new Map([["===", "=="], ["!==", "!="], ...["&&","||","<","<=",">=",">","*"].map(s => [s,s])]);
+const ops = new Map([["===", "=="], ["!==", "!="], ...["&&","||","<","<=",">=",">","*","+"].map(s => [s,s])]);
 
 function lower(n, inputs) {
   const text = n.getText();
@@ -192,7 +192,27 @@ function ordered(scope, names) {
   assert.deepEqual(seen,names);
 }
 const approve = fn(invites, "approveJoin");
-ordered(approve, ["await changeInvites","await noteAnswered","await updatePins","signApproval","await api"]);
+ordered(approve, ["await locked", "await api"]);
+const publication = nested(approve, n => ts.isCallExpression(n) && n.expression.getText() === "locked", "approval lock").arguments[0].body;
+ordered(publication, ["currentMaker","keptInvites","statementFor","saveInvitesLocked","noteAnsweredLocked","updatePinsLocked","signApproval"]);
+const recheck = only(publication.statements.filter(ts.isIfStatement),"recheck");
+assert(ts.isThrowStatement(recheck.thenStatement.statements[0]));
+boolCheck("ClaimRefusal", recheck.expression, {
+  live: "invite", changed: "invite.secret !== kept.secret", alias: "invite.agent !== kept.agent", keys: "invite.fingerprint !== kept.fingerprint",
+  named: "invite.device !== undefined", other: "invite.device !== join.device", expired: "listed.expires < now", pending: "shows(answered(), id)"
+}, "!(live && !changed && !alias && !keys && (named ==> !other) && !expired && pending)");
+const deadline = fn(invites,"invitationDeadline");
+const [never, duration, result] = deadline.statements;
+assert.equal(deadline.statements.length,3);
+assert(ts.isIfStatement(never) && !never.elseStatement && never.thenStatement.getText() === "return remote;");
+assert(ts.isReturnStatement(result) && ts.isConditionalExpression(result.expression));
+const args = {"minutes === null":"minutes.Infinite?", "minutes":"minutes.at", "start":"start",
+  "remote === null":"remote.Infinite?", "remote":"remote.at", "local":"bound"};
+const formula = "(if " + lower(never.expression,args) + " then remote else var bound := " +
+  lower(variable(deadline,"local"),args) + "; if " + lower(result.expression.condition,args) + " then Until(bound) else remote)";
+assert.equal(result.expression.whenTrue.getText(),"local");
+assert.equal(result.expression.whenFalse.getText(),"remote");
+console.log("lemma SourceInvitationDeadline(start: nat, minutes: Limit, remote: Limit)\n  ensures " + formula + " == Earlier(Duration(start,minutes),remote)\n{}");
 const finish = fn(invites, "finish");
 ordered(finish, ["forgetPending","checkApproval","await locked"]);
 const critical = only(finish.statements.filter(n => ts.isExpressionStatement(n) &&

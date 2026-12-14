@@ -18,6 +18,22 @@ that the invitation is still available at commit. [A local relay test](../test/l
 starts four approvers for the same invitation and counts outbound approvals
 before the relay can deduplicate them.
 
+[Invitation lifetime](Expiry.dfy) proves that the relay can only shorten the
+local deadline. The client computes the limit before it contacts the relay.
+The claim uses the clock inside the lock. Answered IDs last until reset because
+an untrusted service can reuse an ID after its own retention period. A named
+line made by this version also restricts the device and replaces any prior
+local line for that device. Older files lack that field and store only the
+original reported deadline. A different machine cannot directly cancel an
+offline issuer's secret. The issuer has to observe that cancellation.
+
+A request on a long or perpetual line can be reported as more recent than
+it is. The HMAC authenticates the route, program and keys. Its input has no
+timestamp. [HiddenSendTime](Expiry.dfy) gives identical evidence with different
+actual ages. The proof assumes that the clock cannot roll back and invitation
+secrets are fresh. Expired secrets become ineligible on read and disappear
+from the file on the next registry write.
+
 This requires atomic local directory rename, non-replacement of nonempty directories,
 exclusive creation, correct process-death detection and fresh marker names.
 PID reuse can delay recovery. No shared filesystem across hosts, older writers
