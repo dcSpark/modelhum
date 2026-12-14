@@ -13,7 +13,11 @@ ghost predicate MayBind(t: Trace, side: End, peer: Peer, c: nat) {
 }
 
 ghost predicate MayAdopt(t: Trace, p: Peer, h: Chain) {
-  Active(t,p) && Checked(t,h) && ExtendsViews(t,p,h) &&
+  Checked(t,h) && LocalAdopt(t,p,h)
+}
+
+ghost predicate LocalAdopt(t: Trace, p: Peer, h: Chain) {
+  |h| > 0 && Active(t,p) && ExtendsViews(t,p,h) &&
   (forall i: nat :: (i < |t| && t[i].Bind? && t[i].channelId == h[0].room &&
     t[i].side.self == p && h[0].action == Promote) ==>
     (|h[0].roster| == 2 &&

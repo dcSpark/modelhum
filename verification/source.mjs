@@ -280,3 +280,19 @@ for (const f of stateFiles) {
   console.log("  if path == " + JSON.stringify(f) + " { assert order[" + index + "] == path; assert path in order; }");
 }
 console.log("  assert path in order; assert order[..|order|] == order; ResetPrefix(files,order,|order|,path); }");
+
+const reap = nested(fn(lib,"locked"), n => ts.isIfStatement(n) &&
+  n.expression.getText().includes("statSync(lock).mtimeMs"),"config lock");
+assert.equal(reap.thenStatement.getText(), "rmSync(lock, { force: true });");
+prove("Lease","live: bool, elapsed: nat",lower(reap.expression,{
+  'alive(Number(readFileSync(lock, "utf8")))': "live",
+  "Date.now() - statSync(lock).mtimeMs": "elapsed",
+}),"MayReap(live,elapsed)");
+
+const sessions = fn(start,"changeSessions");
+const cutoff = nested(sessions, n => ts.isVariableDeclaration(n) && n.name.getText() === "kept","retention").initializer;
+assert(ts.isBinaryExpression(cutoff) && cutoff.left.getText() === "Date.now()" && cutoff.operatorToken.getText() === "-");
+const retention = lower(cutoff.right, {HOUR:lower(variable(start,"HOUR"),{})});
+const pruning = nested(sessions,n => ts.isBinaryExpression(n) && n.left.getText() === "file.answered","pruning");
+assert.equal(pruning.right.getText(), "file.answered.filter((a) => a.at > kept)");
+console.log("lemma SourceRetention() ensures " + retention + " > 600000 {}");

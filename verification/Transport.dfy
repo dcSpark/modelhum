@@ -24,6 +24,7 @@ ghost predicate PacketStep(t: Trace, e: Event, r: Recipe) {
   else if e.ReadRoom? || e.Notify? then
     LocalReader(t,e.post,e.side) && packet == Signature(e.post.writer.self.keys.sign,Broadcast(e.post)) &&
     (e.Notify? ==> CanWake(e.post,e.side,e.wake))
+  else if e.Adopt? then LocalAdopt(t,e.p,e.history) && DeliveredChain(t,e.history)
   else Enabled(t,e)
 }
 
@@ -45,6 +46,8 @@ lemma PacketRefines(t: Trace, e: Event, r: Recipe)
     }
     assert t[i].request == a.req;
     assert CanPin(t,a);
+  } else if e.Adopt? {
+    AuthenticateChain(t,e.history);
   } else if e.Finish? {
     DeliveredApprovalOrigin(t,r,e.approval);
   } else if e.Display? || e.Launch? {

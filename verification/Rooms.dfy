@@ -22,16 +22,21 @@ ghost function Uses(h: Chain, token: nat): nat
     (if exists g <- Last(h).via :: g.token == token then 1 else 0)
 }
 
-ghost predicate Granted(t: Trace, h: Chain, c: Change, g: Grant)
+ghost predicate GrantPolicy(h: Chain, c: Change, g: Grant)
   requires |h| > 0
 {
   g.room == c.room && g.account == g.issuer.addr.account &&
   g.account == c.actor.addr.account && c.subject.self == c.actor &&
   c.subject in c.roster && c.roster[c.subject] == g.role &&
-  (Issue(g) in t || g.issuer.keys.sign.Foreign?) &&
   (HasRole(Last(h),g.issuer,Admin) ||
     (Last(h).openInvite && MemberOf(Last(h),g.issuer) && g.role == Member)) &&
   Uses(h,g.token) < g.limit
+}
+
+ghost predicate Granted(t: Trace, h: Chain, c: Change, g: Grant)
+  requires |h| > 0
+{
+  GrantPolicy(h,c,g) && (Issue(g) in t || g.issuer.keys.sign.Foreign?)
 }
 
 ghost predicate SamePolicy(a: Change, b: Change) {
@@ -47,7 +52,7 @@ ghost predicate Removal(a: Change, b: Change) {
           forall x <- b.roster.Keys :: x != next ==> b.roster[x] == a.roster[x])
 }
 
-ghost predicate LegalDelta(t: Trace, h: Chain, c: Change)
+ghost predicate DeltaPolicy(h: Chain, c: Change)
   requires |h| > 0
 {
   var a := Last(h);
@@ -62,12 +67,19 @@ ghost predicate LegalDelta(t: Trace, h: Chain, c: Change)
       c.roster == a.roster[c.subject := c.roster[c.subject]] &&
       c.turns == a.turns && c.openInvite == a.openInvite &&
       c.mode == (if |a.roster| == 2 && a.mode == Direct then Mention else a.mode) &&
-      (admin || (exists g <- c.via :: Granted(t,h,c,g)))
+      (admin || (exists g <- c.via :: GrantPolicy(h,c,g)))
     case Leave => c.subject.self == c.actor && Removal(a,c)
     case Remove => admin && Removal(a,c)
     case Policy => admin && c.roster == a.roster
     case Close => (admin || (|a.roster| <= 2 && MemberOf(a,c.actor))) &&
                   SamePolicy(a,c) && c.roster == a.roster
+}
+
+ghost predicate LegalDelta(t: Trace, h: Chain, c: Change)
+  requires |h| > 0
+{
+  DeltaPolicy(h,c) &&
+  (c.action == Add && !AdminOf(Last(h),c.actor) ==> exists g <- c.via :: Granted(t,h,c,g))
 }
 
 // The prefix is the symbolic predecessor digest. The extra grant signature
