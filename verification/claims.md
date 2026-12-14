@@ -71,7 +71,7 @@ a human review, separate from Dafny verification.
 | `comparingFindsARelayInTheMiddle` | Conditional | [OneComparison](HonestRouting.dfy), [MismatchIdentifiesDifferentKeys](HonestRouting.dfy), [ProjectionLimit](flows/DisplayCodes.dfy) | Different codes imply different pairs. Checking one device cannot eliminate every other possible owner. |
 | `refusedOnlyForAReason` | Conditional | [RefusalReason](HonestRouting.dfy), [FollowHonestRename](HonestRouting.dfy) | A correct current answer with no reuse, mismatch, replacement or removal leaves only first-use permission to obtain. |
 | `rememberedKeysStillOpen` | Conditional | [RememberedOpens](HonestRouting.dfy), [OldSignature](HonestRouting.dfy) | A correctly labelled, decryptable message from a remembered signer still opens unless that key is blocked. |
-| `relayNeverReadsOrForges` | Counterexample | [FirstContact](Witnesses.dfy), [FirstUsePair](limits/Experiments.dfy) | An unchecked first send may go to a service-owned key. |
+| `relayNeverReadsOrForges` | Counterexample | [FirstContact](Witnesses.dfy), [FirstUseDistinguishes](composition/Privacy.dfy), [FirstUsePair](limits/Experiments.dfy) | An unchecked first send may go to a service-owned key. |
 
 ## [rooms.qnt](../spec/rooms.qnt)
 

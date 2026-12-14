@@ -86,6 +86,38 @@ Its answer must be wrong in one history, for any waiting time. An
 independently authenticated reply would change the observation. The relay
 can always withhold that reply.
 
+## Guessing the content
+
+[PrivateChoice](Privacy.dfy) considers an encrypted join, a send to a
+matched direct peer or a room broadcast where the sender has matched
+all other keys. Two alternatives replace the private field of one
+transmission with different public guesses. The observer can try both
+guesses. The field denotes the private request data, including a matching
+authentication tag, or the message content.
+
+1. `Evaluate` runs a relay computation on the chosen content. Only the
+   original transmission has the sender's fresh encryption randomness.
+   The relay can copy it, wrap it, compute with it or encrypt its own guess.
+2. `EvaluateSymbolically` shows that each result has a common symbolic
+   form. The chosen field stays inside the original sealed transmission
+   wherever it occurs. `RecoverShape` supplies a mathematical inverse on
+   those results. The relay has no operation to apply that inverse.
+3. `Equality` uses the inverse to show that every equality test has the
+   same outcome in both alternatives. `Independent` handles any finite
+   tree of tests, including branches based on the earlier results.
+   `LifetimePrivacy` allows observations at arbitrarily late times.
+4. `ReaderSeesChoice` checks that a recipient with the private key really
+   does get the selected content. `FirstUseDistinguishes` gives different
+   answers when an unverified recipient key belongs to the relay.
+
+This is symbolic equality of observations. The primitive contract models
+an honest encryption as using fresh private randomness that a relay cannot
+select again. Signatures authenticate opaque identifiers for sealed data.
+Public metadata, including length, routing, timing and the other steps of
+the application, must be the same. A reply that quotes the message, for
+example, changes this input. This argument gives no computational advantage
+bound for real encryption or protection against traffic analysis.
+
 ## Trust boundary
 
 The execution supplies consistent local snapshots at decision boundaries.

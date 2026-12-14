@@ -165,6 +165,15 @@ and every finite relay computation, `ModelhumSecurity` proves the following.
   direct send to a matched peer, or a broadcast to a roster where every other peer
   has matched keys. The atom represents the payload of one transmission.
 
+[PrivateChoice and LifetimePrivacy](composition/Privacy.dfy) add a test for
+distinguishing two possible contents. The test can compare the results
+of arbitrary finite relay computations. It can choose the next comparison
+based on each answer. For one protected transmission, all such tests give
+the same result for either content. This uses fresh, private encryption
+randomness and fixes public metadata and all other application behavior.
+[The scope of this test](composition/README.md#guessing-the-content) explains
+what the two executions have in common.
+
 `PairedMessage` derives the direct confidentiality condition from a completed pairing.
 It covers replies to the signed list of the inviter's own agents and sends from the
 inviter to the new device. A message need not arrive. An approved device need never
@@ -373,7 +382,7 @@ The [workflow](../.github/workflows/dafny.yml) pins the archive checksum.
 statements and verifier attributes. [vectors.py](vectors.py) calls the compiled
 Dafny policies. [replay.mjs](replay.mjs) compares 8,624 cases with the client,
 including the real invitation fingerprint check. These comparisons are finite.
-[mutations.py](mutations.py) weakens eighteen model conditions, fifteen TypeScript expressions and seven links between models in temporary inputs. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
+[mutations.py](mutations.py) weakens eighteen model conditions, fifteen TypeScript expressions and eight links between models in temporary inputs. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
 
 Run one proof during development with
 

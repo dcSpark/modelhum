@@ -101,6 +101,7 @@ boundaries = [
     ("SameDocuments", "x.keys == Written(f,p.keys)\n}", "x.keys.sign == Written(f,p.keys).sign\n}"),
     ("BeforeExec", "==> StartRequest(m) in s.log.committed", "==> true"),
     ("RecordRelease", "  W.Apply(a.host,W.Release(q,a.worker))\n}", "  a.host\n}"),
+    ("Opening", "C.LocalOnly(c.recipients) && Opaque(c,x) && Opaque(c,y)", "Opaque(c,x) && Opaque(c,y)"),
     ("SameReport", "e.Relay? || PrivateStep(e,who)", "e.Relay?"),
     ("Routed", "n.mark.epoch == |view| && G.Valid(n.mark)", "G.Valid(n.mark)"),
 ]
