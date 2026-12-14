@@ -117,6 +117,7 @@ lemma PairToLaunch(kind: Kind, r: Recipe) returns (t: Trace)
   ensures Run(t) && |t| == 10
   ensures t[7].Finish? && t[8].Send? && t[9].Launch? && t[8].letter == t[9].letter
   ensures t[8].letter.dest == ExamplePeer(1)
+  ensures t[8].letter.from == t[7].approval.req.newcomer && t[8].letter.dest in t[7].approval.own
   ensures Learn(t,r) != Content(8)
   ensures t[..8] == ExampleTrace(kind,t[7].approval)
   ensures t[7].approval.signer == ExamplePeer(1) && t[7].approval.req == Request(42,ExamplePeer(2))
@@ -190,6 +191,7 @@ lemma HiddenRetirement(r: Recipe) returns (t: Trace)
 lemma PacketExample(kind: Kind) returns (t: Trace, packets: seq<Recipe>)
   ensures PacketRun(t,packets) && |t| == 10 && t[7].Finish? && t[9].Launch?
   ensures t[5] == PinBeforeSend(t[7].approval)
+  ensures t[8].Send? && t[8].letter.from == t[7].approval.req.newcomer && t[8].letter.dest in t[7].approval.own
   ensures t[3].Ask? && t[3].line.kind == kind
 {
   t := PairToLaunch(kind,Guess(0));
