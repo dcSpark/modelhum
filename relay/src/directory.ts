@@ -1341,6 +1341,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
    * Clerk tells the relay that a person's sign-in was deleted, also on the account page in a
    * browser. Each account that the sign-in made goes, as in deleteAccount. Clerk sends a call again
    * until it gets a 2xx answer, so an answer that the change waits makes Clerk send it again later.
+   * The answer waits for one mailbox only, so a sign-in with more than one account answers that the
+   * change waits, and the call again answers so until each of their mailboxes forgot.
    * Other events are ignored.
    */
   function clerkUserDeleted(call: Call): Response {
@@ -1350,8 +1352,9 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const sub = typeof data === "object" && data !== null && typeof (data as { id?: unknown }).id === "string" ? (data as { id: string }).id : "";
     if (sub === "") throw new HttpError(400, "bad_event", "a user.deleted event names the user in data.id");
     const accounts = sql.all<Account>("SELECT id, email, name, verified_at, terms_at FROM accounts WHERE clerk_sub = ?", sub);
-    if (accounts.length === 0 && deletedMailboxWaits()) throw changeWaits();
-    for (const account of accounts) call.asker = removeAccount(account);
+    for (const account of accounts) removeAccount(account);
+    if (accounts.length > 1 || (accounts.length === 0 && deletedMailboxWaits())) throw changeWaits();
+    call.asker = (accounts[0]?.id as AccountId | undefined) ?? null;
     return json(200, { state: "deleted" });
   }
 

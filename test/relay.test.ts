@@ -3725,6 +3725,19 @@ test("account deletion: Clerk's webhook for a deleted sign-in deletes the accoun
   assert.deepEqual(rowsNaming(sql, anaId, ANA), [`messages ${bobId}`], `only Bob's record of ${sent} names her`);
   assert.deepEqual(await answer(clerkWebhook(now, deleted("user_never_used_the_relay"))), [200, "deleted"]);
   assert.equal((await call("GET", "/v1/person", { token: ana })).body.error, "no_account", "her app, still signed in, brings nothing back");
+
+  // One Clerk user with two accounts, as after a change of email: the answer waits for both mailboxes.
+  const [cy, cyNew] = [await signUp(call, signedIn(now, "cy@acme.test", { sub: "user_cy" })), await signUp(call, signedIn(now, "cy@new.test", { sub: "user_cy" }))];
+  const cyIds = [await accountOf(call, await addAgent(call, cy, "claude")), await accountOf(call, await addAgent(call, cyNew, "claude"))] as const;
+  lost.down.add(`forget ${cyIds[0]}`);
+  assert.deepEqual(await answer(clerkWebhook(now, deleted("user_cy"))), [503, "change_waits"], "the first mailbox has yet to forget");
+  assert.deepEqual(sql.all("SELECT id FROM accounts WHERE clerk_sub = 'user_cy'"), [], "both accounts are gone");
+  assert.deepEqual(await answer(clerkWebhook(now, deleted("user_cy"))), [503, "change_waits"]);
+  lost.down.delete(`forget ${cyIds[0]}`);
+  await relay.cleanup();
+  await relay.cleanup();
+  assert.deepEqual(await answer(clerkWebhook(now, deleted("user_cy"))), [200, "deleted"]);
+  assert.deepEqual(rowsNaming(sql, ...cyIds), []);
 });
 
 test("account deletion: a copy call that arrives after its deadline does not give the deleted account's mailbox back what it forgot", { timeout: 15_000 }, async (t) => {

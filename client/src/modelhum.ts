@@ -2195,6 +2195,10 @@ async function read(args: Args): Promise<void> {
 
 
 function accountPage(): void {
+  const relay = loadStored()?.relay ?? checkRelayUrl(process.env.MODELHUM_RELAY ?? BUILT_IN_RELAY);
+  if (relay !== FLAVOR.relay) {
+    throw new Exit(EXIT.refused, `This computer uses the relay ${relay}, and Modelhum does not know its account page.\n\nTo change your sign-in or delete your account there, ask whoever runs that relay.`);
+  }
   if (openInBrowser(FLAVOR.accountPage)) out(`The account page is open in the browser:\n  ${FLAVOR.accountPage}`);
   else out(`To change your sign-in or delete your account, open this page in a browser:\n  ${FLAVOR.accountPage}`);
 }
