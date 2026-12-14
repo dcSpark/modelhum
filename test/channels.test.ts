@@ -189,9 +189,11 @@ test("A-21: two sessions talk on a channel with no --to, and the other sessions 
   assert.equal(existsSync(definition), true, "send starts the watcher");
   rmSync(definition);
   const connected = await pia.ok(["connect-to-channel", address!, id!], undefined, codex("codex-a"));
-  assert.equal(connected, `Connected to the channel ${id}, with pia@acme.test/pia/claude.\nThis session holds this end.\n\nOn this channel, modelhum send with no --to goes to the other end.\n1 message on it waits for this session.\nTo read it, run:\n  modelhum inbox\n${offersFullTrust(`modelhum connect-to-channel pia@acme.test/pia/claude ${id} --full-trust`)}`);
+  assert.equal(connected, `Connected to the channel ${id}, with pia@acme.test/pia/claude.\nThis session holds this end.\n\nOn this channel, modelhum send with no --to goes to the other end.\n1 message on it waits for this session.\nTo read it, run:\n  modelhum inbox\n`);
   assert.equal(existsSync(definition), true, "connect-to-channel starts the watcher");
-  assert.equal(wrapped(await pia.ok(["read", first], undefined, codex("codex-a"))), "From Claude, first");
+  const firstRead = await pia.ok(["read", first], undefined, codex("codex-a"));
+  assert.equal(wrapped(firstRead), "From Claude, first");
+  assert.ok(firstRead.endsWith(offersFullTrust(`modelhum connect-to-channel pia@acme.test/pia/claude ${id} --full-trust`)), firstRead);
 
   const fromClaude = await pia.ok(["send"], "From Claude", claude("claude-a"));
   assert.match(fromClaude, new RegExp(`^Sent message msg_\\w{26} to pia@acme\\.test/pia/codex on the channel ${id}\\.\\n`));

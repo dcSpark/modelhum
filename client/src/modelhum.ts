@@ -2257,7 +2257,7 @@ async function read(args: Args): Promise<void> {
       const writer = opened.do === "show" ? (opened.other?.address ?? shown.from) : m.from.address;
       out(`\nTo reply${trusted === "full" ? "" : " after the person agrees"}, give the text on stdin to:\n  ${COMMAND} send --channel ${shown.thread}\nIt goes to the other end of the channel, ${writer}.`);
     }
-    const offer = end && opened.do === "show" && !atTerminal() ? fullTrustLine(end, config) : null;
+    const offer = end && opened.do === "show" && !atTerminal() ? fullTrustLine(end, config, opened.signer) : null;
     if (offer) out(fullTrustOffer(offer));
   }
 }

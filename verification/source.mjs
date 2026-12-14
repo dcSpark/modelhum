@@ -6,6 +6,9 @@ import { readFileSync } from "node:fs";
 
 const negativeTests = [
   ["modelhum", "sender.session !== session", "false"],
+  ["modelhum", "picked?.session !== session", "true"],
+  ["channels", "sameKeys(end.peerKeys, signer)", "true"],
+  ["channels", "!matchedPeer(end, config, signer)", "false"],
   ["modelhum", "sameKeys(end.peerKeys, opened.signer)", "true"],
   ["modelhum", "verifiedRoomTrust(end?.trust, epochEntry.body, config.email, pins)", "true"],
   ["room-client", "req.room !== req.body.room", "false"],
@@ -733,6 +736,28 @@ boolCheck("MatchedPin",matched.arguments[0].body,{
 }, "owner && placed && compared && pair", decision);
 
 const cli = file("modelhum");
+const channelHints = file("channels");
+boolCheck("ComparedChannelPeer",variable(channelHints,"matchedPeer").body,{
+  known:"end.peerKeys !== undefined", connecting:"signer === undefined",
+  same:"sameKeys(end.peerKeys, signer)", compared:"isMatched(currentPins(), config.email, end.peerKeys)",
+}, "known && (connecting || same) && compared", decision);
+const trustOffer = variable(channelHints,"fullTrustLine").body;
+assert(ts.isConditionalExpression(trustOffer) && trustOffer.whenTrue.kind === ts.SyntaxKind.NullKeyword);
+assert.equal(trustOffer.whenFalse.getText(),
+  'connectLine(end.peer, end.channel, { end: toItself(end, config) ? (end.role ?? "opened") : undefined, fullTrust: true })');
+boolCheck("HideTrustOffer",trustOffer.condition,{
+  granted:'end.trust === "full"', room:"end.room !== undefined", empty:"end.peer === null",
+  ours:"samePerson(end.peer, config)", matched:"matchedPeer(end, config, signer)",
+}, "granted || room || empty || !ours || !matched", decision);
+const offerOnRead = nested(cli, n=>ts.isVariableDeclaration(n) && n.name.getText()==="offer" &&
+  n.initializer?.getText().includes("fullTrustLine"),"offer on read").initializer;
+assert(ts.isConditionalExpression(offerOnRead) && offerOnRead.whenFalse.kind === ts.SyntaxKind.NullKeyword);
+assert.equal(offerOnRead.whenTrue.getText(),"fullTrustLine(end, config, opened.signer)");
+boolCheck("OfferOnRead",offerOnRead.condition,{
+  held:"end", signed:'opened.do === "show"', terminal:"atTerminal()",
+}, "held && signed && !terminal");
+assert.equal(variable(fn(cli,"offerFullTrust"),"line").getText(),"end && fullTrustLine(end, config)");
+
 const directLevel = nested(cli, n=>ts.isVariableDeclaration(n) && n.name.getText()==="trusted" &&
   n.initializer?.getText().includes("opened.signer"),"direct instruction").initializer;
 const instructionInputs = {
@@ -947,6 +972,15 @@ function checkSight() {
 checkSight();
 
 function checkMoves() {
+  const connect = fn(cli,"connectToChannel");
+  const pick = nested(connect, n=>ts.isVariableDeclaration(n) && n.name.getText()==="picked","selected end");
+  assert.equal(pick.initializer.getText(),'pick === "opened" ? own[0] : pick === "joined" ? own[1] : undefined');
+  const already = nested(connect, n=>ts.isIfStatement(n) &&
+    n.expression.getText().startsWith("own.some((end) => end.session"),"self-channel holder");
+  assert(ts.isThrowStatement(already.thenStatement) && !already.elseStatement);
+  boolCheck("RejectHeldEnd",already.expression,{
+    holds:"own.some((end) => end.session !== null && end.session === session)", different:"picked?.session !== session",
+  }, "holds && different", decision);
   const channels = file("channels");
   const body = fn(channels,"checkSeatChanges");
   const outer = only([...body.statements],"check changed row");

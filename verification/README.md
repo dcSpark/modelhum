@@ -103,6 +103,9 @@ original and current room membership lists.
 the accepted packet and to the local key history. The direct and room
 examples allow every combination of a local grant and a completed comparison.
 Only the combination with both can authorize an instruction.
+The full-trust prompt requires a verified peer. On a read, its two keys
+must also match the signer. Showing the prompt grants no authority.
+For two sessions of one agent, a session can reselect its own end only.
 
 **Single-use approval.** The previous client could replace a live config lock
 after two minutes. [OldLiveOwnerTimeout](Reservations.dfy) retains the counterexample.
@@ -395,7 +398,7 @@ The [workflow](../.github/workflows/dafny.yml) pins the archive checksum.
 statements and verifier attributes. [vectors.py](vectors.py) calls the compiled
 Dafny policies. [replay.mjs](replay.mjs) compares 8,624 cases with the client,
 including the real invitation fingerprint check. These comparisons are finite.
-[mutations.py](mutations.py) weakens eighteen model conditions, seventeen TypeScript expressions and eight links between models in temporary inputs. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
+[mutations.py](mutations.py) weakens eighteen model conditions, twenty TypeScript expressions and eight links between models in temporary inputs. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
 
 Run one proof during development with
 

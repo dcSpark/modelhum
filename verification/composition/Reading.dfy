@@ -28,6 +28,48 @@ ghost predicate DirectOrder(m: C.Letter, a: Rules, end: ChannelPeer) {
     end.eligible,end.known,end.keys == m.from.keys,CheckedPair(a,m.dest.addr.account,m.from.keys))
 }
 
+ghost predicate OffersTrust(a: Rules, account: nat, end: ChannelPeer, room: bool,
+                            named: bool, ours: bool, connecting: bool, signer: C.Pair) {
+  var matched := C.ClientComparedChannelPeer(end.known,connecting,end.keys == signer,CheckedPair(a,account,end.keys));
+  !C.ClientHideTrustOffer(a.grant,room,!named,ours,matched)
+}
+
+lemma ComparedOffer(t: C.Trace, reader: C.Peer, a: Rules, end: ChannelPeer, room: bool,
+                    named: bool, ours: bool, connecting: bool, signer: C.Pair)
+  requires C.Run(t) && C.PinSources(t,reader,a.compared)
+  requires OffersTrust(a,reader.addr.account,end,room,named,ours,connecting,signer)
+  ensures !a.grant && !room && named && ours && end.known
+  ensures !connecting ==> end.keys == signer
+  ensures C.VerifiedPeer(Comparisons(a),reader.addr.account,end.keys)
+  ensures exists j: nat :: (j < |a.compared| && a.compared[j].peer.keys == end.keys &&
+    C.Backed(t,reader,a.compared[j].peer))
+  ensures forall m: C.Letter :: !DirectOrder(m,a,end)
+{
+  var checked := CheckedPair(a,reader.addr.account,end.keys);
+  var matched := C.ClientComparedChannelPeer(end.known,connecting,end.keys == signer,checked);
+  C.SourceHideTrustOffer(a.grant,room,!named,ours,matched);
+  C.SourceComparedChannelPeer(end.known,connecting,end.keys == signer,checked);
+  MatchedEntry(a,reader.addr.account,end.keys);
+  var j := C.PinEvidence(t,reader,a.compared,|a.compared|,end.keys);
+  forall m: C.Letter
+    ensures !DirectOrder(m,a,end)
+  {
+    C.SourceDirectInstruction(a.grant,m.from.addr.account == m.dest.addr.account,true,
+      end.eligible,end.known,end.keys == m.from.keys,CheckedPair(a,m.dest.addr.account,m.from.keys));
+  }
+}
+
+lemma SelectHeldEnd(opener: nat, joiner: nat, session: nat, pick: nat)
+  requires opener != joiner && opener != 0 && joiner != 0 && session != 0
+  requires pick <= 2
+  ensures var selected := if pick == 1 then opener else if pick == 2 then joiner else 0;
+    C.ClientRejectHeldEnd(session == opener || session == joiner,selected != session) <==>
+      (session == opener && pick != 1) || (session == joiner && pick != 2)
+{
+  var selected := if pick == 1 then opener else if pick == 2 then joiner else 0;
+  C.SourceRejectHeldEnd(session == opener || session == joiner,selected != session);
+}
+
 ghost predicate RoomPolicy(a: Rules, account: nat, members: map<C.End,C.Role>) {
   C.ClientVerifiedRoster(C.FullRoom(a.grant,account,members),
     forall p <- members.Keys :: CheckedPair(a,account,p.self.keys) && !C.RosterConflict(a.contacts,p.self))

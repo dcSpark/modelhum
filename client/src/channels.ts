@@ -268,15 +268,18 @@ export const samePerson = (address: string, config: Config): boolean => emailOf(
 
 export const fullTrust = (end: ChannelEnd, config: Config): boolean => end.trust === "full" && (end.peer === null || samePerson(end.peer, config));
 
+const matchedPeer = (end: ChannelEnd, config: Config, signer?: PublicKeys): boolean =>
+  end.peerKeys !== undefined && (signer === undefined || sameKeys(end.peerKeys, signer)) && isMatched(currentPins(), config.email, end.peerKeys);
+
 export const verifiedDirectTrust = (end: ChannelEnd, config: Config): boolean =>
-  fullTrust(end, config) && (end.peer === null || (end.peerKeys !== undefined && isMatched(currentPins(), config.email, end.peerKeys)));
+  fullTrust(end, config) && (end.peer === null || matchedPeer(end, config));
 
 export const connectLine = (address: string, channel: string, opts: { end?: "opened" | "joined"; fullTrust?: boolean } = {}): string =>
   `${COMMAND} connect-to-channel ${address} ${channel}${opts.end === undefined ? "" : ` --end ${opts.end}`}${opts.fullTrust ? " --full-trust" : ""}`;
 
-/** The line that gives a 2-agent end full trust, run in the session that holds it, or null when its other end is no agent of the same person or it has full trust. */
-export const fullTrustLine = (end: ChannelEnd, config: Config): string | null =>
-  end.trust === "full" || end.room !== undefined || end.peer === null || !samePerson(end.peer, config)
+/** Offer full trust only for a verified direct peer on the same account. */
+export const fullTrustLine = (end: ChannelEnd, config: Config, signer?: PublicKeys): string | null =>
+  end.trust === "full" || end.room !== undefined || end.peer === null || !samePerson(end.peer, config) || !matchedPeer(end, config, signer)
     ? null
     : connectLine(end.peer, end.channel, { end: toItself(end, config) ? (end.role ?? "opened") : undefined, fullTrust: true });
 

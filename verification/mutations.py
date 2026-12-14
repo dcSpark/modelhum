@@ -61,7 +61,8 @@ for name, before, after, proof in cases:
 # A translation or parse failure is not a successful negative test.
 # Require the verifier to reject exactly the affected postconditions.
 source_tests = [
-    (".", ["SourceStart", "SourceKeyMatch", "SourceSignedRequestId", "SourceSight", "SourceSender", "SourceDirectInstruction", "SourceRoomInstruction"]),
+    (".", ["SourceStart", "SourceKeyMatch", "SourceSignedRequestId", "SourceSight", "SourceSender", "SourceDirectInstruction", "SourceRoomInstruction",
+           "SourceComparedChannelPeer", "SourceHideTrustOffer", "SourceRejectHeldEnd"]),
     ("directory", ["SourceContactDecision"]),
     ("wire", ["KeyDocUnique", "ApprovalDocUnique", "PetitionDocUnique"]),
     ("flows", ["SourceAlphabet"]),
