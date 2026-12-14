@@ -6,7 +6,7 @@ datatype Address = At(account: nat, device: nat, agent: nat)
 datatype Peer = Peer(addr: Address, keys: Pair)
 datatype Kind = Legacy | Encrypted
 datatype Line = Line(secret: nat, maker: Peer, kind: Kind)
-datatype Request = Request(ticket: nat, machine: nat, newcomer: Peer, program: nat)
+datatype Request = Request(ticket: nat, newcomer: Peer)
 datatype Approval = Approval(id: nat, req: Request, signer: Peer, own: set<Peer>)
 datatype End = End(self: Peer, session: nat)
 datatype Mode = Direct | Mention | Coordinator | Pipeline
@@ -32,7 +32,8 @@ datatype Event =
   | Login(p: Peer, reported: nat) | FirstUse(p: Peer, peer: Peer)
   | Compare(p: Peer, peer: Peer) | Distrust(p: Peer, peer: Peer)
   | Invite(line: Line) | Cancel(line: Line)
-  | Ask(line: Line, request: Request, offered: Pair)
+  | Ask(line: Line, request: Request, offered: Pair, joinId: nat)
+  | Decline(line: Line, joinId: nat) | Expire(line: Line)
   | Consent(approval: Approval) | PinBeforeSend(approval: Approval)
   | Publish(approval: Approval) | Finish(approval: Approval)
   | Bind(side: End, other: Peer, channelId: nat, full: bool)

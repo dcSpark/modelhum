@@ -36,7 +36,9 @@ ghost predicate Enabled(t: Trace, e: Event) {
     case Distrust(p,q) => Active(t,p)
     case Invite(l) => Active(t,l.maker) && UniqueLine(t,l)
     case Cancel(l) => Invite(l) in t
-    case Ask(l,r,k) => Invite(l) in t && l.secret == r.ticket &&
+    case Expire(l) => Invite(l) in t
+    case Decline(l,id) => Invite(l) in t
+    case Ask(l,r,k,id) => Invite(l) in t && l.secret == r.ticket &&
       Active(t,r.newcomer) && (l.kind == Legacy || AcceptKeys(l.maker.keys,k))
     case Consent(a) => Active(t,a.signer)
     case PinBeforeSend(a) => CanPin(t,a)
@@ -110,10 +112,10 @@ lemma LocalOrigin(t: Trace, p: Peer)
 lemma RequestOrigin(t: Trace, r: Request)
   requires Run(t) && Issued(t,r)
   ensures Genuine(r.newcomer)
-  ensures exists l: Line, offered: Pair :: Ask(l,r,offered) in t && Invite(l) in t && Genuine(l.maker) && l.secret == r.ticket && (l.kind == Encrypted ==> offered == l.maker.keys)
+  ensures exists l: Line, offered: Pair, id: nat :: Ask(l,r,offered,id) in t && Invite(l) in t && Genuine(l.maker) && l.secret == r.ticket && (l.kind == Encrypted ==> offered == l.maker.keys)
 {
-  var l: Line, k: Pair :| Ask(l,r,k) in t && l.secret == r.ticket;
-  var i := Origin(t,Ask(l,r,k));
+  var l: Line, k: Pair, id: nat :| Ask(l,r,k,id) in t && l.secret == r.ticket;
+  var i := Origin(t,Ask(l,r,k,id));
   LocalOrigin(t[..i],r.newcomer);
   var j := Origin(t[..i],Invite(l));
   LocalOrigin(t[..i][..j],l.maker);
@@ -130,8 +132,8 @@ lemma PinOrigin(t: Trace, a: Approval)
   var i := Origin(t,PinBeforeSend(a));
   assert CanPin(t[..i],a);
   RequestOrigin(t[..i],a.req);
-  var l: Line, k: Pair :| l.secret == a.req.ticket && Ask(l,a.req,k) in t[..i];
-  assert Ask(l,a.req,k) in t;
+  var l: Line, k: Pair, id: nat :| l.secret == a.req.ticket && Ask(l,a.req,k,id) in t[..i];
+  assert Ask(l,a.req,k,id) in t;
   LocalOrigin(t[..i],a.signer);
   forall q | q in a.own
     ensures Genuine(q) && q.addr.account == a.signer.addr.account
@@ -149,8 +151,8 @@ lemma MutualAuthentication(t: Trace, a: Approval)
   ensures exists i: nat, j: nat, k: nat :: i < j < k < |t| && t[i] == PinBeforeSend(a) && t[j] == Publish(a) && t[k] == Finish(a)
 {
   var k := Origin(t,Finish(a));
-  var l: Line, pair: Pair :| Ask(l,a.req,pair) in t[..k] && AcceptKeys(l.maker.keys,a.signer.keys);
-  var ask := Origin(t,Ask(l,a.req,pair));
+  var l: Line, pair: Pair :| Ask(l,a.req,pair,a.id) in t[..k] && AcceptKeys(l.maker.keys,a.signer.keys);
+  var ask := Origin(t,Ask(l,a.req,pair,a.id));
   var made := Origin(t[..ask],Invite(l));
   LocalOrigin(t[..ask][..made],l.maker);
   assert Genuine(a.signer);

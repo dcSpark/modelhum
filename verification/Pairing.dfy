@@ -8,12 +8,12 @@ ghost predicate Active(t: Trace, p: Peer) {
 }
 
 ghost predicate Issued(t: Trace, r: Request) {
-  exists l: Line, offered: Pair :: l.secret == r.ticket && Ask(l,r,offered) in t
+  exists l: Line, offered: Pair, id: nat :: l.secret == r.ticket && Ask(l,r,offered,id) in t
 }
 
 ghost predicate Pending(t: Trace, a: Approval) {
   exists l: Line, offered: Pair ::
-    Ask(l,a.req,offered) in t && AcceptKeys(l.maker.keys,a.signer.keys)
+    Ask(l,a.req,offered,a.id) in t && AcceptKeys(l.maker.keys,a.signer.keys)
 }
 
 ghost predicate Used(t: Trace, id: nat) {
@@ -25,7 +25,7 @@ ghost predicate Used(t: Trace, id: nat) {
 ghost predicate ProofChecks(t: Trace, a: Approval) {
   Issued(t,a.req) &&
   exists l: Line :: Invite(l) in t && l.secret == a.req.ticket &&
-    l.maker.keys == a.signer.keys && Cancel(l) !in t
+    l.maker.keys == a.signer.keys && Cancel(l) !in t && Expire(l) !in t && Decline(l,a.id) !in t
 }
 
 ghost predicate SignedApproval(t: Trace, a: Approval) {
