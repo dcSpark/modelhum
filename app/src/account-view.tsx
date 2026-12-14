@@ -94,7 +94,6 @@ export function AccountPage() {
 
   const offer = clerk.accountOffer();
   const providers = clerk.providers();
-  const primary = account.emails.find((email) => email.primary);
   const shownProblem = (inSheet: boolean) => problem !== null && inSheet === (confirming !== null || changingPassword) && <span className="bad select" style={{ fontSize: 12 }}>{problem}</span>;
   const nameChanged = (first !== null && first !== account.firstName) || (last !== null && last !== account.lastName);
 
@@ -107,20 +106,6 @@ export function AccountPage() {
               void work(async () => {
                 await clerk.sendEmailCode(email.id);
                 setVerifying(email);
-              }),
-          },
-        ]
-      : []),
-    ...(email.verified && !email.primary
-      ? [
-          {
-            title: "Make primary…",
-            run: () =>
-              setAsking({
-                title: `Make ${email.address} your primary email?`,
-                text: `${FLAVOR.app} knows your account by your primary email. After this change, ${FLAVOR.app} does not find your agents, contacts and channels for ${primary?.address ?? "your current email"}.`,
-                confirm: "Make primary",
-                run: () => clerk.makePrimary(email.id),
               }),
           },
         ]

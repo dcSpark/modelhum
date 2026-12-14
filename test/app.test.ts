@@ -1929,13 +1929,21 @@ test("Manage account opens the Account screen, where the person changes their na
   browser ??= launch(chrome!);
   served ??= windowServer();
   const page = await (await browser).open((await served).page(environment(wes, ""), "settings", null, { clerk: service, builtInRelay: relay.url }, "window"), { width: 1040, height: 940 });
-  const press = (label: string) => page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent.trim() === ${JSON.stringify(label)}).click()`);
-  const type = (label: string, text: string) =>
-    page.run(`(() => {
-      const field = document.querySelector(${JSON.stringify(`input[aria-label="${label}"]`)});
+  const button = (label: string) => `[...document.querySelectorAll("button")].find((button) => button.textContent.trim() === ${JSON.stringify(label)})`;
+  const field = (label: string) => `document.querySelector(${JSON.stringify(`input[aria-label="${label}"]`)})`;
+  const enabled = (control: string, what: string) => eventually(() => page.run<boolean>(`${control}?.disabled === false`).catch(() => false), `${what} to take input`);
+  const press = async (label: string) => {
+    await enabled(button(label), label);
+    await page.run(`${button(label)}.click()`);
+  };
+  const type = async (label: string, text: string) => {
+    await enabled(field(label), label);
+    await page.run(`(() => {
+      const field = ${field(label)};
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, ${JSON.stringify(text)});
       field.dispatchEvent(new Event("input", { bubbles: true }));
     })()`);
+  };
   const shows = (text: string) => eventually(() => page.run<boolean>(`document.body.innerText.includes(${JSON.stringify(text)})`).catch(() => false), text);
   const routes = () => service.sent.map((sent) => sent.route);
   try {

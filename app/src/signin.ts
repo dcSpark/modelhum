@@ -377,12 +377,6 @@ export class ClerkSignIn {
     await this.me("POST", `/me/email_addresses/${id}/attempt_verification`, { code });
   }
 
-  /** The tokens that the relay gets name the person by their primary email, so the one held is dropped. */
-  async makePrimary(id: string): Promise<void> {
-    await this.me("PATCH", "/me", { primary_email_address_id: id });
-    this.held = null;
-  }
-
   async removeEmail(id: string): Promise<void> {
     await this.me("DELETE", `/me/email_addresses/${id}`);
   }

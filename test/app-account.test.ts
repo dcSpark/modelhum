@@ -50,9 +50,9 @@ test("account: the app reads the name, and changes only the parts of it that the
   assert.equal(clerk.accountOffer().lastName, false);
 });
 
-test("account: an added email is verified with a code, can become the primary one, and can be removed", async () => {
+test("account: an added email is verified with a code and can be removed, but the primary one cannot", async () => {
   const { clerk, service } = await signedIn();
-  let from = service.sent.length;
+  const from = service.sent.length;
   const id = await clerk.addEmail("ada@work.test");
   assert.deepEqual(sentSince(service, from), [
     ["POST /me/email_addresses", { email_address: "ada@work.test" }],
@@ -65,16 +65,10 @@ test("account: an added email is verified with a code, can become the primary on
   await clerk.verifyEmail(id, service.CODE);
   assert.equal((await clerk.account()).emails.find((email) => email.id === id)?.verified, true);
 
-  from = service.sent.length;
-  await clerk.makePrimary(id);
-  assert.deepEqual(sentSince(service, from), [["PATCH /me", { primary_email_address_id: id }]]);
-  const account = await clerk.account();
-  assert.deepEqual(account.emails.filter((email) => email.primary).map((email) => email.address), ["ada@work.test"]);
-
-  const old = account.emails.find((email) => email.address === "ada@acme.test")!;
-  await rejectsWith(clerk.removeEmail(id), "identification_deletion_failed");
-  await clerk.removeEmail(old.id);
-  assert.deepEqual((await clerk.account()).emails.map((email) => email.address), ["ada@work.test"]);
+  const primary = (await clerk.account()).emails.find((email) => email.primary)!;
+  await rejectsWith(clerk.removeEmail(primary.id), "identification_deletion_failed");
+  await clerk.removeEmail(id);
+  assert.deepEqual((await clerk.account()).emails.map((email) => email.address), ["ada@acme.test"]);
 });
 
 test("account: another account connects on the service's page and comes back to the app, and the last way to sign in cannot be removed", async () => {

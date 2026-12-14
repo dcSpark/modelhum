@@ -159,10 +159,6 @@ export function fakeClerk(people: Record<string, string> = {}) {
           case "GET /me":
             return answer(userJSON(user));
           case "PATCH /me":
-            if (form.primary_email_address_id !== undefined) {
-              if (!user.emails.some((one) => one.id === form.primary_email_address_id && one.verified)) return refuse(422, "form_param_value_invalid", "That email is not verified.");
-              user.primary = form.primary_email_address_id;
-            }
             if (form.first_name !== undefined) user.first = form.first_name;
             if (form.last_name !== undefined) user.last = form.last_name;
             return answer(userJSON(user));
