@@ -9,8 +9,6 @@ import { atOf, keyHash, newAgentKeys, publicKeysOf, sealMessage, signStatement }
 import { lyingRelay } from "./lying-relay.ts";
 import { joinWith, messageId, relayAndMachines, threadId, until, wrapped, PROTOCOL_HEADER } from "./harness.ts";
 
-const SOURCE_KEYS = join(import.meta.dirname, "../client/src/keys.ts");
-
 const lying = relayAndMachines();
 const liar = lyingRelay();
 after(() => liar.stop());
@@ -377,12 +375,15 @@ test("finding 4: commands that remember keys at the same moment keep each other'
   await owner.ok(["setup", "--email", "pins@adv.test"]);
   const { home } = owner;
   const N = 12;
+  const writer = join(import.meta.dirname, "pin-writer.ts");
   const one = (i: number) =>
-    new Promise<number>((resolve) => {
-      const keys = JSON.stringify(publicKeysOf(newAgentKeys()));
-      const pin = `{ keys: ${keys}, email: "c${i}@acme.test", address: "c${i}@acme.test/dev/main", comparison: "unchecked", statedAt: "" }`;
-      const code = `const { decided } = await import(${JSON.stringify(SOURCE_KEYS)}); const { readyAsMachine } = await import(${JSON.stringify(join(import.meta.dirname, "../client/src/lib.ts"))}); await decided(await readyAsMachine(), (pins) => ({ do: "first use", pins: [...pins, ${pin}] }));`;
-      spawn(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, MODELHUM_HOME: home, NODE_NO_WARNINGS: "1" }, stdio: "inherit" }).on("close", (status) => resolve(status ?? -1));
+    new Promise<number>((resolve, reject) => {
+      const child = spawn(process.execPath, [writer, String(i)], {
+        env: { ...process.env, MODELHUM_HOME: home, NODE_NO_WARNINGS: "1" },
+        stdio: "inherit",
+      });
+      child.once("error", reject);
+      child.once("close", (status) => resolve(status ?? -1));
     });
   assert.deepEqual(await Promise.all(Array.from({ length: N }, (_, i) => one(i))), Array(N).fill(0));
   const kept = (JSON.parse(readFileSync(join(home, "keys.json"), "utf8")) as { pins: { email: string }[] }).pins.map((pin) => pin.email).sort();
