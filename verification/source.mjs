@@ -4,9 +4,20 @@ import ts from "typescript";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
+const negativeTests = new Map([
+  ["trust", ["a.sign === b.sign && a.box === b.box", "a.sign === b.sign"]],
+  ["start-session", ["if (!f.compared)", "if (false)"]],
+]);
+
 function file(name) {
   const path = new URL("../client/src/" + name + ".ts", import.meta.url);
-  const ast = ts.createSourceFile(name + ".ts", readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true);
+  let code = readFileSync(path, "utf8");
+  if (process.argv[2] === "--negative" && negativeTests.has(name)) {
+    const [oldText, newText] = negativeTests.get(name);
+    assert.equal(code.split(oldText).length, 2, oldText);
+    code = code.replace(oldText, newText);
+  }
+  const ast = ts.createSourceFile(name + ".ts", code, ts.ScriptTarget.Latest, true);
   assert.equal(ast.parseDiagnostics.length, 0);
   return ast;
 }

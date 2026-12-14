@@ -139,8 +139,7 @@ The script compiles and verifies all Dafny files together. It disallows assumpti
 statements and verifier attributes. [vectors.py](vectors.py) calls the compiled
 Dafny policies. [replay.mjs](replay.mjs) compares 8,112 cases with the client,
 including the real invitation fingerprint check. These comparisons are finite.
-[mutations.py](mutations.py) weakens seven rules in temporary copies and requires
-a failing proof in each case. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
+[mutations.py](mutations.py) weakens seven model rules in temporary copies and two TypeScript guards in memory. It requires the expected proof failures in all nine cases. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
 
 Run one proof during development with
 
