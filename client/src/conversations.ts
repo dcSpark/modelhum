@@ -80,16 +80,16 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { connectLine, endsOf, fullTrust, heard, learn, loadEnds, offerLine, toItself, updateEnds, withInstallHint } from "./channels.ts";
+import { connectLine, endsOf, fullTrust, verifiedDirectTrust, heard, learn, loadEnds, offerLine, toItself, updateEnds, withInstallHint } from "./channels.ts";
 import { listInbox } from "./inbox.ts";
-import { MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
-import { api, Exit, EXIT, flag, fullAddress, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, RelayError, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
-import { fetchAllRoomEvents, fetchVerifiedRoom, listChannelsAndRooms, loadRoomWatermark, recordRoomWatermark, type RoomRef, type VerifiedRoom } from "./room-client.ts";
-import { membershipHash, roomFullTrust, validateEventStreamOrder, verifyInviteGrant, verifyRoomJoinRequest, type RoomMode } from "./rooms.ts";
+import { currentPins, MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
+import { api, Exit, EXIT, flag, fullAddress, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, RelayError, settle, locked, loadStored, requireIdentity, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
+import { fetchAllRoomEvents, fetchVerifiedRoom, listChannelsAndRooms, loadRoomWatermark, recordRoomWatermark, waitingGrant, type RoomRef, type VerifiedRoom } from "./room-client.ts";
+import { membershipHash, verifiedRoomTrust, validateEventStreamOrder, openMemberMessage, type RoomMode } from "./rooms.ts";
 import { displayName } from "./display-name.ts";
 import { sessionNotice } from "./start-session.ts";
 import { INVISIBLE } from "./scan.ts";
-import { isSealedV5, keyHash, openRoomMessage, SealError, type MessageKind } from "./seal.ts";
+import { isRoomEnvelope, isSealedV5, keyHash, SealError, type MessageKind } from "./seal.ts";
 import { sessionName, shortFolder } from "./sessions.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
@@ -100,10 +100,12 @@ export const deletedFile = () => join(home(), "deleted.json");
 
 function loadDeleted(): Set<string> {
   try {
-    const raw = JSON.parse(readFileSync(deletedFile(), "utf8")) as { ids?: unknown };
-    return new Set(Array.isArray(raw.ids) ? raw.ids.filter((id): id is string => typeof id === "string" && MESSAGE_ID.test(id)) : []);
-  } catch {
-    return new Set();
+    const raw = JSON.parse(readFileSync(deletedFile(), "utf8")) as { v?: unknown; ids?: unknown };
+    if (raw.v !== 1 || !Array.isArray(raw.ids) || !raw.ids.every(id => typeof id === "string" && MESSAGE_ID.test(id))) throw new Error();
+    return new Set(raw.ids);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Set();
+    throw new Exit(EXIT.refused, "The list of deleted messages is unreadable.\nNo history was shown.\n\nRestore deleted.json from a backup and try again.");
   }
 }
 
@@ -150,7 +152,6 @@ interface GatheredRooms {
   closing: Map<string, number | null>;
   rooms: Map<string, RoomSnapshot>;
   entries: Entry[];
-  allMessageIds: Set<string>;
 }
 
 async function known(configs: Config[]): Promise<Map<string, Known>> {
@@ -254,11 +255,7 @@ function described(e: Entry) {
 function verifiedPendingJoinsOf(verified: VerifiedRoom): { id: string; address: string; at: number }[] {
   const out: { id: string; address: string; at: number }[] = [];
   for (const req of verified.raw.pendingJoins) {
-    if (req.state !== "waiting") continue;
-    const grant = verified.raw.invites.find(
-      (g) => g.body.invitePub === req.body.invitePub && verifyInviteGrant(g, verified.current),
-    );
-    if (!grant || !verifyRoomJoinRequest(req, grant)) continue;
+    if (!waitingGrant(verified, req)) continue;
     out.push({ id: req.id, address: req.body.address, at: req.createdAt });
   }
   return out;
@@ -282,7 +279,6 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
 
   const rooms = new Map<string, RoomSnapshot>();
   const entries: Entry[] = [];
-  const allMessageIds = new Set<string>();
 
   for (const [roomId, localList] of refsByRoom) {
     let verified: VerifiedRoom;
@@ -350,7 +346,7 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
     let streamMaxEpoch = 0;
     let tamperFromSeq = Infinity;
     for (const ev of eventsRes.events) {
-      if (!Number.isInteger(ev.seq) || ev.seq <= scanPrevSeq) break;
+      if (!Number.isSafeInteger(ev.seq) || ev.seq <= scanPrevSeq) break;
       scanPrevSeq = ev.seq;
       if (ev.kind === "membership") {
         const expected = verified.byEpoch.get(ev.epoch);
@@ -380,7 +376,7 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
       initialEpoch: 0,
     });
     if (order.ok && order.finalEpoch === verified.current.epoch && tamperFromSeq === Infinity) {
-      await recordRoomWatermark(roomId, primary.keys.sign.public, {
+      await recordRoomWatermark(roomId, primary, {
         epoch: verified.current.epoch,
         epochHash: verified.hash,
         epochSeqs: order.epochSeqs,
@@ -389,10 +385,11 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
       });
     }
 
+    const pins = currentPins();
     let prevSeq = 0;
     let activeEpoch = 0;
     for (const event of eventsRes.events) {
-      const seqOk = Number.isInteger(event.seq) && event.seq > prevSeq;
+      const seqOk = Number.isSafeInteger(event.seq) && event.seq > prevSeq;
       if (seqOk) prevSeq = event.seq;
 
       if (event.kind === "membership") {
@@ -409,10 +406,11 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
         continue;
       }
 
-      allMessageIds.add(event.id);
       if (deleted.has(event.id)) continue;
 
-      const { envelope, sealed } = event;
+      const { sealed } = event;
+      const valid = isRoomEnvelope(event.envelope);
+      const envelope = valid ? event.envelope : { ...event.envelope, from: "unknown", re: null, at: "" };
       const epochEntry = activeEpoch >= 1 ? verified.byEpoch.get(activeEpoch) : undefined;
       const sender = epochEntry?.body.members.find((m) => keyHash(m.sign) === envelope.fromSign && m.address.toLowerCase() === envelope.from.toLowerCase());
       const fromSide = addressSide(envelope.from, primary.email, primary.name);
@@ -439,7 +437,9 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
       let mentions: string[] | undefined;
       let kind: MessageKind | undefined;
 
-      if (!seqOk) {
+      if (!valid) {
+        heldReason = "The message envelope is invalid.";
+      } else if (!seqOk) {
         heldReason = "This message appeared out of order in the room event stream.";
       } else if (event.seq >= tamperFromSeq) {
         heldReason = "The relay changed the order of room membership events.";
@@ -462,7 +462,7 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
         const opener = localAgents.find((a) => sealed.keys.some((k) => k.box === keyHash(a.config.keys.box.public)));
         if (!opener) continue;
         try {
-          const payload = openRoomMessage(sealed, envelope, sender.sign, opener.config.keys.box);
+          const { payload } = openMemberMessage(epochEntry, envelope, sealed, opener.config.keys, pins);
           title = payload.title;
           body = payload.body;
           client = payload.client;
@@ -498,7 +498,7 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
     }
   }
 
-  return { closing, rooms, entries, allMessageIds };
+  return { closing, rooms, entries };
 }
 
 function hasSubject(message: Entry): boolean {
@@ -517,7 +517,7 @@ type Described = ReturnType<typeof described>;
 type Listed = { id: string; subject?: string; messages: number; unread: number; started: number; last: Described & { preview: string | null } };
 type Shown = Described & { body: string | null; senderRole?: string };
 
-const plain = (text: string) => text.replace(INVISIBLE, "");
+const plain = (text: string) => text.replace(INVISIBLE, "").replaceAll("\r", "");
 const oneLine = (text: string) => plain(text).replace(/\s+/g, " ").trim();
 const party = (s: Described["from"]) => `${oneLine(s.address)}${s.name ? ` ("${oneLine(s.name)}")` : ""}${s.verified ? ", signed in" : ""}`;
 
@@ -563,7 +563,6 @@ async function putAway(action: "mark-read" | "delete", target: string | undefine
   }
   const machine = await settle();
   if (!machine) throw new Exit(EXIT.refused, NOT_SET_UP);
-  // What was deleted before the relay is asked. Only those ids may be dropped below.
   const deleted = loadDeleted();
   const agents = identities(machine);
   const [listed, gathered] = await Promise.all([known(agents), gatherRooms(agents, deleted)]);
@@ -595,7 +594,7 @@ async function putAway(action: "mark-read" | "delete", target: string | undefine
           body: { seq: maxSeq },
         });
       }
-      await updateEnds((ends) => {
+      await updateEnds(config, (ends) => {
         for (const end of endsOf(ends, roomId, config)) {
           if (end.room) end.room.readSeq = Math.max(end.room.readSeq, maxSeq);
         }
@@ -604,12 +603,15 @@ async function putAway(action: "mark-read" | "delete", target: string | undefine
   }
   const gone = action === "delete" ? [...new Set([...chosen.map((one) => one.info.id), ...chosenRooms.map((e) => e.id)])] : [];
   if (gone.length > 0) {
-    await withLock(join(home(), "deleted.lock"), () => {
-      // The relay lists the newest messages, so one that was deleted before it was asked, and
-      // that it no longer lists, cannot come back, and its id need not be kept. An id that
-      // another command added meanwhile may be newer than this listing, and stays.
-      const kept = [...loadDeleted()].filter((id) => listed.has(id) || gathered.allMessageIds.has(id) || !deleted.has(id));
-      writeAtomic(deletedFile(), `${JSON.stringify({ v: 1, ids: [...new Set([...kept, ...gone])] })}\n`);
+    await locked(async () => {
+      const stored = loadStored();
+      for (const owner of agents) requireIdentity(stored, owner);
+      const ids = loadDeleted();
+      for (const id of gone) {
+        if (typeof id !== "string" || !MESSAGE_ID.test(id)) throw new Exit(EXIT.refused, "The relay returned an invalid message ID.\nRefresh the conversation and try again.");
+        ids.add(id);
+      }
+      writeAtomic(deletedFile(), JSON.stringify({ v: 1, ids: [...ids] }) + "\n");
     });
   }
   const read = [...new Set([...unread.map((one) => one.info.id), ...roomReadIds])];
@@ -679,7 +681,10 @@ export async function conversations(args: Args): Promise<void> {
   for (const entry of gathered.entries) {
     if (!byId.has(entry.id)) byId.set(entry.id, entry);
   }
-  const all = [...byId.values()].sort((a, b) => a.at - b.at || (a.seq ?? 0) - (b.seq ?? 0) || a.id.localeCompare(b.id));
+  const current = loadStored();
+  for (const config of agents) requireIdentity(current, config);
+  const stillDeleted = loadDeleted();
+  const all = [...byId.values()].filter(entry => !stillDeleted.has(entry.id)).sort((a, b) => a.at - b.at || (a.seq ?? 0) - (b.seq ?? 0) || a.id.localeCompare(b.id));
 
   if (thread !== undefined) {
     const inThread = all.filter((s) => s.thread === thread);
@@ -832,7 +837,7 @@ function channelsOf(configs: Config[], entries: Entry[], gathered: GatheredRooms
         opened: end.at,
         ...closes(end.channel),
         line: end.peer === null && role === "opened" && !room ? withInstallHint(config.relay, connectLine(address, end.channel, { fullTrust: fullTrust(end, config) })) : null,
-        fullTrust: room ? roomFullTrust(end.trust, room.verified.current, config.email) : !end.room && fullTrust(end, config),
+        fullTrust: room ? verifiedRoomTrust(end.trust, room.verified.current, config.email, currentPins()) : !end.room && verifiedDirectTrust(end, config),
         session: end.session === null ? null : sessionName(end.session),
         folder: end.folder === undefined ? null : shortFolder(end.folder),
         ...roomAddon(room),

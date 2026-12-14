@@ -8,6 +8,7 @@
 // ML-KEM and ML-DSA are for an attacker that can do what a quantum computer can do. They are
 // from libcrux, in pq.ts.
 
+import { FULL_ADDRESS, MESSAGE_ID, THREAD_ID } from "./wire-format.ts";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { kemDecapsulate, kemEncapsulate, kemPublic, newKemSeed, newSigSeed, PQ_BYTES, PqError, sigPublic, sigSign, sigVerify } from "./pq.ts";
 
@@ -336,6 +337,17 @@ export interface RoomEnvelope {
   at: string;
 }
 
+export function isRoomEnvelope(value: unknown): value is RoomEnvelope {
+  const e = value as Partial<RoomEnvelope> | null;
+  return typeof e?.id === "string" && MESSAGE_ID.test(e.id) &&
+    typeof e.room === "string" && THREAD_ID.test(e.room) &&
+    typeof e.epoch === "number" && Number.isSafeInteger(e.epoch) && e.epoch > 0 &&
+    isDigest(e.membersHash) && isDigest(e.fromSign) &&
+    typeof e.from === "string" && FULL_ADDRESS.test(e.from) &&
+    (e.re === null || (typeof e.re === "string" && MESSAGE_ID.test(e.re))) &&
+    typeof e.at === "string" && AT.test(e.at);
+}
+
 export interface KeySlot {
   box: KeyHash;
   wrapped: string;
@@ -427,13 +439,13 @@ export function isSealedV5(value: unknown): value is SealedV5 {
 }
 
 export const roomSignedBy = (sealed: SealedV5, envelope: RoomEnvelope, signer: string): boolean => {
-  if (!isSealedV5(sealed)) return false;
+  if (!isRoomEnvelope(envelope) || !isSealedV5(sealed)) return false;
   const { signature, ...unsigned } = sealed;
   return signatureHolds(signer, roomSignedBytes(envelope, unsigned), signature);
 };
 
 export function openRoomMessage(sealed: SealedV5, envelope: RoomEnvelope, senderSign: string, readerBox: KeyPair): RoomPayload {
-  if (envelope.fromSign !== keyHash(senderSign) || !roomSignedBy(sealed, envelope, senderSign)) throw new SealError("the signature is not the sender's");
+  if (!roomSignedBy(sealed, envelope, senderSign) || envelope.fromSign !== keyHash(senderSign)) throw new SealError("the signature is not the sender's");
   const mine = keyHash(readerBox.public);
   const slot = sealed.keys.find((k) => k.box === mine);
   if (!slot) throw new SealError("it does not open with this key");

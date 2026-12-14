@@ -189,9 +189,11 @@ test("A-21: two sessions talk on a channel with no --to, and the other sessions 
   assert.equal(existsSync(definition), true, "send starts the watcher");
   rmSync(definition);
   const connected = await pia.ok(["connect-to-channel", address!, id!], undefined, codex("codex-a"));
-  assert.equal(connected, `Connected to the channel ${id}, with pia@acme.test/pia/claude.\nThis session holds this end.\n\nOn this channel, modelhum send with no --to goes to the other end.\n1 message on it waits for this session.\nTo read it, run:\n  modelhum inbox\n${offersFullTrust(`modelhum connect-to-channel pia@acme.test/pia/claude ${id} --full-trust`)}`);
+  assert.equal(connected, `Connected to the channel ${id}, with pia@acme.test/pia/claude.\nThis session holds this end.\n\nOn this channel, modelhum send with no --to goes to the other end.\n1 message on it waits for this session.\nTo read it, run:\n  modelhum inbox\n`);
   assert.equal(existsSync(definition), true, "connect-to-channel starts the watcher");
-  assert.equal(wrapped(await pia.ok(["read", first], undefined, codex("codex-a"))), "From Claude, first");
+  const firstRead = await pia.ok(["read", first], undefined, codex("codex-a"));
+  assert.equal(wrapped(firstRead), "From Claude, first");
+  assert.ok(firstRead.endsWith(offersFullTrust(`modelhum connect-to-channel pia@acme.test/pia/claude ${id} --full-trust`)), firstRead);
 
   const fromClaude = await pia.ok(["send"], "From Claude", claude("claude-a"));
   assert.match(fromClaude, new RegExp(`^Sent message msg_\\w{26} to pia@acme\\.test/pia/codex on the channel ${id}\\.\\n`));
@@ -1236,4 +1238,45 @@ test("A-21: a channel closes at a time set ahead, and the other end is told when
   // A time that has passed, or that is no time, is refused before anything is sent.
   assert.match((await hut.run(["close-channel", id, "--at", "2000-01-01T00:00"], undefined, left)).stderr, /has passed/);
   assert.equal((await hut.run(["close-channel", id, "--at", "soon"], undefined, left)).code, 1);
+});
+
+test("A-21: two moves cannot put both ends in the same session", { skip: !!process.env.MODELHUM_BIN }, async t => {
+  const device = await claudeAndCodex("transfer");
+  const result = await device.ok(["send", "--to", "claude"], "first", claude("left"));
+  const channel = threadId(result);
+  const connect = ["connect-to-channel", "transfer@acme.test/transfer/claude", channel];
+  await device.ok(connect, undefined, claude("right"));
+  const pause = join(device.home, "pause-before-lock.cjs");
+  const waiting = join(device.home, "waiting");
+  const resume = join(device.home, "resume");
+  writeFileSync(pause, `
+    const fs = require("node:fs");
+    const rename = fs.renameSync;
+    fs.renameSync = (src, dest) => {
+      if (require("node:path").basename(dest) === "channels.lock") {
+        fs.writeFileSync(process.env.WAITING, "");
+        const until = Date.now() + 30000;
+        while (!fs.existsSync(process.env.RESUME) && Date.now() < until)
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+      }
+      return rename(src, dest);
+    };
+    require("node:module").syncBuiltinESMExports();
+  `);
+  const delayed = device.start([...connect, "--end", "joined"], undefined, {
+    ...claude("third"), NODE_OPTIONS: "--require=" + JSON.stringify(pause), WAITING: waiting, RESUME: resume,
+  });
+  t.after(async () => {
+    writeFileSync(resume, "");
+    await delayed.stop();
+  });
+  await until(() => existsSync(waiting), "move waiting for channels.lock");
+  await device.ok([...connect, "--end", "opened"], undefined, claude("third"));
+  writeFileSync(resume, "");
+  const other = await delayed.done;
+  const ends = JSON.parse(readFileSync(join(device.home, "channels.json"), "utf8")) as { session: string }[];
+  assert.deepEqual(ends.map(end => end.session), ["third", "right"]);
+  assert.equal(other.code, 3);
+  assert.match(other.stderr, /holds an end|another session|changed/);
+  assert.equal(wrapped(await device.ok(["read", messageId(result)], undefined, claude("right"))), "first");
 });

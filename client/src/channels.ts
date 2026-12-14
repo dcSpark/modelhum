@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
+import { currentPins, MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { idTime, isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./seal.ts";
-import { FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
+import { FULL_ADDRESS, fullAddress, harness, home, markedBy, updateSetupFile, writeAtomic, Exit, EXIT, type Config, type MessageInfo } from "./lib.ts";
 import type { RoomMode } from "./rooms.ts";
-import { emailOf, sameKeys } from "./trust.ts";
+import { emailOf, isMatched, sameKeys } from "./trust.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
 export interface RoomState {
@@ -42,8 +42,6 @@ export interface ChannelEnd {
   seat?: string;
   room?: RoomState;
 }
-
-const SENT_KEPT_MS = 31 * 24 * 60 * 60 * 1000;
 
 export const SESSION_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
@@ -172,34 +170,48 @@ export function loadOpened(): OpenedHere[] {
   }
 }
 
-/** Keeps the other end of a channel that a terminal opened, for as long as the relay keeps its messages and a day more. */
+/** The verified destination belongs to the channel even after the relay stops listing it. */
 export function noteOpened(config: Config, sent: { id: string; thread: string; to: string; peerKeys: PublicKeys }): Promise<void> {
-  return withLock(join(home(), "opened.lock"), () => {
-    const oldest = Date.now() - SENT_KEPT_MS;
+  return updateSetupFile(config, join(home(), "opened.lock"), () => {
     const kept = loadOpened().filter(
-      (o) => o.at > oldest && !(o.channel === sent.thread && o.owner === config.keys.sign.public),
+      (o) => !(o.channel === sent.thread && o.owner === config.keys.sign.public),
     );
     kept.push({ channel: sent.thread, owner: config.keys.sign.public, peer: sent.to, peerKeys: sent.peerKeys, last: sent.id, at: Date.now() });
     writeAtomic(openedFile(), `${JSON.stringify(kept, null, 2)}\n`);
-  }, true);
+  });
 }
 
-export function updateEnds<T>(change: (ends: ChannelEnd[], pending: PendingJoin[]) => T): Promise<T> {
-  return withLock(join(home(), "channels.lock"), () => {
+function checkSeatChanges(ends: ChannelEnd[], before: Map<ChannelEnd, string | null>): void {
+  for (const end of ends) {
+    if (before.get(end) === end.session) continue;
+    for (const other of ends) {
+      if (other === end || other.channel !== end.channel || other.owner !== end.owner) continue;
+      if (other.session === null || end.session === null || other.session === end.session) {
+        throw new Exit(EXIT.refused, "This session already holds an end of the channel or has no session ID.\nConnect from another session with its own ID.");
+      }
+    }
+  }
+}
+
+export function updateEnds<T>(config: Config, change: (ends: ChannelEnd[], pending: PendingJoin[]) => T): Promise<T> {
+  return updateSetupFile(config, join(home(), "channels.lock"), () => {
     const ends = loadEnds();
     const joins = rawEnds().filter(isPendingJoin);
+    const before = new Map(ends.map(end => [end, end.session] as const));
     const result = change(ends, joins);
-    const oldest = Date.now() - SENT_KEPT_MS;
+    checkSeatChanges(ends, before);
+    const oldest = Date.now() - 31 * 86_400_000;
     for (const end of ends) {
-      end.sent = end.sent.filter((id) => idTime(id) > oldest);
-      if (end.connectionId && !end.sent.includes(end.connectionId)) delete end.connectionId;
-      if (end.closingIds) end.closingIds = end.closingIds.filter((id) => idTime(id) > oldest);
+      // A self-channel still needs sender attribution if its peer replays an old message.
+      if (end.peerKeys && end.peerKeys.sign !== end.owner) {
+        end.sent = end.sent.filter(id => idTime(id) > oldest);
+      }
     }
     // A pending join stays until its agent takes the joined end of its channel. On a channel to itself, the end that opened it is the agent's too.
     const pending = joins.filter((join) => !ends.some((end) => end.channel === join.channel && end.owner === join.owner && end.role === "joined"));
     writeAtomic(endsFile(), `${JSON.stringify([...ends, ...pending], null, 2)}\n`);
     return result;
-  }, true);
+  });
 }
 
 const ownsEnd = (end: ChannelEnd, config: Config) => end.owner === config.keys.sign.public;
@@ -256,12 +268,18 @@ export const samePerson = (address: string, config: Config): boolean => emailOf(
 
 export const fullTrust = (end: ChannelEnd, config: Config): boolean => end.trust === "full" && (end.peer === null || samePerson(end.peer, config));
 
+const matchedPeer = (end: ChannelEnd, config: Config, signer?: PublicKeys): boolean =>
+  end.peerKeys !== undefined && (signer === undefined || sameKeys(end.peerKeys, signer)) && isMatched(currentPins(), config.email, end.peerKeys);
+
+export const verifiedDirectTrust = (end: ChannelEnd, config: Config): boolean =>
+  fullTrust(end, config) && (end.peer === null || matchedPeer(end, config));
+
 export const connectLine = (address: string, channel: string, opts: { end?: "opened" | "joined"; fullTrust?: boolean } = {}): string =>
   `${COMMAND} connect-to-channel ${address} ${channel}${opts.end === undefined ? "" : ` --end ${opts.end}`}${opts.fullTrust ? " --full-trust" : ""}`;
 
-/** The line that gives a 2-agent end full trust, run in the session that holds it, or null when its other end is no agent of the same person or it has full trust. */
-export const fullTrustLine = (end: ChannelEnd, config: Config): string | null =>
-  end.trust === "full" || end.room !== undefined || end.peer === null || !samePerson(end.peer, config)
+/** Offer full trust only for a verified direct peer on the same account. */
+export const fullTrustLine = (end: ChannelEnd, config: Config, signer?: PublicKeys): string | null =>
+  end.trust === "full" || end.room !== undefined || end.peer === null || !samePerson(end.peer, config) || !matchedPeer(end, config, signer)
     ? null
     : connectLine(end.peer, end.channel, { end: toItself(end, config) ? (end.role ?? "opened") : undefined, fullTrust: true });
 
@@ -304,16 +322,17 @@ export async function learn(config: Config, messages: Heard[]): Promise<void> {
     }
     return changed;
   };
-  if (apply(loadEnds())) await updateEnds(apply);
+  if (apply(loadEnds())) await updateEnds(config, apply);
 }
 
 export async function noteSent(config: Config, session: string | null, message: { id: string; thread: string; to: string; peerKeys: PublicKeys; closing?: boolean }): Promise<void> {
   if (endsOf(loadEnds(), message.thread, config).length === 0) return;
   const at = Date.now();
-  await updateEnds((ends) => {
-    const here = endFor(ends, message.thread, config, session);
+  await updateEnds(config, (ends) => {
+    const original = endsOf(ends, message.thread, config).find(end => end.sent.includes(message.id));
+    const here = original ?? endFor(ends, message.thread, config, session);
     if (here) {
-      here.sent.push(message.id);
+      if (!original) here.sent.push(message.id);
       if (message.closing) (here.closingIds ??= []).push(message.id);
     }
     for (const end of endsOf(ends, message.thread, config)) {
@@ -330,7 +349,7 @@ export async function noteSent(config: Config, session: string | null, message: 
 export async function notePeer(config: Config, thread: string, address: string, keys: PublicKeys): Promise<void> {
   const needsUpdate = (end: ChannelEnd) => !end.peerKeys || (sameKeys(end.peerKeys, keys) && end.peer !== address);
   if (!endsOf(loadEnds(), thread, config).some(needsUpdate)) return;
-  await updateEnds((ends) => {
+  await updateEnds(config, (ends) => {
     for (const end of endsOf(ends, thread, config).filter(needsUpdate)) Object.assign(end, { peer: address, peerKeys: keys });
   });
 }

@@ -594,7 +594,7 @@ export function answerWithin<T>(call: Promise<T>, ms: number): Promise<T> {
 export function outboxOn<A>(sql: Sql, carrier: Carrier<A>, { now = Date.now, wakeNoLaterThan = () => {} }: { now?: () => number; wakeNoLaterThan?: WakeNoLaterThan } = {}) {
   const running = new Map<string, Promise<void>>();
   const unanswered = new Map<string, number>();
-  const awaited = new Map<number, Set<{ call: string; answered(made: { answer: A }): void }>>();
+  const awaited = new Map<number, Set<{ owner: string; target: AccountId; call: string; answered(made: { answer: A }): void }>>();
 
   async function drained(owner: string, target: AccountId, upTo: number): Promise<boolean> {
     for (;;) {
@@ -611,12 +611,16 @@ export function outboxOn<A>(sql: Sql, carrier: Carrier<A>, { now = Date.now, wak
       // Cleanup can remove an entry while an attempt carries it, and SQLite then gives its seq to the next
       // entry, as seq has no AUTOINCREMENT (https://www.sqlite.org/autoinc.html). The answer is for this call only.
       const stillQueued = sql.tx(() => {
-        if (sql.all<{ call: string }>("SELECT call FROM outbox WHERE owner = ? AND seq = ?", owner, entry.seq)[0]?.call !== row.call) return false;
+        if (sql.all<{ call: string }>("SELECT call FROM outbox WHERE owner = ? AND target = ? AND seq = ?", owner, target, entry.seq)[0]?.call !== row.call) return false;
         carrier.settle(owner, entry, answer);
-        sql.run("DELETE FROM outbox WHERE owner = ? AND seq = ?", owner, entry.seq);
+        sql.run("DELETE FROM outbox WHERE owner = ? AND target = ? AND seq = ?", owner, target, entry.seq);
         return true;
       });
-      if (stillQueued) for (const caller of awaited.get(entry.seq) ?? []) if (caller.call === row.call) caller.answered({ answer });
+      if (stillQueued) {
+        for (const caller of awaited.get(entry.seq) ?? []) {
+          if (caller.owner === owner && caller.target === target && caller.call === row.call) caller.answered({ answer });
+        }
+      }
     }
   }
 
@@ -655,7 +659,7 @@ export function outboxOn<A>(sql: Sql, carrier: Carrier<A>, { now = Date.now, wak
     async answerTo(owner: string, entry: OutboxEntry): Promise<{ answer: A } | null> {
       let made: { answer: A } | null = null;
       const returned = Promise.withResolvers<void>();
-      const caller = { call: JSON.stringify(entry.call), answered: (answer: { answer: A }) => ((made = answer), returned.resolve()) };
+      const caller = { owner, target: entry.target, call: JSON.stringify(entry.call), answered: (answer: { answer: A }) => ((made = answer), returned.resolve()) };
       const callers = awaited.get(entry.seq) ?? new Set();
       awaited.set(entry.seq, callers.add(caller));
       try {

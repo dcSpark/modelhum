@@ -14,6 +14,7 @@
 // proves to the joining computer that it approved with a signature of the keys that FP names.
 // The joining computer checks FP before sealing the request and HMAC for the inviting agent.
 
+import { FULL_ADDRESS as FULL } from "./wire-format.ts";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { hpkeSeal, hpkeOpen, isPublicKeys, SealError, signatureHolds, isBoxKey, isSignature, isSignKey, signWith, type AgentKeys, type PublicKeys } from "./seal.ts";
 import { sameKeys, type Pin, type Pins } from "./trust.ts";
@@ -268,7 +269,6 @@ export type ApprovalCheck =
     }
   | { ok: false; why: ApprovalRefusal };
 
-const FULL = /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?){2}$/;
 const text = (v: unknown): v is string => typeof v === "string";
 const known = (v: unknown): v is KnownAgent => {
   const a = v as Partial<KnownAgent> | null;

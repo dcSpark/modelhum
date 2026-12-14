@@ -319,16 +319,25 @@ test("A-23: an AI approves a computer only with the key code that the computer i
   const { id } = await waitingJoin(home);
   const anAi = claude("an-ai");
 
+  const plain = await home.ok(["agents", "joins"], undefined, anAi);
+  const listed = JSON.parse(await home.ok(["agents", "joins", "--json"], undefined, anAi)) as {
+    joins: { id: string; keyCode: string | null; verified: boolean }[];
+  };
   const noCode = await home.run(["agents", "approve", id], undefined, anAi);
   assert.equal(noCode.code, 3);
   assert.match(noCode.stderr, /an AI approves a computer only with the key code that the computer itself printed when it asked to join\./);
   const wrongCode = await home.run(["agents", "approve", id, "--key-code", "0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"], undefined, anAi);
   assert.equal(wrongCode.code, 3);
-  assert.match(wrongCode.stderr, /That is not the code that you were shown\.\nNothing was approved\./);
+  assert.match(wrongCode.stderr, /The key code does not match request .*\.\nNothing was approved\./);
 
   const printed = await until(() => /The key code of this computer is (\d{4}(?: \d{4}){9})\./.exec(asking.output().stdout)?.[1], "the key code that the joining computer prints");
   assert.match(await home.ok(["agents", "approve", id, "--key-code", printed], undefined, anAi), /^Approved mira@acme\.test\/mira-away\//);
   assert.equal((await asking.done).code, 0);
+  assert.equal(plain.includes(printed), false);
+  assert.equal(wrongCode.stderr.includes(printed), false);
+  assert.equal(listed.joins[0]?.id, id);
+  assert.equal(listed.joins[0]?.verified, true);
+  assert.equal(listed.joins[0]?.keyCode, null);
 });
 
 test("A-23: closing the channel cancels a request before the watcher starts the program", { skip }, async () => {
@@ -343,15 +352,18 @@ test("A-23: closing the channel cancels a request before the watcher starts the 
   assert.ok(!existsSync(away.notifications) || !/new message/.test(readFileSync(away.notifications, "utf8")));
 });
 
-for (const scenario of ["cancel", "claimed", "running", "hourly"] as const) {
+const invalidated = ["disabled", "narrowed", "different", "expired", "forgotten", "reset"] as const;
+for (const scenario of ["cancel", "claimed", "running", "hourly", ...invalidated] as const) {
   test(`A-23: ${scenario} while a remote launch is pending`, { skip: skip || !!process.env.MODELHUM_BIN }, async () => {
-    const { home, away } = await twoMachines(scenario);
+    const { home, away, email } = await twoMachines(scenario);
+    const revoke = invalidated.some(condition => condition === scenario);
+    if (scenario === "narrowed") await away.ok(["remote-sessions", "modes", "on"]);
     const bin = mkdtempSync(join(relay.root, "launch-"));
     const gate = join(bin, "paused");
     const program = join(bin, "codex");
     const trace = join(bin, "started");
     const pause = join(bin, "pause.cjs");
-    writeFileSync(program, '#!/bin/sh\ncat >> "$TRACE"\n' + (scenario === "hourly" ? "" : "exec sleep 60\n"), { mode: 0o755 });
+    writeFileSync(program, '#!/bin/sh\ncat >> "$TRACE"\n' + (scenario === "hourly" || revoke ? "" : "exec sleep 60\n"), { mode: 0o755 });
     writeFileSync(pause, `
       const cp = require("node:child_process");
       const fs = require("node:fs");
@@ -367,7 +379,13 @@ for (const scenario of ["cancel", "claimed", "running", "hourly"] as const) {
         const send = globalThis.fetch;
         globalThis.fetch = async (...args) => {
           const response = await send(...args);
-          if (response.ok && response.url.endsWith("/v1/channels/close")) pause();
+          if (response.ok && response.url.endsWith("/v1/channels/close")) {
+            pause();
+            if (process.env.EXPIRE) {
+              const now = Date.now;
+              Date.now = () => now() + 360000;
+            }
+          }
           return response;
         };
       } else {
@@ -383,7 +401,8 @@ for (const scenario of ["cancel", "claimed", "running", "hourly"] as const) {
     const session = claude("asks");
     const channels: string[] = [];
     const request = async () => {
-      const asked = await home.ok(["start-session-on-device", scenario + "-away", "--program", "codex", "--wait", "0"], undefined, session);
+      const mode = scenario === "narrowed" ? ["--mode", "danger-full-access"] : [];
+      const asked = await home.ok(["start-session-on-device", scenario + "-away", "--program", "codex", ...mode, "--wait", "0"], undefined, session);
       const channel = threadId(asked);
       channels.push(channel);
       return channel;
@@ -397,9 +416,18 @@ for (const scenario of ["cancel", "claimed", "running", "hourly"] as const) {
         await until(() => launched(id), "the previous launch");
       }
       const first = await request();
-      const watcher = away.start(["watch", "--once"], undefined, { ...env, GATE: gate, PROGRAM: program, PAUSE_AFTER_CLAIM: scenario === "claimed" ? "yes" : "no", NODE_OPTIONS: "--require=" + pause });
+      const watcher = away.start(["watch", "--once"], undefined, { ...env, GATE: gate, PROGRAM: program, PAUSE_AFTER_CLAIM: scenario === "claimed" || revoke ? "yes" : "no", EXPIRE: scenario === "expired" ? "yes" : "", NODE_OPTIONS: "--require=" + pause });
       await until(() => existsSync(gate), "the watcher to reach process creation");
-      if (scenario === "cancel") {
+      if (revoke) {
+        if (scenario === "disabled") await away.ok(["remote-sessions", "off"]);
+        if (scenario === "narrowed") await away.ok(["remote-sessions", "modes", "off"]);
+        if (scenario === "different") {
+          const result = await away.run(["contacts", "verify", email + "/" + scenario + "/claude", "--differ"]);
+          assert.match(result.stdout, /Recorded that the key code/);
+        }
+        if (scenario === "forgotten") writeFileSync(join(away.home, "started-sessions.json"), JSON.stringify({ answered: [], started: [] }));
+        if (scenario === "reset") await away.ok(["reset", "--local-only", "--yes"], undefined, { MODELHUM_SERVICE_DRY_RUN: "1" });
+      } else if (scenario === "cancel") {
         await home.ok(["close-channel", first], undefined, session);
       } else if (scenario === "claimed") {
         const close = await home.run(["close-channel", first], undefined, session);
@@ -412,6 +440,17 @@ for (const scenario of ["cancel", "claimed", "running", "hourly"] as const) {
       }
       writeFileSync(gate + ".go", "");
       const result = await watcher.done;
+      if (revoke) {
+        await sleep(180);
+        assert.equal(launched(first), false, "an invalidated launch ran");
+        const history = join(away.home, "started-sessions.json");
+        if (scenario === "reset") {
+          assert.equal(existsSync(history), false, "a stale worker recreated launch history");
+          assert.equal(existsSync(join(away.home, "watch.json")), false, "a stale worker recreated the previous account's inbox snapshot");
+        }
+        if (existsSync(history)) assert.deepEqual(JSON.parse(readFileSync(history, "utf8")).started, []);
+        return;
+      }
       assert.equal(result.code, 0, result.stderr);
       if (scenario === "cancel") {
         assert.doesNotMatch(await away.ok(["remote-sessions"]), new RegExp(first));
@@ -431,5 +470,27 @@ for (const scenario of ["cancel", "claimed", "running", "hourly"] as const) {
       writeFileSync(gate + ".go", "");
       for (const channel of channels) await away.run(["remote-sessions", "stop", channel]);
     }
+  });
+}
+
+for (const file of ["remote-sessions.json", "started-sessions.json"]) {
+  test("A-23: unreadable " + file + " leaves the remote request unstarted", { skip }, async () => {
+    const name = file === "remote-sessions.json" ? "badsettings" : "badrecords";
+    const { home, away } = await twoMachines(name);
+    const programs = standIns(away);
+    await home.ok(["start-session-on-device", name + "-away", "--program", "codex", "--wait", "0"], undefined, claude("asks"));
+    const state = join(away.home, file);
+    writeFileSync(state, "{");
+    await away.run(["watch", "--once"], undefined, programs.env);
+    await sleep(180);
+    assert.equal(existsSync(programs.log), false);
+    assert.equal(readFileSync(state, "utf8"), "{");
+    rmSync(state);
+    if (file === "remote-sessions.json") {
+      assert.match(await away.ok(["inbox"]), /msg_/);
+      await home.ok(["start-session-on-device", name + "-away", "--program", "codex", "--wait", "0"], undefined, claude("new"));
+    }
+    await away.ok(["watch", "--once"], undefined, programs.env);
+    assert.match(await programs.started(), /command: codex/);
   });
 }

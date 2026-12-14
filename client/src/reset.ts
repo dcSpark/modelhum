@@ -22,9 +22,10 @@
 // By default, an unreachable relay changes nothing, and neither does one without sign-in when
 // these are all of the person's agents, because then nobody could use the person's email again.
 
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { api, Exit, EXIT, flag, home, loadStored, locked, only, out, RelayError, type Args, type Stored } from "./lib.ts";
+import { api, configPath, Exit, EXIT, flag, home, loadStored, locked, only, out, RelayError, withLock, withSetupState, writeAtomic, type Args, type Stored } from "./lib.ts";
+import { remoteSessions } from "./start-session.ts";
 import { serviceInstalled, stopService } from "./notices.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
@@ -33,7 +34,7 @@ import { COMMAND, FLAVOR } from "./flavor.ts";
  * client in bin, the app, the skill, and the logs. config.lock goes with the lock that this
  * command holds.
  */
-const SETUP_STATE = ["config.json", "keys.json", "channels.json", "channels.lock", "opened.json", "opened.lock", "room-watermarks.json", "room-watermarks.lock", "link.json", "invites.json", "answered.json", "join.json", "watch.json", "relay-check.json", "active-session", "sessions", "deleted.json", "deleted.lock"];
+const SETUP_STATE = ["config.json", "started-sessions.json", "keys.json", "channels.json", "opened.json", "room-watermarks.json", "link.json", "invites.json", "answered.json", "join.json", "watch.json", "relay-check.json", "active-session", "sessions", "deleted.json"];
 
 const WHAT = `${COMMAND} reset removes this machine's device and its agents from the relay.\nThis machine then forgets its agents, keys and channels.\nThe client and the ${FLAVOR.app} app stay.`;
 
@@ -95,6 +96,48 @@ async function removeDevices(stored: Stored, unlessKept: boolean): Promise<Remov
   return { relay: "removed", devices, kept: null };
 }
 
+// Replacing config.json retires the old keys. Until the last deletion,
+// even an older client sees a nonempty file with no usable identity.
+const ERASING = '{"resetPending":true}\n';
+
+function interrupted(): boolean {
+  try {
+    return statSync(configPath()).size === ERASING.length && readFileSync(configPath(), "utf8") === ERASING;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw new Exit(EXIT.refused, "Modelhum cannot check the local setup.\n\nCheck that this account can read the setup folder.");
+  }
+}
+
+function forgetSetup(): string[] {
+  const settings = join(home(), "remote-sessions.json");
+  const forgot = SETUP_STATE.filter((name) => existsSync(join(home(), name)));
+  if (forgot.length === 0 && !existsSync(settings)) return [];
+  writeAtomic(configPath(), ERASING);
+  if (existsSync(settings)) {
+    if (remoteSessions().on) forgot.unshift("remote-sessions.json");
+    else writeAtomic(settings, JSON.stringify({ off: true }));
+  }
+  for (const name of forgot) {
+    if (name !== "config.json") rmSync(join(home(), name), { recursive: true, force: true });
+  }
+  rmSync(configPath(), { force: true });
+  return forgot;
+}
+
+function finishLocalReset(): Promise<string[]> {
+  return withLock(join(home(), "remote-sessions.lock"), () =>
+    withLock(join(home(), "started-sessions.lock"), () => withSetupState(forgetSetup)),
+  );
+}
+
+export async function recoverReset(): Promise<void> {
+  if (!interrupted()) return;
+  await locked(async () => {
+    if (interrupted()) await finishLocalReset();
+  });
+}
+
 export async function reset(args: Args): Promise<void> {
   only(args, ["yes", "json", "unless-kept", "local-only"]);
   const localOnly = flag(args, "local-only") === "true";
@@ -117,8 +160,7 @@ export async function reset(args: Args): Promise<void> {
         : await removeDevices(stored, unlessKept);
     }
     const watcher = serviceInstalled() && stopService();
-    const forgot = SETUP_STATE.filter((name) => existsSync(join(home(), name)));
-    for (const name of forgot) rmSync(join(home(), name), { recursive: true, force: true });
+    const forgot = await finishLocalReset();
     return { relay: removal?.relay ?? "none", devices: removal?.devices ?? [], kept: removal?.kept ?? null, watcher, forgot };
   });
 

@@ -243,3 +243,56 @@ test("A-22: with sign-in, reset goes on when the relay keeps this machine's only
   assert.deepEqual([gone.relay, gone.devices, gone.kept], ["gone", [], null]);
   assert.equal(existsSync(join(kai.home, "config.json")), false);
 });
+
+test("A-22: reset clears session history and wider permissions without enabling remote starts", async () => {
+  for (const off of [true, false]) {
+    const here = machine(off ? "disabled" : "enabled");
+    await here.ok(["setup", "--email", (off ? "disabled" : "enabled") + "@tidy.test"]);
+    const settings = join(here.home, "remote-sessions.json");
+    const history = join(here.home, "started-sessions.json");
+    writeFileSync(settings, JSON.stringify({ off, modes: true }));
+    writeFileSync(history, JSON.stringify({ answered: [{ id: "old", at: Date.now() }], started: [] }));
+    assert.equal((await here.run(["reset", "--local-only"])).code, 1);
+    assert.equal(JSON.parse(readFileSync(settings, "utf8")).modes, true);
+    assert.ok(existsSync(history));
+    await here.ok(["reset", "--yes", "--local-only"], undefined, dry);
+    assert.equal(existsSync(history), false);
+    if (off) assert.deepEqual(JSON.parse(readFileSync(settings, "utf8")), { off: true });
+    else assert.equal(existsSync(settings), false);
+  }
+});
+
+test("A-22: a reset interrupted after retiring its keys finishes before the next setup", { skip: !!process.env.MODELHUM_BIN }, async () => {
+  const here = machine("interrupted");
+  await here.ok(["setup", "--email", "before@tidy.test"]);
+  const sessions = join(here.home, "started-sessions.json");
+  const watch = join(here.home, "watch.json");
+  const marker = join(here.home, "snapshot-before-reset");
+  writeFileSync(sessions, '{"answered":[],"started":[]}');
+  writeFileSync(watch, '{"email":"before@tidy.test"}');
+  writeFileSync(join(here.home, "remote-sessions.json"), '{"off":true,"modes":true}');
+  const stop = join(here.home, "stop-reset.cjs");
+  writeFileSync(stop, [
+    'const fs = require("node:fs");',
+    'const remove = fs.rmSync;',
+    'fs.rmSync = function(file, opts) {',
+    '  if (file === process.env.STOP_AT) {',
+    '    fs.writeFileSync(process.env.STOP_MARKER, "interrupted");',
+    '    process.exit(79);',
+    '  }',
+    '  return remove(file, opts);',
+    '};',
+    'require("node:module").syncBuiltinESMExports();',
+  ].join("\n"));
+  const stopped = await here.run(["reset", "--yes", "--local-only"], undefined, {
+    ...dry, NODE_OPTIONS: '--require=' + JSON.stringify(stop), STOP_AT: sessions, STOP_MARKER: marker,
+  });
+  assert.equal(stopped.code, 79);
+  assert.equal(readFileSync(marker, "utf8"), "interrupted");
+  assert.ok(existsSync(watch));
+  await here.ok(["setup", "--email", "after@tidy.test"]);
+  assert.equal(here.config().email, "after@tidy.test");
+  assert.equal(existsSync(watch), false, "the new account inherited the old inbox");
+  assert.equal(existsSync(sessions), false, "the new account inherited the old starts");
+  assert.deepEqual(JSON.parse(readFileSync(join(here.home, "remote-sessions.json"), "utf8")), { off: true });
+});
