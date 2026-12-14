@@ -43,6 +43,11 @@ temporary directory. It holds no credentials and does not own the lock.
 
 [Coverage by rule](coverage.md) lists every numbered privacy and address rule, the applicable results and the remaining limits.
 
+[The byte-level model](wire/README.md) supplies a parsing and field binding
+proof for canonical client documents. [The directory model](directory/README.md)
+separates compliant service transitions from checks that endpoints can perform.
+[Observer bounds](limits/README.md) give the corresponding impossibilities.
+
 ## What to review first
 
 1. Read [Enabled and Run](Protocol.dfy) for the exact client checks and the actions an honest endpoint may take.
@@ -181,11 +186,11 @@ bash verification/check.sh
 ```
 
 The [workflow](../.github/workflows/dafny.yml) pins the archive checksum.
-The script compiles and verifies all Dafny files together. It disallows assumption
+The script verifies each proof family, then verifies and compiles the main trace model. It disallows assumption
 statements and verifier attributes. [vectors.py](vectors.py) calls the compiled
 Dafny policies. [replay.mjs](replay.mjs) compares 8,112 cases with the client,
 including the real invitation fingerprint check. These comparisons are finite.
-[mutations.py](mutations.py) weakens nine model rules in temporary copies and two TypeScript guards in memory. It requires the expected proof failures in all eleven cases. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
+[mutations.py](mutations.py) weakens fifteen proof conditions in temporary copies and four TypeScript expressions in memory. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
 
 Run one proof during development with
 

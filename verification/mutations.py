@@ -4,6 +4,12 @@ import subprocess
 import tempfile
 
 cases = [
+    ("Expiry", "(l.device == 0 || l.device == device)", "true", "ClaimEligibility"),
+    ("History", "case ReceiveList(_) => v", "case ReceiveList(ids) => if v.file.Corrupt? then v else v.(file:=HistoryFile(v.file.hidden*ids))", "NoRemoteExpiry"),
+    ("JoinOwnership", "if Owns(s,p) then Enrollment", "if s.configured.NoWork? then Enrollment", "EnrollmentStep"),
+    ("directory/Link", "Position(request,a.agent) > previous", "Position(request,a.agent) >= previous", "Subsequence"),
+    ("limits/Experiments", "issued := a.issued + {AtAddress", "seen := a.seen+[Clock(13)],issued := a.issued + {AtAddress", "FreshStatementPair"),
+    ("wire/Strings", "b == 34 || b == 92", "b == 34", "OneByte"),
     ("Locks", "CanRecover(k in s.exited)", "true", "LockStep"),
     ("Locks", "k in s.observed && s.marker == k then", "k in s.observed then", "LockStep"),
     ("Types", "expected.sign == offered.sign", "true", "RequestOrigin"),
@@ -26,7 +32,11 @@ for name, before, after, proof in cases:
         assert text.count(before) == 1, before
         changed = Path(tmp) / original.name
         changed.write_text(text.replace(before, after))
-        modules = ["Locks"] if name == "Locks" else core
+        modules = {
+            "Locks": ["Locks"], "Expiry": ["Types", "Expiry", "JoinCodec"] + [m for m in core if m != "Types"],
+            "History": [*core, "History"], "JoinOwnership": [*core, "JoinCodec", "JoinOwnership"],
+            "directory/Link": [name], "limits/Experiments": ["limits/Observation", name], "wire/Strings": [name],
+        }.get(name, core)
         assert name in modules
         files = [str(changed) if f == name else f + ".dfy" for f in modules]
         result = subprocess.run(
@@ -61,3 +71,23 @@ with tempfile.TemporaryDirectory() as tmp:
         if f"Changed.dfy({line},0): Error: a postcondition could not be proved" not in check.stdout:
             raise SystemExit(check.stdout)
         print(f"{name} rejected TypeScript mutation", flush=True)
+
+# One mutation drops the encryption key from the MAC and a second makes
+# the approval encode the agent twice. Require both non-injectivity failures.
+with tempfile.TemporaryDirectory() as tmp:
+    source = subprocess.check_output(["node", "wire/source.mjs", "--negative"], text=True)
+    changed = Path(tmp) / "WireChanged.dfy"
+    changed.write_text(source)
+    check = subprocess.run(
+        ["dafny", "verify", "--cores", "2", "--verification-time-limit", "30",
+         "--filter-position=WireChanged.dfy", *sorted(Path("wire").glob("*.dfy")), str(changed)],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    if check.returncode != 4 or "2 errors" not in check.stdout or "timed out" in check.stdout:
+        raise SystemExit(check.stdout)
+    for name in ("KeyDocUnique", "ApprovalDocUnique"):
+        pos = source.index("lemma " + name + "(")
+        line = source.count("\n", 0, source.index("{", pos)) + 1
+        if f"WireChanged.dfy({line},0): Error: a postcondition could not be proved" not in check.stdout:
+            raise SystemExit(check.stdout)
+        print(f"{name} rejected a TypeScript field substitution", flush=True)

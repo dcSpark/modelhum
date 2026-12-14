@@ -1,0 +1,34 @@
+# Signed bytes
+
+The input to a cryptographic operation is a byte sequence. A proof about
+the record that produced those bytes requires a unique decoding result.
+[JsonRoundTrip](RoundTrip.dfy) checks a total decoder on canonical emissions
+at arbitrary depth, including objects, arrays and quoted strings. It returns
+the original tree and the exact unconsumed suffix. [UniqueDocument](RoundTrip.dfy)
+then derives injectivity. The suffix can be empty or a structural boundary
+such as a comma, closing bracket or padding space.
+
+[Strings](Strings.dfy) works on UTF-8 octets, with unpaired UTF-16 surrogates
+represented separately until escaping. It checks the short escapes, four-digit
+hex escapes, quote and backslash handling. Field order, the conversion of
+well-formed Unicode to UTF-8, the spelling of normalized primitive JSON values
+and the parser's semantics on valid canonical strings are the host interface.
+The reference reader is for emitted documents. No proof relies on how it
+treats arbitrary malformed input.
+
+[The generator](source.mjs) reads TypeScript object literals and projects their
+actual expressions into ordered Dafny fields. It checks the dimensions from
+the cryptographic module and the use of the two distinct HPKE contexts.
+[WireAgreement](Pairing.dfy) uses the generated projections to recover
+agreement on the route, program, applicant keys, account, name, request ID and
+the complete roster. The premise is equality of the byte inputs for each
+operation. It is the bridge from the ideal tag or signature origin result.
+[PaddingDoesNotMerge](Pairing.dfy) checks the fixed-size join document.
+[FixedPairInput](Pairing.dfy) proves there is only one split of a fingerprint
+input at the configured public key lengths.
+
+All these results require binding authenticators. No finite hash, fingerprint
+or sequence of displayed digits is mathematically collision-free. Their
+resistance to a feasible attacker is an assumption. Replacing the encryption
+key with the signing key or substituting an agent name for the device in the
+TypeScript input must break two independent uniqueness proofs in CI.
