@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+export HOME="$scratch" MODELHUM_HOME="$scratch/modelhum" HANDOFF_HOME="$scratch/handoff"
+export MODELHUM_SENTRY_DSN=off MODELHUM_AUTO_UPDATE=off DOTNET_CLI_TELEMETRY_OPTOUT=1
+unset MODELHUM_APP_TESTS HANDOFF_APP_TESTS MODELHUM_RELAY MODELHUM_TEST_RELAY MODELHUM_BIN
+case "$(dafny --version)" in
+  4.11.0|4.11.0+*) ;;
+  *) echo 'Install Dafny 4.11.0 to run the protocol proofs.' >&2; exit 1 ;;
+esac
+if grep -En '(^|[^[:alnum:]_])(assume|expect|include|extern|axiom|admit)([^[:alnum:]_]|$)|\{[[:space:]]*:' *.dfy; then
+  echo 'Review the proof. Assumptions, includes and verifier attributes are prohibited.' >&2
+  exit 1
+fi
+dafny build --cores 2 --verification-time-limit 30 -t:py -o "$scratch/model" *.dfy
+PYTHONPATH="$scratch/model-py" python3 vectors.py | node replay.mjs
+python3 mutations.py
+cd ..
+node --test test/join.test.ts test/trust.test.ts test/rooms-core.test.ts test/seal.test.ts
