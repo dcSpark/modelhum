@@ -1002,3 +1002,53 @@ function checkReservation() {
   assert(variable(connection,"intent").end < commit.pos);
 }
 checkReservation();
+
+function checkGroupAuthority() {
+  const verify = fn(roomPolicy,"verifyInviteGrant");
+  const issuer = variable(verify,"issuerEntries");
+  assert.equal(issuer.expression.getText(),"atMembership.members.filter");
+  boolCheck("Issuer",issuer.arguments[0].body,{
+    signer:"m.sign === b.bySign", address:"m.address.toLowerCase() === b.by.toLowerCase()",
+  },"signer && address");
+  const gate = nested(verify, n=>ts.isIfStatement(n) && n.expression.getText().includes("b.autoEmail.toLowerCase()"),
+    "grant email scope");
+  boolCheck("GrantEmail",gate.expression,{
+    hasEmail:'b.autoEmail !== ""', different:'b.autoEmail.toLowerCase() !== emailOf(b.by).toLowerCase()',
+  },"hasEmail && different");
+  assert.equal(gate.thenStatement.getText(),"return false;");
+  const policy = nested(verify,n=>ts.isIfStatement(n) &&
+    n.expression.getText() === 'atMembership.policy.whoCanInvite === "admins"',"invite policy");
+  assert.equal(policy.elseStatement.expression.getText(),'atMembership.policy.whoCanInvite === "any_member"');
+  const rules = [policy.thenStatement,policy.elseStatement.thenStatement].map(branch=>{
+    const test = only([...branch.statements],"reject role");
+    assert.equal(test.thenStatement.getText(),"return false;");
+    return lower(test.expression,{"isAdmin":"admin",'b.role !== "member"':"!member"});
+  });
+  prove("IssuerRole","openGate: bool, admin: bool, member: bool",
+    "!(if openGate then " + rules[1] + " else " + rules[0] + ")", "admin || (openGate && member)");
+  assert.equal(verify.statements.at(-1).getText(),
+    'return signatureHolds(b.bySign, Buffer.from(canonical(b), "utf8"), grant.signature);');
+  const check = fn(roomPolicy,"verifyMembershipChain");
+  const permission = nested(check,n=>ts.isVariableDeclaration(n) && n.name.getText() === "allowed","close authority");
+  prove("CloseAuthority","admin: bool, member: bool, seats: nat",lower(permission.initializer,{
+    "isAdminSign(prior.members, body.actorSign)":"admin", "isMemberSign(prior.members, body.actorSign)":"member",
+    "prior.members.length":"seats",
+  }),"admin || (seats <= 2 && member)");
+  const admission = fn(rooms,"approveRoomJoin");
+  const assigned = nested(admission,n=>ts.isVariableDeclaration(n) && n.name.getText() === "added","selected seat");
+  assert.deepEqual(assigned.initializer.properties.map(n=>n.getText()),[
+    "address: req.body.address","sign: req.body.sign","box: req.body.box","role: grant.body.role",
+    "introducedBy: me","...(req.body.seat ? { seat: req.body.seat } : {})",
+  ]);
+  const entry = assigned.parent.parent.parent;
+  assert.equal(variable(entry,"req").getText(),"requests.find((r) => r.id === reqId)");
+  assert.equal(variable(entry,"grant").getText(),"requestGrant(verified, req)");
+  assert.equal(variable(entry,"membership").getText(),"signMembership(body, config.keys)");
+  const inputs = variable(entry,"body").properties.map(n=>n.getText());
+  assert(inputs.includes("members: sortMembers([...verified.current.members, added])"));
+  assert(inputs.includes("prevHash: verified.hash"));
+  assert(inputs.includes("epoch: verified.current.epoch + 1"));
+  assert.equal(fn(rooms,"isAdminOf").statements[0].getText(),
+    'return current.members.some((m) => hasOwnKeys(m, config) && m.role === "admin");');
+}
+checkGroupAuthority();

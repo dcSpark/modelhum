@@ -10,6 +10,11 @@ const parse = name => {
       code = code.replace(from,to);
     }
   }
+  if (name === "room-client" && process.argv[2] === "--negative") {
+    const original = "    sign: config.keys.sign.public,\n    box: config.keys.box.public,\n    at: atOf(Date.now()),";
+    assert.equal(code.split(original).length,2);
+    code = code.replace(original,original.replace("box: config.keys.box.public","box: config.keys.sign.public"));
+  }
   const source = ts.createSourceFile(name+".ts",code,ts.ScriptTarget.Latest,true);
   assert.equal(source.parseDiagnostics.length,0);
   return source;
@@ -54,7 +59,7 @@ assert.equal(variable(join,"signApproval").body.getText(),'signWith(keys, Buffer
 
 // Derive the ordered byte fields from the actual TypeScript constructors.
 // Each source expression is lowered to the corresponding normalized input.
-function project(name,type,obj,bindings,valid=[],unique=[]) {
+function project(name,type,obj,bindings,valid=[],unique=[],conditions="") {
   const shape = [];
   for (const key of [...obj.keys()].sort()) {
     const node = obj.get(key);
@@ -72,7 +77,7 @@ function project(name,type,obj,bindings,valid=[],unique=[]) {
   const fields = name + "Fields";
   output("ghost function " + fields + "(x: "+type+"): seq<(Bytes,Value)> {\n  [" + shape.join(",\n   ") + "]\n}");
   output("ghost function "+name+"(x: "+type+"): Value { Object(Members("+fields+"(x))) }");
-  output("lemma "+name+"Valid(x: "+type+")\n  ensures WellFormed("+name+"(x))\n{");
+  output("lemma "+name+"Valid(x: "+type+")\n"+conditions+"  ensures WellFormed("+name+"(x))\n{");
   valid.forEach(s => output("  " + s));
   output("  var xs := "+fields+"(x);");
   output("  forall pair | pair in xs ensures WellFormed(pair.1) {");
@@ -189,3 +194,19 @@ for (const n of ["signMembership","signInviteGrant","signRoomJoinRequest"]) {
 for (const [functionName,kind] of [["verifyMembershipChain","room-membership"],["verifyInviteGrant","room-invite"],["verifyRoomJoinRequest","room-join-request"]]) {
   assert(fn(rooms,functionName).getText().includes('.kind !== "' + kind + '"'));
 }
+
+const roomClient = parse("room-client");
+const invitation = record(variable(fn(roomClient,"inviteToRoom"),"grantBody"));
+const petition = record(variable(fn(roomClient,"joinRoomWithSeed"),"reqBody"));
+project("GrantDoc","RoomInvite",invitation,{
+  roomId:"Text(x.room)", "inv.public":"Text(x.token)", me:"Text(x.issuer)",
+  "config.keys.sign.public":"Text(x.sign)", "config.email":"Text(x.account)", role:"Text(x.role)",
+  maxUses:"Atom(x.uses)", expiresAt:"Atom(x.deadline)", "atOf(Date.now())":"Text(x.issued)",
+},[],[],"  requires WellFormed(Atom(x.uses)) && WellFormed(Atom(x.deadline))\n");
+project("PetitionDoc","RoomRequest",petition,{
+  reqId:"Text(x.id)", roomId:"Text(x.room)", invitePub:"Text(x.token)", me:"Text(x.address)",
+  "config.keys.sign.public":"Text(x.sign)", "config.keys.box.public":"Text(x.box)",
+  "atOf(Date.now())":"Text(x.issued)",
+});
+assert.equal(variable(fn(roomClient,"inviteToRoom"),"invite").getText(),"signInviteGrant(grantBody, config.keys)");
+assert.equal(variable(fn(roomClient,"joinRoomWithSeed"),"request").getText(),"signRoomJoinRequest(reqBody, config.keys, seed)");

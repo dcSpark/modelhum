@@ -58,7 +58,7 @@ ghost predicate StepOfGroup(t: Trace, h: Chain, c: Change) {
     (c.action == Remove ==> AdminOf(a,c.actor) && c.subject !in c.roster) &&
     (c.action == Leave ==> c.subject.self == c.actor && c.subject !in c.roster) &&
     (c.action == Policy ==> AdminOf(a,c.actor) && a.roster == c.roster) &&
-    (c.action == Close ==> (AdminOf(a,c.actor) || (|a.roster| <= 2 && MemberOf(a,c.actor))))))
+    (c.action == Close ==> (AdminOf(a,c.actor) || (|a.roster| <= 2 && MemberSign(a,c.actor.keys.sign))))))
 }
 
 ghost predicate GroupSafe(t: Trace, h: Chain) {

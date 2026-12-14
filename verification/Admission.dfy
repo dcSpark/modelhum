@@ -16,9 +16,13 @@ ghost predicate CertifiedApplication(t: Trace, head: Change, g: Grant, r: JoinRo
   Learn(t,r.invite) == Signature(g.token,ApplyToRoom(q))
 }
 
+ghost predicate LocalAdmin(head: Change, p: Peer) {
+  exists e <- head.roster :: e.self.keys == p.keys && head.roster[e] == Admin
+}
+
 ghost predicate Selected(t: Trace, head: Change, s: Selection, g: Grant, r: JoinRow) {
   r.waiting && r.wireId == s.number && r.wireRoom == s.room &&
-  s.now < g.expires && CanPost(head.closes,s.now) && HasRole(head,s.approver,Admin) &&
+  s.now < g.expires && CanPost(head.closes,s.now) && LocalAdmin(head,s.approver) &&
   CertifiedApplication(t,head,g,r) && r.form.candidate !in head.roster
 }
 
@@ -138,6 +142,11 @@ lemma ApplicationExample() returns (t: Trace, h: Change, g: Grant, s: Selection,
   ensures Run(t) && Selected(t,h,s,g,r) && g.issuer.keys.sign.Local?
   ensures SignedAdmission(next,h,s,g,r.form) && MySeat(next,r.form.candidate)
   ensures ApplyToRoom(r.form) in t && GiveSeed(g.token,h.room,next.subject) in t
+  ensures |t| == 6 && t[2] == SignChange([],h) && h.action == Create && h.closes.Never?
+  ensures h.mode == Mention && HasRole(h,h.actor,Admin) && |h.roster| == 1
+  ensures forall e <- h.roster :: Genuine(e.self)
+  ensures Active(t,next.actor) && next.actor == h.actor && next.subject.self.addr.account != next.actor.addr.account
+  ensures next.closes == h.closes && SamePolicy(next,h)
 {
   var a := Peer(At(1,1,1),Keys(Local(1),Local(1)));
   var b := Peer(At(2,1,1),Keys(Local(2),Local(2)));

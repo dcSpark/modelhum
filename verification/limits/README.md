@@ -38,6 +38,13 @@ An honest private key comparison excludes the false-owner run.
 under which every retry occurs and no packet arrives. It covers requests,
 signatures, approvals and messages. No delivery fairness is required.
 
+[GroupIssuerLimit](GroupRoot.dfy) gives the new participant the address,
+room, public invitation key, signed grant and first signed membership. Only
+the owner of the issuer key differs. The secret in the line determines the
+public invitation key, but the relay also knows that public key. Neither
+an address nor that public key binds the grant to an independent issuer.
+An independent comparison rules out the second owner.
+
 ## Service effects
 
 [ServerLimit](Server.dfy) instantiates the same argument for each member of

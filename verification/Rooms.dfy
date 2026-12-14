@@ -10,6 +10,10 @@ ghost predicate MemberOf(c: Change, p: Peer) {
   exists x <- c.roster.Keys :: x.self == p
 }
 
+ghost predicate MemberSign(c: Change, k: Key) {
+  exists x <- c.roster.Keys :: x.self.keys.sign == k
+}
+
 ghost predicate AdminOf(c: Change, p: Peer) {
   exists x <- c.roster.Keys :: x.self.keys.sign == p.keys.sign && c.roster[x] == Admin
 }
@@ -71,7 +75,7 @@ ghost predicate DeltaPolicy(h: Chain, c: Change)
     case Leave => c.subject.self == c.actor && Removal(a,c)
     case Remove => admin && Removal(a,c)
     case Policy => admin && c.roster == a.roster
-    case Close => (admin || (|a.roster| <= 2 && MemberOf(a,c.actor))) &&
+    case Close => (admin || (|a.roster| <= 2 && MemberSign(a,c.actor.keys.sign))) &&
                   SamePolicy(a,c) && c.roster == a.roster
 }
 

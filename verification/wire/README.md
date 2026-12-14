@@ -27,6 +27,14 @@ operation. It is the bridge from the ideal tag or signature origin result.
 [FixedPairInput](Pairing.dfy) proves there is only one split of a fingerprint
 input at the configured public key lengths.
 
+[GroupAdmissionBytes](Invitation.dfy) checks canonical emissions of the
+group invitation and the external join request. The source reader derives
+the fields from the two TypeScript constructors. The invitation binds the
+issuer address and signing key, the role and limits. The request binds both
+applicant keys. Both documents name the same invitation key and room after
+verification. Numeric fields use the normalized JSON spelling of the number.
+The current external request omits the optional seat field.
+
 All these results require binding authenticators. No finite hash, fingerprint
 or sequence of displayed digits is mathematically collision-free. Their
 resistance to a feasible attacker is an assumption. Replacing the encryption

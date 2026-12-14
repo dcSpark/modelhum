@@ -40,6 +40,29 @@ have a different signed policy for that epoch. It can also read a message
 from a prior epoch after the roster changes. The origin trace attached to each
 signature serves as a proof witness. The receiver only sees the signed fields.
 
+**Membership authority.** [AnchoredGroup](RoomLimits.dfy) starts with the
+reader and peers whose keys it has independently checked. For any delivered
+chain, every subsequent seat has genuine keys if the authorized administrators
+follow the admission procedure and invitation secrets go only to honest
+applicants. [ReviewDiscipline](RoomAuthority.dfy) requires an approved request
+in the signing prefix when an administrator adds another agent. It is a
+condition on honest client behavior. [ReviewedExample](RoomLimits.dfy) proves
+the condition is achievable with two accounts. The proof checks the
+applicant, grant, selected ID, role, room and time before the signature.
+[IssuerKey](RoomAuthority.dfy) obtains the encryption key from the verified
+roster. The grant itself carries only the issuer address and signing key.
+A third member changes direct mode to mention mode. A policy change can
+route to a coordinator or the next agent in a pipeline. A non-admin can
+invite regular members under the open policy. In a two-party room a member
+can close the room. Leaving does not change the deadline.
+
+A group invitation alone does not authenticate the initial roster.
+[UnanchoredRoot](RoomLimits.dfy) gives a self-signed first epoch and grant
+for the same public invitation key. [GroupIssuerLimit](limits/GroupRoot.dfy)
+compares identical observations with different key owners. Neither example
+requires the relay to hold the invitation seed. This limit is distinct from
+device enrollment, which includes an independent fingerprint in the line.
+
 **Room notifications.** [The translator](groups/source.mjs) reads the control
 flow of the client wake decision. [Wake](groups/Wake.dfy) checks the result
 for every routing input and turn count. The model trusts the signed sender
@@ -295,7 +318,7 @@ The script verifies each proof family, then verifies and compiles the main trace
 statements and verifier attributes. [vectors.py](vectors.py) calls the compiled
 Dafny policies. [replay.mjs](replay.mjs) compares 8,112 cases with the client,
 including the real invitation fingerprint check. These comparisons are finite.
-[mutations.py](mutations.py) weakens eighteen proof conditions in temporary copies and eleven TypeScript expressions in memory. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
+[mutations.py](mutations.py) weakens eighteen proof conditions in temporary copies and twelve TypeScript expressions in memory. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
 
 Run one proof during development with
 

@@ -8,6 +8,7 @@ datatype Certificate =
   | Message(key: PublicKey, id: nat, channel: nat, destination: PublicKey)
   | Roster(key: PublicKey, room: nat, predecessor: nat, members: set<PublicKey>)
   | Approval(key: PublicKey, ticket: nat, joining: PublicKey)
+  | InviteGrant(key: PublicKey, room: nat, address: nat, publicToken: nat)
 datatype Query =
   Resolve | Poll | Status | Remove | Read | Invite | Default | Post | OpenLink
   | Enroll | RotateToken | Close | Upgrade | Room | History | Logout | Register
