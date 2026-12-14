@@ -132,7 +132,7 @@ async function printInbox(
   const messages = result.messages.filter((m) => seen(m) === "held" || seen(m) === "open");
   const roomMessages = rooms?.messages ?? [];
   const session = sessionHere();
-  if (session) await heardHere(session, [...messages.map((m) => m.id), ...roomMessages.map((m) => m.id)]);
+  if (session) await heardHere(config, session, [...messages.map((m) => m.id), ...roomMessages.map((m) => m.id)]);
   const { requests } = result;
   const total = messages.length + roomMessages.length;
   if (total === 0) out("No unread messages.");
@@ -747,7 +747,7 @@ async function send(args: Args): Promise<void> {
   }
   const toItself = sent.to.toLowerCase() === me;
   const alsoHeld = holds ? heldBy(loadEnds(), config, session).filter((e) => e.peer === sent.to) : [];
-  if (holds) await updateEnds((ends) => void ends.push({ channel: sent.thread, owner: config.keys.sign.public, session, folder: folderHere(), peer: null, last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
+  if (holds) await updateEnds(config, (ends) => void ends.push({ channel: sent.thread, owner: config.keys.sign.public, session, folder: folderHere(), peer: null, last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
   await noteSent(config, session, sent);
   if (!holds) await noteOpened(config, sent);
   out(`Sent message ${sent.id} to ${sent.to} on the channel ${sent.thread}.`);
@@ -932,7 +932,7 @@ async function createChannelHere(args: Args): Promise<void> {
   const full = flag(args, "full-trust") === "true";
 
   if (mode === undefined && maxTurns === undefined) {
-    await updateEnds((ends) => void ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: null, trust: full ? "full" : undefined, last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
+    await updateEnds(config, (ends) => void ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: null, trust: full ? "full" : undefined, last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
     out(`Opened the channel ${channel} for ${me}.\n${holding(config.agent, session)}\n`);
     out(`To connect another AI session to it, the person pastes this line into that session:\n  ${withInstallHint(config.relay, connectLine(me, channel, { fullTrust: full }))}`);
     out(full
@@ -944,7 +944,7 @@ async function createChannelHere(args: Args): Promise<void> {
 
   const chosenMode = mode ?? "mention";
   const { verified } = await ensureRoom(config, channel, undefined, { mode: chosenMode, maxTurns });
-  await updateEnds((ends) =>
+  await updateEnds(config, (ends) =>
     void ends.push({
       channel,
       owner: config.keys.sign.public,
@@ -1258,7 +1258,7 @@ async function closeChannel(args: Args): Promise<void> {
     } catch (e) {
       if (!(e instanceof RelayError && e.code === "no_such_channel")) throw e;
     }
-    await updateEnds((all) => {
+    await updateEnds(config, (all) => {
       for (let i = all.length - 1; i >= 0; i--) if (all[i]!.channel === channel && configs.some((c) => c.keys.sign.public === all[i]!.owner)) all.splice(i, 1);
     });
     return out(`Closed the channel ${channel}, which no other session had connected to.\nIts line connects no session now.`);
@@ -1369,7 +1369,7 @@ async function connectToChannel(args: Args): Promise<void> {
     }
     if (own.length > 1) {
       if (pick === undefined) return askWhichEnd(config, me, channel, own);
-      await updateEnds((ends) => void Object.assign(endsOf(ends, channel, config)[pick === "opened" ? 0 : 1]!, { session, folder: folderHere(), at: Date.now(), ...trusted }));
+      await updateEnds(config, (ends) => void Object.assign(endsOf(ends, channel, config)[pick === "opened" ? 0 : 1]!, { session, folder: folderHere(), at: Date.now(), ...trusted }));
       out(`Moved the end of the channel ${channel} that ${pick === "opened" ? "opened it" : "joined it"} to this session.\n${holding(config.agent, session)}${trustHere(config, channel, session)}`);
       out(`It talks with another session of this agent.\nIts waiting messages are now for this session.\n\nTo list them, run:\n  ${COMMAND} inbox`);
       return;
@@ -1381,7 +1381,7 @@ async function connectToChannel(args: Args): Promise<void> {
       throw new Exit(EXIT.refused, `the channel ${channel} is between ${me} and ${opener.peer ?? "an agent that has not written on it"}, but this line names ${me}.\nPaste the line into a session of the other agent.`);
     }
     // Another session can take the second end at the same time, so the lock decides which one does.
-    const taken = await updateEnds((ends) => {
+    const taken = await updateEnds(config, (ends) => {
       if (endsOf(ends, channel, config).length !== 1) return false;
       // An earlier client's join message is this end's own, so it is not for this end to read.
       ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: me, peerKeys: opener.peerKeys, ...trusted, last: opener.last, lastAt: opener.lastAt, at: Date.now(), sent: pendingJoins(config, channel), role: "joined" });
@@ -1394,7 +1394,7 @@ async function connectToChannel(args: Args): Promise<void> {
   }
   if (pick !== undefined) throw new Exit(EXIT.usage, onlyBetweenSessions);
   if (own.length > 1) throw new Exit(EXIT.refused, `the channel ${channel} is between two sessions of ${me}, but this line names ${other}.\nPaste the line into a session of the agent that it names.`);
-  const moved = await updateEnds((ends) => {
+  const moved = await updateEnds(config, (ends) => {
     const end = endsOf(ends, channel, config)[0];
     if (end) Object.assign(end, { session, folder: folderHere(), at: Date.now(), ...trusted });
     return end ? { ...end } : null;
@@ -1445,7 +1445,7 @@ async function joinChannel(args: Args, config: Config, channel: string, other: s
 }
 
 function reserveJoin(config: Config, channel: string, peer: string, session: string | null, trusted: Pick<ChannelEnd, "trust">): Promise<{ id: string; retry: boolean; session: string | null }> {
-  return updateEnds((_, pending) => {
+  return updateEnds(config, (_, pending) => {
     const before = pending.find((join) => join.channel === channel && join.owner === config.keys.sign.public);
     if (before) {
       if (before.peer !== peer) throw new Exit(EXIT.refused, `a connection to the channel ${channel} with ${before.peer} is on its way.\nTo finish it, run its line again.`);
@@ -1460,7 +1460,7 @@ function reserveJoin(config: Config, channel: string, peer: string, session: str
 
 /** Makes the end of a join message that went, or forgets the join when it did not. On a channel to itself, the end that opened it learns its other end too. */
 function finishJoin(config: Config, id: string, sent: { to: string; thread: string; peerKeys: PublicKeys } | null): Promise<void> {
-  return updateEnds((ends, pending) => {
+  return updateEnds(config, (ends, pending) => {
     const index = pending.findIndex((join) => join.last === id && join.owner === config.keys.sign.public);
     if (index < 0) return;
     const [join] = pending.splice(index, 1);
@@ -1528,7 +1528,7 @@ async function takeEnd(config: Config, channel: string, other: string, session: 
     return false;
   }
   // Another session can take this end at the same time, so the lock decides: the later one moves it.
-  await updateEnds((ends) => {
+  await updateEnds(config, (ends) => {
     const there = endsOf(ends, channel, config)[0];
     if (there) Object.assign(there, { session, folder: folderHere(), at: Date.now(), ...trusted });
     else ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: other, peerKeys: opened?.peerKeys, ...trusted, last: last.id, lastAt: last.at, at: Date.now(), sent: pendingJoins(config, channel), role: "joined" });
@@ -1950,7 +1950,7 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
       }
       throw e;
     }
-    await recordRoomWatermark(roomId, config.keys.sign.public, {
+    await recordRoomWatermark(roomId, config, {
       epoch: verified.current.epoch,
       epochHash: verified.hash,
       epochSeqs: order.epochSeqs,
@@ -2064,7 +2064,7 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
           autoTurns: turns,
         });
       }
-      if (session) await heardHere(session, [id]);
+      if (session) await heardHere(config, session, [id]);
       const replyCmd =
         verified.current.policy.mode === "pipeline"
           ? `${COMMAND} send --channel ${roomId} --next <target>`
@@ -2189,7 +2189,7 @@ async function read(args: Args): Promise<void> {
   if (incoming) {
     await api(config.relay, "POST", `/v1/messages/${encodeURIComponent(id)}/read`, { token: config.token });
     const session = sessionHere();
-    if (session) await heardHere(session, [id]);
+    if (session) await heardHere(config, session, [id]);
     if (shown.from !== fullAddress(config) || seen === "held") {
       const writer = opened.do === "show" ? (opened.other?.address ?? shown.from) : m.from.address;
       out(`\nTo reply${trusted === "full" ? "" : " after the person agrees"}, give the text on stdin to:\n  ${COMMAND} send --channel ${shown.thread}\nIt goes to the other end of the channel, ${writer}.`);

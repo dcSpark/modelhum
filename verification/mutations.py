@@ -64,6 +64,7 @@ source_tests = [
     ("wire", ["KeyDocUnique", "ApprovalDocUnique"]),
     ("groups", ["SourceWake"]),
     ("service", ["SourceReply"]),
+    ("authority", ["SourceRelease"]),
 ]
 for directory, claims in source_tests:
     root = Path(directory)

@@ -31,7 +31,7 @@ import {
   TITLE_CHARS,
   VERSION,
   whoAmI,
-  withLock,
+  updateSetupFile,
   writeAtomic,
   type Config,
 } from "./lib.ts";
@@ -314,7 +314,7 @@ export function loadRoomWatermark(roomId: string, ownerSign: string): RoomWaterm
 
 export async function recordRoomWatermark(
   roomId: string,
-  ownerSign: string,
+  config: Config,
   update: {
     epoch: number;
     epochHash: string;
@@ -324,9 +324,9 @@ export async function recordRoomWatermark(
     epochAtLastSeq?: number;
   },
 ): Promise<RoomWatermarkData> {
-  return withLock(watermarksLock(), () => {
+  return updateSetupFile(config, watermarksLock(), () => {
     const store = loadAllWatermarks();
-    const key = watermarkKey(roomId, ownerSign);
+    const key = watermarkKey(roomId, config.keys.sign.public);
     const prev = store[key] ?? {
       epoch: 0,
       epochHash: null,
@@ -400,7 +400,7 @@ async function recordMembership(config: Config, body: MembershipBody, res: Membe
       !Number.isSafeInteger(res.seq) || res.seq < body.epoch) {
     throw new Exit(EXIT.refused, "the relay reply does not match the signed membership change.\n\nCheck the member list before you try again.");
   }
-  await recordRoomWatermark(body.room, config.keys.sign.public, {
+  await recordRoomWatermark(body.room, config, {
     epoch: body.epoch,
     epochHash: membershipHash(body),
     epochSeqs: { [String(body.epoch)]: res.seq },
@@ -562,7 +562,7 @@ export async function fetchVerifiedRoom(
     }
   }
 
-  await withLock(watermarksLock(), () => {
+  await updateSetupFile(config, watermarksLock(), () => {
     const store = loadAllWatermarks();
     const key = watermarkKey(roomId, config.keys.sign.public);
     const prev = store[key] ?? null;
@@ -590,7 +590,7 @@ export async function fetchVerifiedRoom(
     (e) => e.room !== undefined && (e.room.epoch < checked.current.epoch || e.room.epochHash !== checked.hash),
   );
   if (needsEndHash) {
-    await updateEnds((ends) => {
+    await updateEnds(config, (ends) => {
       for (const e of endsOf(ends, roomId, config)) {
         if (e.room !== undefined && checked.current.epoch >= e.room.epoch) {
           e.room = {
@@ -761,7 +761,7 @@ export async function ensureRoom(
 ): Promise<{ verified: VerifiedRoom; promoted: boolean; created: boolean }> {
   const existing = await tryFetchVerifiedRoom(config, roomId);
   if (existing) {
-    await updateEnds((ends) => {
+    await updateEnds(config, (ends) => {
       for (const e of endsOf(ends, roomId, config)) {
         e.room = roomStateFrom(existing, e.room);
       }
@@ -826,7 +826,7 @@ export async function ensureRoom(
   } catch (e) {
     if (e instanceof RelayError && e.code === "room_exists") {
       const raced = await fetchVerifiedRoom(config, roomId);
-      await updateEnds((ends) => {
+      await updateEnds(config, (ends) => {
         for (const e2 of endsOf(ends, roomId, config)) {
           e2.room = roomStateFrom(raced, e2.room);
         }
@@ -839,7 +839,7 @@ export async function ensureRoom(
   await recordMembership(config, body, res);
 
   const verified = await fetchVerifiedRoom(config, roomId);
-  await updateEnds((ends) => {
+  await updateEnds(config, (ends) => {
     for (const e2 of endsOf(ends, roomId, config)) {
       if (selfSeats && e2.seat === undefined) e2.seat = e2.role === "joined" ? "joined" : "opened";
       e2.room = roomStateFrom(verified, e2.room, {
@@ -980,7 +980,7 @@ async function joinSeqOf(config: Config, roomId: string, verified: VerifiedRoom)
       `channel ${roomId} event stream ended at epoch ${order.finalEpoch}, but verified membership is at epoch ${current.current.epoch}.\nTell the person.`,
     );
   }
-  await recordRoomWatermark(roomId, config.keys.sign.public, {
+  await recordRoomWatermark(roomId, config, {
     epoch: current.current.epoch,
     epochHash: current.hash,
     epochSeqs: order.epochSeqs,
@@ -1016,7 +1016,7 @@ async function saveJoinedEnd(
     }).catch(() => {});
   }
   const now = Date.now();
-  await updateEnds((ends) => {
+  await updateEnds(config, (ends) => {
     const match = ends.find(
       (e) =>
         e.channel === roomId &&
@@ -1436,7 +1436,7 @@ export async function approveRoomJoin(
       );
       await recordMembership(config, body, res);
       const after = await fetchVerifiedRoom(config, roomId);
-      await updateEnds((ends) => {
+      await updateEnds(config, (ends) => {
         for (const e of endsOf(ends, roomId, config)) {
           e.room = roomStateFrom(after, e.room, {
             epoch: res.epoch,
@@ -1573,7 +1573,7 @@ export async function sendRoomMessage(
           !Number.isSafeInteger(res.seq) || res.seq <= envelope.epoch || !Number.isSafeInteger(res.at)) {
         throw new Exit(EXIT.refused, "the relay reply does not match the sent message.\n\nCheck the channel before you send it again.");
       }
-      await recordRoomWatermark(roomId, config.keys.sign.public, {
+      await recordRoomWatermark(roomId, config, {
         epoch: verified.current.epoch,
         epochHash: verified.hash,
         messages: [res],
@@ -1581,7 +1581,7 @@ export async function sendRoomMessage(
         epochAtLastSeq: res.epoch,
       });
       const multiSeat = myMembers.length > 1;
-      await updateEnds((ends) => {
+      await updateEnds(config, (ends) => {
         const ownEnds = endsOf(ends, roomId, config);
         const targets = end
           ? ownEnds.filter((e) =>
@@ -1763,7 +1763,7 @@ export async function syncRoomEvents(
     });
   }
 
-  await recordRoomWatermark(roomId, config.keys.sign.public, {
+  await recordRoomWatermark(roomId, config, {
     epoch: verified.current.epoch,
     epochHash: verified.hash,
     epochSeqs: order.epochSeqs,
@@ -1797,7 +1797,7 @@ export async function markRoomRead(
     `/v1/rooms/${encodeURIComponent(roomId)}/read`,
     { token: config.token, body: { seq } },
   );
-  await updateEnds((ends) => {
+  await updateEnds(config, (ends) => {
     const ownEnds = endsOf(ends, roomId, config);
     const targets = end
       ? ownEnds.filter((e) =>
@@ -1876,7 +1876,7 @@ export async function leaveRoom(
         { token: config.token, body: { membership } },
       );
       await recordMembership(config, body, res);
-      await updateEnds((ends) => {
+      await updateEnds(config, (ends) => {
         for (let i = ends.length - 1; i >= 0; i--) {
           const e = ends[i]!;
           if (e.channel !== roomId || e.owner !== config.keys.sign.public) continue;
@@ -1959,7 +1959,7 @@ export async function closeRoom(
       );
       const newHash = membershipHash(body);
       await recordMembership(config, body, res);
-      await updateEnds((ends) => {
+      await updateEnds(config, (ends) => {
         for (const e of endsOf(ends, roomId, config)) {
           e.room = roomStateFrom(verified, e.room, {
             epoch: res.epoch,
@@ -2031,7 +2031,7 @@ export async function updateRoomPolicy(
       );
       const newHash = membershipHash(body);
       await recordMembership(config, body, res);
-      await updateEnds((ends) => {
+      await updateEnds(config, (ends) => {
         for (const e of endsOf(ends, roomId, config)) {
           e.room = roomStateFrom(verified, e.room, {
             epoch: res.epoch,
@@ -2098,7 +2098,7 @@ export async function attachExistingRoomEnd(
   );
 
   const now = Date.now();
-  await updateEnds((ends) => {
+  await updateEnds(config, (ends) => {
     const match = ends.find(
       (e) =>
         e.channel === roomId &&

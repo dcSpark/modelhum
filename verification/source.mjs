@@ -337,7 +337,7 @@ const files = variable(reset,"SETUP_STATE").elements.map(n => {
   return n.text;
 });
 const stateFiles = ["started-sessions.json","config.json","keys.json","invites.json","answered.json","join.json",
-  "link.json","room-watermarks.json","channels.json","opened.json","watch.json","active-session","sessions","deleted.json"];
+  "link.json","room-watermarks.json","channels.json","opened.json","watch.json","relay-check.json","active-session","sessions","deleted.json"];
 const deletion = nested(fn(reset,"forgetSetup"), n => ts.isForOfStatement(n) && n.expression.getText() === "forgot","reset");
 assert.equal(deletion.statement.getText(),"rmSync(join(home(), name), { recursive: true, force: true });");
 console.log("lemma SourceReset(files: Files, path: string)");

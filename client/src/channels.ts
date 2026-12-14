@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { currentPins, MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { idTime, isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./seal.ts";
-import { FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
+import { FULL_ADDRESS, fullAddress, harness, home, markedBy, updateSetupFile, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
 import type { RoomMode } from "./rooms.ts";
 import { emailOf, isMatched, sameKeys } from "./trust.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
@@ -172,7 +172,7 @@ export function loadOpened(): OpenedHere[] {
 
 /** The verified destination belongs to the channel even after the relay stops listing it. */
 export function noteOpened(config: Config, sent: { id: string; thread: string; to: string; peerKeys: PublicKeys }): Promise<void> {
-  return withLock(join(home(), "opened.lock"), () => {
+  return updateSetupFile(config, join(home(), "opened.lock"), () => {
     const kept = loadOpened().filter(
       (o) => !(o.channel === sent.thread && o.owner === config.keys.sign.public),
     );
@@ -181,8 +181,8 @@ export function noteOpened(config: Config, sent: { id: string; thread: string; t
   });
 }
 
-export function updateEnds<T>(change: (ends: ChannelEnd[], pending: PendingJoin[]) => T): Promise<T> {
-  return withLock(join(home(), "channels.lock"), () => {
+export function updateEnds<T>(config: Config, change: (ends: ChannelEnd[], pending: PendingJoin[]) => T): Promise<T> {
+  return updateSetupFile(config, join(home(), "channels.lock"), () => {
     const ends = loadEnds();
     const joins = rawEnds().filter(isPendingJoin);
     const result = change(ends, joins);
@@ -299,13 +299,13 @@ export async function learn(config: Config, messages: Heard[]): Promise<void> {
     }
     return changed;
   };
-  if (apply(loadEnds())) await updateEnds(apply);
+  if (apply(loadEnds())) await updateEnds(config, apply);
 }
 
 export async function noteSent(config: Config, session: string | null, message: { id: string; thread: string; to: string; peerKeys: PublicKeys; closing?: boolean }): Promise<void> {
   if (endsOf(loadEnds(), message.thread, config).length === 0) return;
   const at = Date.now();
-  await updateEnds((ends) => {
+  await updateEnds(config, (ends) => {
     const here = endFor(ends, message.thread, config, session);
     if (here) {
       here.sent.push(message.id);
@@ -325,7 +325,7 @@ export async function noteSent(config: Config, session: string | null, message: 
 export async function notePeer(config: Config, thread: string, address: string, keys: PublicKeys): Promise<void> {
   const needsUpdate = (end: ChannelEnd) => !end.peerKeys || (sameKeys(end.peerKeys, keys) && end.peer !== address);
   if (!endsOf(loadEnds(), thread, config).some(needsUpdate)) return;
-  await updateEnds((ends) => {
+  await updateEnds(config, (ends) => {
     for (const end of endsOf(ends, thread, config).filter(needsUpdate)) Object.assign(end, { peer: address, peerKeys: keys });
   });
 }

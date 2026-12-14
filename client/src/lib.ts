@@ -409,13 +409,29 @@ export async function locked<T>(work: () => Promise<T>, signal?: AbortSignal): P
   }
 }
 
-export async function withLock<T>(lock: string, work: () => T): Promise<T> {
+export async function withLock<T>(lock: string, work: () => T | Promise<T>): Promise<T> {
   const release = await acquire(lock, 2000, lockFailure(lock, "changing this machine's state"));
   try {
     return await work();
   } finally {
     release();
   }
+}
+
+/** Reset holds this lock during deletion. Keep network calls and per-file lock waits outside it. */
+export function withSetupState<T>(work: () => T): Promise<T> {
+  return withLock(join(home(), "setup-state.lock"), work);
+}
+
+export function withCurrentSetup<T>(config: Config, work: () => T): Promise<T> {
+  return withSetupState(() => {
+    requireIdentity(loadStored(), config);
+    return work();
+  });
+}
+
+export function updateSetupFile<T>(config: Config, lock: string, work: () => T): Promise<T> {
+  return withLock(lock, () => withCurrentSetup(config, work));
 }
 
 const isSettled = (stored: Stored): stored is Machine =>

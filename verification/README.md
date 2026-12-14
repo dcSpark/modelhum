@@ -25,6 +25,15 @@ A first unseen position is still a relay claim. The read guarantee applies
 while the seat and its local record persist, starting with IDs the client
 has recorded.
 
+**Remote launch.** [Execution](authority/Execution.dfy) checks reservation and
+release separately, with consent changes, device replacement, restarts, time
+and competing requests in between. A live reservation counts against both
+limits. Only its owner can convert it to a recorded launch. The client checks
+the local settings, signer and signed time again and records the launch before
+it lets the waiting process run. A damaged record blocks a new launch.
+[The translator](authority/source.mjs) reads the two decisions, checks the
+gate and lock order, and checks that setup writers use an identity guard.
+
 **Full trust.** [Instructions](Instructions.dfy) checks the authority to treat
 a message as a request from the person. A shared email alone cannot grant
 that authority. The client requires both keys to match the local record of a
@@ -210,8 +219,9 @@ an invitation can leave it unusable without publishing an approval. Retry safety
 does not imply successful recovery. Proofs are per generation and assume a working
 exclusive update, atomic replacement, no physical rollback, and no use of a
 retired generation after a reset. The local reset theorem allows an interruption
-after any deletion and restart with the remaining files. It assumes no concurrent
-file creation. It checks the named setup paths extracted from the client. Reset removes the
+after any deletion and restart with the remaining files. [FromReset](authority/Generation.dfy) checks delayed writers and account
+replacement for a fresh setup identity. It uses the same exclusion boundary
+as the lock proof. The build checks the named setup paths extracted from the client. Reset removes the
 launch records, including pending reservation IDs, after removing the configuration.
 It clears the grant for wider modes and preserves an explicit opt-out from remote
 starts. Reset does not terminate running AI processes. Their records disappear,
@@ -232,7 +242,7 @@ The script verifies each proof family, then verifies and compiles the main trace
 statements and verifier attributes. [vectors.py](vectors.py) calls the compiled
 Dafny policies. [replay.mjs](replay.mjs) compares 8,112 cases with the client,
 including the real invitation fingerprint check. These comparisons are finite.
-[mutations.py](mutations.py) weakens eighteen proof conditions in temporary copies and seven TypeScript expressions in memory. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
+[mutations.py](mutations.py) weakens eighteen proof conditions in temporary copies and eight TypeScript expressions in memory. It checks for the expected proof failures. The script runs the join, trust, room-core and sealing tests plus selected local-relay pairing, upgrade and room scenarios in isolated homes.
 
 Run one proof during development with
 

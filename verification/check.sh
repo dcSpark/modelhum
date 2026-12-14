@@ -45,5 +45,5 @@ PYTHONPATH="$scratch/model-py" python3 vectors.py | node replay.mjs
 python3 mutations.py
 cd ..
 node --test test/outbox-identity.test.ts test/room-admission.test.ts test/verified-trust.test.ts test/local-history.test.ts test/link-authority.test.ts test/bound-address.test.ts test/pairing-lifetime.test.ts test/lock-ownership.test.ts test/lock-pairing.test.ts test/lock.test.ts test/notice-config-timeout.test.ts test/join.test.ts test/trust.test.ts test/rooms-core.test.ts test/seal.test.ts
-node --test --test-name-pattern='^(setup creates an identity|two people connect|A-13|P-24|P-25|Finding |A-22|a local reset)' \
-  test/client.test.ts test/rooms-security.test.ts test/put-away.test.ts
+node --test --test-name-pattern='^(A-23: (disabled|narrowed|different|expired|forgotten|reset|unreadable)|setup creates an identity|two people connect|A-13|P-24|P-25|Finding |A-22|a local reset)' \
+  test/client.test.ts test/rooms-security.test.ts test/put-away.test.ts test/start-session.test.ts

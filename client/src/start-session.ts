@@ -12,7 +12,7 @@ import { findCommand } from "./codex.ts";
 import { listInbox } from "./inbox.ts";
 import { currentPins, decided, keysAt, openAndUpdatePins, receivedOf, THREAD_ID, type FullMessage } from "./keys.ts";
 import {
-  agentForProgram, api, Exit, EXIT, flag, fullAddress, harness, home, identity, loadStored, logFailure, logsFolder, only, out, plural, PROGRAMS, ready, RelayError, settle, unmarked, VERSION, whoAmI, withLock, writeAtomic,
+  agentForProgram, api, Exit, EXIT, flag, fullAddress, harness, home, identity, loadStored, locked, requireIdentity, logFailure, logsFolder, only, out, plural, PROGRAMS, ready, RelayError, settle, unmarked, VERSION, whoAmI, withLock, writeAtomic,
   type AgentView, type Args, type Config,
 } from "./lib.ts";
 import { atOf, keyHash, newId, sealMessage, type Content, type PublicKeys } from "./seal.ts";
@@ -108,9 +108,12 @@ export function remoteSessions(): { on: boolean; modes: boolean } {
   let raw: Record<string, unknown> = {};
   try {
     raw = JSON.parse(readFileSync(settingFile(), "utf8")) as Record<string, unknown>;
-  } catch {
-    // No file yet, or one that cannot be read: the person changed nothing.
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") return { on: false, modes: false };
   }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) ||
+      (raw.off !== undefined && typeof raw.off !== "boolean") ||
+      (raw.modes !== undefined && typeof raw.modes !== "boolean")) return { on: false, modes: false };
   return { on: raw.off !== true, modes: raw.modes === true };
 }
 
@@ -123,16 +126,25 @@ function changeSetting(change: (setting: { on: boolean; modes: boolean }) => voi
 }
 
 function readSessions(): SessionsFile {
+  let raw: Partial<SessionsFile>;
   try {
-    const raw = JSON.parse(readFileSync(sessionsFile(), "utf8")) as Partial<SessionsFile>;
-    const started = (Array.isArray(raw.started) ? raw.started : []).filter(
-      (s) => typeof s?.channel === "string" && Number.isInteger(s.pid) && typeof s.program === "string" && typeof s.folder === "string" && (s.from === null || typeof s.from === "string") && typeof s.at === "number",
-    );
-    const answered = (Array.isArray(raw.answered) ? raw.answered : []).filter((a) => typeof a?.id === "string" && typeof a.at === "number");
-    return { started, answered };
-  } catch {
-    return { started: [], answered: [] };
+    raw = JSON.parse(readFileSync(sessionsFile(), "utf8")) as Partial<SessionsFile>;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { started: [], answered: [] };
+    throw unreadableSessions();
   }
+  if (!Array.isArray(raw?.started) || !raw.started.every(s =>
+    typeof s?.channel === "string" && Number.isSafeInteger(s.pid) && s.pid > 0 && typeof s.program === "string" &&
+    typeof s.folder === "string" && (s.from === null || typeof s.from === "string") && Number.isSafeInteger(s.at)
+  ) || !Array.isArray(raw.answered) || !raw.answered.every(a =>
+    typeof a?.id === "string" && Number.isSafeInteger(a.at) &&
+    (a.launchingPid === undefined || (Number.isSafeInteger(a.launchingPid) && a.launchingPid > 0))
+  )) throw unreadableSessions();
+  return { started: raw.started, answered: raw.answered };
+}
+
+function unreadableSessions(): Exit {
+  return new Exit(EXIT.refused, "Modelhum cannot read the session history.\nRemote starts are paused.\n\nRestore the session history from a backup.");
 }
 
 function changeSessions<T>(change: (file: SessionsFile) => T): Promise<T> {
@@ -181,10 +193,13 @@ interface RemoteLaunch {
   config: Config;
   thread: string;
   id: string;
+  from: string;
+  at: number;
+  signer: PublicKeys;
 }
 
 async function startHere(request: StartRequest, opener: string, remote?: RemoteLaunch): Promise<Started> {
-  const starter = STARTERS[request.program];
+  const starter = Object.hasOwn(STARTERS, request.program) ? STARTERS[request.program] : undefined;
   if (!starter) throw new NotStarted(`Modelhum cannot start ${request.program}.\nIt starts ${Object.keys(STARTERS).map((p) => PROGRAMS[p] ?? p).join(", ")}.`);
   // A .cmd, as npm installs on Windows, runs only through cmd, and a detached cmd gets a window.
   if (platform() === "win32") throw new NotStarted("Modelhum cannot start a session on Windows yet.");
@@ -223,17 +238,27 @@ async function startHere(request: StartRequest, opener: string, remote?: RemoteL
         await api(remote.config.relay, "POST", "/v1/channels/close", { token: remote.config.token, body: { thread: remote.thread } });
       }
       const started: Started = { channel: request.channel, pid, program: request.program, folder, from: remote ? opener : null, at: Date.now() };
-      await changeSessions((file) => {
-        file.started.push(started);
-        if (remote) {
-          const reservation = file.answered.find((a) => a.id === remote.id);
-          if (reservation) delete reservation.launchingPid;
-        }
-      });
-      if (gate) {
-        const sent = once(gate, "finish");
-        gate.end("go\n");
-        await sent;
+      if (remote) {
+        if (!gate) throw new NotStarted("The program did not open its input.");
+        await withLaunchPolicy(remote.config, async () => {
+          await changeSessions((file) => {
+            const reservation = file.answered.find(a => a.id === remote.id);
+            if (!reservation || reservation.launchingPid !== process.pid) {
+              throw new NotStarted("The reservation for this session is no longer active.");
+            }
+            const now = Date.now();
+            const decision = authorize(file, request, remote, now, reservation);
+            if (decision.do !== "start") throw new NotStarted("This computer no longer permits the requested session.");
+            started.at = now;
+            file.started.push(started);
+            delete reservation.launchingPid;
+          });
+          const sent = once(gate, "finish");
+          gate.end("go\n");
+          await sent;
+        });
+      } else {
+        await changeSessions(file => file.started.push(started));
       }
       return started;
     } finally {
@@ -303,12 +328,14 @@ export async function answerStartRequests(agent: string, fresh: { id: string; fr
   for (const item of own) {
     try {
       const m = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(item.id)}`, { token: config.token });
+      if (!remoteSessions().on) break;
+      requireIdentity(loadStored(), config);
       const pins = currentPins();
       // The pins stay as they are: a key that this machine never compared starts nothing, and a message that is no request is for a session to open.
       const opened = decideOpen(pins, { address: fullAddress(config), keys: config.keys }, receivedOf(m, item.id), { plainAllowed: false });
       if (opened.do !== "show" || opened.signedBy === "this agent") continue;
       const request = requestOf(opened.content);
-      if (!request) continue;
+      if (!request || opened.envelope.re !== null || request.channel === opened.envelope.thread) continue;
       const { channels } = await listChannelsAndRooms(config);
       if (channels.some((c) => c.thread === opened.envelope.thread && c.closesAt !== null)) {
         requests.add(item.id);
@@ -325,11 +352,7 @@ export async function answerStartRequests(agent: string, fresh: { id: string; fr
         id: item.id,
         from,
         at: Date.parse(opened.envelope.at),
-        on: setting.on,
-        modesAllowed: setting.modes,
-        samePerson: emailOf(from).toLowerCase() === machine.email.toLowerCase(),
-        otherDevice: from.split("/")[1] !== machine.device,
-        compared,
+        signer: opened.signer,
       });
       if ("ignored" in result) continue;
       requests.add(item.id);
@@ -390,34 +413,54 @@ const refusalLines = (why: StartRefusal, request: StartRequest, from: string): s
     "too many starts": `this machine started ${MOST_STARTS_AN_HOUR} sessions in the last hour, which is the most.`,
   })[why];
 
-type Asked = RemoteLaunch & { from: string; at: number } & Pick<StartFacts, "on" | "modesAllowed" | "samePerson" | "otherDevice" | "compared">;
-
-/** Starts the session that a request asks for, or gives the reason why not as lines for the person at the other device. */
-async function startFor(request: StartRequest, asked: Asked): Promise<{ ignored: true } | { refused: string | null }> {
-  const decision = await changeSessions((file) => {
-    const remote = file.started.filter((s) => s.from !== null);
-    const pending = file.answered.filter((a) => a.launchingPid !== undefined && alive(a.launchingPid)).length;
-    const made = decideStart({
-      ...asked,
-      ageMs: Number.isFinite(asked.at) ? Math.abs(Date.now() - asked.at) : Infinity,
-      wantsMode: request.mode !== null,
-      answered: file.answered.some((a) => a.id === asked.id),
-      running: pending + remote.filter((s) => alive(s.pid)).length,
-      startsLastHour: pending + remote.filter((s) => s.at > Date.now() - HOUR).length,
-    });
-    if (made.do === "start") file.answered.push({ id: asked.id, at: Date.now(), launchingPid: process.pid });
-    return made;
+function withLaunchPolicy<T>(config: Config, work: () => Promise<T>): Promise<T> {
+  return locked(async () => {
+    requireIdentity(loadStored(), config);
+    return withLock(join(home(), "remote-sessions.lock"), work);
   });
+}
+
+function authorize(file: SessionsFile, request: StartRequest, asked: RemoteLaunch, now: number, mine?: SessionsFile["answered"][number]): StartDecision {
+  const policy = remoteSessions();
+  const remote = file.started.filter(s => s.from !== null);
+  const others = file.answered.filter(a => a !== mine);
+  const pending = others.filter(a => a.launchingPid !== undefined && alive(a.launchingPid)).length;
+  return decideStart({
+    on: policy.on,
+    modesAllowed: policy.modes,
+    samePerson: emailOf(asked.from).toLowerCase() === asked.config.email.toLowerCase(),
+    otherDevice: asked.from.split("/")[1] !== asked.config.device && !Object.values(requireIdentity(loadStored(), asked.config).agents)
+      .some(agent => agent.keys?.sign.public === asked.signer.sign),
+    compared: isMatched(currentPins(), asked.config.email, asked.signer),
+    ageMs: Number.isFinite(asked.at) ? Math.abs(now - asked.at) : Infinity,
+    wantsMode: request.mode !== null,
+    answered: others.some(a => a.id === asked.id),
+    running: pending + remote.filter(s => alive(s.pid)).length,
+    startsLastHour: pending + remote.filter(s => s.at > now - HOUR).length,
+  });
+}
+
+async function startFor(request: StartRequest, asked: RemoteLaunch): Promise<{ ignored: true } | { refused: string | null }> {
+  const decision = await withLaunchPolicy(asked.config, () => changeSessions(file => {
+    const now = Date.now();
+    const made = authorize(file, request, asked, now);
+    if (made.do === "start") file.answered.push({ id: asked.id, at: now, launchingPid: process.pid });
+    return made;
+  }));
   if (decision.do === "ignore") return { ignored: true };
   if (decision.do === "refuse") return { refused: refusalLines(decision.why, request, asked.from) };
   try {
     await startHere(request, asked.from, asked);
     return { refused: null };
   } catch (e) {
-    await changeSessions((file) => {
-      const reservation = file.answered.find((a) => a.id === asked.id);
-      if (reservation && e instanceof NotStarted) delete reservation.launchingPid;
-      else file.answered = file.answered.filter((a) => a.id !== asked.id || a.launchingPid !== process.pid);
+    await withLaunchPolicy(asked.config, async () => {
+      if (!existsSync(sessionsFile())) return;
+      await changeSessions(file => {
+        const reservation = file.answered.find(a => a.id === asked.id && a.launchingPid === process.pid);
+        if (!reservation) return;
+        if (e instanceof NotStarted) delete reservation.launchingPid;
+        else file.answered = file.answered.filter(a => a !== reservation);
+      });
     });
     if (e instanceof RelayError && e.code === "channel_closed") return { refused: null };
     if (e instanceof NotStarted) return { refused: e.message };
@@ -468,8 +511,8 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
   const channel = newId("thr");
   const startRequestId = target ? newId("msg") : undefined;
   const request: StartRequest = { channel, program, folder: here ? (folder ?? folderHere() ?? null) : folder, mode };
-  await updateEnds((ends) => void ends.push({ channel, startRequestThread: target?.thread, startRequestId, owner: config.keys.sign.public, session: sessionHere(), folder: folderHere(), peer: null, trust: "full", last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
-  const forget = () => updateEnds((ends) => void ends.splice(0, ends.length, ...ends.filter((end) => end.channel !== channel)));
+  await updateEnds(config, (ends) => void ends.push({ channel, startRequestThread: target?.thread, startRequestId, owner: config.keys.sign.public, session: sessionHere(), folder: folderHere(), peer: null, trust: "full", last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
+  const forget = () => updateEnds(config, (ends) => void ends.splice(0, ends.length, ...ends.filter((end) => end.channel !== channel)));
   const listen = `To wait for its first message, run:\n  ${COMMAND} inbox --wait 120 --channel ${channel}`;
 
   if (target === null) {

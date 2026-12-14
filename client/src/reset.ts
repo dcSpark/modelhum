@@ -24,7 +24,7 @@
 
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { api, Exit, EXIT, flag, home, loadStored, locked, only, out, RelayError, withLock, writeAtomic, type Args, type Stored } from "./lib.ts";
+import { api, Exit, EXIT, flag, home, loadStored, locked, only, out, RelayError, withLock, withSetupState, writeAtomic, type Args, type Stored } from "./lib.ts";
 import { remoteSessions } from "./start-session.ts";
 import { serviceInstalled, stopService } from "./notices.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
@@ -131,7 +131,7 @@ export async function reset(args: Args): Promise<void> {
     }
     const watcher = serviceInstalled() && stopService();
     const forgot = await withLock(join(home(), "remote-sessions.lock"), () =>
-      withLock(join(home(), "started-sessions.lock"), forgetSetup),
+      withLock(join(home(), "started-sessions.lock"), () => withSetupState(forgetSetup)),
     );
     return { relay: removal?.relay ?? "none", devices: removal?.devices ?? [], kept: removal?.kept ?? null, watcher, forgot };
   });

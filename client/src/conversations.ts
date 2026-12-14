@@ -376,7 +376,7 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
       initialEpoch: 0,
     });
     if (order.ok && order.finalEpoch === verified.current.epoch && tamperFromSeq === Infinity) {
-      await recordRoomWatermark(roomId, primary.keys.sign.public, {
+      await recordRoomWatermark(roomId, primary, {
         epoch: verified.current.epoch,
         epochHash: verified.hash,
         epochSeqs: order.epochSeqs,
@@ -594,7 +594,7 @@ async function putAway(action: "mark-read" | "delete", target: string | undefine
           body: { seq: maxSeq },
         });
       }
-      await updateEnds((ends) => {
+      await updateEnds(config, (ends) => {
         for (const end of endsOf(ends, roomId, config)) {
           if (end.room) end.room.readSeq = Math.max(end.room.readSeq, maxSeq);
         }
