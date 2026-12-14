@@ -54,7 +54,7 @@ ghost predicate StepOfGroup(t: Trace, h: Chain, c: Change) {
     a.room == c.room &&
     (c.action == Add ==>
       (c.roster.Keys == a.roster.Keys + {c.subject} &&
-       (AdminOf(a,c.actor) || (exists g <- c.via :: Granted(t,h,c,g))))) &&
+       (AdminOf(a,c.actor) || (exists g: Grant :: Granted(t,h,c,g))))) &&
     (c.action == Remove ==> AdminOf(a,c.actor) && c.subject !in c.roster) &&
     (c.action == Leave ==> c.subject.self == c.actor && c.subject !in c.roster) &&
     (c.action == Policy ==> AdminOf(a,c.actor) && a.roster == c.roster) &&
@@ -139,10 +139,9 @@ ghost predicate SafeStep(t: Trace, e: Event) {
     CanPost(Last(e.post.view).closes,e.post.checkedAt) &&
     ExtendsViews(t,e.post.writer.self,e.post.view))) &&
   ((e.ReadRoom? || e.Notify?) ==> (
-    GroupSafe(t,e.post.view) &&
-    e.side in Last(e.post.view).roster &&
-    e.post.writer in Last(e.post.view).roster &&
-    ExtendsViews(t,e.side.self,e.post.view) &&
+    GroupSafe(t,e.localView) && SameEpoch(e.post,e.localView) &&
+    e.side in e.localView[|e.post.view|-1].roster && e.post.writer in e.localView[|e.post.view|-1].roster &&
+    ExtendsViews(t,e.side.self,e.localView) &&
     (e.post.writer.self.keys.sign.Local? ==> Broadcast(e.post) in t))) &&
   (e.Notify? ==> e.side != e.post.writer && !e.wake.silent && (e.wake.human || e.wake.remaining > 0))
 }
@@ -190,7 +189,7 @@ lemma Preservation(t: Trace, e: Event)
     Membership(t,e.post.view);
     if AllMembersMatched(t,e.post) { RoomKeys(t,e.post); }
   }
-  if e.ReadRoom? || e.Notify? { Membership(t,e.post.view); }
+  if e.ReadRoom? || e.Notify? { Membership(t,e.localView); }
 }
 
 lemma ModelhumSecurity(t: Trace, i: nat, r: Recipe, n: nat)

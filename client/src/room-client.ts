@@ -39,6 +39,9 @@ import {
   defaultPolicy,
   extractMentions,
   memberKey,
+  openMemberMessage,
+  roomKeyConflict,
+  RoomKeyConflict,
   membershipHash,
   membersHash,
   ROOM_JOIN_ID,
@@ -81,7 +84,6 @@ import {
   keyCode,
   newId,
   newInviteKey,
-  openRoomMessage,
   SealError,
   sealRoomMessage,
   type MessageKind,
@@ -647,6 +649,12 @@ function requestGrant(verified: VerifiedRoom, req: RoomJoinWire): SignedInviteGr
   return grant && verifyRoomJoinRequest(req, grant) ? grant : undefined;
 }
 
+export function waitingGrant(verified: VerifiedRoom, req: RoomJoinWire): SignedInviteGrant | undefined {
+  if (req?.state !== "waiting") return undefined;
+  const grant = requestGrant(verified, req);
+  return grant && grant.body.expiresAt > Date.now() ? grant : undefined;
+}
+
 function requireLiveGrant(grant: SignedInviteGrant): void {
   if (grant.body.expiresAt <= Date.now()) {
     throw new Exit(EXIT.refused, "this channel invite has expired.\nAsk a channel admin to create a new invite.");
@@ -660,10 +668,8 @@ function hasOwnKeys(member: RoomMember, config: Config): boolean {
 function assertNoMismatchedPins(members: readonly RoomMember[]): void {
   const pins = currentPins();
   for (const m of members) {
-    const bad = pins.find((p) => p.comparison === "mismatched" && p.keys.sign === m.sign && p.keys.box === m.box);
-    if (bad) {
-      throw new Exit(EXIT.refused, `the person reported a different key code for ${m.address}.\nCompare the codes again before you continue.`);
-    }
+    const conflict = roomKeyConflict(pins, m);
+    if (conflict) throw new Exit(EXIT.refused, conflict + "\n\nCompare the codes again before you continue.");
   }
 }
 
@@ -1280,9 +1286,8 @@ export async function listRoomJoins(config: Config, roomId?: string): Promise<Pe
       { token: config.token },
     );
     for (const req of requests) {
-      if (req.state !== "waiting") continue;
-      const grant = requestGrant(verified, req);
-      if (!grant || grant.body.expiresAt <= Date.now()) continue;
+      const grant = waitingGrant(verified, req);
+      if (!grant) continue;
       pending.push({
         id: req.id,
         room: id,
@@ -1355,13 +1360,8 @@ export async function approveRoomJoin(
     }
 
     if (req.state !== "waiting") throw new Exit(EXIT.refused, "the relay returned an unknown join state.\n\nList the join requests again.");
-    const pins = currentPins();
-    const mismatched = pins.find(
-      (p) => p.comparison === "mismatched" && p.keys.sign === req.body.sign && p.keys.box === req.body.box,
-    );
-    if (mismatched) {
-      throw new Exit(EXIT.refused, `the person reported a different key code for ${req.body.address}.\nCompare the codes again before you approve.`);
-    }
+    const conflict = roomKeyConflict(currentPins(), req.body);
+    if (conflict) throw new Exit(EXIT.refused, conflict + "\n\nCompare the codes again before you approve.");
 
     const localEnds = endsOf(loadEnds(), roomId, config);
     const hadFullTrust = localEnds.some((e) => e.trust === "full") && roomFullTrust("full", verified.current, config.email);
@@ -1697,34 +1697,18 @@ export async function syncRoomEvents(
     if (envelope.membersHash !== epochEntry.membersHash) {
       throw new Exit(EXIT.refused, `message ${event.id} in channel ${roomId} has a mismatched membership hash.\nTell the person.`);
     }
-    const matchingSenders = epochEntry.body.members.filter(
-      (m) => keyHash(m.sign) === envelope.fromSign && m.address.toLowerCase() === envelope.from.toLowerCase(),
-    );
-    if (matchingSenders.length === 0) {
-      throw new Exit(EXIT.refused, `message ${event.id} in channel ${roomId} is signed by a non-member.\nTell the person.`);
-    }
-    if (!sealed.keys.some((k) => k.box === keyHash(config.keys.box.public))) {
-      continue;
-    }
-
-    let payload: RoomPayload;
+    if (!sealed.keys.some((k) => k.box === keyHash(config.keys.box.public))) continue;
+    let opened: ReturnType<typeof openMemberMessage>;
     try {
-      payload = openRoomMessage(sealed, envelope, matchingSenders[0]!.sign, config.keys.box);
+      opened = openMemberMessage(epochEntry, envelope, sealed, config.keys, pins);
     } catch (e) {
+      if (e instanceof RoomKeyConflict) continue;
       if (e instanceof SealError) {
-        throw new Exit(EXIT.refused, `message ${event.id} in channel ${roomId} failed verification (${e.message}).\nTell the person.`);
+        throw new Exit(EXIT.refused, "The channel message failed verification.\n" + e.message + "\n\nTell the person.");
       }
       throw e;
     }
-
-    if (payload.fromSeat !== undefined && !matchingSenders.some((m) => m.seat === payload.fromSeat)) {
-      throw new Exit(EXIT.refused, `message ${event.id} in channel ${roomId} claims an invalid sender seat.\nTell the person.`);
-    }
-
-    const currentSender =
-      verified.current.members.find(
-        (m) => keyHash(m.sign) === envelope.fromSign && (payload.fromSeat === undefined || m.seat === payload.fromSeat),
-      ) ?? matchingSenders.find((m) => payload.fromSeat === undefined || m.seat === payload.fromSeat);
+    const { payload, sender: currentSender } = opened;
 
     const decision = shouldWake({
       policy: epochEntry.body.policy,

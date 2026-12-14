@@ -1,8 +1,8 @@
 import { FULL_ADDRESS, THREAD_ID } from "./wire-format.ts";
 import { createHash } from "node:crypto";
 import { canonical } from "./join.ts";
-import { AT, isBoxKey, isSignKey, keyHash, MAX_ROOM_MEMBERS, signatureHolds, signWith, signWithSeed, type AgentKeys, type MessageKind } from "./seal.ts";
-import { emailOf, isMatched, type Pins } from "./trust.ts";
+import { AT, isBoxKey, isSignKey, keyHash, MAX_ROOM_MEMBERS, openRoomMessage, publicKeysOf, SealError, isRoomEnvelope, signatureHolds, signWith, signWithSeed, type AgentKeys, type RoomEnvelope, type SealedV5, type MessageKind } from "./seal.ts";
+import { emailOf, isMatched, sameKeys, type Pins } from "./trust.ts";
 
 export { canonical };
 
@@ -651,9 +651,45 @@ export function roomFullTrust(localTrust: "full" | undefined, membership: Member
   return membership.members.every((m) => emailOf(m.address).toLowerCase() === mine);
 }
 
+export class RoomKeyConflict extends SealError {}
+
+export function roomKeyConflict(pins: Pins, m: Pick<RoomMember, "address" | "sign" | "box">): string | null {
+  if (pins.some(p => p.comparison === "mismatched" && (p.keys.sign === m.sign || p.keys.box === m.box))) {
+    return "The person reported a different key code for " + m.address + ".";
+  }
+  if (pins.some(p =>
+    (p.address === m.address.toLowerCase() || p.keys.sign === m.sign || p.keys.box === m.box) &&
+    (!sameKeys(p.keys, m) || p.email !== emailOf(m.address).toLowerCase()))) {
+    return "The keys for " + m.address + " changed.";
+  }
+  return null;
+}
+
+export function openMemberMessage(
+  epoch: { body: MembershipBody; membersHash: string },
+  envelope: RoomEnvelope, sealed: SealedV5, reader: AgentKeys, pins: Pins,
+) {
+  if (!isRoomEnvelope(envelope) || envelope.room !== epoch.body.room ||
+      envelope.epoch !== epoch.body.epoch || envelope.membersHash !== epoch.membersHash) {
+    throw new SealError("The message does not match the signed membership.");
+  }
+  const members = epoch.body.members;
+  if (!members.some(m => sameKeys(m, publicKeysOf(reader)))) {
+    throw new SealError("The reader was not a member when the message was sent.");
+  }
+  const writers = members.filter(m => keyHash(m.sign) === envelope.fromSign && m.address.toLowerCase() === envelope.from.toLowerCase());
+  if (!writers.length) throw new SealError("The sender was not a member when the message was sent.");
+  const payload = openRoomMessage(sealed, envelope, writers[0]!.sign, reader.box);
+  const sender = writers.find(m => m.seat === payload.fromSeat);
+  if (!sender) throw new SealError("The sender did not hold this seat.");
+  const conflict = roomKeyConflict(pins, sender);
+  if (conflict) throw new RoomKeyConflict(conflict);
+  return { sender, payload };
+}
+
 export function verifiedRoomTrust(localTrust: "full" | undefined, membership: MembershipBody, ownEmail: string, pins: Pins): boolean {
   return roomFullTrust(localTrust, membership, ownEmail) &&
-    membership.members.every(member => isMatched(pins, ownEmail, member));
+    membership.members.every(member => isMatched(pins, ownEmail, member) && roomKeyConflict(pins, member) === null);
 }
 
 const targetOf = (m: Pick<RoomMember, "address" | "seat">): string =>

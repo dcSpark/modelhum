@@ -724,7 +724,7 @@ prove("DirectInstruction","granted: bool, ours: bool, signed: bool, eligible: bo
   permits(directLevel), "granted && ours && signed && eligible && bound && same && compared");
 const grantedRoom = fn(file("rooms"),"verifiedRoomTrust").statements[0].expression;
 boolCheck("VerifiedRoster",grantedRoom,{
-  consent:"roomFullTrust(localTrust, membership, ownEmail)", checked:"membership.members.every(member => isMatched(pins, ownEmail, member))",
+  consent:"roomFullTrust(localTrust, membership, ownEmail)", checked:"membership.members.every(member => isMatched(pins, ownEmail, member) && roomKeyConflict(pins, member) === null)",
 }, "consent && checked");
 const groupLevel = nested(cli, n=>ts.isVariableDeclaration(n)&&n.name.getText()==="effectiveFullTrust"&&
   n.initializer?.getText().includes("epochEntry"),"group instruction").initializer;
@@ -788,3 +788,53 @@ boolCheck("MembershipReply",ack.expression,{
   wrongClosure:"res.closesAt !== (body.closesAt ?? null)", integer:"Number.isSafeInteger(res.seq)",
   behind:"res.seq < body.epoch",
 },"!(integer && !behind && !wrongRoom && !wrongEpoch && !wrongSize && !wrongMode && !wrongClosure)");
+
+const roomPolicy = file("rooms");
+const conflicts = fn(roomPolicy,"roomKeyConflict").statements;
+assert.equal(conflicts.length,3);
+assert.equal(conflicts[2].expression.getText(),"null");
+for (const guard of conflicts.slice(0,2)) {
+  assert(ts.isIfStatement(guard) && ts.isReturnStatement(guard.thenStatement.statements[0]));
+  assert.equal(guard.expression.expression.getText(),"pins.some");
+}
+boolCheck("RoomMismatch",conflicts[0].expression.arguments[0].body,{
+  mismatch:'p.comparison === "mismatched"', sign:"p.keys.sign === m.sign", box:"p.keys.box === m.box",
+}, "mismatch && (sign || box)");
+boolCheck("RoomSubstitution",conflicts[1].expression.arguments[0].body,{
+  address:"p.address === m.address.toLowerCase()", sign:"p.keys.sign === m.sign", box:"p.keys.box === m.box",
+  pair:"sameKeys(p.keys, m)", wrongAccount:"p.email !== emailOf(m.address).toLowerCase()",
+}, "(address || sign || box) && (!pair || wrongAccount)");
+const opener = fn(roomPolicy,"openMemberMessage");
+const openChecks = opener.statements.filter(ts.isIfStatement);
+assert.equal(openChecks.length,5);
+for (const gate of openChecks) {
+  assert(ts.isThrowStatement(gate.thenStatement.statements?.[0] ?? gate.thenStatement));
+  assert(!gate.elseStatement);
+}
+boolCheck("VerifiedEpoch",openChecks[0].expression,{
+  shape:"isRoomEnvelope(envelope)", wrongRoom:"envelope.room !== epoch.body.room",
+  wrongEpoch:"envelope.epoch !== epoch.body.epoch", changed:"envelope.membersHash !== epoch.membersHash",
+},"!shape || wrongRoom || wrongEpoch || changed");
+assert.equal(openChecks[1].expression.getText(),"!members.some(m => sameKeys(m, publicKeysOf(reader)))");
+assert.equal(openChecks[2].expression.getText(),"!writers.length");
+assert.equal(openChecks[3].expression.getText(),"!sender");
+assert.equal(openChecks[4].expression.getText(),"conflict");
+assert.equal(variable(opener,"conflict").getText(),"roomKeyConflict(pins, sender)");
+assert.equal(variable(opener,"sender").getText(),"writers.find(m => m.seat === payload.fromSeat)");
+assert.equal(variable(opener,"payload").getText(),"openRoomMessage(sealed, envelope, writers[0]!.sign, reader.box)");
+assert.equal(opener.statements.at(-1).getText(),"return { sender, payload };");
+const writers = variable(opener,"writers");
+assert.equal(writers.expression.getText(),"members.filter");
+boolCheck("HistoricalSender",writers.arguments[0].body,{
+  sign:"keyHash(m.sign) === envelope.fromSign", address:"m.address.toLowerCase() === envelope.from.toLowerCase()",
+},"sign && address");
+for (const [module,uses] of [[cli,2],[rooms,1],[file("conversations"),1]]) {
+  const calls = [];
+  function visit(n) {
+    if (ts.isCallExpression(n) && ["openRoomMessage","openMemberMessage"].includes(n.expression.getText()))
+      calls.push(n.expression.getText());
+    ts.forEachChild(n,visit);
+  }
+  visit(module);
+  assert.deepEqual(calls,Array(uses).fill("openMemberMessage"));
+}

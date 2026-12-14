@@ -84,12 +84,12 @@ import { connectLine, endsOf, fullTrust, verifiedDirectTrust, heard, learn, load
 import { listInbox } from "./inbox.ts";
 import { currentPins, MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
 import { api, Exit, EXIT, flag, fullAddress, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, RelayError, settle, locked, loadStored, requireIdentity, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
-import { fetchAllRoomEvents, fetchVerifiedRoom, listChannelsAndRooms, loadRoomWatermark, recordRoomWatermark, type RoomRef, type VerifiedRoom } from "./room-client.ts";
-import { membershipHash, verifiedRoomTrust, validateEventStreamOrder, verifyInviteGrant, verifyRoomJoinRequest, type RoomMode } from "./rooms.ts";
+import { fetchAllRoomEvents, fetchVerifiedRoom, listChannelsAndRooms, loadRoomWatermark, recordRoomWatermark, waitingGrant, type RoomRef, type VerifiedRoom } from "./room-client.ts";
+import { membershipHash, verifiedRoomTrust, validateEventStreamOrder, openMemberMessage, type RoomMode } from "./rooms.ts";
 import { displayName } from "./display-name.ts";
 import { sessionNotice } from "./start-session.ts";
 import { INVISIBLE } from "./scan.ts";
-import { isRoomEnvelope, isSealedV5, keyHash, openRoomMessage, SealError, type MessageKind } from "./seal.ts";
+import { isRoomEnvelope, isSealedV5, keyHash, SealError, type MessageKind } from "./seal.ts";
 import { sessionName, shortFolder } from "./sessions.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
@@ -255,11 +255,7 @@ function described(e: Entry) {
 function verifiedPendingJoinsOf(verified: VerifiedRoom): { id: string; address: string; at: number }[] {
   const out: { id: string; address: string; at: number }[] = [];
   for (const req of verified.raw.pendingJoins) {
-    if (req.state !== "waiting") continue;
-    const grant = verified.raw.invites.find(
-      (g) => g.body.invitePub === req.body.invitePub && verifyInviteGrant(g, verified.current),
-    );
-    if (!grant || !verifyRoomJoinRequest(req, grant)) continue;
+    if (!waitingGrant(verified, req)) continue;
     out.push({ id: req.id, address: req.body.address, at: req.createdAt });
   }
   return out;
@@ -389,6 +385,7 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
       });
     }
 
+    const pins = currentPins();
     let prevSeq = 0;
     let activeEpoch = 0;
     for (const event of eventsRes.events) {
@@ -465,7 +462,7 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
         const opener = localAgents.find((a) => sealed.keys.some((k) => k.box === keyHash(a.config.keys.box.public)));
         if (!opener) continue;
         try {
-          const payload = openRoomMessage(sealed, envelope, sender.sign, opener.config.keys.box);
+          const { payload } = openMemberMessage(epochEntry, envelope, sealed, opener.config.keys, pins);
           title = payload.title;
           body = payload.body;
           client = payload.client;

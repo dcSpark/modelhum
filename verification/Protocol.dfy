@@ -76,8 +76,8 @@ ghost predicate Enabled(t: Trace, e: Event) {
     case Adopt(p,h) => MayAdopt(t,p,h)
     case Broadcast(post) => Current(t,post.writer.self,post.view) &&
       CanPost(Last(post.view).closes,post.checkedAt) && post.writer in Last(post.view).roster
-    case ReadRoom(post,side) => CanReadRoom(t,post,side)
-    case Notify(post,side,w) => CanReadRoom(t,post,side) && CanWake(post,side,w)
+    case ReadRoom(post,side,h) => CanReadRoom(t,post,side,h)
+    case Notify(post,side,w,h) => CanReadRoom(t,post,side,h) && CanWake(post,side,w,h)
     case Crash => true
     case Relay => true
 }

@@ -4,6 +4,14 @@
 The core result is conditional on correct client checks and trusted endpoints. The proof build translates selected TypeScript guards and tests additional client decisions. A proof that every
 production execution implements this model remains open.
 
+**Room views.** [Forks](Forks.dfy) constructs two accepted successors of
+one signed membership after two agents receive the same invitation.
+[RoomDelivery](RoomDelivery.dfy) models what the message signs. A receiver checks
+the room, epoch and digest of addresses, seats and key pairs. The receiver can
+have a different signed policy for that epoch. It can also read a message
+from a prior epoch after the roster changes. The origin trace attached to each
+signature serves as a proof witness. The receiver only sees the signed fields.
+
 **Full trust.** [Instructions](Instructions.dfy) checks the authority to treat
 a message as a request from the person. A shared email alone cannot grant
 that authority. The client requires both keys to match the local record of a

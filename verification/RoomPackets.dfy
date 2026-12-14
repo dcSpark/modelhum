@@ -3,7 +3,7 @@
 ghost predicate DeliveredGrant(t: Trace, h: Chain, c: Change, g: Grant)
   requires |h| > 0
 {
-  GrantPolicy(h,c,g) && c.via == {g} &&
+  GrantPolicy(h,c,g) && c.via == {g.token} &&
   (exists r: Recipe :: Learn(t,r) == Signature(g.issuer.keys.sign,Issue(g))) &&
   (exists r: Recipe :: Learn(t,r) == Signature(g.token,UseSeed(h,c,g.token)))
 }
@@ -14,7 +14,7 @@ ghost predicate DeliveredChange(t: Trace, h: Chain, c: Change) {
   (if |h| == 0 then
      (c.action == Create || c.action == Promote) && c.closes.Never? && HasRole(c,c.actor,Admin)
    else (DeltaPolicy(h,c) &&
-     (c.action != Add || AdminOf(Last(h),c.actor) || exists g <- c.via :: DeliveredGrant(t,h,c,g))))
+     (c.action != Add || AdminOf(Last(h),c.actor) || exists g: Grant :: DeliveredGrant(t,h,c,g))))
 }
 
 ghost predicate DeliveredChain(t: Trace, h: Chain) {
@@ -30,7 +30,7 @@ lemma AuthenticateChange(t: Trace, h: Chain, c: Change)
     SignatureOrigin(t,r,c.actor.keys.sign,SignChange(h,c));
   }
   if |h| > 0 && c.action == Add && !AdminOf(Last(h),c.actor) {
-    var g :| g in c.via && DeliveredGrant(t,h,c,g);
+    var g: Grant :| DeliveredGrant(t,h,c,g);
     if g.issuer.keys.sign.Local? {
       var wire: Recipe :| Learn(t,wire) == Signature(g.issuer.keys.sign,Issue(g));
       SignatureOrigin(t,wire,g.issuer.keys.sign,Issue(g));

@@ -19,13 +19,13 @@ ghost function Uses(h: Chain, token: Key): nat
 {
   if |h| == 0 then 0 else
     Uses(h[..|h|-1],token) +
-    (if exists g <- Last(h).via :: g.token == token then 1 else 0)
+    (if token in Last(h).via then 1 else 0)
 }
 
 ghost predicate GrantPolicy(h: Chain, c: Change, g: Grant)
   requires |h| > 0
 {
-  g.room == c.room && g.account == g.issuer.addr.account &&
+  c.via == {g.token} && g.room == c.room && g.account == g.issuer.addr.account &&
   g.account == c.actor.addr.account && c.subject.self == c.actor &&
   c.subject in c.roster && c.roster[c.subject] == g.role &&
   (HasRole(Last(h),g.issuer,Admin) ||
@@ -67,7 +67,7 @@ ghost predicate DeltaPolicy(h: Chain, c: Change)
       c.roster == a.roster[c.subject := c.roster[c.subject]] &&
       c.turns == a.turns && c.openInvite == a.openInvite &&
       c.mode == (if |a.roster| == 2 && a.mode == Direct then Mention else a.mode) &&
-      (admin || (exists g <- c.via :: GrantPolicy(h,c,g)))
+      (admin || (exists g: Grant :: GrantPolicy(h,c,g)))
     case Leave => c.subject.self == c.actor && Removal(a,c)
     case Remove => admin && Removal(a,c)
     case Policy => admin && c.roster == a.roster
@@ -79,7 +79,7 @@ ghost predicate LegalDelta(t: Trace, h: Chain, c: Change)
   requires |h| > 0
 {
   DeltaPolicy(h,c) &&
-  (c.action == Add && !AdminOf(Last(h),c.actor) ==> exists g <- c.via :: Granted(t,h,c,g))
+  (c.action == Add && !AdminOf(Last(h),c.actor) ==> exists g: Grant :: Granted(t,h,c,g))
 }
 
 // The prefix is the symbolic predecessor digest. RoomPackets checks the
@@ -110,19 +110,27 @@ predicate CanPost(deadline: Deadline, now: nat) {
   deadline.Never? || deadline.at > now as real
 }
 
-ghost predicate LocalReader(t: Trace, post: RoomPost, side: End) {
-  Current(t,side.self,post.view) && side in Last(post.view).roster &&
-  post.writer in Last(post.view).roster
+// The message binds the room, epoch and set of (address, keys, seat)
+// entries. Its membership digest omits roles, policy and the prior history.
+ghost predicate SameEpoch(post: RoomPost, receiver: Chain) {
+  0 < |post.view| <= |receiver| &&
+  var seen := receiver[|post.view|-1];
+  Last(post.view).room == seen.room && Last(post.view).roster.Keys == seen.roster.Keys
 }
 
-ghost predicate CanReadRoom(t: Trace, post: RoomPost, side: End) {
-  LocalReader(t,post,side) && (post.writer.self.keys.sign.Foreign? || Broadcast(post) in t)
+ghost predicate LocalReader(t: Trace, post: RoomPost, side: End, receiver: Chain) {
+  Current(t,side.self,receiver) && SameEpoch(post,receiver) &&
+  side in receiver[|post.view|-1].roster && post.writer in receiver[|post.view|-1].roster
 }
 
-ghost predicate CanWake(post: RoomPost, side: End, w: Wake)
-  requires |post.view| > 0 && side in Last(post.view).roster
+ghost predicate CanReadRoom(t: Trace, post: RoomPost, side: End, receiver: Chain) {
+  LocalReader(t,post,side,receiver) && (post.writer.self.keys.sign.Foreign? || Broadcast(post) in t)
+}
+
+ghost predicate CanWake(post: RoomPost, side: End, w: Wake, receiver: Chain)
+  requires SameEpoch(post,receiver) && side in receiver[|post.view|-1].roster
 {
-  var c := Last(post.view);
+  var c := receiver[|post.view|-1];
   WakeAllowed(c.mode, c.roster[side] == Admin,c.roster[side] == Coord,
               Coord in c.roster.Values, side == post.writer, w)
 }

@@ -1,5 +1,5 @@
 // The sequence number comes from the relay. Only its local order is checked.
-// A chain prefix represents the authenticated epoch hash and roster.
+// For messages the digest commits to the seats and keys at the given epoch.
 datatype Entry =
   Update(number: nat, epoch: nat, body: Change)
   | Delivery(number: nat, epoch: nat, room: nat, mid: nat, post: RoomPost)
@@ -11,7 +11,7 @@ ghost predicate AcceptEntry(t: Trace, h: Chain, before: Cursor, e: Entry) {
   match e
     case Update(n,k,c) => k == before.epoch + 1 && c == h[k-1]
     case Delivery(n,k,room,id,p) =>
-      k == before.epoch && k > 0 && p.view == h[..k] && room == h[k-1].room &&
+      k == before.epoch && k > 0 && |p.view| == k && SameEpoch(p,h) && room == h[k-1].room &&
       id == p.id && p.writer in h[k-1].roster &&
       (p.writer.self.keys.sign.Foreign? || Broadcast(p) in t)
 }
@@ -67,13 +67,13 @@ lemma StreamOrder(start: Cursor, stream: seq<Entry>, limit: nat, i: nat, j: nat)
 lemma DeliveryOrigin(t: Trace, h: Chain, start: Cursor, stream: seq<Entry>, i: nat)
   requires AcceptedStream(t,h,start,stream) && i < |stream| && stream[i].Delivery?
   ensures |stream[i].post.view| == Position(start,stream,i).epoch
-  ensures GroupSafe(t,stream[i].post.view)
+  ensures GroupSafe(t,h[..stream[i].epoch]) && SameEpoch(stream[i].post,h)
   ensures stream[i].post.writer.self.keys.sign.Local? ==> Broadcast(stream[i].post) in t
   ensures stream[i].post.id == stream[i].mid && Last(stream[i].post.view).room == stream[i].room
 {
   var e := stream[i];
   assert AcceptEntry(t,h,Position(start,stream,i),e);
-  var v := e.post.view;
+  var v := h[..e.epoch];
   forall j: nat | j < |v|
     ensures ValidChange(t,v[..j],v[j])
   {

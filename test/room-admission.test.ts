@@ -138,3 +138,41 @@ test("a send reply must identify the room message the client signed", async t =>
   assert.equal(result.code, 3);
   assert.match(result.stderr, /sent message/);
 });
+
+test("channel history excludes requests with an unsigned replacement ID", async t => {
+  const { admin, front, path, submit } = await room(t, "historyid");
+  const id = await submit();
+  const alias = "rjn_" + "6".repeat(26);
+  const view = () => admin.ok(["channels", "--json"]);
+  assert.match(await view(), new RegExp(id));
+  front.lie({ post(q, a) {
+    if (q.path !== path) return a;
+    return { ...a, pendingJoins: (a.pendingJoins as RoomJoinWire[]).map(r => ({ ...r, id: alias })) };
+  } });
+  assert.doesNotMatch(await view(), new RegExp(alias));
+});
+
+test("a reported key mismatch holds group text in history and suppresses the inbox wake", async t => {
+  const { admin, guest, channel, approve, submit, joinArgs } = await room(t, "roomhold");
+  assert.equal((await approve(await submit())).code, 0);
+  await guest.ok(joinArgs, undefined, session);
+  const target = "roomhold@partner.test";
+  await admin.ok(["contacts", "add", target]);
+  await guest.ok(["contacts", "accept", "roomhold@acme.test"]);
+  await admin.ok(["send", "--to", target, "--new-agent"], "establish a pin");
+  const address = target + "/roomhold-guest/claude";
+  const mismatch = await admin.run(["contacts", "verify", address, "--differ"]);
+  assert.match(mismatch.stdout, /Recorded that the key code/);
+  const content = "unique group payload";
+  const sent = await guest.ok(["send", "--channel", channel, "--mention", "all"], content, session);
+  const id = /msg_[A-Z0-9]{26}/.exec(sent)![0];
+  const view = () => admin.ok(["channels", "--json"]);
+  const held = await view();
+  const inbox = await admin.run(["inbox", "--channel", channel], undefined, session);
+  assert.ok(held.includes(id));
+  assert.ok(!held.includes(content), "history displayed text from a mismatched key");
+  assert.doesNotMatch(inbox.stdout, new RegExp(id));
+  await admin.ok(["contacts", "verify", address, "--same"]);
+  assert.ok((await view()).includes(content));
+  assert.match(await admin.ok(["inbox", "--channel", channel], undefined, session), new RegExp(id));
+});

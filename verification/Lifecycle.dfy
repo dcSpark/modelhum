@@ -29,21 +29,23 @@ lemma AdminSuccession(t: Trace, h: Chain, i: nat)
   }
 }
 
-lemma NoOldWake(t: Trace, i: nat, j: nat)
+lemma NoRollbackAtWake(t: Trace, i: nat, j: nat)
   requires Run(t) && i < j < |t| && t[i].Adopt? && t[j].Notify?
-  requires t[i].p == t[j].side.self && |t[i].history| > 0 && |t[j].post.view| > 0
-  requires Last(t[i].history).room == Last(t[j].post.view).room
-  ensures t[i].history <= t[j].post.view
+  requires t[i].p == t[j].side.self && |t[i].history| > 0 && |t[j].localView| > 0
+  requires Last(t[i].history).room == Last(t[j].localView).room
+  ensures t[i].history <= t[j].localView
+  ensures SameEpoch(t[j].post,t[j].localView)
   ensures t[j].side in Last(t[j].post.view).roster && t[j].post.writer in Last(t[j].post.view).roster
-  ensures t[j].side !in Last(t[i].history).roster ==> |t[i].history| < |t[j].post.view|
+  ensures |t[j].post.view| <= |t[i].history| ==> SameEpoch(t[j].post,t[i].history)
 {
   AtStep(t,j);
-  var h := t[j].post.view;
+  var h := t[j].localView;
   assert Current(t[..j],t[i].p,h);
   assert t[..j][i] == t[i];
   assert t[i].history <= h;
-  if |t[i].history| == |h| {
-    assert t[i].history == h;
+  var n := |t[j].post.view|;
+  if n <= |t[i].history| {
+    assert t[i].history[n-1] == h[n-1];
   }
 }
 

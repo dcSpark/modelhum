@@ -64,4 +64,17 @@ for both the sending roster and the current roster. [The client tests](../test/v
 check that matching email alone leaves full trust off, then compare the keys
 and check the same messages again.
 The room confidentiality theorem requires matched keys for every other member.
-Independent clients can receive divergent valid histories.
+[HistoricalReceipt and RoomHold](RoomDelivery.dfy) bind the sender to the
+seat at the message epoch and reject either disputed key. The inbox, read
+command and app use the same check. [NoRollbackAtWake](Lifecycle.dfy)
+requires extension of the locally accepted chain, even when reading old mail.
+
+[SingleLineage and ForkedUse](Forks.dfy) separate the bound for one
+signed chain from a global bound. Both holders of the same one-use
+invitation can sign a valid successor when they see the same predecessor.
+The first holder sees identical evidence if the relay hides the second use.
+[PolicyIsHidden](RoomDelivery.dfy) shows that a message does not identify
+which policy the sender saw. The digest covers seats and key pairs.
+An observer with the same message and its own chain cannot distinguish
+two valid policies with that digest. Sending a digest of the entire epoch
+or comparing checkpoints would give the reader additional evidence.

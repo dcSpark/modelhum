@@ -17,7 +17,7 @@ datatype Petition = Petition(target: nat, nonce: nat, candidate: End, token: Key
 datatype Deadline = Never | AtTime(at: real)
 datatype Change = Change(room: nat, action: Action, actor: Peer, subject: End,
                          roster: map<End,Role>, mode: Mode, openInvite: bool,
-                         turns: nat, via: set<Grant>, closes: Deadline)
+                         turns: nat, via: set<Key>, closes: Deadline)
 type Chain = seq<Change>
 datatype Body = Text | Start(program: nat, folder: nat, wide: bool, channel: nat)
 datatype Letter = Letter(id: nat, thread: nat, from: Peer, dest: Peer, reply: nat,
@@ -49,8 +49,8 @@ datatype Event =
   | ApplyToRoom(form: Petition) | UseSeed(history: Chain, change: Change, token: Key)
   | SignChange(history: Chain, change: Change)
   | Adopt(p: Peer, history: Chain)
-  | Broadcast(post: RoomPost) | ReadRoom(post: RoomPost, side: End)
-  | Notify(post: RoomPost, side: End, wake: Wake)
+  | Broadcast(post: RoomPost) | ReadRoom(post: RoomPost, side: End, localView: Chain)
+  | Notify(post: RoomPost, side: End, wake: Wake, localView: Chain)
   | Crash | Relay
 type Trace = seq<Event>
 

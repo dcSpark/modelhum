@@ -131,7 +131,7 @@ lemma SelfJoinOrigin(t: Trace, h: Chain, c: Change, g: Grant)
   var k := Origin(t,SignChange(h,c));
   LocalOrigin(t[..k],c.actor);
   assert (h+[c])[..|h|] == h && Last(h+[c]) == c;
-  assert g in Last(h+[c]).via;
+  assert g.token in Last(h+[c]).via;
 }
 
 lemma ApplicationExample() returns (t: Trace, h: Change, g: Grant, s: Selection, r: JoinRow, next: Change)

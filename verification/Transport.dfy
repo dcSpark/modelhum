@@ -48,8 +48,8 @@ ghost predicate PacketStep(t: Trace, e: Event, r: Recipe) {
   else if e.Launch? then
     LocalLaunch(t,e.letter,e.limits) && packet == Signature(e.letter.from.keys.sign,Send(e.letter))
   else if e.ReadRoom? || e.Notify? then
-    LocalReader(t,e.post,e.side) && packet == Signature(e.post.writer.self.keys.sign,Broadcast(e.post)) &&
-    (e.Notify? ==> CanWake(e.post,e.side,e.wake))
+    LocalReader(t,e.post,e.side,e.localView) && packet == Signature(e.post.writer.self.keys.sign,Broadcast(e.post)) &&
+    (e.Notify? ==> CanWake(e.post,e.side,e.wake,e.localView))
   else if e.Adopt? then LocalAdopt(t,e.p,e.history) && DeliveredChain(t,e.history)
   else Enabled(t,e)
 }

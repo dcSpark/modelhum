@@ -80,7 +80,7 @@ import { mcp } from "./mcp.ts";
 import { menu, status } from "./menu.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
-import { atOf, isRoomEnvelope, isSealedV5, keyCode, keyHash, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
+import { atOf, isRoomEnvelope, isSealedV5, keyCode, keyHash, newId, publicKeysOf, SealError, sealMessage, type MessageKind, type PublicKeys } from "./seal.ts";
 import {
   approveRoomJoin,
   attachExistingRoomEnd,
@@ -103,7 +103,7 @@ import {
   updateRoomPolicy,
   type OpenedRoomMessage,
 } from "./room-client.ts";
-import { ROOM_JOIN_ID, verifiedRoomTrust, shouldWake, validateEventStreamOrder, type MemberRole, type RoomMode } from "./rooms.ts";
+import { ROOM_JOIN_ID, openMemberMessage, verifiedRoomTrust, shouldWake, validateEventStreamOrder, type MemberRole, type RoomMode } from "./rooms.ts";
 import { update } from "./update.ts";
 import { logs } from "./logs.ts";
 import { forgetLink, setupInBrowser } from "./link.ts";
@@ -1948,31 +1948,17 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
     if (envelope.membersHash !== epochEntry.membersHash) {
       throw new Exit(EXIT.refused, `message ${id} has a mismatched membership hash.\nTell the person.`);
     }
-    const matchingSenders = epochEntry.body.members.filter(
-      (m) => keyHash(m.sign) === envelope.fromSign && m.address.toLowerCase() === envelope.from.toLowerCase(),
-    );
-    if (matchingSenders.length === 0) {
-      throw new Exit(EXIT.refused, `message ${id} is signed by a non-member.\nTell the person.`);
-    }
     const pins = currentPins();
-    const mismatched = pins.find((p) => p.comparison === "mismatched" && keyHash(p.keys.sign) === envelope.fromSign);
-    if (mismatched) {
-      throw new Exit(EXIT.refused, `the person reported a different key code for ${envelope.from}.\nCompare the codes again before you read.`);
-    }
-
-    let payload: RoomPayload;
+    let opened: ReturnType<typeof openMemberMessage>;
     try {
-      payload = openRoomMessage(sealed, envelope, matchingSenders[0]!.sign, config.keys.box);
+      opened = openMemberMessage(epochEntry, envelope, sealed, config.keys, pins);
     } catch (e) {
       if (e instanceof SealError) {
-        throw new Exit(EXIT.refused, `message ${id} did not open (${e.message}).`);
+        throw new Exit(EXIT.refused, "The channel message failed verification.\n" + e.message + "\n\nTell the person.");
       }
       throw e;
     }
-    if (payload.fromSeat !== undefined && !matchingSenders.some((m) => m.seat === payload.fromSeat)) {
-      throw new Exit(EXIT.refused, `message ${id} claims an invalid sender seat.\nTell the person.`);
-    }
-
+    const { payload, sender: senderRecord } = opened;
     const myMembers = verified.current.members.filter((m) => m.sign === config.keys.sign.public);
     const viewerSeat = end?.seat ?? (myMembers.length === 1 ? myMembers[0]!.seat : undefined);
     const fromMe = envelope.fromSign === keyHash(config.keys.sign.public) && (payload.fromSeat ?? "") === (viewerSeat ?? "");
@@ -1996,11 +1982,6 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
       verifiedRoomTrust(end?.trust, epochEntry.body, config.email, pins);
     const hasExternal = verified.current.members.some((m) => !samePerson(m.address, config));
     const hadFullTrust = end?.trust === "full";
-    const senderRecord =
-      verified.current.members.find(
-        (m) => keyHash(m.sign) === envelope.fromSign && (payload.fromSeat === undefined || m.seat === payload.fromSeat),
-      ) ?? matchingSenders.find((m) => payload.fromSeat === undefined || m.seat === payload.fromSeat);
-
     out(`${COMMAND} message ${id} in channel ${roomId} (seq ${targetEvent.seq}, mode: ${verified.current.policy.mode})`);
     if (incoming) {
       const seatTag = payload.fromSeat ? `#${payload.fromSeat}` : "";
@@ -2054,7 +2035,7 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
           const sender = ep?.body.members.find((m) => keyHash(m.sign) === ev.envelope.fromSign);
           if (!ep || !sender || !isSealedV5(ev.sealed) || !ev.sealed.keys.some((k) => k.box === keyHash(config.keys.box.public))) continue;
           try {
-            const p = openRoomMessage(ev.sealed, ev.envelope, sender.sign, config.keys.box);
+            const { payload: p } = openMemberMessage(ep, ev.envelope, ev.sealed, config.keys, pins);
             const decision = shouldWake({
               policy: ep.body.policy,
               members: ep.body.members,
