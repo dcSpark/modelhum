@@ -115,7 +115,7 @@ boolCheck("Link", variable(fn(file("link"), "settleLink"), "fits").body, {
   unnamed: "stored.device === undefined", deviceOK: "stored.device === answer.device",
 }, "relayOK && accountOK && (unnamed || deviceOK)");
 
-boolCheck("Resume", variable(fn(invites,"joinWithLine"),"same"), {
+boolCheck("Resume", variable(fn(invites,"beginJoinLocked"),"same"), {
   pending: "p !== null", relayOK: "p.relay === relay", ticket: "p.invite === line.invite",
   fingerprint: "p.fingerprint === line.fingerprint", agent: "p.agent === asked.agent",
   program: "p.program === asked.program", chosen: "asked.chosen", device: "p.device === asked.device",
@@ -214,17 +214,28 @@ assert.equal(result.expression.whenTrue.getText(),"local");
 assert.equal(result.expression.whenFalse.getText(),"remote");
 console.log("lemma SourceInvitationDeadline(start: nat, minutes: Limit, remote: Limit)\n  ensures " + formula + " == Earlier(Duration(start,minutes),remote)\n{}");
 const finish = fn(invites, "finish");
-ordered(finish, ["forgetPending","checkApproval","await locked"]);
-const critical = only(finish.statements.filter(n => ts.isExpressionStatement(n) &&
-  ts.isAwaitExpression(n.expression)), "finish lock").expression.expression.arguments[0].body;
-ordered(critical, ["updatePinsLocked","await enrollLocked"]);
+ordered(finish, ["checkApproval","await locked"]);
+const critical = variable(finish,"accepted").expression.arguments[0].body;
+ordered(critical, ["assertPending","forgetPending","updatePinsLocked","await enrollLocked"]);
+const pendingGuard = fn(invites,"ownsPending").statements[0];
+assert(ts.isReturnStatement(pendingGuard));
+const checks = { present: "saved !== null" };
+for (const field of ["relay","invite","fingerprint","machine","device","agent","program","join","keys.sign.public","keys.box.public"]) {
+  checks["same" + field.replaceAll(".", "")] = "saved." + field + " === p." + field;
+}
+boolCheck("OwnPending", pendingGuard.expression, checks, Object.keys(checks).join(" && "));
+const owns = fn(invites,"assertPending").statements[0];
+assert(ts.isIfStatement(owns) && ts.isThrowStatement(owns.thenStatement.statements[0]));
+boolCheck("StaleSetup", owns.expression, { configured:"loadStored()", mine:"ownsPending(pending(), p)" }, "!(mine && !configured)");
+const startJoin = variable(fn(invites, "joinWithLine"),"started");
+assert.equal(startJoin.getText(),"await locked(() => beginJoinLocked(relay, line, asked))");
 ordered(fn(file("lib"), "enrollLocked"), ["saveStored"]);
 
 const legacyChoice = variable(fn(invites,"waitingOf"),"inner").expression.expression;
 assert(ts.isConditionalExpression(legacyChoice));
 assert.deepEqual([legacyChoice.condition.getText(),legacyChoice.whenTrue.getText(),legacyChoice.whenFalse.getText()],
   ["legacy","raw","openJoin(maker.keys, route, j.sealed)"]);
-const link = fn(invites, "joinWithLine");
+const link = fn(invites, "beginJoinLocked");
 const retry = only(link.statements.filter(n => ts.isIfStatement(n) &&
   n.expression.getText().includes("first.state")), "retry");
 boolCheck("Retry", retry.expression, { noPoll: "first === null", lost: 'first.state === "gone"' }, "lost || noPoll");

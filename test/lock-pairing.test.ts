@@ -37,3 +37,20 @@ test("P-22, P-24: concurrent approvers publish one approval, after saving both k
   assert.equal(pin.comparison, "matched");
   assert.deepEqual(pin.keys, publicKeysOf(laptop.config().agents.main!.keys));
 });
+
+test("A-22: an outstanding approval cannot set up a computer after a local reset", async () => {
+  const desk = machine("pending-desk");
+  const laptop = machine("pending-laptop");
+  await desk.ok(["setup", "--email", "pending-reset@acme.test"]);
+  const { token } = JSON.parse(await desk.ok(["agents", "invite", "--json"]));
+  const asking = laptop.start(["setup", "--invite", token, "--wait", "20"]);
+  const { id } = await waitingJoin(desk);
+  assert.ok(existsSync(join(laptop.home, "join.json")));
+  await laptop.ok(["reset", "--yes", "--local-only"]);
+  await desk.ok(["agents", "approve", id]);
+  const result = await asking.done;
+  assert.equal(result.code, 3);
+  for (const path of ["config.json", "keys.json", "join.json"]) {
+    assert.equal(existsSync(join(laptop.home, path)), false, path);
+  }
+});

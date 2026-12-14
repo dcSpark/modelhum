@@ -437,13 +437,20 @@ async function poll(p: Pending): Promise<Poll> {
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const POLL_MS = 1000;
 
-/**
- * Asks to join the person's account with the line, or picks up this computer's request for the
- * same line, and waits up to `wait` seconds for the person to approve it on the machine that
- * made the line. The approval is checked against the line before anything is saved: its signer's
- * keys have the line's fingerprint, they signed it, and it is for this request and these keys.
- */
-export async function joinWithLine(relay: string, line: Line, asked: Asked, wait: number): Promise<void> {
+function ownsPending(saved: Pending | null, p: Pending): boolean {
+  return saved !== null && saved.relay === p.relay && saved.invite === p.invite && saved.fingerprint === p.fingerprint &&
+    saved.machine === p.machine && saved.device === p.device && saved.agent === p.agent && saved.program === p.program &&
+    saved.join === p.join && saved.keys.sign.public === p.keys.sign.public && saved.keys.box.public === p.keys.box.public;
+}
+
+function assertPending(p: Pending): void {
+  if (loadStored() || !ownsPending(pending(), p)) {
+    throw new Exit(EXIT.refused, "Setup changed while this request waited.\nCheck My Devices before trying again.");
+  }
+}
+
+async function beginJoinLocked(relay: string, line: Line, asked: Asked): Promise<{ p: Pending; first: Poll | null }> {
+  if (loadStored()) throw new Exit(EXIT.refused, "This computer was already set up.\nCheck My Devices.");
   let p = pending();
   const same = p !== null && p.relay === relay && p.invite === line.invite && p.fingerprint === line.fingerprint && p.agent === asked.agent && p.program === asked.program && (!asked.chosen || p.device === asked.device);
   if (!same || !p) {
@@ -460,19 +467,36 @@ export async function joinWithLine(relay: string, line: Line, asked: Asked, wait
     keepPending(p);
     p = await ask(p, line, asked.chosen, maker);
   }
+  return { p, first };
+}
+
+/**
+ * Asks to join the person's account with the line, or picks up this computer's request for the
+ * same line, and waits up to `wait` seconds for the person to approve it on the machine that
+ * made the line. The approval is checked against the line before anything is saved: its signer's
+ * keys have the line's fingerprint, they signed it, and it is for this request and these keys.
+ */
+export async function joinWithLine(relay: string, line: Line, asked: Asked, wait: number): Promise<void> {
+  const started = await locked(() => beginJoinLocked(relay, line, asked));
+  const p = started.p;
+  let first = started.first;
   out(`Asked ${p.email} to approve this computer, ${p.device}, as ${p.agent}.\nThey approve it in the ${FLAVOR.app} app on the computer that made the line.\nThe key code of this computer is ${keyCode(publicKeysOf(p.keys))}.\nAn AI that approves it gives that code.\n\nWaiting for the person to approve...`);
   const until = Date.now() + wait * 1000;
-  const joining = p;
   const keepWaiting = throughOutages<Poll>({ state: "waiting" });
   for (;;) {
-    const polled = first ?? (await keepWaiting(() => poll(joining)));
+    assertPending(p);
+    const polled = first ?? (await keepWaiting(() => poll(p)));
     first = null;
+    if (polled.state === "declined" || polled.state === "expired" || polled.state === "gone") {
+      await locked(async () => {
+        assertPending(p);
+        forgetPending();
+      });
+    }
     if (polled.state === "declined") {
-      forgetPending();
       throw new Exit(EXIT.refused, "the person declined this computer.\nNothing was set up.");
     }
     if (polled.state === "expired" || polled.state === "gone") {
-      forgetPending();
       throw new Exit(EXIT.refused, `the request to join expired before the person approved it.\nNothing was set up.\n\n${NEW_LINE}`);
     }
     if (polled.state === "approved") return finish(p, polled.answer);
@@ -487,26 +511,26 @@ export async function joinWithLine(relay: string, line: Line, asked: Asked, wait
 }
 
 async function finish(p: Pending, answer: unknown): Promise<void> {
-  // The request is done with whatever the check says: the relay gives an approval once.
-  forgetPending();
   const checked = checkApproval({ fingerprint: p.fingerprint, join: p.join!, request: requestFor(p) }, answer);
-  if (!checked.ok) {
-    throw new Exit(
-      EXIT.refused,
-      `the approval did not come from the machine that made the line.\nIts ${checked.why} does not hold.\nNothing was saved on this computer.\n\n` +
-        `Tell the person.\nThe relay may have added this computer as the device ${p.device}.\nThey remove it in the ${FLAVOR.app} app, or on a machine that is set up with:\n  ${COMMAND} devices remove ${p.device}`,
-    );
-  }
-  await locked(async () => {
-    if (loadStored()) throw new Exit(EXIT.refused, "This computer was set up while you waited.\nCheck My Devices.");
+  const accepted = await locked(async () => {
+    assertPending(p);
+    forgetPending();
+    if (!checked.ok) {
+      throw new Exit(
+        EXIT.refused,
+        `the approval did not come from the machine that made the line.\nIts ${checked.why} does not hold.\nNothing was saved on this computer.\n\n` +
+          `Tell the person.\nThe relay may have added this computer as the device ${p.device}.\nThey remove it in the ${FLAVOR.app} app, or on a machine that is set up with:\n  ${COMMAND} devices remove ${p.device}`,
+      );
+    }
     updatePinsLocked((pins) => pinsOf(pins, checked.email, checked.agents));
     await enrollLocked(
       { relay: p.relay, email: checked.email, name: checked.name, device: checked.device, machine: p.machine, agents: {} },
       { [checked.agent]: { token: checked.token, keys: p.keys, ...(p.program ? { for: p.program } : {}) } },
       () => false,
     );
+    return checked;
   });
-  out(`Ready. You are ${who({ email: checked.email, name: checked.name, address: checked.address })} on ${p.relay}.\n`);
+  out(`Ready. You are ${who({ email: accepted.email, name: accepted.name, address: accepted.address })} on ${p.relay}.\n`);
   out(`To give another AI on this machine its own agent, run:\n  ${COMMAND} agents add\n`);
   out(NEXT);
 }

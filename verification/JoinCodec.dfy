@@ -58,7 +58,7 @@ lemma ResumeSigned(t: Trace, saved: PendingFile, a: Approval, proof: Recipe)
   requires Run(t) && saved.hasId && saved.id == a.id && saved.maker == a.signer.keys
   requires RequestProjection(saved.mine,a.signer.addr.account) == a.req
   requires Pending(t,a) && Learn(t,proof) == Signature(a.signer.keys.sign,Publish(a))
-  ensures PinBeforeSend(a) in t && Consent(a) in t && Genuine(a.signer)
+  ensures Publish(a) in t && PinBeforeSend(a) in t && Consent(a) in t && Genuine(a.signer)
   ensures saved.mine.pair == a.req.newcomer.keys && Genuine(a.req.newcomer)
   ensures saved.mine.route.device == a.req.newcomer.addr.device && saved.mine.route.agent == a.req.newcomer.addr.agent
 {
