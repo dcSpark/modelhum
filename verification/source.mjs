@@ -199,3 +199,27 @@ const retry = only(link.statements.filter(n => ts.isIfStatement(n) &&
 boolCheck("Retry", retry.expression, { noPoll: "first === null", lost: 'first.state === "gone"' }, "lost || noPoll");
 ordered(retry.thenStatement, ["await fetchInviter","keepPending"]);
 assert.equal(retry.thenStatement.statements.at(-1).getText(), "p = await ask(p, line, asked.chosen, maker);");
+
+const place = fn(trust,"place");
+const move = only(place.statements.filter(n => ts.isIfStatement(n) && n.expression.getText() === "holder"), "holder");
+boolCheck("AddressMove",variable(move.thenStatement,"left"),{
+  existsOK: "incumbent !== null", same: "sameKeys(incumbent.keys, holder.keys)",
+  owner: "emailOf(incumbent.address) === holder.email", moved: "incumbent.address !== address",
+  signed: "statementHolds(incumbent.statement, incumbent.address, holder.keys)",
+  currentTime: "incumbent.statement.at >= holder.statedAt",
+  conflict: "pins.some((pin) => pin.address === incumbent.address && pin !== holder && pin !== self)",
+}, "existsOK && same && owner && moved && signed && currentTime && !conflict");
+
+const compare = only(fn(trust,"decideCompared").statements.filter(ts.isIfStatement), "comparison check");
+assert.equal(compare.thenStatement.getText(), "return null;");
+boolCheck("RejectChangedComparison", compare.expression, {
+  present: "current", supplied: "expected", same: "sameKeys(current.keys, expected)",
+}, "!present || (supplied && !same)");
+
+const approvePins = only(fn(join,"pinsOf").statements.filter(ts.isForOfStatement),"signed list");
+const push = approvePins.statement.statements.at(-1).expression;
+assert.equal(push.expression.getText(), "next.push");
+const status = only(push.arguments[0].properties.filter(n => n.name.getText() === "comparison"), "standing").initializer;
+assert.equal(status.whenTrue.getText(), '"mismatched"');
+assert.equal(status.whenFalse.getText(), '"matched"');
+boolCheck("KeepMismatch", status.condition, {blocked: 'had?.comparison === "mismatched"'}, "blocked");
