@@ -58,6 +58,11 @@ empty state for each pairing variant.
 
 ## Where the guarantees stop
 
+[Limits of observation](limits/README.md) gives the two-run constructions,
+the lower bound for any decision procedure and the infinite non-delivery
+schedule. These results separate the effects the relay can hide from the
+properties honest clients can enforce locally.
+
 | Verified example | Consequence |
 | --- | --- |
 | [FirstContact](Witnesses.dfy) | An opt-in first send to a relay-controlled key is readable with that key. The proof gives the exact decryption computation. |

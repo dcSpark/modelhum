@@ -5,6 +5,8 @@ This index uses the identifiers in [Privacy](../spec/privacy.md) and
 A counterexample is a successful proof that a stronger claim fails. A relay
 obligation is a server behavior that a hostile server can violate.
 
+The [impossibility results](limits/README.md) give the observer, assumptions and different hidden outcomes for each group of server obligations.
+
 ## Privacy
 
 | Rules | Client result | Limits |

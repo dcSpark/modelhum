@@ -10,7 +10,8 @@ case "$(dafny --version)" in
   4.11.0|4.11.0+*) ;;
   *) echo 'Install Dafny 4.11.0 to run the protocol proofs.' >&2; exit 1 ;;
 esac
-if grep -En '(^|[^[:alnum:]_])(assume|expect|include|extern|axiom|admit)([^[:alnum:]_]|$)|\{[[:space:]]*:' *.dfy; then
+shopt -s nullglob
+if grep -En '(^|[^[:alnum:]_])(assume|expect|include|extern|axiom|admit)([^[:alnum:]_]|$)|\{[[:space:]]*:' *.dfy */*.dfy; then
   echo 'Review the proof. Assumptions, includes and verifier attributes are prohibited.' >&2
   exit 1
 fi
@@ -23,6 +24,13 @@ const rules = Array.from(specs.matchAll(/^- \*\*([AP]-\d+)\b/gm),m => m[1]);
 assert(rules.length > 0);
 assert.deepEqual(new Set(read("coverage.md").match(/\b[AP]-\d+\b/g)),new Set(rules));
 CHECK
+for dir in */; do
+  proofs=("$dir"*.dfy)
+  if (( ${#proofs[@]} )); then
+    echo "Verifying $dir"
+    dafny verify --cores 2 --verification-time-limit 30 "${proofs[@]}"
+  fi
+done
 node source.mjs > "$scratch/Client.dfy"
 dafny build --cores 2 --verification-time-limit 30 -t:py -o "$scratch/model" *.dfy "$scratch/Client.dfy"
 PYTHONPATH="$scratch/model-py" python3 vectors.py | node replay.mjs
