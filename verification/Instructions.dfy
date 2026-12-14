@@ -22,30 +22,37 @@ ghost predicate VerifiedMembers(book: Book, account: nat, roster: map<End,Role>,
   forall e <- roster.Keys :: VerifiedPeer(book,account,e.self.keys)
 }
 
-lemma PinEvidence(t: Trace, viewer: Peer, changes: seq<Binding>, n: nat, k: Pair)
+lemma ComparedIndex(changes: seq<Binding>, n: nat, k: Pair) returns (j: nat)
+  requires n <= |changes|
+  requires k in BookAt(map[],changes,n) && BookAt(map[],changes,n)[k].status == Compared
+  ensures j < n && changes[j].peer.keys == k && changes[j].basis in {Agree,Vouched}
+  decreases n
+{
+  if n == 0 { assert BookAt(map[],changes,0) == map[]; assert false; }
+  var i := n-1;
+  var state := BookAt(map[],changes,i);
+  var s := changes[i];
+  assert BookAt(map[],changes,n) == Place(state,s.peer,s.at,s.basis);
+  if s.peer.keys == k && s.basis in {Agree,Vouched} {
+    j := i;
+  } else {
+    assert k in state && state[k].status == Compared;
+    j := ComparedIndex(changes,i,k);
+  }
+}
+
+lemma PinEvidence(t: Trace, viewer: Peer, changes: seq<Binding>, n: nat, k: Pair) returns (j: nat)
   requires Run(t) && PinSources(t,viewer,changes) && n <= |changes|
   requires k in BookAt(map[],changes,n) && BookAt(map[],changes,n)[k].status == Compared
   ensures k.sign.Local? && k.sign == k.box
-  ensures exists j: nat :: (j < n && changes[j].peer.keys == k && changes[j].basis in {Agree,Vouched} &&
-    Backed(t,viewer,changes[j].peer))
-  decreases n
+  ensures j < n && changes[j].peer.keys == k && changes[j].basis in {Agree,Vouched}
+  ensures Backed(t,viewer,changes[j].peer)
 {
-  if n == 0 {
-    assert BookAt(map[],changes,0) == map[];
-  } else {
-    var i := n-1;
-    var state := BookAt(map[],changes,i);
-    var s := changes[i];
-    assert BookAt(map[],changes,n) == Place(state,s.peer,s.at,s.basis);
-    if s.peer.keys == k && s.basis in {Agree,Vouched} {
-      assert Backed(t,viewer,s.peer);
-      if Recorded(t,viewer,s.peer) { TrustOrigin(t,viewer,s.peer); }
-      else { LocalOrigin(t,s.peer); }
-    } else {
-      assert k in state && state[k].status == Compared;
-      PinEvidence(t,viewer,changes,i,k);
-    }
-  }
+  j := ComparedIndex(changes,n,k);
+  var q := changes[j].peer;
+  assert Backed(t,viewer,q);
+  if Recorded(t,viewer,q) { TrustOrigin(t,viewer,q); }
+  else { LocalOrigin(t,q); }
 }
 
 ghost predicate DirectPermission(b: Book, reader: Peer, bound: Pair, m: Letter, explicit: bool) {
@@ -63,7 +70,7 @@ lemma DirectInstruction(t: Trace, reader: Peer, bound: Pair, m: Letter, optIn: b
   ensures exists j: nat :: (j < |changes| && changes[j].peer.keys == m.from.keys &&
           changes[j].basis in {Agree,Vouched})
 {
-  PinEvidence(t,reader,changes,|changes|,m.from.keys);
+  var j := PinEvidence(t,reader,changes,|changes|,m.from.keys);
   SignatureOrigin(t,evidence,m.from.keys.sign,Send(m));
 }
 
@@ -74,7 +81,7 @@ lemma AuthenticatedRoster(t: Trace, reader: Peer, changes: seq<Binding>, roster:
   ensures forall e <- roster.Keys :: Genuine(e.self) && e.self.addr.account == reader.addr.account
 {
   forall e | e in roster ensures Genuine(e.self) && e.self.addr.account == reader.addr.account {
-    PinEvidence(t,reader,changes,|changes|,e.self.keys);
+    var j := PinEvidence(t,reader,changes,|changes|,e.self.keys);
   }
 }
 
