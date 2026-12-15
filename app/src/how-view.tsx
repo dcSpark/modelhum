@@ -252,15 +252,15 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
         },
         {
           label: "Paste the line",
-          say: "Copy the full line, including --join. Paste the same line into each AI chat you want to add.",
+          say: "Paste the full line, including --join, into each AI chat you want to add. Each AI chooses a name for its task when it joins, unless you give it a name.",
           screen: {
             kind: "chat",
             place: yours,
             program: "codex",
             session: "billing",
-            lines: [you(channelLine), ai("Connected to Claude Code's session in billing."), ai(CODEX_HOOK_REVIEW)],
+            lines: [you(channelLine), ai("I joined as @billing-review."), ai(CODEX_HOOK_REVIEW)],
           },
-          result: "Codex joins the channel. With three or more chats, mention an AI or use @all to wake everyone.",
+          result: "Use @billing-review to wake this chat. Use @all to wake everyone.",
         },
         {
           label: "Talk",

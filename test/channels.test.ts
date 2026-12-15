@@ -698,7 +698,9 @@ test("the line of modelhum create-channel-here ends with how to install Modelhum
   const id = threadId(created);
   const line = /^ {2}(modelhum connect-to-channel .+)$/m.exec(created)![1]!;
   const seed = / --join ([A-Za-z0-9_-]{43}) /.exec(line)![1];
-  assert.equal(line, carried(`modelhum connect-to-channel ada@acme.test/ada/claude ${id} --join ${seed}`));
+  assert.equal(line.split("  #")[0], `modelhum connect-to-channel ada@acme.test/ada/claude ${id} --join ${seed}`);
+  assert.match(line, /# .*--name.*current task/);
+  assert.ok(line.endsWith(installHint().slice(2)));
   assert.match(await asItsCommentSays(ada, line, codex("ada-x")), new RegExp(`^Joined channel ${id} `));
 });
 

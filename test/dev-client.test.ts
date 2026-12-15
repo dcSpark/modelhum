@@ -74,7 +74,7 @@ test("create-channel-here prints a modelhum-dev line, which installs from the re
   const [, address, id, seed, comment] = line;
   assert.equal(
     comment,
-    `If modelhum-dev is not installed here, run curl -fsSL ${relay.url}/install.sh | sh and follow what it prints. Then run this line with ~/.modelhum-dev/bin/modelhum-dev in place of modelhum-dev.`,
+    `On your own account, add --name before the comment. Use the person's choice or a short name for your current task. If modelhum-dev is not installed here, run curl -fsSL ${relay.url}/install.sh | sh and follow what it prints. Then run this line with ~/.modelhum-dev/bin/modelhum-dev in place of modelhum-dev.`,
   );
   assert.match(created, new RegExp(`\\n {2}modelhum-dev inbox --wait 3600 --channel ${id}\\n`));
 

@@ -412,6 +412,43 @@ test("types and model parse unified group channels without breaking 1:1 payloads
   assert.equal(parseInviteLine(`Created an invite.\n\nTo connect another AI session, paste this line:\n  ${line}\n`), line);
 });
 
+test("an open invitation shows only the opener until another session joins", { skip: onlyWithPictures, timeout: 60_000 }, async () => {
+  const who = machine("invitation");
+  const opener = codex("inviter");
+  await who.ok(["setup", "--email", "invitation@acme.test", "--name", "invitation"], undefined, opener);
+  await who.ok(["agents", "add"], undefined, claude("setup"));
+  mkdirSync(join(who.userHome, ".codex"), { recursive: true });
+  writeFileSync(join(who.userHome, ".codex", "session_index.jsonl"), JSON.stringify({ id: "inviter", thread_name: "Billing migration" }) + "\n");
+  const created = await who.ok(["create-channel-here"], undefined, opener);
+  const [, address, id, seed] = JOIN_LINE.exec(created)!;
+
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).page(environment(who), "channels", ["show"]), { width: 940, height: 620 });
+  try {
+    await eventually(() => page.run<boolean>(`document.documentElement?.dataset.ready === "1" && !!document.querySelector(".channel-row")`), "open invitation");
+    const row = await page.run<string>(`document.querySelector(".channel-row").innerText`);
+    assert.equal(await page.run(`document.querySelector(".channel-title").innerText`), "Open invitation", row);
+    assert.match(row, /Codex/);
+    assert.doesNotMatch(row, /Claude Code|Billing migration|↔/);
+    assert.equal(await page.run(`document.querySelector(".conversation-heading h2").innerText`), "Open invitation");
+    await saveShot(page, "open-invitation");
+
+    const project = join(who.userHome, ".claude", "projects", "billing");
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(project, "review.jsonl"), JSON.stringify({ type: "custom-title", customTitle: "Invoice tests" }) + "\n");
+    await who.ok(["connect-to-channel", address!, id!, "--join", seed!], undefined, claude("review"));
+    await page.run(`location.reload()`);
+    await eventually(() => page.run<boolean>(`document.querySelector(".channel-row")?.innerText.includes("Claude Code @invoice-tests")`).catch(() => false), "the actual joining session");
+    assert.equal(await page.run(`document.querySelector(".channel-title").innerText`), "Billing migration");
+    assert.match(await page.run<string>(`document.querySelector(".conversation-heading").innerText`), /Codex ↔ Claude Code @invoice-tests/);
+    await saveShot(page, "joined-invitation");
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
+});
+
 test("unified group channel renders members, mode, mentions, invite, approve/decline, and leave end-to-end in headless Chrome", { skip: onlyWithPictures, timeout: 60_000 }, async () => {
   const ana = machine("ana-grp");
   const bob = machine("bob-grp");

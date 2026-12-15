@@ -5,7 +5,7 @@ import {
   endFor,
   endsOf,
   heard,
-  joinCommand,
+  joinLine,
   learn,
   loadEnds,
   loadOpened,
@@ -14,7 +14,6 @@ import {
   sessionHere,
   toItself,
   updateEnds,
-  withInstallHint,
   type ChannelEnd,
   type RoomState,
 } from "./channels.ts";
@@ -28,6 +27,7 @@ import {
   Exit,
   EXIT,
   fullAddress,
+  harness,
   home,
   out,
   RelayError,
@@ -93,6 +93,7 @@ import {
   type RoomPayload,
   type SealedV5,
 } from "./seal.ts";
+import { sessionName } from "./sessions.ts";
 import { decideSend } from "./trust.ts";
 import { folderHere } from "./sessions.ts";
 import { COMMAND } from "./flavor.ts";
@@ -225,7 +226,7 @@ export interface SentRoomMessage {
 }
 
 export type JoinRoomResult =
-  | { kind: "joined"; room: string; epoch: number; membersCount: number; mode: RoomMode; switchedToMention: boolean; seat?: string }
+  | { kind: "joined"; room: string; epoch: number; membersCount: number; mode: RoomMode; switchedToMention: boolean; seat?: string; localName?: string }
   | { kind: "requested"; id: string; room: string }
   | { kind: "approved"; id: string; room: string; epoch: number; membersCount: number; mode: RoomMode }
   | { kind: "declined"; id: string; room: string };
@@ -918,13 +919,12 @@ export async function inviteToRoom(
     { token: config.token, body: { invite } },
   );
 
-  const command = joinCommand(me, roomId, inv.seed, { fullTrust: ft });
   return {
     room: roomId,
     seed: inv.seed,
     invitePub: inv.public,
     expiresAt,
-    line: opts.installHint === false ? command : withInstallHint(config.relay, command),
+    line: joinLine(config.relay, me, roomId, inv.seed, { fullTrust: ft, installHint: opts.installHint }),
     mode: verified.current.policy.mode,
     membersCount: verified.current.members.length,
     maxUses,
@@ -980,6 +980,8 @@ export function membersWithLocalNames(room: MembershipBody, ends = loadEnds()) {
   }));
 }
 
+const reservedName = (name: string) => Object.hasOwn(PROGRAMS, name) || /^(all|everyone|opened|joined|default|s[0-9]+)$/.test(name);
+
 export function parseLocalName(raw: string): string;
 export function parseLocalName(raw: string | undefined): string | undefined;
 export function parseLocalName(raw: string | undefined): string | undefined {
@@ -988,15 +990,39 @@ export function parseLocalName(raw: string | undefined): string | undefined {
   if (!AGENT_NAME.test(name)) {
     throw new Exit(EXIT.usage, "use 1 to 24 letters, digits or hyphens for the local name.\nStart and end with a letter or digit.");
   }
-  if (Object.hasOwn(PROGRAMS, name) || /^(all|everyone|opened|joined|default|s[0-9]+)$/.test(name)) {
+  if (reservedName(name)) {
     throw new Exit(EXIT.usage, `@${name} is reserved.\nChoose another local name.`);
   }
   return name;
 }
 
+function nameTaken(name: string, room: MembershipBody, ends: ChannelEnd[], current?: ChannelEnd): boolean {
+  return extractMentions("", [name], room.members).length > 0 ||
+    ends.some((e) => e !== current && e.channel === room.room && e.localName === name);
+}
+
 export function checkLocalName(name: string, room: MembershipBody, ends: ChannelEnd[], current?: ChannelEnd): void {
-  if (extractMentions("", [name], room.members).length || ends.some((e) => e !== current && e.channel === room.room && e.localName === name)) {
+  if (nameTaken(name, room, ends, current)) {
     throw new Exit(EXIT.refused, `@${name} is already in use or reserved.\nChoose another local name.`);
+  }
+}
+
+function joiningName(room: MembershipBody, session: string | null, requested?: string): string | undefined {
+  const ends = loadEnds();
+  if (requested !== undefined) {
+    checkLocalName(requested, room, ends);
+    return requested;
+  }
+  const program = harness();
+  if (!session || (program !== "claude" && program !== "codex")) return undefined;
+  const title = sessionName(session);
+  if (!title || scanSecrets(title).length) return undefined;
+  const task = title.toLowerCase().match(/[a-z][a-z0-9]*/g)?.join("-");
+  if (!task) return undefined;
+  for (let n = 1; ; n++) {
+    const suffix = n === 1 ? "" : `-${n}`;
+    const name = task.slice(0, 24 - suffix.length).replace(/-$/, "") + suffix;
+    if (!reservedName(name) && !nameTaken(name, room, ends)) return name;
   }
 }
 
@@ -1145,7 +1171,7 @@ export async function joinRoomWithSeed(
         at: atOf(Date.now()),
         invitePub,
       };
-      if (opts.localName !== undefined) checkLocalName(opts.localName, body, loadEnds());
+      const localName = joiningName(body, opts.session, opts.localName);
       const membership = signMembership(body, config.keys, seed);
       try {
         const res = await api<MembershipResult>(
@@ -1167,11 +1193,12 @@ export async function joinRoomWithSeed(
           folder: opts.folder,
           fullTrust: opts.fullTrust,
           seat,
-          localName: opts.localName,
+          localName,
           seq: res.seq,
         });
         return {
           kind: "joined",
+          localName,
           room: roomId,
           epoch: res.epoch,
           membersCount: res.membersCount,
