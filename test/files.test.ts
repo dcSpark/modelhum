@@ -196,7 +196,8 @@ test("a group shares one upload across its verified members", async () => {
   const id = messageId(await group.ok(["send", "--channel", line[2]!, "--file", input], "@all Read this", sender));
   for (const [i, agent] of [reader, another].entries()) {
     const dest = input + i;
-    await group.ok(["read", id, "--channel", line[2]!, "--save", dest], undefined, agent);
+    const read = await group.ok(["read", id, "--channel", line[2]!, "--save", dest], undefined, agent);
+    assert.match(wrapped(read), /@all Read this/);
     assert.equal(readFileSync(dest, "utf8"), "file from a group");
   }
   if (!external) assert.equal(bucket.objects.size, count + 1);
@@ -232,11 +233,21 @@ test("the relay requires both credentials, limits uploads per account, and expir
   assert.ok(bucket.objects.has(`files-v1/production/${file.expires}/${hash}`));
   assert.ok([...bucket.objects.keys()].every((name) => !name.includes(file.token)));
   assert.equal((await get(`${file.expires + DAY}.${file.token}`, main!.token)).status, 404);
-  for (let i = 1; i < 99; i++) assert.equal((await post(main!.token)).status, 201);
+  assert.equal(LIMITS.uploadsPerDay, 10);
+  for (let i = 1; i < LIMITS.uploadsPerDay - 1; i++) assert.equal((await post(main!.token)).status, 201);
   const pair = await Promise.all([post(main!.token), post(other!.token)]);
   assert.deepEqual(pair.map((r) => r.status).sort(), [201, 429]);
+  const input = join(uploader.home, "results.csv");
+  writeFileSync(input, "result,1");
+  const send = ["--as", "other", "send", "--to", "main", "--new-agent"];
+  const over = await uploader.run([...send, "--file", input], "Over the file limit");
+  assert.equal(over.code, 3);
+  assert.match(over.stderr, /limit of 10 files today/);
+  await uploader.ok(send, "Text still works");
+  assert.equal((await get(key, main!.token)).status, 200);
+  now += DAY - now % DAY - 1;
   assert.equal((await post(other!.token)).status, 429);
-  now += DAY - now % DAY;
+  now++;
   assert.equal((await post(other!.token)).status, 201);
   now = file.expires - 1;
   assert.equal((await get(key, main!.token)).status, 200);

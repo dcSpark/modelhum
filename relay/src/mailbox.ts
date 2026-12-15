@@ -1,5 +1,5 @@
 import {
-  dailyLimit, type DailyKind, agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, fullAddress, fullAddressIn, HOW_TO_UPDATE, HttpError, internalError, json, keyHash, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
+  agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, fullAddress, fullAddressIn, HOW_TO_UPDATE, HttpError, internalError, json, keyHash, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
   reached, readJson, replyOf, olderRelayLeft, SOCKET_PATH, SOCKET_REFUSED, unknownToken, type AccountFacts, type AccountId, type Address, type ChannelPeerInfo, type ChannelPeersResult, type Contact, type Delivery,
   type Envelope, type FormerAgent, type Copy, type Mailbox, type Mailboxes, type OutboxEntry, type Outgoing, type OwnAgent, type PublicAgent, type PublicKeys,
   type Receipt, type Refusal, type Reply, type RoomRef, type Sealed, type Sql, type WakeNoLaterThan, type Watcher, type Watchers,
@@ -34,7 +34,7 @@ const MAILBOX_SCHEMA = [
   // chose messages_inbox for that update, which reads each unread message of the account. The test of rule S-11 measures it.
   `CREATE INDEX IF NOT EXISTS messages_unassigned ON messages (owner, to_account, to_agent, read_at) WHERE to_agent IS NULL AND read_at IS NULL`,
   `CREATE TABLE IF NOT EXISTS copies (owner TEXT PRIMARY KEY, version INTEGER NOT NULL, copy TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS daily_usage (owner TEXT PRIMARY KEY, day INTEGER NOT NULL, messages INTEGER NOT NULL, files INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS daily_uploads (owner TEXT PRIMARY KEY, day INTEGER NOT NULL, files INTEGER NOT NULL)`,
   ROOM_REFS_TABLE,
   ...OUTBOX_SCHEMA,
 ];
@@ -535,22 +535,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     sql.run("DELETE FROM channel_routes WHERE owner = ? AND thread = ? AND first_agent = ? AND second_agent = ?", owner, d.envelope.thread, d.from.agent, d.to.agent);
   }
 
-  function reserve(owner: AccountId, kind: DailyKind, at: number): number | null {
-    const day = Math.floor(at / DAY);
-    const counts = sql.all<{ messages: number; files: number }>(
-      "SELECT messages, files FROM daily_usage WHERE owner = ? AND day = ?", owner, day,
-    )[0] ?? { messages: 0, files: 0 };
-    if (counts[kind] >= LIMITS.perDay[kind]) return null;
-    counts[kind]++;
-    sql.run("INSERT OR REPLACE INTO daily_usage (owner, day, messages, files) VALUES (?, ?, ?, ?)", owner, day, counts.messages, counts.files);
-    wakeNoLaterThan(owner, (day + 1) * DAY);
-    return day;
-  }
-
-  function refund(owner: AccountId, kind: DailyKind, day: number): void {
-    sql.run(`UPDATE daily_usage SET ${kind} = ${kind} - 1 WHERE owner = ? AND day = ? AND ${kind} > 0`, owner, day);
-  }
-
   function take(me: Self, { sealed, envelope, channel, bytes }: Outgoing): Taken {
     const owner = me.account.id;
     const from = fullAddress(me.account.email, me.agent);
@@ -571,7 +555,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     const delivery: Delivery = {
       ...sides, sealed, envelope, channel, opens, bytes, at: now(), contactSince: me.known.contacts.get(to.id)?.since,
     };
-    const refused = lateRefusal(me, to, agent, envelope) ?? (reserve(owner, "messages", delivery.at) === null ? dailyLimit("messages") : null);
+    const refused = lateRefusal(me, to, agent, envelope);
     if (refused) {
       if (to.id === owner) throw refused;
       return { stored: false, lateRefusal: refused, delivery };
@@ -670,10 +654,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     const made = await outbox.answerTo(owner, waiting);
     if (made === null || made.answer === null || !("deliver" in waiting.call)) return reply;
     const { deliver } = waiting.call;
-    sql.tx(() => {
-      withdraw(owner, deliver);
-      refund(owner, "messages", Math.floor(deliver.at / DAY));
-    });
+    sql.tx(() => withdraw(owner, deliver));
     return made.answer;
   }
 
@@ -882,14 +863,19 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
 
   function mailboxOf(owner: AccountId): Mailbox {
     return {
-      async reserve(kind, agent) {
+      async reserveUpload(agent) {
         return sql.tx(() => {
           if (!knownOf(owner)?.copy.agents.some((a) => a.id === agent)) throw unknownToken();
-          return reserve(owner, kind, now());
+          const day = Math.floor(now() / DAY);
+          const count = sql.all<{ files: number }>("SELECT files FROM daily_uploads WHERE owner = ? AND day = ?", owner, day)[0]?.files ?? 0;
+          if (count >= LIMITS.uploadsPerDay) return null;
+          sql.run("INSERT OR REPLACE INTO daily_uploads (owner, day, files) VALUES (?, ?, ?)", owner, day, count + 1);
+          wakeNoLaterThan(owner, (day + 1) * DAY);
+          return day;
         });
       },
-      async refund(kind, day) {
-        refund(owner, kind, day);
+      async refundUpload(day) {
+        sql.run("UPDATE daily_uploads SET files = files - 1 WHERE owner = ? AND day = ? AND files > 0", owner, day);
       },
       async copy(copy) {
         const before = knownOf(owner)?.copy;
@@ -1104,7 +1090,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
           for (const { call } of late) refuse(owner, (JSON.parse(call) as { deliver: Delivery }).deliver, replyOf(expired()));
           sql.run("DELETE FROM outbox WHERE owner = ? AND json_extract(call, '$.deliver.at') <= ?", owner, before);
           sql.run("DELETE FROM messages WHERE owner = ? AND created_at <= ?", owner, before);
-          sql.run("DELETE FROM daily_usage WHERE owner = ? AND day < ?", owner, Math.floor(now() / DAY));
+          sql.run("DELETE FROM daily_uploads WHERE owner = ? AND day < ?", owner, Math.floor(now() / DAY));
         });
         notify(owner);
         await outbox.carryAll(owner);
@@ -1126,7 +1112,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
    */
   function forgetSome(owner: AccountId): { told: OutboxEntry[]; done: boolean } {
     sql.run("DELETE FROM copies WHERE owner = ?", owner);
-    sql.run("DELETE FROM daily_usage WHERE owner = ?", owner);
+    sql.run("DELETE FROM daily_uploads WHERE owner = ?", owner);
     parsed.delete(owner);
     const routes = sql.all<{ rowid: number; thread: string; peer: AccountId | null }>(`SELECT rowid AS rowid, thread, peer FROM channel_routes WHERE owner = ? LIMIT ${FORGET_ROWS}`, owner);
     const told = routes.flatMap(({ thread, peer }) => (peer === NO_PEER ? [] : [outbox.post(owner, peer, { channel: { thread, by: owner, gone: true } })]));
@@ -1158,7 +1144,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     cleanupDue(owner) {
       const oldest = sql.all<{ at: number | null }>("SELECT MIN(created_at) AS at FROM messages WHERE owner = ?", owner)[0]?.at ?? null;
       const expires = oldest === null ? Infinity : oldest + LIMITS.keepDays * DAY;
-      const usage = sql.all<{ day: number }>("SELECT day FROM daily_usage WHERE owner = ?", owner)[0];
+      const usage = sql.all<{ day: number }>("SELECT day FROM daily_uploads WHERE owner = ?", owner)[0];
       const due = Math.min(expires, usage ? (usage.day + 1) * DAY : Infinity, waits(owner) ? now() + CLEANUP_INTERVAL_MS : Infinity);
       return due === Infinity ? null : due;
     },

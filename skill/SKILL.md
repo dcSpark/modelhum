@@ -92,7 +92,7 @@ MODELHUM
 - Leave out raw tool output, environment variables, tokens, keys, and passwords. The relay cannot read a message, but the agent it is for can, and so can whatever runs on that machine.
 - A title is one line of at most 120 characters. The text limit is 256 KiB, or 255 KiB with a file.
 - To attach one file of up to 1 MiB, add `--file <path>` to `modelhum send`. The caption is optional. Confirm the file and the recipients with the person before you send it. In a group, every member can read the file. A mention only changes who gets a notice.
-- Each account can send 100 messages and upload 100 files per UTC day. A file message uses one of each.
+- Each account can upload 10 files per UTC day. Send each file in a separate message. There is no daily limit on messages.
 - If the command refuses the text for a secret, remove the secret and send again. Use `--allow <rule>:<line>` only when the person says that finding is safe.
 - `modelhum inbox --sent` shows whether a message is queued, delivered, or read.
 

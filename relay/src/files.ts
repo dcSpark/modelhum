@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { dailyLimit, DAY, HttpError, json, LIMITS, PROTOCOL, readBlob, sha256Base64Url, type Mailbox } from "./core.ts";
+import { DAY, HttpError, json, LIMITS, PROTOCOL, readBlob, sha256Base64Url, type Mailbox } from "./core.ts";
 import type { FlavorName } from "./flavor.ts";
 
 export const FILE_PATH = "/v1/files";
@@ -15,20 +15,20 @@ export function fileStorage(bucket: AttachmentBucket, flavor: FlavorName = "prod
   const prefix = `files-v1/${flavor}/`;
   const keyOf = async (expires: number, token: string) => `${prefix}${expires}/${await sha256Base64Url(token)}`;
 
-  async function upload(request: Request, mailbox: Pick<Mailbox, "reserve" | "refund">, agent: string): Promise<Response> {
+  async function upload(request: Request, mailbox: Pick<Mailbox, "reserveUpload" | "refundUpload">, agent: string): Promise<Response> {
     if (request.headers.get("content-type") !== "application/octet-stream") throw new HttpError(415, "bad_file");
     const bytes = await readBlob(request, LIMITS.sealedFileBytes);
     if (bytes.size <= 28 || (bytes.size - 28) % 4096 !== 0) throw new HttpError(400, "bad_file");
     const token = randomBytes(32).toString("base64url");
     const expires = now() + LIMITS.keepDays * DAY;
     const key = await keyOf(expires, token);
-    const day = await mailbox.reserve("files", agent);
-    if (day === null) throw dailyLimit("files");
+    const day = await mailbox.reserveUpload(agent);
+    if (day === null) throw new HttpError(429, "too_many_files", `this account reached the limit of ${LIMITS.uploadsPerDay} files today.\nTry again after midnight UTC.`);
     try {
       const stored = await bucket.put(key, await bytes.arrayBuffer(), { onlyIf: { etagDoesNotMatch: "*" } });
       if (!stored) throw new HttpError(503, "file_unavailable");
     } catch {
-      await mailbox.refund("files", day);
+      await mailbox.refundUpload(day);
       throw new HttpError(503, "file_unavailable");
     }
     return json(201, { token, expires });

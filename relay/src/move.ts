@@ -200,8 +200,8 @@ export function movedFirst(mailboxes: Mailboxes, moved: (account: AccountId) => 
         return call(...args);
       };
       return {
-        reserve: first(box.reserve),
-        refund: first(box.refund),
+        reserveUpload: first(box.reserveUpload),
+        refundUpload: first(box.refundUpload),
         copy: first(box.copy),
         deliver: first(box.deliver),
         wouldRefuse: first(box.wouldRefuse),

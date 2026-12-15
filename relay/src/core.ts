@@ -138,15 +138,10 @@ export interface Copy {
   outgoing: { email: string; at: number }[];
 }
 
-export type DailyKind = "files" | "messages";
-
-export const dailyLimit = (kind: DailyKind) =>
-  new HttpError(429, `too_many_${kind}`, `this account reached the limit of ${LIMITS.perDay[kind]} ${kind} today.\nTry again after midnight UTC.`);
-
 export interface Mailbox {
   /** Unlike the outbox calls (S-6), never repeat a reservation or refund with an unknown outcome. */
-  reserve(kind: DailyKind, agent: string): Promise<number | null>;
-  refund(kind: DailyKind, day: number): Promise<void>;
+  reserveUpload(agent: string): Promise<number | null>;
+  refundUpload(day: number): Promise<void>;
   /** A copy with a lower version than the one held changes nothing. */
   copy(copy: Copy): Promise<void>;
   /** null when the message is stored, also when it was stored before. */
@@ -239,7 +234,7 @@ export const LIMITS = {
   contactRequestsPerMinute: 20,
   waitSeconds: 30,
   keepDays: 30,
-  perDay: { files: 100, messages: 100 },
+  uploadsPerDay: 10,
   fileBytes: FILE_BYTES,
   sealedFileBytes: FILE_BYTES + 28,
   listed: 50,

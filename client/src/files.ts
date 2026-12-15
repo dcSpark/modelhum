@@ -42,7 +42,7 @@ async function request(config: Config, data: Buffer<ArrayBuffer> | Attachment): 
     ? { method: "POST", body: data, headers: { ...headers, "content-type": "application/octet-stream" } }
     : { method: "GET", headers: { ...headers, "modelhum-file": `${data.expires}.${data.token}` } };
   const response = await fetch(`${config.relay}/v1/files`, { ...init, redirect: "error", signal: AbortSignal.timeout(60_000) });
-  if (response.status === 429) throw new Exit(EXIT.refused, "this account reached the limit of 100 files today.\nTry again after midnight UTC.");
+  if (init.method === "POST" && response.status === 429) throw new Exit(EXIT.refused, "this account reached the limit of 10 files today.\nTry again after midnight UTC.");
   if (init.method === "GET" && [404, 410].includes(response.status)) throw new Exit(EXIT.refused, "the file expired or is unavailable.\nAsk the sender to send it again.");
   if ([404, 501].includes(response.status)) throw new Exit(EXIT.refused, "this relay does not support files.\nAsk the relay operator to enable file storage.");
   if (!response.ok || response.headers.get("modelhum-protocol") !== headers["modelhum-protocol"]) throw new Error("file request failed");

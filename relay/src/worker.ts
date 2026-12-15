@@ -5,7 +5,7 @@ import privacy from "../../legal/privacy-policy.md";
 import terms from "../../legal/terms-of-service.md";
 import { clerkFromPublishableKey } from "./clerk.ts";
 import {
-  internalError, LIMITS, pathOf, reportInternalErrorsTo, SOCKET_PATH, socketRefusal, type AccountId, type DailyKind, type ChannelChange, type Delivery, type Directory, type Copy,
+  internalError, LIMITS, pathOf, reportInternalErrorsTo, SOCKET_PATH, socketRefusal, type AccountId, type ChannelChange, type Delivery, type Directory, type Copy,
   type Mailbox, type Mailboxes, type Outgoing, type Receipt, type Room, type RoomCaller, type Rooms, type RoomStore, type RoomWake,
   type Sql, type SqlValue, type Watcher, type Watchers,
 } from "./core.ts";
@@ -84,8 +84,8 @@ function mailboxObjects(env: Env): Mailboxes {
     of(account) {
       const stub = mailboxObject(env, account);
       return {
-        reserve: (kind, agent) => stub.reserve(kind, agent),
-        refund: (kind, day) => stub.refund(kind, day),
+        reserveUpload: (agent) => stub.reserveUpload(agent),
+        refundUpload: (day) => stub.refundUpload(day),
         copy: (copy: Copy) => stub.copy(copy),
         deliver: (delivery: Delivery) => stub.deliver(delivery),
         wouldRefuse: (delivery: Delivery) => stub.wouldRefuse(delivery),
@@ -261,12 +261,12 @@ class MailboxObjectBase extends DurableObject<Env> implements MailboxCalls {
     if (at !== null) this.wakeNoLaterThan(at);
   }
 
-  reserve(kind: DailyKind, agent: string) {
-    return this.mailbox.reserve(kind, agent);
+  reserveUpload(agent: string) {
+    return this.mailbox.reserveUpload(agent);
   }
 
-  refund(kind: DailyKind, day: number) {
-    return this.mailbox.refund(kind, day);
+  refundUpload(day: number) {
+    return this.mailbox.refundUpload(day);
   }
 
   copy(copy: Copy) {

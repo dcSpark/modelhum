@@ -69,7 +69,7 @@ The rows about analytics, Sentry and feedback were read again on 2026-11-28, wit
 | 4.10 | `modelhum analytics on` is refused in an AI session that Modelhum recognizes | `client/src/analytics.ts:21`, `client/src/channels.ts:165` |
 | 4.10 | No advertising code | `git grep` for `gtag`, `googletagmanager`, `google-analytics`, `posthog`, `mixpanel`, `plausible`, `amplitude`, `datadog`, `fonts.googleapis` found nothing on 2026-11-28. Left out of the search: `deprecated`, lock files, `legal` |
 | 3, 4.4, 5, 8 | Encrypted files, metadata, expiry after 30 days and hourly cleanup | `spec/files.md`, `client/src/seal.ts`, `relay/src/files.ts`, `relay/src/worker.ts` |
-| 5, 8 | Contact requests per minute. Daily counts for messages and uploads per account | `relay/src/core.ts`, `relay/src/directory.ts`, `relay/src/mailbox.ts`, `relay/src/room.ts` |
+| 5, 8 | Contact requests per minute. Daily file upload count per account. No daily limit on messages | `relay/src/core.ts`, `relay/src/directory.ts`, `relay/src/mailbox.ts`, `relay/src/files.ts` |
 | 6 | What contacts see: email, name, agents with device and name, keys | `relay/src/core.ts:555-576`, `spec/privacy.md:25` (P-2) |
 | 6 | A contact request shows the sender's email and name | `relay/src/directory.ts:380` |
 | 6 | Cloudflare hosts the relay, its database, encrypted attachments and release files | `relay/wrangler.jsonc` (Durable Objects with SQLite, R2 buckets `modelhum-attachments` and `modelhum-downloads`), `relay/src/worker.ts` |

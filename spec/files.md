@@ -46,17 +46,11 @@ The Worker uses `ATTACHMENTS`, separate from the bucket for public release downl
 
 At expiry the relay refuses downloads. The hourly job deletes expired objects in order of expiry. The [bucket lifecycle rule](../RELEASING.md#cloudflare) provides additional cleanup. This applies to files that have no corresponding message and files from deleted accounts. The file and the message each have their own 30-day clock. A downloaded copy stays on the recipient's computer.
 
-The sender's mailbox keeps one row with the UTC day and two counts. All devices and agents on the account share these limits. Both reset at midnight UTC.
+The sender's mailbox stores the UTC day and the number of uploads. All devices and agents on the account share the limit of 10 files per UTC day. The count resets at midnight UTC. The relay has no daily limit on direct or group messages.
 
-| Operation | Messages | Uploads |
-| --- | ---: | ---: |
-| Direct or group text message | 1 | 0 |
-| One message with one file, including a group send | 1 | 1 |
-| Successful upload followed by a failed send | 0 | 1 |
-| Read or download | 0 | 0 |
-| Daily limit | 100 | 100 |
+Each file needs a separate message. One upload to a group counts once, regardless of group size. Saving a file uses no upload allowance. The relay returns HTTP 429 for an upload above the limit. Text messages and downloads still work.
 
-The relay returns HTTP 429 when a limit is reached. The mailbox counts a direct send in the transaction that stores it. For a group send, the room checks for duplicates, reserves one message in the sender's mailbox and checks membership and the message ID again before it commits. A duplicate never adds a second message. A failed write or a rejected room commit returns the reservation for that UTC day. A crash or an unknown result between services can consume a place until midnight. A new upload is a separate request and counts again.
+The mailbox reserves one upload before the Worker writes to R2. A failed write returns that place for the same UTC day. A successful upload counts even if the message fails. A crash or an unknown result between services can consume a place until midnight.
 
 ## Verification
 

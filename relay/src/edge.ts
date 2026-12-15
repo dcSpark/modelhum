@@ -11,7 +11,7 @@ export interface Edge {
   watch(request: Request): Promise<Response>;
 }
 
-type AgentMailbox = Pick<Mailbox, "reserve" | "refund" | "handle" | "knows" | "callerOf" | "send" | "watch">;
+type AgentMailbox = Pick<Mailbox, "reserveUpload" | "refundUpload" | "handle" | "knows" | "callerOf" | "send" | "watch">;
 
 export interface AgentMailboxes {
   of(account: AccountId): AgentMailbox;
