@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { conversationDetail } from "../app/src/types.ts";
-import { FILE_BYTES, MAX_ATTACHMENTS, newAgentKeys, newId, atOf, keyHash, openFile, openMessage, sealFile, sealMessage, SealError, type Attachment } from "../client/src/seal.ts";
+import { FILE_BYTES, MAX_ATTACHMENTS, newAgentKeys, newId, atOf, keyHash, openFile, openMessage, openRoomMessage, sealFile, sealMessage, sealRoomMessage, SealError, type Attachment, type Content } from "../client/src/seal.ts";
 import { DAY, LIMITS } from "../relay/src/core.ts";
 import { fileStorage, type AttachmentBucket } from "../relay/src/files.ts";
 import { messageId, PROTOCOL_HEADER, relayAndMachines, threadId, wrapped } from "./harness.ts";
@@ -46,7 +46,7 @@ const localOnly = { skip: external && "uses a test clock or inspects the test bu
 const tag = randomBytes(4).toString("hex");
 const ana = machine("file-ana");
 const bob = machine("file-bob");
-const address = `bob-${tag}@files.test`;
+const address = external ? `bob-${tag}@files.test` : "bob@example.com";
 
 test("a file has its own key, a signed digest and a padded length", () => {
   assert.equal(FILE_BYTES, LIMITS.fileBytes);
@@ -78,6 +78,27 @@ test("a file has its own key, a signed digest and a padded length", () => {
   assert.ok(Buffer.from(sealedMax.text, "base64url").length <= LIMITS.sealedBytes);
   for (const name of ["../file", "folder\\file", "\n", "a\x1bb", ".", "..", "a\u202eb"]) {
     assert.throws(() => sealMessage({ ...content, attachments: [file, { ...file, name }] }, env, a, b.box.public, "dev"), SealError);
+  }
+});
+
+test("direct and group messages require text or attachments and omit a blank body", () => {
+  const a = newAgentKeys();
+  const b = newAgentKeys();
+  const env = { id: newId("msg"), thread: newId("thr"), from: "a@files.test/a/main", to: "b@files.test/b/main", toBox: keyHash(b.box.public), at: atOf(Date.now()), re: null };
+  const room = { ...env, room: env.thread, epoch: 1, membersHash: env.toBox, fromSign: keyHash(a.sign.public) };
+  const fields = { client: "dev", kind: "message" as const, mentions: [] };
+  const direct = (content: Content) => sealMessage(content, env, a, b.box.public, "dev");
+  const group = (content: Content) => sealRoomMessage({ ...fields, ...content }, room, a, [b.box.public]);
+  const { key, digest } = sealFile(Buffer.alloc(0));
+  const file: Attachment = { v: 1, name: "empty", bytes: 0, key, digest, token: randomBytes(32).toString("base64url"), expires: Date.now() + DAY };
+  const files = { title: "Report", attachments: [file] };
+  for (const content of [files, { ...files, body: "" }, { ...files, body: " \n\t" }]) {
+    assert.deepEqual(openMessage(direct(content), env, a.sign.public, b.box, "to").content, files);
+    assert.deepEqual(openRoomMessage(group(content), room, a.sign.public, b.box), { ...fields, ...files });
+  }
+  for (const send of [direct, group]) {
+    for (const body of ["", " \n\t"]) assert.throws(() => send({ title: "Title only", body }), SealError);
+    assert.throws(() => send({ title: "", attachments: [] }), SealError);
   }
 });
 
@@ -128,6 +149,29 @@ test("send one encrypted file, read without a download, and save after the sende
   const second = messageId(await ana.ok(["send", "--channel", threadId(sent), "--file", empty]));
   await bob.ok(["read", second, "--save", dest + "-empty"]);
   assert.equal(statSync(dest + "-empty").size, 0);
+});
+
+test("send --file test.csv --to a known contact needs no text", async () => {
+  const csv = "item,count\napples,2\n";
+  writeFileSync(join(ana.home, "test.csv"), csv);
+  const args = ["send", "--file", "test.csv", "--to", address];
+  const { code, stdout: sent, stderr } = await ana.start(args, undefined, {}, { cwd: ana.home, terminal: process.platform !== "win32" }).done;
+  assert.equal(code, 0, stderr + sent);
+  const detail = JSON.parse(await bob.ok(["channels", threadId(sent), "--json"]));
+  const [message] = detail.messages;
+  assert.equal(Object.hasOwn(message, "body"), false);
+  assert.equal(message.held, null);
+  assert.equal(message.attachments[0].name, "test.csv");
+  assert.deepEqual(conversationDetail(detail, "").messages[0]!.content, { title: "", text: "", attachments: message.attachments });
+  const dest = join(bob.home, "test.csv");
+  const read = await bob.ok(["read", messageId(sent), "--save", dest]);
+  assert.match(wrapped(read), /^Attachment 1: "test.csv"/);
+  assert.equal(readFileSync(dest, "utf8"), csv);
+  for (const text of ["", " \t\n"]) {
+    const result = await ana.run(["send", "--to", address, "--title", "Title only"], text);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /the message is empty/i);
+  }
 });
 
 test("one message carries its original text and an ordered list of attachments", async () => {
@@ -251,6 +295,16 @@ test("a group shares one copy of each attachment across its verified members", a
     assert.equal(readFileSync(dest, "utf8"), i === 0 ? "file from a group" : "group notes");
   }
   if (!external) assert.equal(bucket.objects.size, count + 2);
+  const fileOnly = await group.ok(["send", "--channel", line[2]!, "--file", input, "--file", extra], undefined, sender);
+  const detail = JSON.parse(await group.ok(["channels", line[2]!, "--json"]));
+  const last = detail.messages.at(-1);
+  assert.equal(last.id, messageId(fileOnly));
+  assert.equal(Object.hasOwn(last, "body"), false);
+  assert.equal(last.attachments.length, 2);
+  const saved = extra + "-received";
+  const read = await group.ok(["read", last.id, "--channel", line[2]!, "--attachment", "2", "--save", saved], undefined, reader);
+  assert.match(wrapped(read), /^Attachment 1: "hello.txt"/);
+  assert.equal(readFileSync(saved, "utf8"), "group notes");
 });
 
 test("the relay requires both credentials, limits uploads per account, and expires files before cleanup", localOnly, async () => {

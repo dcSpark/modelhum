@@ -293,10 +293,16 @@ export function openFile(file: Attachment, sealed: Buffer): Buffer {
   return padded.subarray(0, bytes);
 }
 
-export interface Content {
-  title: string;
-  body: string;
-  attachments?: Attachment[];
+export type Content =
+  | { title: string; body: string; attachments?: Attachment[] }
+  | { title: string; body?: never; attachments: Attachment[] };
+
+function messageContent(title: string, body: unknown, files: unknown): Content {
+  if (body !== undefined && typeof body !== "string") throw new SealError("the message body must be text");
+  const attachments = files === undefined ? undefined : attachmentsOf(files);
+  if (body?.trim()) return attachments ? { title, body, attachments } : { title, body };
+  if (attachments) return { title, attachments };
+  throw new SealError("the message needs text or at least one attachment");
 }
 
 /**
@@ -310,7 +316,7 @@ export const CLIENT = /^[0-9A-Za-z.+-]{1,40}$/;
 export interface Sealed {
   v: 4;
   nonce: string;
-  /** The version of Modelhum that sealed it, the title, and the text, each after a line break but the first, encrypted under the message's own key. */
+  /** The client version, title, optional text and attachment details, encrypted under the message's own key. */
   text: string;
   /** That key, encrypted for the agent the message is for and for the agent that sends it. */
   keyTo: string;
@@ -329,8 +335,10 @@ const signedBytes = (e: Envelope, s: Omit<Sealed, "signature">) => Buffer.concat
 const FILE_MARKER = "attachments/1";
 
 function messageText(content: Content, client: string): Buffer {
-  const head = content.attachments === undefined ? "" : `${FILE_MARKER}\n${JSON.stringify({ attachments: attachmentsOf(content.attachments) })}\n`;
-  return Buffer.from(`${head}${client}\n${content.title}\n${content.body}`, "utf8");
+  const { title, body, attachments } = messageContent(content.title, content.body, content.attachments);
+  const head = attachments ? `${FILE_MARKER}\n${JSON.stringify({ attachments })}\n` : "";
+  const text = body === undefined ? "" : `\n${body}`;
+  return Buffer.from(`${head}${client}\n${title}${text}`, "utf8");
 }
 
 export function sealMessage(content: Content, envelope: Envelope, sender: AgentKeys, recipientBox: string, client: string): Sealed {
@@ -368,18 +376,18 @@ export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: stri
   if (nonce.length !== 12) throw new SealError("it does not open with this key");
   const plain = decrypt("aes-256-gcm", key, nonce, aad, raw(sealed.text)).toString("utf8");
   const lines = plain.split("\n");
-  let attachments: Attachment[] | undefined;
+  let attachments: unknown;
   if (lines[0] === FILE_MARKER) {
     lines.shift();
     try {
-      attachments = attachmentsOf(JSON.parse(lines.shift() ?? "").attachments);
+      attachments = JSON.parse(lines.shift() ?? "").attachments ?? null;
     } catch {
       throw new SealError("the file details are not valid");
     }
   }
   const [client = "", title, ...body] = lines;
-  if (!CLIENT.test(client) || title === undefined) throw new SealError("it does not hold a version of Modelhum, a title and a text");
-  return { content: { title, body: body.join("\n"), ...(attachments && { attachments }) }, client };
+  if (!CLIENT.test(client) || title === undefined) throw new SealError("the message has no valid client version or title");
+  return { content: messageContent(title, body.join("\n"), attachments), client };
 }
 
 export const MAX_ROOM_MEMBERS = 20;
@@ -390,14 +398,14 @@ const MESSAGE_KINDS = new Set<string>(["message", "fyi", "handoff", "control"]);
 
 export type MessageKind = "message" | "fyi" | "handoff" | "control";
 
-export interface RoomPayload extends Content {
+export type RoomPayload = Content & {
   client: string;
   kind: MessageKind;
   mentions: string[];
   fromSeat?: string;
   human?: boolean;
   next?: string;
-}
+};
 
 export interface RoomEnvelope {
   id: string;
@@ -442,7 +450,7 @@ function parseRoomPayload(value: unknown): RoomPayload {
   if (typeof p.title !== "string" || /[\r\n]/.test(p.title) || [...p.title].length > ROOM_TITLE_CHARS) {
     throw new SealError(`a title is one line of at most ${ROOM_TITLE_CHARS} characters`);
   }
-  if (typeof p.body !== "string" || Buffer.byteLength(p.body, "utf8") > ROOM_BODY_BYTES) {
+  if (typeof p.body === "string" && Buffer.byteLength(p.body, "utf8") > ROOM_BODY_BYTES) {
     throw new SealError(`the message body is larger than ${ROOM_BODY_BYTES / 1024} KiB`);
   }
   if (!Array.isArray(p.mentions) || !p.mentions.every((m) => typeof m === "string")) throw new SealError("mentions is a list of strings");
@@ -452,11 +460,9 @@ function parseRoomPayload(value: unknown): RoomPayload {
   const clean: RoomPayload = {
     client: p.client,
     kind: p.kind as MessageKind,
-    title: p.title,
-    body: p.body,
+    ...messageContent(p.title, p.body, p.attachments),
     mentions: [...(p.mentions as string[])],
   };
-  if (p.attachments !== undefined) clean.attachments = attachmentsOf(p.attachments);
   if (p.fromSeat !== undefined) clean.fromSeat = p.fromSeat;
   if (p.human !== undefined) clean.human = p.human;
   if (p.next !== undefined) clean.next = p.next;

@@ -683,7 +683,7 @@ async function send(args: Args): Promise<void> {
   only(args, ["to", "title", "allow", "new-agent", "channel", "mention", "fyi", "next", "file"]);
   const config = await ready();
   const usage =
-    `usage: ${COMMAND} send --to <address> [--file <path>]... [--title <one line>] [--new-agent]\n       ${COMMAND} send [--channel <channel-id>] [--file <path>]... [--title <one line>] [--mention <list>] [--fyi] [--next <target>]\nGive the text on stdin.\n--to opens a channel with its first message.\nWith no --to, the message goes on the channel that this session holds, or on --channel.`;
+    `usage: ${COMMAND} send --to <address> [--file <path>]... [--title <one line>] [--new-agent]\n       ${COMMAND} send [--channel <channel-id>] [--file <path>]... [--title <one line>] [--mention <list>] [--fyi] [--next <target>]\nGive text on stdin, attach a file, or do both.\n--to opens a channel with its first message.\nWith no --to, the message goes on the channel that this session holds, or on --channel.`;
   const given = flag(args, "to");
   const channel = flag(args, "channel");
   const rawMentions = (args.flags.get("mention") ?? []).flatMap((v) => v.split(",")).map((s) => s.trim()).filter(Boolean);
@@ -698,7 +698,7 @@ async function send(args: Args): Promise<void> {
   const files = args.flags.get("file") ?? [];
   if (process.stdin.isTTY && !files.length) throw new Exit(EXIT.usage, usage);
   const body = process.stdin.isTTY ? "" : await readStdin();
-  if (!files.length && body.trim() === "") throw new Exit(EXIT.usage, "the message is empty");
+  if (!files.length && body.trim() === "") throw new Exit(EXIT.usage, "the message is empty.\n\nGive text on stdin or use --file <path>.");
   if (Buffer.byteLength(body, "utf8") > BODY_BYTES) throw new Exit(EXIT.refused, `the message is larger than ${BODY_BYTES / 1024} KiB.\nMake it shorter.`);
 
   const upload = files.length ? await prepareFiles(config, files) : undefined;

@@ -118,7 +118,7 @@ export function attachmentNotice(file: AttachmentInfo, index: number): string {
 }
 
 export function withFileNotice(content: Content): string {
-  return content.attachments ? [content.body, ...content.attachments.map(attachmentNotice)].filter(Boolean).join("\n\n") : content.body;
+  return [content.body, ...(content.attachments ?? []).map(attachmentNotice)].filter(Boolean).join("\n\n");
 }
 
 async function download(config: Config, file: Attachment): Promise<Buffer> {

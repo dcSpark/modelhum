@@ -1,13 +1,13 @@
 # Encrypted files
 
-Direct and group messages have an optional `attachments` array alongside the title and body. The sender uploads all attachments in one request. Each recipient can download and verify the files independently. The sender can disconnect after the relay accepts both requests.
+Direct and group messages have two optional fields, `body` and `attachments`. A message must have text or at least one attachment. A title alone is insufficient. The client omits `body` if the text is empty or contains only whitespace. It preserves all other text exactly. The sender uploads all attachments in one request. Each recipient can download and verify the files independently. The sender can disconnect after the relay accepts both requests.
 
 This design uses the separation of encrypted storage and message delivery described by [Signal](https://signal.org/blog/a-synchronized-start-for-linked-devices/) and [Telegram Secret Chats](https://core.telegram.org/api/end-to-end#sending-encrypted-files). Modelhum uses its own message formats and keys.
 
 ## Send and save
 
 ```sh
-modelhum send --to bob@example.com --file ./report.pdf
+modelhum send --file test.csv --to bob@example.com
 printf '%s\n' 'Results for June' | modelhum send --channel "$channel" --file ./report.pdf --file ./results.csv
 modelhum read "$message"
 modelhum read "$message" --attachment 2 --save ./received.csv
@@ -16,7 +16,7 @@ modelhum read "$message" --attachment 2 --save ./received.csv
 - Repeat `--file` to attach up to 10 regular files in command order. Each can hold up to 1 MiB (1,048,576 bytes). An empty file is valid. The message can carry up to 256 KiB of text. Text is optional when the message has attachments.
 - The client reads each file once and checks all names and contents for possible secrets before it uploads anything. These checks cannot identify every secret, especially in binary or compressed data. Check the file and the recipients before you send it.
 - All members of the group at the time of sending get access. Mentions only control notices. A member can keep a copy after leaving the group. If the relay reports a change in group membership or a switch from a direct channel to a group during the upload, the client stops the send. Check the members before you try again.
-- A normal read shows the text and a numbered attachment list with names, sizes and expiry times. It makes no file request. `channels --json` keeps `body` separate from `attachments` and omits all keys, digests and tokens. Use `--attachment` with a number starting at 1 and `--save` to download one file. You can omit the number for a single attachment. Choose a new local path. The client never uses a name from a message as a path.
+- A normal read shows the text and a numbered attachment list with names, sizes and expiry times. It makes no file request. `channels --json` omits `body` for a message with files only. A held message still has `body: null`. The output omits all keys, digests and tokens. Use `--attachment` with a number starting at 1 and `--save` to download one file. You can omit the number for a single attachment. Choose a new local path. The client never uses a name from a message as a path.
 - The client checks the message, ciphertext length, digest and authentication tag before it saves anything. A text file that fails the inbound scan needs explicit release. Treat all files as untrusted data. A valid signature identifies a sender. It gives no assurance about what a file does.
 - The client writes a private temporary file in the destination directory and creates a hard link at the selected path. This requires a file system that supports hard links. An existing file stays unchanged.
 
@@ -36,7 +36,7 @@ modelhum read "$message" --attachment 2 --save ./received.csv
 | `digest` | SHA-256 of this encrypted file |
 | `token`, `expires` | Values from the upload receipt |
 
-For a direct v4 message with attachments, the encrypted plaintext starts with the line `attachments/1`, then one line of JSON containing the `attachments` property, then the usual client version, title and body. The first line is outside the old client version grammar. An old reader holds the message. A group v5 payload has the same optional `attachments` field. An old group reader can read the text and ignores the attachments. Messages without attachments keep their existing format.
+For a direct v4 message with attachments, the encrypted plaintext starts with the line `attachments/1`, then one line of JSON containing the `attachments` property, then the client version and title on separate lines. Only a message with text has a newline and a body after the title. The first line is outside the old client version grammar. An old reader holds the message. A group v5 payload uses the optional JSON fields `body` and `attachments`. An old group reader shows the text and ignores the attachments. It holds a message that has no `body`. Messages without attachments keep their existing format.
 
 To download, send `GET /v1/files` with agent authentication and the header `modelhum-file: <expires>.<token>`. A valid agent with these two values can fetch the ciphertext. Only the encrypted message carries the file key. The relay does not keep a second membership list. The client refuses redirects. The response has `Cache-Control: private, no-store`.
 

@@ -27,7 +27,7 @@
 //     that its newest one carries, and when it was sent.
 //
 //   modelhum channels <thread-id> --json
-//     { "id": "thr_…", "messages": (MESSAGE & { "body": string | null })[] }      oldest first
+//     { "id": "thr_…", "messages": (MESSAGE & { "body"?: string | null })[] }      oldest first
 //     Exit code 3 when this machine's agents have no message in that thread.
 //
 //   modelhum channels mark-read <thread-id>|<message-id> --json
@@ -58,7 +58,8 @@
 //          the email, when the relay no longer knows the agent.
 //
 // "unread" counts the messages for this machine's agents that they have not read. "preview" is
-// the start of the text on one line, at most 160 characters. Title, preview, and body are what
+// the start of the text or the file names on one line, at most 160 characters. A message with
+// files only has no "body" field. Title, preview, and body are what
 // a sender wrote, so the app shows them as plain text. A conversation is built from the last 50
 // messages that each agent here received and the last 50 that it sent, which is what the relay
 // lists. Each is opened by the same rules as modelhum read, and what is shown of one that opens
@@ -127,7 +128,7 @@ interface Entry {
   incoming: boolean;
   encrypted: boolean;
   title: string | null;
-  body: string | null;
+  body?: string | null;
   attachments?: AttachmentInfo[];
   client: string | null;
   held: string | null;
@@ -442,7 +443,7 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
 
       let heldReason: string | null = null;
       let title: string | null = null;
-      let body: string | null = null;
+      let body: string | null | undefined = null;
       let attachments: AttachmentInfo[] | undefined;
       let client: string | null = null;
       let fromSeat: string | undefined;
@@ -532,7 +533,7 @@ function preview(text: string): string {
 
 type Described = ReturnType<typeof described>;
 type Listed = { id: string; subject?: string; messages: number; unread: number; started: number; last: Described & { preview: string | null } };
-type Shown = Described & { body: string | null; senderRole?: string };
+type Shown = Described & { body?: string | null; senderRole?: string };
 
 const plain = (text: string) => text.replace(INVISIBLE, "");
 const oneLine = (text: string) => plain(text).replace(/\s+/g, " ").trim();
@@ -566,7 +567,7 @@ function printThread(id: string, messages: Shown[]): void {
     const hidden = `${m.title ?? ""}${m.body ?? ""}`.match(INVISIBLE)?.length ?? 0;
     if (hidden > 0) out(`  ${plural(hidden, "hidden character")} taken out`);
     if (m.title) out(`  title: ${oneLine(m.title)}`);
-    for (const line of plain(m.body ?? "").replace(/\n+$/, "").split("\n")) out(`  | ${line}`);
+    if (m.body) for (const line of plain(m.body).replace(/\n+$/, "").split("\n")) out(`  | ${line}`);
     for (const notice of m.attachments?.map(attachmentNotice) ?? []) {
       for (const line of plain(notice).split("\n")) out(`  | ${line}`);
     }

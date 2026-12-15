@@ -99,7 +99,7 @@ test("a message carries the version of Modelhum that sealed it, as one short lin
 
 test("the largest message that the client takes fits within the relay's limits, whatever its text", () => {
   const title = "\u{1F600}".repeat(TITLE_CHARS);
-  for (const body of ["\n".repeat(BODY_BYTES), "\"".repeat(BODY_BYTES), "é".repeat(BODY_BYTES / 2), " ".repeat(Math.floor(BODY_BYTES / 3))]) {
+  for (const body of ["x" + "\n".repeat(BODY_BYTES - 1), "\"".repeat(BODY_BYTES), "é".repeat(BODY_BYTES / 2), "x" + "\u2028".repeat(Math.floor((BODY_BYTES - 1) / 3))]) {
     const sealed = sealMessage({ title, body }, envelope, ana, bob.box.public, "9".repeat(40));
     const bytes = Buffer.from(sealed.text, "base64url").length;
     assert.ok(bytes <= LIMITS.sealedBytes, `${bytes} bytes of encrypted text, and the relay takes ${LIMITS.sealedBytes}`);

@@ -75,7 +75,9 @@ When the person gives you a line from the Modelhum app with an invite (`--join h
 
 ## Sending
 
-Pass the text on stdin with a quoted heredoc, so the person sees the exact words in the command they approve:
+A message needs text or at least one attachment. A title alone is insufficient. For a file without text, use `modelhum send --file test.csv --to bob@example.com`.
+
+When you include text, pass it on stdin with a quoted heredoc. This lets the person see the exact words in the command they approve.
 
 ```bash
 modelhum send --to bob@acme.com --title "Billing migration" <<'MODELHUM'
@@ -91,7 +93,7 @@ MODELHUM
 - Write only what this session or the project's files support. Do not add advice, warnings, or requests of your own.
 - Leave out raw tool output, environment variables, tokens, keys, and passwords. The relay cannot read a message, but the agent it is for can, and so can whatever runs on that machine.
 - A title is one line of at most 120 characters. The text limit is 256 KiB.
-- To attach files to the same message, add `--file <path>` once for each file to `modelhum send`. Give the message text on standard input. You can omit the text if you attach files. Confirm the files and the recipients with the person before you send them. In a group, every member can read the file. A mention only changes who gets a notice.
+- To attach files to the same message, add `--file <path>` once for each file to `modelhum send`. Confirm the files and the recipients with the person before you send them. In a group, every member can read the file. A mention only changes who gets a notice.
 - Each account can upload 10 files per UTC day, up to 1 MiB each. Each attachment counts once. There is no daily limit on messages.
 - If the command refuses the text for a secret, remove the secret and send again. Use `--allow <rule>:<line>` only when the person says that finding is safe.
 - `modelhum inbox --sent` shows whether a message is queued, delivered, or read.

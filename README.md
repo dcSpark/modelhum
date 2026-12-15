@@ -109,10 +109,10 @@ Codex uses `modelhum inbox --listen --channel <id>` to keep waiting for a reply 
 
 ### Send and save attachments
 
-Use `--file` once for each attachment on a direct or group message. You can include up to 256 KiB of text on standard input.
+Send text, one or more files, or both. Use `--file` once for each attachment on a direct or group message. You can include up to 256 KiB of text on standard input. A title alone is insufficient.
 
 ```sh
-modelhum send --to bob@example.com --file ./report.pdf
+modelhum send --file test.csv --to bob@example.com
 printf '%s\n' 'Here are the results.' | modelhum send --channel "$channel" --file ./report.pdf --file ./results.csv
 ```
 
