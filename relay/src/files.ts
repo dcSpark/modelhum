@@ -17,21 +17,41 @@ export function fileStorage(bucket: AttachmentBucket, flavor: FlavorName = "prod
 
   async function upload(request: Request, mailbox: Pick<Mailbox, "reserveUpload" | "refundUpload">, agent: string): Promise<Response> {
     if (request.headers.get("content-type") !== "application/octet-stream") throw new HttpError(415, "bad_file");
-    const bytes = await readBlob(request, LIMITS.sealedFileBytes);
-    if (bytes.size <= 28 || (bytes.size - 28) % 4096 !== 0) throw new HttpError(400, "bad_file");
-    const token = randomBytes(32).toString("base64url");
+    const sizes = (request.headers.get("modelhum-file-sizes") ?? "").split(",");
+    if (sizes.length > LIMITS.uploadsPerDay || sizes.some((s) => !/^[1-9]\d{0,6}$/.test(s))) throw new HttpError(400, "bad_file");
+    const lengths = sizes.map(Number);
+    if (lengths.some((n) => n > LIMITS.sealedFileBytes)) throw new HttpError(413, "too_large");
+    if (lengths.some((n) => n <= 28 || (n - 28) % 4096 !== 0)) throw new HttpError(400, "bad_file");
+    const total = lengths.reduce((a, b) => a + b);
+    const bytes = await readBlob(request, total);
+    if (bytes.size !== total) throw new HttpError(400, "bad_file");
+
+    const day = await mailbox.reserveUpload(agent, lengths.length);
+    if (day === null) throw new HttpError(429, "too_many_files", `this upload would exceed the daily limit of ${LIMITS.uploadsPerDay} files.\nSend fewer files or try again after midnight UTC.`);
     const expires = now() + LIMITS.keepDays * DAY;
-    const key = await keyOf(expires, token);
-    const day = await mailbox.reserveUpload(agent);
-    if (day === null) throw new HttpError(429, "too_many_files", `this account reached the limit of ${LIMITS.uploadsPerDay} files today.\nTry again after midnight UTC.`);
+    const tokens: string[] = [];
+    const written: string[] = [];
     try {
-      const stored = await bucket.put(key, await bytes.arrayBuffer(), { onlyIf: { etagDoesNotMatch: "*" } });
-      if (!stored) throw new HttpError(503, "file_unavailable");
+      let offset = 0;
+      for (const length of lengths) {
+        const token = randomBytes(32).toString("base64url");
+        const key = await keyOf(expires, token);
+        const data = await bytes.slice(offset, offset + length).arrayBuffer();
+        const stored = await bucket.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } });
+        if (!stored) throw new Error("file already exists");
+        written.push(key);
+        tokens.push(token);
+        offset += length;
+      }
     } catch {
-      await mailbox.refundUpload(day);
+      try {
+        if (written.length) await bucket.delete(written);
+      } finally {
+        await mailbox.refundUpload(day, lengths.length);
+      }
       throw new HttpError(503, "file_unavailable");
     }
-    return json(201, { token, expires });
+    return json(201, { tokens, expires });
   }
 
   async function download(request: Request): Promise<Response> {

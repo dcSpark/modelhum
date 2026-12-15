@@ -3,11 +3,17 @@ import { constants, lstatSync } from "node:fs";
 import { link, open, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { COMMAND } from "./flavor.ts";
-import { accountIdFor, BODY_BYTES, Exit, EXIT, out, relayHeaders, type Config } from "./lib.ts";
+import { accountIdFor, Exit, EXIT, out, relayHeaders, type Config } from "./lib.ts";
 import { INVISIBLE, scanInbound, scanSecrets } from "./scan.ts";
-import { FILE_BYTES, isDigest, openFile, paddedFileBytes, sealFile, validFilename, type Attachment, type Content } from "./seal.ts";
+import { FILE_BYTES, MAX_ATTACHMENTS, isDigest, openFile, paddedFileBytes, sealFile, validFilename, type Attachment, type Content } from "./seal.ts";
 
-export type Upload = () => Promise<Attachment>;
+export type Upload = () => Promise<Attachment[]>;
+export type AttachmentInfo = Pick<Attachment, "name" | "bytes" | "expires">;
+export type Save = { path: string; number?: number };
+
+export function attachmentInfo(files: Attachment[] | undefined): AttachmentInfo[] | undefined {
+  return files?.map(({ name, bytes, expires }) => ({ name, bytes, expires }));
+}
 
 async function snapshot(path: string): Promise<Buffer> {
   const invalid = () => new Exit(EXIT.refused, "cannot read this file.\nChoose a regular file that you can read.");
@@ -36,13 +42,17 @@ async function snapshot(path: string): Promise<Buffer> {
   }
 }
 
-async function request(config: Config, data: Buffer<ArrayBuffer> | Attachment): Promise<Response> {
+async function request(config: Config, data: Buffer<ArrayBuffer>[] | Attachment): Promise<Response> {
   const headers = relayHeaders(config.token, accountIdFor(config.relay, config.token));
-  const init: RequestInit = Buffer.isBuffer(data)
-    ? { method: "POST", body: data, headers: { ...headers, "content-type": "application/octet-stream" } }
+  const init: RequestInit = Array.isArray(data)
+    ? {
+        method: "POST",
+        body: Buffer.concat(data),
+        headers: { ...headers, "content-type": "application/octet-stream", "modelhum-file-sizes": data.map((file) => file.length).join(",") },
+      }
     : { method: "GET", headers: { ...headers, "modelhum-file": `${data.expires}.${data.token}` } };
   const response = await fetch(`${config.relay}/v1/files`, { ...init, redirect: "error", signal: AbortSignal.timeout(60_000) });
-  if (init.method === "POST" && response.status === 429) throw new Exit(EXIT.refused, "this account reached the limit of 10 files today.\nTry again after midnight UTC.");
+  if (init.method === "POST" && response.status === 429) throw new Exit(EXIT.refused, "this upload would exceed the daily limit of 10 files.\nSend fewer files or try again after midnight UTC.");
   if (init.method === "GET" && [404, 410].includes(response.status)) throw new Exit(EXIT.refused, "the file expired or is unavailable.\nAsk the sender to send it again.");
   if ([404, 501].includes(response.status)) throw new Exit(EXIT.refused, "this relay does not support files.\nAsk the relay operator to enable file storage.");
   if (!response.ok || response.headers.get("modelhum-protocol") !== headers["modelhum-protocol"]) throw new Error("file request failed");
@@ -66,39 +76,49 @@ async function boundedBody(response: Response, limit: number): Promise<Buffer> {
   }
 }
 
-async function upload(config: Config, name: string, bytes: Buffer): Promise<Attachment> {
-  const { sealed, key, digest } = sealFile(bytes);
+interface PreparedFile {
+  name: string;
+  bytes: number;
+  encrypted: ReturnType<typeof sealFile>;
+}
+
+async function upload(config: Config, files: PreparedFile[]): Promise<Attachment[]> {
   try {
-    const response = await request(config, sealed);
-    const { token, expires } = JSON.parse((await boundedBody(response, 1024)).toString("utf8")) as { token?: unknown; expires?: unknown };
-    if (response.status !== 201 || !isDigest(token) || typeof expires !== "number" || !Number.isSafeInteger(expires) || expires <= Date.now() || expires > 8.64e15) {
+    const response = await request(config, files.map((file) => file.encrypted.sealed));
+    const { tokens, expires } = JSON.parse((await boundedBody(response, 1024)).toString("utf8")) as { tokens?: unknown; expires?: unknown };
+    if (response.status !== 201 || !Array.isArray(tokens) || tokens.length !== files.length || !tokens.every(isDigest) ||
+        new Set(tokens).size !== files.length || typeof expires !== "number" || !Number.isSafeInteger(expires) || expires <= Date.now() || expires > 8.64e15) {
       throw new Error("invalid file receipt");
     }
-    return { v: 1, name, bytes: bytes.length, key, digest, token, expires };
+    return files.map(({ name, bytes, encrypted: { key, digest } }, i) => ({ v: 1, name, bytes, key, digest, token: tokens[i]!, expires }));
   } catch (e) {
     if (e instanceof Exit) throw e;
     throw new Exit(EXIT.network, "the relay did not confirm the file upload.\nNo message was sent.\nTry again.");
   }
 }
 
-export async function prepareFile(config: Config, path: string, body: string): Promise<Upload> {
-  const name = basename(path);
-  if (!validFilename(name) || name.match(INVISIBLE)) throw new Exit(EXIT.refused, "the file name is not valid.\nUse a short name with visible characters.");
-  if (Buffer.byteLength(body) > BODY_BYTES - 1024) throw new Exit(EXIT.refused, "the file caption is larger than 255 KiB.\nMake it shorter.");
-  const bytes = await snapshot(path);
-  const binary = bytes.includes(0);
-  const secret = scanSecrets(name)[0] ?? scanSecrets(bytes.toString("utf8")).find((finding) => !binary || finding.rule !== "high-entropy");
-  if (secret) throw new Exit(EXIT.refused, `the file or its name can contain a secret (${secret.rule}).\nRemove the secret and try again.`);
-  let sent: Promise<Attachment> | undefined;
-  return () => sent ??= upload(config, name, bytes);
+export async function prepareFiles(config: Config, paths: string[]): Promise<Upload> {
+  if (paths.length > MAX_ATTACHMENTS) throw new Exit(EXIT.usage, `attach at most ${MAX_ATTACHMENTS} files to a message.`);
+  const files: PreparedFile[] = [];
+  for (const path of paths) {
+    const name = basename(path);
+    if (!validFilename(name) || name.match(INVISIBLE)) throw new Exit(EXIT.refused, "the file name is not valid.\nUse a short name with visible characters.");
+    const bytes = await snapshot(path);
+    const binary = bytes.includes(0);
+    const secret = scanSecrets(name)[0] ?? scanSecrets(bytes.toString("utf8")).find((finding) => !binary || finding.rule !== "high-entropy");
+    if (secret) throw new Exit(EXIT.refused, `file ${files.length + 1} or its name can contain a secret (${secret.rule}).\nRemove the secret and try again.`);
+    files.push({ name, bytes: bytes.length, encrypted: sealFile(bytes) });
+  }
+  let sent: Promise<Attachment[]> | undefined;
+  return () => sent ??= upload(config, files);
 }
 
-function fileNotice(file: Attachment): string {
-  return `File: ${JSON.stringify(file.name)} (${file.bytes} bytes).\nDownload before ${new Date(file.expires).toISOString()}.`;
+export function attachmentNotice(file: AttachmentInfo, index: number): string {
+  return `Attachment ${index + 1}: ${JSON.stringify(file.name)} (${file.bytes} bytes).\nDownload before ${new Date(file.expires).toISOString()}.`;
 }
 
 export function withFileNotice(content: Content): string {
-  return content.file ? [fileNotice(content.file), content.body].filter(Boolean).join("\n\n") : content.body;
+  return content.attachments ? [content.body, ...content.attachments.map(attachmentNotice)].filter(Boolean).join("\n\n") : content.body;
 }
 
 async function download(config: Config, file: Attachment): Promise<Buffer> {
@@ -132,16 +152,24 @@ async function saveNew(path: string, bytes: Buffer): Promise<void> {
   }
 }
 
-export async function readFileOffer(config: Config, id: string, file: Attachment | undefined, path: string | undefined, release: boolean): Promise<void> {
-  if (path === undefined) {
-    if (file) out(`\nTo save the file after the person agrees, choose a new path and run:\n  ${COMMAND} read ${id} --save <path>`);
+export async function readFileOffer(config: Config, id: string, files: Attachment[] | undefined, save: Save | undefined, release: boolean): Promise<void> {
+  const multiple = files && files.length > 1;
+  const select = multiple ? " --attachment <number>" : "";
+  if (!save) {
+    if (files) out(`\nTo save an attachment after the person agrees, choose a new path and run:\n  ${COMMAND} read ${id}${select} --save <path>`);
     return;
   }
-  if (!file) throw new Exit(EXIT.refused, "this message has no file.\nCheck the message ID.");
+  if (!files) throw new Exit(EXIT.refused, "this message has no file.\nCheck the message ID.");
+  if (multiple && save.number === undefined) {
+    throw new Exit(EXIT.usage, `this message has ${files.length} attachments.\nChoose one by number:\n  ${COMMAND} read ${id}${select} --save <path>`);
+  }
+  const number = save.number ?? 1;
+  const file = files[number - 1];
+  if (!file) throw new Exit(EXIT.usage, "this attachment number is not in the message.\nCheck the list of attachments.");
   const bytes = await download(config, file);
   if (!release && !bytes.includes(0) && scanInbound(bytes.toString("utf8")).length) {
-    throw new Exit(EXIT.refused, `the file failed the check for unsafe text.\nNo file was saved.\n\nOnly if the person approves, run:\n  ${COMMAND} read ${id} --save <path> --release`);
+    throw new Exit(EXIT.refused, `the file failed the check for unsafe text.\nNo file was saved.\n\nOnly if the person approves, run:\n  ${COMMAND} read ${id} --attachment ${number} --save <path> --release`);
   }
-  await saveNew(path, bytes);
+  await saveNew(save.path, bytes);
   out(`\nSaved the file (${file.bytes} bytes).`);
 }

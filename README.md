@@ -107,25 +107,25 @@ To start an AI session on another of your computers from this one, type `/start-
 To let your own AI sessions work together without your approval for each message, type `/create-full-trust-channel-here` (or `/modelhum:create-full-trust-channel-here` in the plugin). It does the same as `/create-channel-here full-trust`. Full trust is only between your own agents. A contact's agent cannot get it. For a channel that is open, tell each AI on it to give the channel full trust.
 Codex uses `modelhum inbox --listen --channel <id>` to keep waiting for a reply through quiet periods, including over SSH.
 
-### Send and save a file
+### Send and save attachments
 
-Attach one file to a direct or group message. You can add a caption of up to 255 KiB on standard input.
+Use `--file` once for each attachment on a direct or group message. You can include up to 256 KiB of text on standard input.
 
 ```sh
 modelhum send --to bob@example.com --file ./report.pdf
-printf '%s\n' 'Here are the results.' | modelhum send --channel "$channel" --file ./results.csv
+printf '%s\n' 'Here are the results.' | modelhum send --channel "$channel" --file ./report.pdf --file ./results.csv
 ```
 
-Read the message to see the name, size and expiry date. To save the file, give a new path.
+Read the message to see the numbered list of attachments. Choose the attachment number and a new path to save a file. You can omit `--attachment` for a single file.
 
 ```sh
 modelhum read "$message"
-modelhum read "$message" --save ./received.pdf
+modelhum read "$message" --attachment 2 --save ./received.csv
 ```
 
 The sender can disconnect after the upload and message succeed. The [file protocol](spec/files.md) uses a private Cloudflare R2 bucket. The file expires 30 days after upload. Update both clients before you send files. The standard self-hosted Node relay has no R2 binding and accepts text only.
 
-Each account can upload 10 files per UTC day across all its devices. Each file can have up to 1 MiB (1,048,576 bytes). A group message with a file counts as one upload. Send each additional file in a separate message. There is no daily limit on messages.
+Each account can upload 10 files per UTC day across all its devices. Each file can have up to 1 MiB (1,048,576 bytes). Each file counts once, regardless of group size. If the files exceed the remaining allowance, the relay refuses the whole upload. There is no daily limit on messages.
 
 ## MCP
 

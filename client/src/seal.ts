@@ -237,6 +237,7 @@ export function newId(prefix: "msg" | "thr" | "rjn", ms = Date.now()): string {
 export const idTime = (id: string): number => [...id.slice(4, 14)].reduce((t, c) => t * 32 + CROCKFORD.indexOf(c), 0);
 
 export const FILE_BYTES = 1024 * 1024;
+export const MAX_ATTACHMENTS = 10;
 export const paddedFileBytes = (bytes: number) => Math.max(1, Math.ceil(bytes / 4096)) * 4096;
 
 export interface Attachment {
@@ -265,6 +266,13 @@ function attachmentOf(value: unknown): Attachment {
   return { v: 1, name: a.name, bytes: a.bytes, key: a.key, digest: a.digest, token: a.token, expires: a.expires };
 }
 
+function attachmentsOf(value: unknown): Attachment[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_ATTACHMENTS) {
+    throw new SealError("the attachment list is not valid");
+  }
+  return value.map(attachmentOf);
+}
+
 const FILE_INFO = Buffer.from("modelhum file v1");
 const fileDigest = (bytes: Buffer) => b64(createHash("sha256").update(bytes).digest());
 
@@ -288,7 +296,7 @@ export function openFile(file: Attachment, sealed: Buffer): Buffer {
 export interface Content {
   title: string;
   body: string;
-  file?: Attachment;
+  attachments?: Attachment[];
 }
 
 /**
@@ -318,10 +326,10 @@ const envelopeBytes = (e: Envelope) => Buffer.from(`modelhum message v4\n${e.id}
 const signedBytes = (e: Envelope, s: Omit<Sealed, "signature">) => Buffer.concat([envelopeBytes(e), Buffer.from(`${s.v}\n${s.nonce}\n${s.text}\n${s.keyTo}\n${s.keyFrom}\n`)]);
 
 // The slash is outside CLIENT. A v4 reader without file support holds the message before it can print a key.
-const FILE_MARKER = "file/1";
+const FILE_MARKER = "attachments/1";
 
 function messageText(content: Content, client: string): Buffer {
-  const head = content.file ? `${FILE_MARKER}\n${JSON.stringify(attachmentOf(content.file))}\n` : "";
+  const head = content.attachments === undefined ? "" : `${FILE_MARKER}\n${JSON.stringify({ attachments: attachmentsOf(content.attachments) })}\n`;
   return Buffer.from(`${head}${client}\n${content.title}\n${content.body}`, "utf8");
 }
 
@@ -360,18 +368,18 @@ export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: stri
   if (nonce.length !== 12) throw new SealError("it does not open with this key");
   const plain = decrypt("aes-256-gcm", key, nonce, aad, raw(sealed.text)).toString("utf8");
   const lines = plain.split("\n");
-  let file: Attachment | undefined;
+  let attachments: Attachment[] | undefined;
   if (lines[0] === FILE_MARKER) {
     lines.shift();
     try {
-      file = attachmentOf(JSON.parse(lines.shift() ?? ""));
+      attachments = attachmentsOf(JSON.parse(lines.shift() ?? "").attachments);
     } catch {
       throw new SealError("the file details are not valid");
     }
   }
   const [client = "", title, ...body] = lines;
   if (!CLIENT.test(client) || title === undefined) throw new SealError("it does not hold a version of Modelhum, a title and a text");
-  return { content: { title, body: body.join("\n"), ...(file && { file }) }, client };
+  return { content: { title, body: body.join("\n"), ...(attachments && { attachments }) }, client };
 }
 
 export const MAX_ROOM_MEMBERS = 20;
@@ -448,7 +456,7 @@ function parseRoomPayload(value: unknown): RoomPayload {
     body: p.body,
     mentions: [...(p.mentions as string[])],
   };
-  if (p.file !== undefined) clean.file = attachmentOf(p.file);
+  if (p.attachments !== undefined) clean.attachments = attachmentsOf(p.attachments);
   if (p.fromSeat !== undefined) clean.fromSeat = p.fromSeat;
   if (p.human !== undefined) clean.human = p.human;
   if (p.next !== undefined) clean.next = p.next;

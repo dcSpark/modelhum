@@ -47,6 +47,7 @@
 //     "event"?: "connection" | "closing",  a local notice or a signed group control matched to a close
 //     "sessionNotice"?: string,      readable summary of a session request or reply between this person's devices
 //     "title": string | null,
+//     "attachments"?: { "name": string, "bytes": number, "expires": ms }[],
 //     "client": string | null,       the version of Modelhum that sent it, which its sender signed. null for a held one
 //     "held": string | null          why the message is not shown. title, client, preview, and body are then null
 //   }
@@ -81,7 +82,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { connectLine, endsOf, fullTrust, heard, learn, loadEnds, offerLine, toItself, updateEnds, withInstallHint } from "./channels.ts";
-import { withFileNotice } from "./files.ts";
+import { attachmentInfo, attachmentNotice, type AttachmentInfo } from "./files.ts";
 import { listInbox } from "./inbox.ts";
 import { MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
 import { api, Exit, EXIT, flag, fullAddress, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, RelayError, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
@@ -127,6 +128,7 @@ interface Entry {
   encrypted: boolean;
   title: string | null;
   body: string | null;
+  attachments?: AttachmentInfo[];
   client: string | null;
   held: string | null;
   unread: boolean;
@@ -222,7 +224,8 @@ function entryOf(one: Known, opened: Opened, boxes: Set<string>): Entry {
     state: info.state,
     encrypted: opened.do !== "show plain",
     title: opened.do === "hold" ? null : opened.content.title,
-    body: opened.do === "hold" ? null : withFileNotice(opened.content),
+    body: opened.do === "hold" ? null : opened.content.body,
+    attachments: opened.do === "show" ? attachmentInfo(opened.content.attachments) : undefined,
     client: opened.do === "show" ? opened.client : null,
     held: opened.do === "hold" ? whyHeld(opened) : null,
     unread: one.reader !== undefined && info.state !== "read",
@@ -243,6 +246,7 @@ function described(e: Entry) {
     incoming: e.incoming,
     encrypted: e.encrypted,
     title: e.title,
+    attachments: e.attachments,
     client: e.client,
     held: e.held,
     event: e.event,
@@ -439,6 +443,7 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
       let heldReason: string | null = null;
       let title: string | null = null;
       let body: string | null = null;
+      let attachments: AttachmentInfo[] | undefined;
       let client: string | null = null;
       let fromSeat: string | undefined;
       let mentions: string[] | undefined;
@@ -473,7 +478,8 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
           }
           fromSeat = payload.fromSeat;
           title = payload.title;
-          body = withFileNotice(payload);
+          body = payload.body;
+          attachments = attachmentInfo(payload.attachments);
           client = payload.client;
           mentions = payload.mentions;
           kind = payload.kind;
@@ -496,6 +502,7 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
         encrypted: true,
         title,
         body,
+        attachments,
         client,
         held: heldReason,
         unread: isUnread,
@@ -560,6 +567,9 @@ function printThread(id: string, messages: Shown[]): void {
     if (hidden > 0) out(`  ${plural(hidden, "hidden character")} taken out`);
     if (m.title) out(`  title: ${oneLine(m.title)}`);
     for (const line of plain(m.body ?? "").replace(/\n+$/, "").split("\n")) out(`  | ${line}`);
+    for (const notice of m.attachments?.map(attachmentNotice) ?? []) {
+      for (const line of plain(notice).split("\n")) out(`  | ${line}`);
+    }
   }
 }
 
@@ -718,7 +728,7 @@ export async function conversations(args: Args): Promise<void> {
         messages: messages.length,
         unread: messages.filter((s) => s.unread).length,
         started: messages[0]!.at,
-        last: { ...described(last), preview: last.body === null ? null : preview(last.body) },
+        last: { ...described(last), preview: last.body === null ? null : preview(last.body || last.attachments?.map((file) => file.name).join(", ") || "") },
       };
     });
   if (json) return out(JSON.stringify({ conversations: listed, channels: ends, clients: clientsOf(all) }, null, 2));

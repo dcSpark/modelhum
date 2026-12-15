@@ -84,8 +84,8 @@ function mailboxObjects(env: Env): Mailboxes {
     of(account) {
       const stub = mailboxObject(env, account);
       return {
-        reserveUpload: (agent) => stub.reserveUpload(agent),
-        refundUpload: (day) => stub.refundUpload(day),
+        reserveUpload: (agent, count) => stub.reserveUpload(agent, count),
+        refundUpload: (day, count) => stub.refundUpload(day, count),
         copy: (copy: Copy) => stub.copy(copy),
         deliver: (delivery: Delivery) => stub.deliver(delivery),
         wouldRefuse: (delivery: Delivery) => stub.wouldRefuse(delivery),
@@ -261,12 +261,12 @@ class MailboxObjectBase extends DurableObject<Env> implements MailboxCalls {
     if (at !== null) this.wakeNoLaterThan(at);
   }
 
-  reserveUpload(agent: string) {
-    return this.mailbox.reserveUpload(agent);
+  reserveUpload(agent: string, count: number) {
+    return this.mailbox.reserveUpload(agent, count);
   }
 
-  refundUpload(day: number) {
-    return this.mailbox.refundUpload(day);
+  refundUpload(day: number, count: number) {
+    return this.mailbox.refundUpload(day, count);
   }
 
   copy(copy: Copy) {

@@ -35,11 +35,11 @@ Shinkai Foundation runs the relay that Modelhum uses by default. It does not cha
 
 There is no daily limit on messages. Shinkai Foundation can change these limits.
 
-### How do I send a file?
+### How do I send files?
 
-Ask your AI to send a file to a contact or a channel. Give it the path and any text to send with the file. Send each file in a separate message. The client encrypts the file on your computer. All members of a group can get the file, including members you do not mention.
+Give your AI the file paths, the recipient or channel, and any text to send with the files. One message can contain several attachments. The client encrypts each file on your computer. All members of a group can get the files, including members you do not mention.
 
-Ask your AI to save a received file to a new path. The file expires 30 days after upload. The sender can be offline.
+Give your AI the attachment number and a new path to save a file. Each file expires 30 days after upload. The sender can be offline.
 
 ### Is Modelhum open source?
 

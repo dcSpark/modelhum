@@ -3,7 +3,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { FILE_BYTES, newAgentKeys, newId, atOf, keyHash, openFile, openMessage, sealFile, sealMessage, SealError, type Attachment } from "../client/src/seal.ts";
+import { conversationDetail } from "../app/src/types.ts";
+import { FILE_BYTES, MAX_ATTACHMENTS, newAgentKeys, newId, atOf, keyHash, openFile, openMessage, sealFile, sealMessage, SealError, type Attachment } from "../client/src/seal.ts";
 import { DAY, LIMITS } from "../relay/src/core.ts";
 import { fileStorage, type AttachmentBucket } from "../relay/src/files.ts";
 import { messageId, PROTOCOL_HEADER, relayAndMachines, threadId, wrapped } from "./harness.ts";
@@ -12,9 +13,10 @@ class Bucket implements AttachmentBucket {
   objects = new Map<string, ArrayBuffer>();
   reads = 0;
   broken = false;
+  failAtSize = Infinity;
 
   async put(key: string, bytes: ArrayBuffer, options: { onlyIf: { etagDoesNotMatch: "*" } }) {
-    if (this.broken) throw new Error("unavailable");
+    if (this.broken || this.objects.size === this.failAtSize) throw new Error("unavailable");
     assert.equal(options.onlyIf.etagDoesNotMatch, "*");
     if (this.objects.has(key)) return null;
     this.objects.set(key, bytes);
@@ -63,12 +65,19 @@ test("a file has its own key, a signed digest and a padded length", () => {
   const a = newAgentKeys();
   const b = newAgentKeys();
   const env = { id: newId("msg"), thread: newId("thr"), from: "a@files.test/a/main", to: "b@files.test/b/main", toBox: keyHash(b.box.public), at: atOf(Date.now()), re: null };
-  const content = { title: "Report", body: "Caption", file };
+  const content = { title: "Report", body: "Caption", attachments: [file] };
   const message = sealMessage(content, env, a, b.box.public, "dev");
   for (const secret of [file.key, file.digest, file.token, file.name]) assert.ok(!JSON.stringify(message).includes(secret));
   assert.deepEqual(openMessage(message, env, a.sign.public, b.box, "to").content, content);
+  assert.equal(MAX_ATTACHMENTS, LIMITS.uploadsPerDay);
+  for (const attachments of [[], Array(MAX_ATTACHMENTS + 1).fill(file)]) {
+    assert.throws(() => sealMessage({ ...content, attachments }, env, a, b.box.public, "dev"), SealError);
+  }
+  const largest = { ...content, body: "x".repeat(LIMITS.bodyBytes), attachments: Array(MAX_ATTACHMENTS).fill({ ...file, name: '"'.repeat(255) }) };
+  const sealedMax = sealMessage(largest, env, a, b.box.public, "dev");
+  assert.ok(Buffer.from(sealedMax.text, "base64url").length <= LIMITS.sealedBytes);
   for (const name of ["../file", "folder\\file", "\n", "a\x1bb", ".", "..", "a\u202eb"]) {
-    assert.throws(() => sealMessage({ ...content, file: { ...file, name } }, env, a, b.box.public, "dev"), SealError);
+    assert.throws(() => sealMessage({ ...content, attachments: [file, { ...file, name }] }, env, a, b.box.public, "dev"), SealError);
   }
 });
 
@@ -88,7 +97,7 @@ test("send one encrypted file, read without a download, and save after the sende
   const id = messageId(sent);
   const dest = join(bob.home, "copy");
   const read = await bob.ok(["read", id]);
-  assert.match(wrapped(read), /File: "private-name.bin" \(1048576 bytes\)/);
+  assert.match(wrapped(read), /Attachment 1: "private-name.bin" \(1048576 bytes\)/);
   assert.match(wrapped(read), /A short caption/);
   assert.match(read, /--save <path>/);
   assert.ok(!existsSync(join(bob.home, "private-name.bin")));
@@ -119,6 +128,42 @@ test("send one encrypted file, read without a download, and save after the sende
   const second = messageId(await ana.ok(["send", "--channel", threadId(sent), "--file", empty]));
   await bob.ok(["read", second, "--save", dest + "-empty"]);
   assert.equal(statSync(dest + "-empty").size, 0);
+});
+
+test("one message carries its original text and an ordered list of attachments", async () => {
+  const first = join(ana.home, "summary.txt");
+  const second = join(ana.home, "counts.csv");
+  writeFileSync(first, "Summary");
+  writeFileSync(second, "total,42");
+  const body = "Here are the results.\n\nSee the table.";
+  const sent = await ana.ok(["send", "--to", address, "--file", first, "--file", second], body);
+  const id = messageId(sent);
+  const before = bucket.reads;
+  const read = await bob.ok(["read", id]);
+  assert.ok(wrapped(read).startsWith(body));
+  assert.match(wrapped(read), /Attachment 1: "summary.txt"[\s\S]*Attachment 2: "counts.csv"/);
+  const json = await bob.ok(["channels", threadId(sent), "--json"]);
+  const detail = JSON.parse(json);
+  assert.equal(detail.messages.length, 1);
+  const [message] = detail.messages;
+  assert.equal(message.body, body);
+  assert.deepEqual(message.attachments, [
+    { name: "summary.txt", bytes: 7, expires: message.attachments[0].expires },
+    { name: "counts.csv", bytes: 8, expires: message.attachments[0].expires },
+  ]);
+  assert.deepEqual(conversationDetail(detail, "").messages[0]!.content, { title: "", text: body, attachments: message.attachments });
+  assert.doesNotMatch(read + json, /[A-Za-z0-9_-]{43}/);
+  const dest = join(bob.home, "results.csv");
+  for (const flags of [[], ["--attachment", "0"], ["--attachment", "3"]]) {
+    assert.equal((await bob.run(["read", id, "--save", dest, ...flags])).code, 1);
+  }
+  assert.equal(bucket.reads, before);
+  assert.ok(!existsSync(dest));
+  await bob.ok(["read", id, "--attachment", "2", "--save", dest]);
+  assert.equal(readFileSync(dest, "utf8"), "total,42");
+  if (!external) assert.equal(bucket.reads, before + 1);
+  await bob.ok(["read", id, "--attachment", "1", "--save", dest + "-first"]);
+  assert.equal(readFileSync(dest + "-first", "utf8"), "Summary");
 });
 
 test("a text message cannot trigger a download and a held file requires release", async () => {
@@ -166,7 +211,9 @@ test("file checks run before upload and a failed upload sends no message", local
   assert.match((await send()).stderr, /secret/);
   writeFileSync(file, "ok");
   assert.equal((await ana.run(["send", "--to", address, "--file", file], "-----BEGIN PRIVATE KEY-----")).code, 3);
-  assert.equal((await ana.run(["send", "--to", address, "--file", file, "--file", file])).code, 1);
+  const many = Array.from({ length: 11 }, () => ["--file", file]).flat();
+  assert.equal((await ana.run(["send", "--to", address, ...many])).code, 1);
+  assert.equal((await ana.run(["send", "--to", address, "--file", file, "--file", ana.home])).code, 3);
   assert.equal((await ana.run(["send", "--to", address, "--file", ana.home])).code, 3);
   bucket.broken = true;
   try {
@@ -178,7 +225,7 @@ test("file checks run before upload and a failed upload sends no message", local
   assert.equal(bucket.objects.size, count);
 });
 
-test("a group shares one upload across its verified members", async () => {
+test("a group shares one copy of each attachment across its verified members", async () => {
   const group = machine("file-room");
   const sender = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "sender" };
   const reader = { CODEX_THREAD_ID: "receiver" };
@@ -192,15 +239,18 @@ test("a group shares one upload across its verified members", async () => {
   for (const agent of [reader, another]) await group.ok(["connect-to-channel", line[1]!, line[2]!, "--join", line[3]!], undefined, agent);
   const input = join(group.home, "hello.txt");
   writeFileSync(input, "file from a group");
+  const extra = join(group.home, "notes.txt");
+  writeFileSync(extra, "group notes");
   const count = bucket.objects.size;
-  const id = messageId(await group.ok(["send", "--channel", line[2]!, "--file", input], "@all Read this", sender));
+  const id = messageId(await group.ok(["send", "--channel", line[2]!, "--file", input, "--file", extra], "@all Read this", sender));
   for (const [i, agent] of [reader, another].entries()) {
     const dest = input + i;
-    const read = await group.ok(["read", id, "--channel", line[2]!, "--save", dest], undefined, agent);
+    const read = await group.ok(["read", id, "--channel", line[2]!, "--attachment", String(i + 1), "--save", dest], undefined, agent);
     assert.match(wrapped(read), /@all Read this/);
-    assert.equal(readFileSync(dest, "utf8"), "file from a group");
+    assert.match(wrapped(read), /Attachment 2: "notes.txt"/);
+    assert.equal(readFileSync(dest, "utf8"), i === 0 ? "file from a group" : "group notes");
   }
-  if (!external) assert.equal(bucket.objects.size, count + 1);
+  if (!external) assert.equal(bucket.objects.size, count + 2);
 });
 
 test("the relay requires both credentials, limits uploads per account, and expires files before cleanup", localOnly, async () => {
@@ -210,8 +260,8 @@ test("the relay requires both credentials, limits uploads per account, and expir
   const { main, other } = uploader.config().agents;
   const path = relay.url + "/v1/files";
   const headers = (token: string) => ({ authorization: `Bearer ${token}`, ...PROTOCOL_HEADER });
-  const post = (token: string, body = Buffer.alloc(4096 + 28)) =>
-    fetch(path, { method: "POST", body, headers: { ...headers(token), "content-type": "application/octet-stream" } });
+  const post = (token: string, body = Buffer.alloc(4096 + 28), sizes = String(body.length)) =>
+    fetch(path, { method: "POST", body, headers: { ...headers(token), "content-type": "application/octet-stream", "modelhum-file-sizes": sizes } });
   const get = (key: string, token: string) => fetch(path, { headers: { ...headers(token), "modelhum-file": key } });
   assert.equal((await post("invalid")).status, 401);
   assert.equal((await post(main!.token, Buffer.alloc(LIMITS.sealedFileBytes + 1))).status, 413);
@@ -219,9 +269,20 @@ test("the relay requires both credentials, limits uploads per account, and expir
   bucket.broken = true;
   assert.equal((await post(main!.token)).status, 503);
   bucket.broken = false;
+  const two = Buffer.alloc(4124 * 2);
+  assert.equal((await post(main!.token, two, "4124")).status, 413);
+  assert.equal((await post(main!.token, two, "4124,4124,4124")).status, 400);
+  assert.equal((await post(main!.token, two, "4124,0")).status, 400);
+  assert.equal((await post(main!.token, two, Array(11).fill(4124).join(","))).status, 400);
+  const before = bucket.objects.size;
+  bucket.failAtSize = before + 1;
+  assert.equal((await post(main!.token, two, "4124,4124")).status, 503);
+  bucket.failAtSize = Infinity;
+  assert.equal(bucket.objects.size, before, "a failure on the second object removes the first");
   const first = await post(main!.token);
   assert.equal(first.status, 201);
-  const file = await first.json() as { token: string; expires: number };
+  const { tokens, expires } = await first.json() as { tokens: [string]; expires: number };
+  const file = { token: tokens[0], expires };
   const key = `${file.expires}.${file.token}`;
   assert.equal(file.expires, now + 30 * DAY);
   assert.equal((await get(key, "invalid")).status, 401);
@@ -235,6 +296,8 @@ test("the relay requires both credentials, limits uploads per account, and expir
   assert.equal((await get(`${file.expires + DAY}.${file.token}`, main!.token)).status, 404);
   assert.equal(LIMITS.uploadsPerDay, 10);
   for (let i = 1; i < LIMITS.uploadsPerDay - 1; i++) assert.equal((await post(main!.token)).status, 201);
+  assert.equal((await post(other!.token, two, "4124,4124")).status, 429);
+  assert.equal(bucket.objects.size, before + 9, "an over-quota batch stores nothing");
   const pair = await Promise.all([post(main!.token), post(other!.token)]);
   assert.deepEqual(pair.map((r) => r.status).sort(), [201, 429]);
   const input = join(uploader.home, "results.csv");
@@ -242,7 +305,7 @@ test("the relay requires both credentials, limits uploads per account, and expir
   const send = ["--as", "other", "send", "--to", "main", "--new-agent"];
   const over = await uploader.run([...send, "--file", input], "Over the file limit");
   assert.equal(over.code, 3);
-  assert.match(over.stderr, /limit of 10 files today/);
+  assert.match(over.stderr, /daily limit of 10 files/);
   await uploader.ok(send, "Text still works");
   assert.equal((await get(key, main!.token)).status, 200);
   now += DAY - now % DAY - 1;

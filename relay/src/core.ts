@@ -140,8 +140,8 @@ export interface Copy {
 
 export interface Mailbox {
   /** Unlike the outbox calls (S-6), never repeat a reservation or refund with an unknown outcome. */
-  reserveUpload(agent: string): Promise<number | null>;
-  refundUpload(day: number): Promise<void>;
+  reserveUpload(agent: string, count: number): Promise<number | null>;
+  refundUpload(day: number, count: number): Promise<void>;
   /** A copy with a lower version than the one held changes nothing. */
   copy(copy: Copy): Promise<void>;
   /** null when the message is stored, also when it was stored before. */
@@ -205,7 +205,9 @@ export interface RoomDirectory {
 
 const TEXT_BYTES = 256 * 1024;
 const FILE_BYTES = 1024 * 1024;
-const SEALED_TEXT_BYTES = 40 + 1 + 120 * 4 + 1 + TEXT_BYTES + 16;
+const UPLOADS_PER_DAY = 10;
+// Each encrypted attachment descriptor fits in 1 KiB, including the escaped name.
+const SEALED_TEXT_BYTES = 40 + 1 + 120 * 4 + 1 + TEXT_BYTES + UPLOADS_PER_DAY * 1024 + 16;
 
 export const LIMITS = {
   requestBytes: Math.ceil((SEALED_TEXT_BYTES * 4) / 3) + 16 * 1024,
@@ -234,7 +236,7 @@ export const LIMITS = {
   contactRequestsPerMinute: 20,
   waitSeconds: 30,
   keepDays: 30,
-  uploadsPerDay: 10,
+  uploadsPerDay: UPLOADS_PER_DAY,
   fileBytes: FILE_BYTES,
   sealedFileBytes: FILE_BYTES + 28,
   listed: 50,

@@ -229,7 +229,7 @@ const side = shape<Side>({ email: text, name: maybe(text), device: maybe(text), 
  * What the app may show of a message. A message that the client holds back has a reason and
  * nothing that a sender wrote, so no view can show its text by mistake.
  */
-export type Content = { held: string } | { title: string; text: string };
+export type Content = { held: string } | { title: string; text: string; attachments?: Attachment[] };
 
 export type MessageKind = "message" | "fyi" | "handoff" | "control";
 
@@ -262,7 +262,14 @@ export interface Message {
   seq?: number;
 }
 
+interface Attachment {
+  name: string;
+  bytes: number;
+  expires: number;
+}
+
 interface PrintedMessage extends Omit<Message, "content"> {
+  attachments?: Attachment[];
   title: string | null;
   held: string | null;
   preview: string | null;
@@ -270,6 +277,7 @@ interface PrintedMessage extends Omit<Message, "content"> {
 }
 
 const printedMessage = shape<PrintedMessage>({
+  attachments: optional(list(shape<Attachment>({ name: text, bytes: count, expires: count }))),
   senderRole: optional(text),
   fromSeat: optional(text),
   event: optional(required((value): value is "connection" | "closing" => value === "connection" || value === "closing")),
@@ -294,8 +302,8 @@ const printedMessage = shape<PrintedMessage>({
 
 /** The title, and the text: all of it in one conversation, its first line in a list. */
 const message: Reader<Message> = (value, path) => {
-  const { title, held, preview, body, ...rest } = printedMessage(value, path);
-  return { ...rest, content: held !== null ? { held } : { title: title ?? "", text: body ?? preview ?? "" } };
+  const { title, held, preview, body, attachments, ...rest } = printedMessage(value, path);
+  return { ...rest, content: held !== null ? { held } : { title: title ?? "", text: body ?? preview ?? "", ...(attachments && { attachments }) } };
 };
 
 export interface Conversation {

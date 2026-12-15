@@ -1585,7 +1585,7 @@ export async function sendRoomMessage(
       kind: draft.kind,
       title: draft.title,
       body: draft.body,
-      file: await draft.upload?.(),
+      attachments: await draft.upload?.(),
       mentions,
       ...(fromSeat !== undefined ? { fromSeat } : {}),
       ...(draft.human ? { human: true } : {}),
@@ -1670,7 +1670,7 @@ export async function sendRoomMessage(
       };
     } catch (e) {
       if (e instanceof RelayError && e.code === "stale_epoch" && attempt < 2) {
-        if (draft.upload) throw new Exit(EXIT.refused, "the group changed during the upload.\nNo message was sent.\nCheck the group members before you send the file again.");
+        if (draft.upload) throw new Exit(EXIT.refused, "the group changed during the upload.\nNo message was sent.\nCheck the group members before you send the message again.");
         continue;
       }
       throw e;

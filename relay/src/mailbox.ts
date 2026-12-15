@@ -863,19 +863,19 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
 
   function mailboxOf(owner: AccountId): Mailbox {
     return {
-      async reserveUpload(agent) {
+      async reserveUpload(agent, count) {
         return sql.tx(() => {
           if (!knownOf(owner)?.copy.agents.some((a) => a.id === agent)) throw unknownToken();
           const day = Math.floor(now() / DAY);
-          const count = sql.all<{ files: number }>("SELECT files FROM daily_uploads WHERE owner = ? AND day = ?", owner, day)[0]?.files ?? 0;
-          if (count >= LIMITS.uploadsPerDay) return null;
-          sql.run("INSERT OR REPLACE INTO daily_uploads (owner, day, files) VALUES (?, ?, ?)", owner, day, count + 1);
+          const used = sql.all<{ files: number }>("SELECT files FROM daily_uploads WHERE owner = ? AND day = ?", owner, day)[0]?.files ?? 0;
+          if (!Number.isInteger(count) || count < 1 || used + count > LIMITS.uploadsPerDay) return null;
+          sql.run("INSERT OR REPLACE INTO daily_uploads (owner, day, files) VALUES (?, ?, ?)", owner, day, used + count);
           wakeNoLaterThan(owner, (day + 1) * DAY);
           return day;
         });
       },
-      async refundUpload(day) {
-        sql.run("UPDATE daily_uploads SET files = files - 1 WHERE owner = ? AND day = ? AND files > 0", owner, day);
+      async refundUpload(day, count) {
+        sql.run("UPDATE daily_uploads SET files = files - ? WHERE owner = ? AND day = ? AND files >= ?", count, owner, day, count);
       },
       async copy(copy) {
         const before = knownOf(owner)?.copy;

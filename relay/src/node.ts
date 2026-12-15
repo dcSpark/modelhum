@@ -90,7 +90,7 @@ export function serve(options: RelayOptions, files?: FileStore): { server: Serve
     const gone = new AbortController();
     res.on("close", () => gone.abort());
     try {
-      const maxBytes = req.url === FILE_PATH ? LIMITS.sealedFileBytes
+      const maxBytes = req.url === FILE_PATH ? LIMITS.uploadsPerDay * LIMITS.sealedFileBytes
         : (req.url ?? "").startsWith("/v1/rooms") ? LIMITS.roomRequestBytes : LIMITS.requestBytes;
       const chunks: Buffer[] = [];
       let size = 0;
