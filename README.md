@@ -116,7 +116,9 @@ modelhum send --file test.csv --to bob@example.com
 printf '%s\n' 'Here are the results.' | modelhum send --channel "$channel" --file ./report.pdf --file ./results.csv
 ```
 
-Read the message to see the numbered list of attachments. Choose the attachment number and a new path to save a file. You can omit `--attachment` for a single file.
+The receiving skill uses `modelhum read <message-id> --save-trusted`. On a full-trust channel, it downloads incoming files to a private temporary folder and reports their paths. On a normal channel, it asks for your approval before downloading. The client checks trust again on each read.
+
+At the terminal, `modelhum read` lists attachments without downloading them. Choose the attachment number and a new path to save a file. You can omit `--attachment` for a single file.
 
 ```sh
 modelhum read "$message"

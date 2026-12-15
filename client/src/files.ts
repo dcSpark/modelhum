@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { constants, lstatSync } from "node:fs";
-import { link, open, unlink } from "node:fs/promises";
+import { link, mkdtemp, open, unlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { COMMAND } from "./flavor.ts";
 import { accountIdFor, Exit, EXIT, out, relayHeaders, type Config } from "./lib.ts";
@@ -9,7 +10,7 @@ import { FILE_BYTES, MAX_ATTACHMENTS, isDigest, openFile, paddedFileBytes, sealF
 
 export type Upload = () => Promise<Attachment[]>;
 export type AttachmentInfo = Pick<Attachment, "name" | "bytes" | "expires">;
-export type Save = { path: string; number?: number };
+export type Save = "trusted" | { path: string; number?: number };
 
 export function attachmentInfo(files: Attachment[] | undefined): AttachmentInfo[] | undefined {
   return files?.map(({ name, bytes, expires }) => ({ name, bytes, expires }));
@@ -152,11 +153,50 @@ async function saveNew(path: string, bytes: Buffer): Promise<void> {
   }
 }
 
-export async function readFileOffer(config: Config, id: string, files: Attachment[] | undefined, save: Save | undefined, release: boolean): Promise<void> {
+async function checkedFile(config: Config, id: string, file: Attachment, number: number, release: boolean): Promise<Buffer> {
+  const bytes = await download(config, file);
+  if (!release && !bytes.includes(0) && scanInbound(bytes.toString("utf8")).length) {
+    throw new Exit(EXIT.refused, `the file failed the check for unsafe text.\nNo file was saved.\n\nOnly if the person approves, run:\n  ${COMMAND} read ${id} --attachment ${number} --save <path> --release`);
+  }
+  return bytes;
+}
+
+async function attachmentFolder(): Promise<string> {
+  try {
+    return await mkdtemp(join(tmpdir(), "attachments-"));
+  } catch {
+    throw new Exit(EXIT.refused, "could not create a temporary folder.\nCheck the permissions for temporary files.");
+  }
+}
+
+async function saveTrusted(config: Config, id: string, files: Attachment[]): Promise<void> {
+  let folder: string | undefined;
+  for (const [index, file] of files.entries()) {
+    const number = index + 1;
+    try {
+      const bytes = await checkedFile(config, id, file, number, false);
+      folder ??= await attachmentFolder();
+      const path = join(folder, `attachment-${number}`);
+      await saveNew(path, bytes);
+      out(`\nSaved attachment ${number} to ${JSON.stringify(path)}.`);
+    } catch (error) {
+      if (!(error instanceof Exit)) throw error;
+      out(`\nAttachment ${number} was not saved.\n${error.message.charAt(0).toUpperCase()}${error.message.slice(1)}`);
+    }
+  }
+}
+
+export async function readFileOffer(
+  config: Config, id: string, files: Attachment[] | undefined, save: Save | undefined,
+  { release, trusted }: { release: boolean; trusted: boolean },
+): Promise<void> {
   const multiple = files && files.length > 1;
   const select = multiple ? " --attachment <number>" : "";
-  if (!save) {
-    if (files) out(`\nTo save an attachment after the person agrees, choose a new path and run:\n  ${COMMAND} read ${id}${select} --save <path>`);
+  if (!save || save === "trusted") {
+    if (!files) return;
+    if (trusted && save === "trusted") return saveTrusted(config, id, files);
+    if (trusted) out(`\nTo save all attachments in a temporary folder, run:\n  ${COMMAND} read ${id} --save-trusted`);
+    else out(`\nTo save an attachment after the person agrees, choose a new path and run:\n  ${COMMAND} read ${id}${select} --save <path>`);
     return;
   }
   if (!files) throw new Exit(EXIT.refused, "this message has no file.\nCheck the message ID.");
@@ -166,10 +206,7 @@ export async function readFileOffer(config: Config, id: string, files: Attachmen
   const number = save.number ?? 1;
   const file = files[number - 1];
   if (!file) throw new Exit(EXIT.usage, "this attachment number is not in the message.\nCheck the list of attachments.");
-  const bytes = await download(config, file);
-  if (!release && !bytes.includes(0) && scanInbound(bytes.toString("utf8")).length) {
-    throw new Exit(EXIT.refused, `the file failed the check for unsafe text.\nNo file was saved.\n\nOnly if the person approves, run:\n  ${COMMAND} read ${id} --attachment ${number} --save <path> --release`);
-  }
+  const bytes = await checkedFile(config, id, file, number, release);
   await saveNew(save.path, bytes);
   out(`\nSaved the file (${file.bytes} bytes).`);
 }

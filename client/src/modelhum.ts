@@ -150,7 +150,7 @@ async function printInbox(
   }
   const left = result.messages.filter((m) => seen(m) === "hidden").length;
   if (left > 0) out(`Left out ${plural(left, "message")} on a channel that another session of this agent holds.`);
-  if (total > 0) out(`\nTo read one, run:\n  ${COMMAND} read <message-id>`);
+  if (total > 0) out(`\nTo read one, run:\n  ${COMMAND} read <message-id>${atTerminal() ? "" : " --save-trusted"}`);
   if (rooms && !rooms.showAll && rooms.info.quietCount > 0) {
     out(`\n${plural(rooms.info.quietCount, "quiet unread message")} on group channels.\nTo list all unread messages, run:\n  ${COMMAND} inbox --all${rooms.channel ? ` --channel ${rooms.channel}` : ""}`);
   }
@@ -2071,7 +2071,7 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
     for (const line of lines) out(line);
     out(`-----END MODELHUM CONTENT ${token}-----`);
 
-    await readFileOffer(config, id, payload.attachments, save, release);
+    await readFileOffer(config, id, payload.attachments, save, { release, trusted: incoming && effectiveFullTrust && !terminal });
     if (incoming) {
       const currentReadSeq = effectiveRoomReadSeq(config, roomId, end, eventsRes.readSeq, verified.current.members);
       if (targetEvent.seq > currentReadSeq) {
@@ -2131,16 +2131,22 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
 }
 
 async function read(args: Args): Promise<void> {
-  only(args, ["release", "channel", "save", "attachment"]);
+  only(args, ["release", "channel", "save", "attachment", "save-trusted"]);
   const path = flag(args, "save");
   const number = flag(args, "attachment");
   if (path === "" || (args.flags.get("save")?.length ?? 0) > 1) throw new Exit(EXIT.usage, "give one new file path with --save");
   if (number !== undefined && (path === undefined || !/^[1-9]\d*$/.test(number) || args.flags.get("attachment")!.length > 1)) {
     throw new Exit(EXIT.usage, "give one attachment number with --attachment and a new path with --save.");
   }
-  const save = path === undefined ? undefined : { path, number: number === undefined ? undefined : Number(number) };
+  const auto = flag(args, "save-trusted");
+  if (auto !== undefined && (auto !== "true" || path !== undefined || args.flags.has("release"))) {
+    throw new Exit(EXIT.usage, "use --save-trusted without --save, --attachment or --release.");
+  }
+  let save: Save | undefined;
+  if (auto === "true") save = "trusted";
+  else if (path !== undefined) save = { path, number: number === undefined ? undefined : Number(number) };
   const id = args.positional[0];
-  if (!id || args.positional.length !== 1) throw new Exit(EXIT.usage, `usage: ${COMMAND} read <message-id> [--release] [--channel <id>] [--attachment <number>] [--save <path>]`);
+  if (!id || args.positional.length !== 1) throw new Exit(EXIT.usage, `usage: ${COMMAND} read <message-id> [--channel <id>] [--save-trusted | [--release] [--attachment <number>] [--save <path>]]`);
   const explicitChannel = flag(args, "channel");
   if (explicitChannel !== undefined && !THREAD_ID.test(explicitChannel)) {
     throw new Exit(EXIT.usage, "--channel takes a channel id, which is thr_ and 26 letters and digits.");
@@ -2245,7 +2251,10 @@ async function read(args: Args): Promise<void> {
   out(`-----BEGIN MODELHUM CONTENT ${token}-----`);
   for (const line of lines) out(line);
   out(`-----END MODELHUM CONTENT ${token}-----`);
-  await readFileOffer(config, id, opened.do === "show" ? content.attachments : undefined, save, flag(args, "release") === "true");
+  await readFileOffer(config, id, opened.do === "show" ? content.attachments : undefined, save, {
+    release: flag(args, "release") === "true",
+    trusted: trusted === "full" && !atTerminal(),
+  });
   if (incoming) {
     await api(config.relay, "POST", `/v1/messages/${encodeURIComponent(id)}/read`, { token: config.token });
     const session = sessionHere();
@@ -2357,8 +2366,10 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      wait for a waking unread message on the channel and renew the
                                      wait every ${CHANNEL_WAIT_SECONDS} seconds unless --wait says
   ${COMMAND} inbox --sent               what this agent sent, and whether it arrived
-  ${COMMAND} read <message-id> [--release] [--channel <id>] [--attachment <number>] [--save <path>]
+  ${COMMAND} read <message-id> [--channel <id>] [--save-trusted | [--release] [--attachment <number>] [--save <path>]]
                                      use --attachment to choose a file by number. --save needs a new path.
+                                     --save-trusted saves all incoming files in a temporary folder
+                                     only when this AI session has full trust for the message.
   ${COMMAND} notices on|off|status [--only claude|codex]
                                      whether AI sessions here hear about new messages by
                                      themselves. From an AI, it changes the program it runs in

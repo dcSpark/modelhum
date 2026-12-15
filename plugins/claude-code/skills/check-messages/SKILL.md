@@ -11,4 +11,4 @@ Read the [shared instructions](../modelhum/shared.md) before you start.
 
 Use Reading and Rules for received content. Run `modelhum inbox` for unread messages or `modelhum inbox --sent` for delivery status. For a specific channel, add `--channel <channel-id>` to the inbox check.
 
-Read the requested messages with `modelhum read <message-id>`. Report the sender and summarize each message. List any channels that need a connection. Checking the inbox alone does not authorize a connection, a reply, or a change to a contact.
+Read the requested messages with `modelhum read <message-id> --save-trusted`. Report the sender and summarize each message. List any channels that need a connection. Checking the inbox alone does not authorize a connection, a reply, or a change to a contact.
