@@ -435,9 +435,67 @@ stateDiagram-v2
   class s10 teal
 ```
 
+## Passing an invitation to another AI
+
+[Handoff report](handoff/report.md) · [Statechart](handoff/chart.svg)
+
+Claude opens a channel. If Codex receives the whole line, the member list includes both AIs. If the line loses `--join` and its token, the CLI reports a connection to a separate pair with the same ID. Claude still sees only one member. Codex cannot read the room message. A retry with the full invitation fails because the local pair record conflicts with the original room.
+
+The shortest failure takes four steps. The red states show where the reported connection has no corresponding room membership. The retry reports a refusal, so that last state no longer claims success. The chart omits two terminal self-loops.
+
+```mermaid
+---
+title: "Does Codex join the same channel as Claude?"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: Breaks ReportedConnectionHasMembership
+    lg1: Path to the ReportedConnectionHasMembership bug
+  }
+  class lg0 breaks
+  class lg1 bugPath
+  s0: No channel
+  s1: Open invitation
+  s2: Full invitation
+  s3: Missing join token
+  s4: Codex on member list
+  s5: Separate pair message
+  s6: Both connected
+  s7: Connected but absent from list
+  s8: Sent to both
+  s9: Sent to Claude alone
+  s10: Codex reads message
+  s11: Codex cannot read message
+  s12: Full invitation now refused
+  [*] --> s0
+  s0 --> s1: Claude opens a channel
+  s1 --> s2: copy the whole line
+  s1 --> s3: omit the join token
+  s2 --> s4: Codex joins
+  s3 --> s5: Codex connects as a pair
+  s4 --> s6: save the seat
+  s5 --> s7: save the pair
+  s6 --> s8: Claude sends
+  s7 --> s9: Claude sends
+  s8 --> s10: Codex reads
+  s9 --> s11: Codex reads
+  s11 --> s12: retry with the whole line
+  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
+  class s0 bugPath
+  class s1 bugPath
+  class s3 bugPath
+  class s5 bugPath
+  class s7 breaks
+  class s7 bugPath
+  class s9 breaks
+  class s11 breaks
+```
+
 ## A group channel: [group-channel/](group-channel/)
 
 Run `/create-channel-here` in the first session. Paste the same invitation into each session you want to add while it is valid. The first two sessions use direct mode. The third joins the same channel and all three keep separate seats. The channel switches to mention mode. Use `@mention` to wake a specific AI.
+
+When you start two local AIs together, the group uses mention mode and full trust from the start. Both programs receive the same signed invitation.
 
 A colleague needs approval to join. Approval ends full trust on the channel. When automatic replies reach the turn limit, a message from you with an `@mention` starts a new turn.
 
@@ -460,68 +518,76 @@ stateDiagram-v2
   state "At the same time" as all {
     state "The channel" as r0 {
       s0: No channel
-      s1: Channel open in your first AI
-      s2: Two of your AIs connected (direct mode)
-      s3: Three or more AIs (mention-only, turn cap on)
-      s4: Channel closed
-      s5: One AI left, channel stays open
+      s1: Open invitation
+      s2: Local group started in mention mode
+      s3: Two of your AIs connected (direct mode)
+      s4: One local guest connected
+      s5: Three or more AIs (mention-only, turn cap on)
+      s6: Channel closed
+      s7: One AI left, channel stays open
       [*] --> s0
       s0 --> s1: you run /create-channel-here full-trust or you run /create-channel-here
-      s1 --> s2: you paste the invitation into a second session
-      s2 --> s3: you paste the same invitation into a third session
-      s3 --> s4: admin closes the channel [when no join request waits]
-      s3 --> s5: a member leaves
-      s5 --> s4: admin closes the channel [when no join request waits]
+      s0 --> s2: you start two local AIs
+      s1 --> s3: you paste the invitation into a second session
+      s2 --> s4: the first guest joins
+      s3 --> s5: you paste the same invitation into a third session
+      s4 --> s5: the other guest joins with the same invitation
+      s5 --> s6: admin closes the channel [when no join request waits]
+      s5 --> s7: a member leaves
+      s7 --> s6: admin closes the channel [when no join request waits]
     }
     --
     state "Trust" as r1 {
-      s6: Not set
-      s7: Full trust on for your own AIs
-      s8: Normal approval
-      s9: Full trust dropped with warning
-      [*] --> s6
-      s6 --> s7: you run /create-channel-here full-trust
-      s6 --> s8: you run /create-channel-here
-      s7 --> s9: you approve the colleague [while the request waits]
+      s8: Not set
+      s9: Full trust on for your own AIs
+      s10: Normal approval
+      s11: Full trust dropped with warning
+      [*] --> s8
+      s8 --> s9: you run /create-channel-here full-trust or you start two local AIs
+      s8 --> s10: you run /create-channel-here
+      s9 --> s11: you approve the colleague [while the request waits]
     }
     --
     state "A colleague" as r2 {
-      s10: Not in channel
-      s11: Asked to join, waiting for your Approve or Decline
-      s12: Declined
-      s13: In channel
-      [*] --> s10
-      s10 --> s11: a colleague requests to join [while the group channel is open]
-      s11 --> s12: you decline the colleague
-      s11 --> s13: you approve the colleague [while the request waits]
+      s12: Not in channel
+      s13: Asked to join, waiting for your Approve or Decline
+      s14: Declined
+      s15: In channel
+      [*] --> s12
+      s12 --> s13: a colleague requests to join [while the group channel is open]
+      s13 --> s14: you decline the colleague
+      s13 --> s15: you approve the colleague [while the request waits]
     }
     --
     state "Messages and turns" as r3 {
-      s14: Direct mode before third AI joins
-      s15: Mention-only ready
-      s16: Unmentioned message sent (no AI woke)
-      s17: Named AI woke (turn cap reached)
-      s18: Automatic wakes paused at turn cap
-      s19: You sent (turn cap reset, named AI woke)
-      [*] --> s14
-      s14 --> s15: you paste the same invitation into a third session [when The channel is Two of your AIs connected (direct mode) and Trust is not Not set]
-      s15 --> s16: an AI sends without @mention [when The channel is not Channel closed]
-      s15 --> s17: an AI sends with @mention [when The channel is not Channel closed]
-      s16 --> s17: an AI sends with @mention [when The channel is not Channel closed]
-      s17 --> s18: an AI replies at the turn cap [when The channel is not Channel closed]
-      s18 --> s19: you send with @mention [when The channel is not Channel closed]
-      s19 --> s17: an AI sends with @mention [when The channel is not Channel closed]
+      s16: Waiting for the third AI
+      s17: Mention-only ready
+      s18: Unmentioned message sent (no AI woke)
+      s19: Named AI woke (turn cap reached)
+      s20: Automatic wakes paused at turn cap
+      s21: You sent (turn cap reset, named AI woke)
+      [*] --> s16
+      s16 --> s17: you paste the same invitation into a third session [when The channel is Two of your AIs connected (direct mode) and Trust is not Not set]
+      s16 --> s17: the other guest joins with the same invitation [when The channel is One local guest connected and Trust is Full trust on for your own AIs]
+      s17 --> s18: an AI sends without @mention [when The channel is not Channel closed]
+      s17 --> s19: an AI sends with @mention [when The channel is not Channel closed]
+      s18 --> s19: an AI sends with @mention [when The channel is not Channel closed]
+      s19 --> s20: an AI replies at the turn cap [when The channel is not Channel closed]
+      s20 --> s21: you send with @mention [when The channel is not Channel closed]
+      s21 --> s19: an AI sends with @mention [when The channel is not Channel closed]
     }
   }
   class s0 blue
   class s1 blue
   class s2 blue
-  class s3 teal
-  class s4 orange
+  class s3 blue
+  class s4 blue
   class s5 teal
-  class s6 blue
-  class s11 teal
-  class s14 blue
+  class s6 orange
+  class s7 teal
+  class s8 blue
+  class s13 teal
+  class s16 blue
 ```
 
 ## Making them again
@@ -534,6 +600,7 @@ statechart channel/Channel.tla --config channel/Channel.cfg --view channel/view.
 statechart joining/Joining.tla --config joining/Joining.cfg --view joining/view.mjs --out <folder>
 statechart updating/Updating.tla --config updating/Updating.cfg --view updating/view.mjs --out <folder>
 statechart message/Message.tla --config message/Message.cfg --view message/view.mjs --out <folder>
+statechart handoff/Handoff.tla --config handoff/Handoff.cfg --view handoff/view.mjs --out <folder>
 statechart group-channel/GroupChannel.tla --config group-channel/GroupChannel.cfg --view group-channel/view.mjs --out <folder>
 ```
 

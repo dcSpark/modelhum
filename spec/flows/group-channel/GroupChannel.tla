@@ -6,7 +6,7 @@ EXTENDS Naturals, FiniteSets
 \* proofs, and wake rules against client/src/rooms.ts in every history.
 
 VARIABLES
-  chan,        \* "none", "open", "two", "three", "left", "closed"
+  chan,
   mode,        \* "direct", "mention"
   trust,       \* "unset", "normal", "full", "dropped"
   col,         \* "none", "asked", "in", "declined"
@@ -57,12 +57,21 @@ YouOpenWithFullTrust ==
   /\ lastAction' = "other"
   /\ UNCHANGED <<mode, col, approved, turns, turnsBefore, lastByHuman, msg, lastSend, woken, closedBy>>
 
+StartLocalGroup ==
+  /\ chan = "none"
+  /\ chan' = "launched"
+  /\ mode' = "mention"
+  /\ trust' = "full"
+  /\ members' = {"opener"}
+  /\ lastAction' = "other"
+  /\ UNCHANGED <<col, approved, turns, turnsBefore, lastByHuman, msg, lastSend, woken, closedBy>>
+
 UseOriginalInvite ==
-  /\ chan \in {"open", "two"}
+  /\ chan \in {"open", "two", "launched", "oneGuest"}
   /\ \E session \in {"second", "third"} \ members :
        members' = members \union {session}
-  /\ IF chan = "open"
-       THEN /\ chan' = "two"
+  /\ IF chan \in {"open", "launched"}
+       THEN /\ chan' = (IF chan = "open" THEN "two" ELSE "oneGuest")
             /\ UNCHANGED <<mode, turns, msg>>
        ELSE /\ chan' = "three"
             /\ mode' = "mention"
@@ -165,6 +174,7 @@ Done ==
 Next ==
   \/ YouOpenWithNormalTrust
   \/ YouOpenWithFullTrust
+  \/ StartLocalGroup
   \/ UseOriginalInvite
   \/ ColleagueRequestsJoin
   \/ YouApproveColleague
@@ -178,6 +188,11 @@ Next ==
   \/ Done
 
 Spec == Init /\ [][Next]_vars
+
+LocalGroupStartsInMentionMode ==
+  /\ chan \in {"launched", "oneGuest"} => (mode = "mention" /\ trust = "full")
+  /\ chan = "launched" => members = {"opener"}
+  /\ chan = "oneGuest" => ("opener" \in members /\ Cardinality(members) = 2)
 
 ReusingInviteAddsSession ==
   /\ chan = "two" => ("opener" \in members /\ Cardinality(members) = 2 /\ mode = "direct")

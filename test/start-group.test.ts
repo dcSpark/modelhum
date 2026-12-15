@@ -46,6 +46,10 @@ test("Codex starts Claude and Gemini in one channel, and both receive the same m
     return line[0].split(" ");
   });
   assert.deepEqual(invites[0], invites[1]);
+  const initial = JSON.parse(await host.ok(["channel", "members", channel, "--json"], undefined, codex));
+  assert.equal(initial.mode, "mention");
+  assert.equal(initial.fullTrust, true);
+  assert.equal(initial.members.length, 1);
   const guests: Record<string, string>[] = [{ MODELHUM_HARNESS: "antigravity" }, { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "guest" }];
   await Promise.all(guests.map((guest, i) => host.ok(invites[i]!, undefined, guest)));
 
