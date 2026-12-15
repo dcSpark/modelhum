@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
-import { atTerminal, connectLine, sessionHere, updateEnds } from "./channels.ts";
+import { atTerminal, connectLine, endFor, loadEnds, sessionHere, updateEnds } from "./channels.ts";
 import { findCommand } from "./codex.ts";
 import { listInbox } from "./inbox.ts";
 import { currentPins, decided, keysAt, openAndUpdatePins, receivedOf, THREAD_ID, type FullMessage } from "./keys.ts";
@@ -19,6 +19,7 @@ import { atOf, keyHash, newId, sealMessage, type Content, type PublicKeys } from
 import { closeRoom, inviteToRoom, listChannelsAndRooms, openRoomHere } from "./room-client.ts";
 import { folderHere } from "./sessions.ts";
 import { decideOpen, decideSend, emailOf, sameKeys, type Pins } from "./trust.ts";
+import { alive, describeIssue, sessionIssue, sessionLog, stopMonitoring } from "./session-health.ts";
 import { COMMAND } from "./flavor.ts";
 
 interface Starter {
@@ -92,6 +93,7 @@ interface Started {
   /** The address that asked, or null for a session that this machine started for itself. */
   from: string | null;
   at: number;
+  alertId?: string;
 }
 
 interface SessionsFile {
@@ -147,15 +149,6 @@ function changeSessions<T>(change: (file: SessionsFile) => T): Promise<T> {
   }, true);
 }
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
 /** The sessions that this machine started and that still run. */
 export const runningSessions = (): Started[] => readSessions().started.filter((s) => alive(s.pid));
 
@@ -175,8 +168,6 @@ const promptFor = (line: string, channel: string, group: boolean) =>
   ].join("\n");
 
 class NotStarted extends Error {}
-
-const logOf = (channel: string) => join(logsFolder(), `session-${channel}.log`);
 
 interface RemoteLaunch {
   config: Config;
@@ -202,17 +193,17 @@ async function prepareLaunch(request: StartRequest) {
 
 type Launch = Awaited<ReturnType<typeof prepareLaunch>>;
 
-async function startHere(launch: Launch, destination: { groupLine: string } | { opener: string; remote?: Asked }): Promise<Started> {
+async function startHere(launch: Launch, destination: { groupLine: string } | { opener: string; remote: Asked } | { opener: string; host: Config }): Promise<Started> {
   const { request, starter, folder, command } = launch;
   const group = "groupLine" in destination;
-  const remote = group ? undefined : destination.remote;
+  const remote = "remote" in destination ? destination.remote : undefined;
   const fileId = group ? `${request.channel}-${request.program}` : request.channel;
   const prompt = promptFor(group ? destination.groupLine : connectLine(destination.opener, request.channel, { fullTrust: true }), request.channel, group);
   mkdirSync(logsFolder(), { recursive: true, mode: 0o700 });
   const promptFile = join(logsFolder(), `session-${fileId}.prompt`);
   writeAtomic(promptFile, prompt);
   const input = openSync(starter.promptOnStdin ? promptFile : "/dev/null", "r");
-  const output = openSync(logOf(fileId), "a", 0o600);
+  const output = openSync(sessionLog(fileId), "a", 0o600);
   try {
     const env = unmarked();
     if (!remote) delete env.MODELHUM_AGENT;
@@ -233,7 +224,7 @@ async function startHere(launch: Launch, destination: { groupLine: string } | { 
       if (remote) {
         await api(remote.config.relay, "POST", "/v1/channels/close", { token: remote.config.token, body: { thread: remote.thread } });
       }
-      const started: Started = { channel: request.channel, pid, program: request.program, folder, from: remote?.from ?? null, at: Date.now() };
+      const started: Started = { channel: request.channel, pid, program: request.program, folder, from: remote?.from ?? null, at: Date.now(), alertId: remote ? newId("msg") : undefined };
       await changeSessions((file) => {
         file.started.push(started);
         if (remote) {
@@ -241,6 +232,13 @@ async function startHere(launch: Launch, destination: { groupLine: string } | { 
           if (reservation) delete reservation.launchingPid;
         }
       });
+      if ("host" in destination) {
+        await updateEnds((ends) => {
+          const end = endFor(ends, request.channel, destination.host, sessionHere());
+          if (!end) throw new NotStarted("The channel closed before the session started.");
+          end.children = [{ program: request.program, pid, waitingSince: end.peer ? undefined : started.at }];
+        });
+      }
       if (gate) {
         const sent = once(gate, "finish");
         gate.end("go\n");
@@ -248,7 +246,7 @@ async function startHere(launch: Launch, destination: { groupLine: string } | { 
       }
       return started;
     } catch (e) {
-      if (group) child.kill();
+      if (!remote) child.kill();
       throw e;
     } finally {
       gate?.destroy();
@@ -299,6 +297,40 @@ async function sendSealed(config: Config, to: string, box: string, content: Cont
 }
 
 const isMatched = (pins: Pins, email: string, keys: PublicKeys) => pins.some((pin) => pin.email === email && pin.comparison === "matched" && sameKeys(pin.keys, keys));
+
+/** The watcher can report on an existing pair even after the program that joined it has exited. */
+export async function reportRemoteSessionAlerts(): Promise<void> {
+  const pending = readSessions().started.filter((s) => s.alertId && s.from && THREAD_ID.test(s.channel));
+  if (!pending.length) return;
+  const ends = loadEnds();
+  for (const child of pending) {
+    const end = ends.find((e) => e.channel === child.channel && e.role === "joined" && e.peer === child.from && !e.room && e.at >= child.at);
+    if (!end?.last || !end.peer || !end.peerKeys || end.trust !== "full") continue;
+    const issue = sessionIssue(child, child.channel, false);
+    if (!issue) continue;
+    const machine = await settle();
+    if (!machine || emailOf(end.peer) !== machine.email || !isMatched(currentPins(), machine.email, end.peerKeys)) continue;
+    const agent = agentForProgram(machine, child.program);
+    if (!agent || machine.agents[agent]?.keys?.sign.public !== end.owner) continue;
+    const config = identity(machine, agent);
+    const alertId = child.alertId;
+    try {
+      await sendSealed(config, end.peer, end.peerKeys.box, {
+        title: "Modelhum session alert",
+        body: `Modelhum session alert from the watcher.\n${describeIssue(child.program, issue)}\nTell the person now.\nDo not restart the session without permission.`,
+      }, { id: alertId, thread: child.channel, re: end.last, channel: "resume" });
+    } catch (e) {
+      if (!(e instanceof RelayError && (e.code === "channel_closed" || e.code === "channel_promoted"))) {
+        logFailure("report a session alert", 0, e);
+        continue;
+      }
+    }
+    await changeSessions((file) => {
+      const entry = file.started.find((s) => s.alertId === alertId);
+      if (entry) delete entry.alertId;
+    });
+  }
+}
 
 const howToVerify = (address: string) => `To compare its key code and remember its keys, run on this machine:\n  ${COMMAND} contacts verify ${address}`;
 
@@ -446,11 +478,11 @@ const USAGE =
   `       ${COMMAND} start-session-on-device --here [--program claude|codex|antigravity|gemini] [--folder <folder>] [--mode <mode>]\n` +
   `       ${COMMAND} start-session-on-device --here --program claude,gemini [--folder <folder>]`;
 
-async function startGroup(config: Config, programs: string[], folder: string | null): Promise<void> {
+async function startGroup(config: Config, addresses: Map<string, string>, folder: string | null): Promise<void> {
   const channel = newId("thr");
   const launches: Launch[] = [];
   try {
-    for (const program of programs) launches.push(await prepareLaunch({ channel, program, folder, mode: null }));
+    for (const program of addresses.keys()) launches.push(await prepareLaunch({ channel, program, folder, mode: null }));
   } catch (e) {
     if (e instanceof NotStarted) throw new Exit(EXIT.refused, `${e.message}\nNo session started, and no channel is open.`);
     throw e;
@@ -461,6 +493,11 @@ async function startGroup(config: Config, programs: string[], folder: string | n
   try {
     const invite = await inviteToRoom(config, channel, { fullTrust: true, maxUses: launches.length, installHint: false });
     for (const launch of launches) started.push(await startHere(launch, { groupLine: invite.line }));
+    await updateEnds((ends) => {
+      const host = endFor(ends, channel, config, sessionHere());
+      if (!host) throw new NotStarted("The group channel closed during launch.");
+      host.children = started.map(({ program, pid }) => ({ program, pid, address: addresses.get(program) }));
+    });
   } catch (e) {
     for (const session of started) {
       try {
@@ -481,7 +518,7 @@ async function startGroup(config: Config, programs: string[], folder: string | n
   out(`Started ${started.length} sessions on this machine in ${started[0]!.folder}.\nThe sessions will join channel ${channel} with full trust.\n`);
   for (const { program, pid } of started) {
     const starter = STARTERS[program]!;
-    out(`- ${PROGRAMS[program]} (process ${pid})\n  ${starter.can}\n  Log: ${logOf(`${channel}-${program}`)}`);
+    out(`- ${PROGRAMS[program]} (process ${pid})\n  ${starter.can}\n  Log: ${sessionLog(`${channel}-${program}`)}`);
   }
   out(`\nTo see which sessions joined, run:\n  ${COMMAND} channel members ${channel}`);
 }
@@ -521,6 +558,7 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
   if (here) {
     const stored = loadStored();
     const agents = new Set([config.agent]);
+    const addresses = new Map<string, string>();
     for (const name of programs) {
       const agent = stored && agentForProgram(stored, name);
       if (!agent || !stored?.agents[agent]?.registered) {
@@ -533,29 +571,37 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
         throw new Exit(EXIT.refused, "a channel between two sessions of one agent needs a session id from both programs.\nSelect a program that has a different agent.");
       }
       agents.add(agent);
+      addresses.set(name, fullAddress({ ...config, agent }));
     }
-    if (programs.length > 1) return startGroup(config, programs, folder ?? folderHere() ?? null);
+    if (programs.length > 1) return startGroup(config, addresses, folder ?? folderHere() ?? null);
   }
   const target = here ? null : await targetOn(config, me.agents, device!, program);
 
   const channel = newId("thr");
   const startRequestId = target ? newId("msg") : undefined;
   const request: StartRequest = { channel, program, folder: here ? (folder ?? folderHere() ?? null) : folder, mode };
-  await updateEnds((ends) => void ends.push({ channel, startRequestThread: target?.thread, startRequestId, owner: config.keys.sign.public, session: sessionHere(), folder: folderHere(), peer: null, trust: "full", last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
+  await updateEnds((ends) => {
+    ends.push({
+      channel, startRequestThread: target?.thread, startRequestId,
+      children: target ? [{ program, waitingSince: Date.now() }] : undefined,
+      owner: config.keys.sign.public, session: sessionHere(), folder: folderHere(),
+      peer: null, trust: "full", last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened",
+    });
+  });
   const forget = () => updateEnds((ends) => void ends.splice(0, ends.length, ...ends.filter((end) => end.channel !== channel)));
   const listen = `To wait for its first message, run:\n  ${COMMAND} inbox --wait 120 --channel ${channel}`;
 
   if (target === null) {
     let started: Started;
     try {
-      started = await startHere(await prepareLaunch(request), { opener: me.address });
+      started = await startHere(await prepareLaunch(request), { opener: me.address, host: config });
     } catch (e) {
       await forget();
       if (e instanceof NotStarted) throw new Exit(EXIT.refused, `${e.message}\nNo session started, and no channel is open.`);
       throw e;
     }
     out(`Started ${PROGRAMS[program]} on this machine, with no person at it, in ${started.folder}.\n${capabilities}`);
-    out(`It connects to the channel ${channel}, which has full trust and which this session holds.\nIts process is ${started.pid}, and its log is ${logOf(channel)}.\n`);
+    out(`It connects to the channel ${channel}, which has full trust and which this session holds.\nIts process is ${started.pid}, and its log is ${sessionLog(channel)}.\n`);
     out(`${listen}\nIf nothing arrives, read the log. When it says that the program is not signed in, tell the person to sign in to it at a terminal on this machine.`);
     return;
   }
@@ -631,6 +677,10 @@ export async function remoteSessionsCommand(args: Args): Promise<void> {
   if (first === "stop") {
     const sessions = runningSessions().filter((s) => s.channel === second);
     if (!sessions.length) throw new Exit(EXIT.refused, `this machine runs no session that it started for the channel ${second ?? ""}.\n\nTo list them, run:\n  ${COMMAND} remote-sessions`);
+    await stopMonitoring(second!);
+    await changeSessions((file) => {
+      for (const entry of file.started) if (entry.channel === second) delete entry.alertId;
+    });
     for (const session of sessions) {
       process.kill(session.pid, "SIGTERM");
       out(`Stopped the ${PROGRAMS[session.program] ?? session.program} session of the channel ${session.channel} (process ${session.pid}).`);

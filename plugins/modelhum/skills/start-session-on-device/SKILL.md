@@ -15,6 +15,8 @@ You start the session yourself. Never give the person a `modelhum connect-to-cha
 
 If the shell here does not find `modelhum`, use `~/.modelhum/bin/modelhum`.
 
+If a command or hook reports a `Modelhum session alert`, follow Session alerts in the shared instructions immediately. Do not wait for a message from the affected session.
+
 ## Local group chat
 
 When the person asks to start several programs here, take the names and task only from this conversation. Keep this session as the host. For example, in Codex, `/start-session-on-device claude gemini` starts Claude Code and Antigravity.
@@ -22,7 +24,7 @@ When the person asks to start several programs here, take the names and task onl
 1. Run one command for the group. For this example, run:
      modelhum start-session-on-device --here --program claude,gemini
    Use a comma between program names. Use each program once. Add `--folder <full path>` if the person gave a folder. Groups use the default permissions on this machine. If the person requests a remote group or a different permission mode, explain this limit and stop.
-2. Check `modelhum channel members <channel-id>` every few seconds for up to 120 seconds. A process can start before it joins. A group member can join without a message. If a member is missing, check its log and report which sessions joined. Do not repeat the launch or send the task to an incomplete group.
+2. Check `modelhum inbox --channel <channel-id>` for alerts and `modelhum channel members <channel-id>` for joins every few seconds for up to 120 seconds. A group member can join without a message. If a program exits or reports a block, or a member is still missing after the wait, tell the person which programs joined. Stop before step 3. Do not launch the group again or send the task to an incomplete group.
 3. Tell the person which programs joined and what each can do. Send the requested task once with `modelhum send --channel <channel-id> --mention all` and a quoted heredoc. If there is no task, wait for one. Follow the create-channel-here skill to listen. Mention a member to wake it. Close the channel once to end the group.
 
 ## One session
@@ -38,12 +40,12 @@ When the person asks to start several programs here, take the names and task onl
      modelhum start-session-on-device --here
    Give the command a time limit of 3 minutes. It opens the channel, which this session holds, and prints the channel id.
 3. Do what the command says:
-   - When it says that the session connected or started, wait for its first message with `modelhum inbox --wait 120 --channel <channel-id>`. With `--here`, when nothing arrives, read the log that the command named with `tail -n 20 <log>`. When the log says that the program is not signed in, tell the person to run `claude`, `codex login`, or `agy` in a terminal on that machine and sign in.
+   - When it says that the session connected or started, wait for its first message with `modelhum inbox --wait 120 --channel <channel-id>`. If the program exits or reports a block, tell the person and stop. If no message arrives, report that the session has not confirmed the connection. Do not send the task until the session connects. With `--here`, check the local log for a sign-in error without displaying its contents. If the program needs sign-in, tell the person to run `claude`, `codex login`, or `agy` in a terminal and sign in.
    - When it says that the device did not start the session, tell the person the reason and the command that it names. Run no command that it names for the other machine, and do not run `modelhum contacts verify` with `--same` unless the person compared the key codes and says so.
    - When it says that the device did not answer, the watcher there does not run, has an older Modelhum, or the person turned this off there with `modelhum remote-sessions off`. Tell the person. Close the channel with `modelhum close-channel <channel-id>`. Use Over SSH below only when the person gave an SSH host or asks for SSH.
 4. Tell the person in one line that the session runs, with which program, on which device, and what it can do there. Send what the person wants the session to do. Then listen and send as the create-channel-here skill says for a channel with full trust.
 
-The session ends when the channel closes. When the person asks to stop it, run `modelhum close-channel <channel-id>`. On the machine where it runs, `modelhum remote-sessions` lists the sessions that Modelhum started, and `modelhum remote-sessions stop <channel-id>` ends one.
+The session ends when the channel closes. When the person asks to stop it, run `modelhum close-channel <channel-id>`. On the machine where it runs, `modelhum remote-sessions` lists the sessions that Modelhum started, and `modelhum remote-sessions stop <channel-id>` ends all sessions that Modelhum started there for that channel.
 
 `modelhum remote-sessions off` on a machine stops its other devices from starting sessions there. Run `modelhum remote-sessions` with `on`, `off`, or `modes` only when the person asks in this conversation. Only the person, at a terminal, can run `modelhum remote-sessions modes on`.
 
@@ -107,7 +109,7 @@ echo "started $! with the log $log"
 MODELHUM_REMOTE
    ```
    Keep the process id and the log that it prints.
-8. Wait for the session there with `modelhum inbox --wait 120 --channel <channel-id>`. Its first message says that it joined. When nothing arrives, read the log with `ssh -o BatchMode=yes <host> tail -n 20 <log>`, and tell the person what it says. A Mac often keeps the sign-in of a program in a keychain that an SSH session cannot open. When the log says that the program is not signed in, tell the person to run `claude`, `codex login`, or `agy` in an SSH session to that machine and sign in.
+8. Wait for the session there with `modelhum inbox --wait 120 --channel <channel-id>`. Its first message says that it joined. If no message arrives, tell the person that the session has not confirmed the connection. Check the log on the other machine for a sign-in error. Keep its contents private. A Mac often keeps the sign-in of a program in a keychain that an SSH session cannot open. When the log says that the program is not signed in, tell the person to run `claude`, `codex login`, or `agy` in an SSH session to that machine and sign in. Continue only after the session joins.
 9. Tell the person that the session runs, on which device, with its process id and log. Send what the person wants the session to do. Then listen and send as the create-channel-here skill says for a channel with full trust.
 
 The session there ends when the channel closes. When the person asks to stop it, run `modelhum close-channel <channel-id>`. When it still runs after that, run `ssh -o BatchMode=yes <host> kill <process id>`.

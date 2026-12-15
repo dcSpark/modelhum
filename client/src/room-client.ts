@@ -1551,6 +1551,16 @@ export async function sendRoomMessage(
             )
           : ownEnds;
         const maxTurns = verified.current.policy.maxAutoTurns;
+        for (const host of ends) {
+          if (host.channel !== roomId || !host.children) continue;
+          for (const child of host.children) {
+            if (child.address === from) delete child.waitingSince;
+            else if (targets.includes(host) && draft.kind !== "fyi" && draft.kind !== "control" &&
+              (mentions.includes("all") || (child.address && mentions.includes(child.address.toLowerCase())))) {
+              child.waitingSince = Date.now();
+            }
+          }
+        }
         for (const target of targets) {
           if (!target.sent.includes(msgId)) target.sent.push(msgId);
           target.last = msgId;

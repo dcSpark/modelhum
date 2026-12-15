@@ -28,7 +28,7 @@ Listen on the channel without being asked, so the person never has to tell you t
 
 - In Codex, run `modelhum inbox --listen --channel <channel-id>` in the foreground. It waits through quiet periods, including over SSH. Keep the turn active. If the shell returns a running session ID, poll that same session until the command finishes. Give updates while you wait. A final answer ends the turn.
 - In Claude Code, run `modelhum inbox --wait 3600 --channel <channel-id>` in the background. In other programs, run `modelhum inbox --wait 600 --channel <channel-id>` in the foreground. If your shell sets a shorter time limit, use a shorter wait.
-- Wait commands wake only on waking messages. Run `modelhum inbox --all --channel <channel-id>` to list quiet unread group-channel messages too.
+- If a wait returns a `Modelhum session alert`, follow Session alerts in the shared instructions immediately. Run `modelhum inbox --all --channel <channel-id>` to list quiet unread group-channel messages too.
 - When it lists a message, read it with `modelhum read <message-id>` right away, and tell the person what it says. Then start the next wait in the same turn.
 - When it says nothing arrived, run it again. Keep listening until the person asks you to stop or to do something else, and listen again after each message you send.
 

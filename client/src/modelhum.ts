@@ -109,6 +109,7 @@ import { INVITE_HELP, approveJoin, declineJoin, forgetInvite, joinWithLine, list
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
 import { folderHere } from "./sessions.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
+import { checkSessions, stopMonitoring } from "./session-health.ts";
 import { remoteSessionsCommand, startSessionOnDevice } from "./start-session.ts";
 
 interface RoomInboxInfo {
@@ -1193,6 +1194,7 @@ async function closeChannel(args: Args): Promise<void> {
     const program = stored?.for ?? (chosen.config.agent in PROGRAMS ? chosen.config.agent : null);
     const ai = (program && PROGRAMS[program]) || chosen.config.agent;
     const closed = await closeRoom(chosen.config, channel, chosen.end, at, ai);
+    await stopMonitoring(channel, at);
     if (at !== undefined) {
       return out(`The channel ${channel} closes at ${new Date(closed.closesAt).toISOString()} (${fromNow(closed.closesAt)}).\nNotified members in message ${closed.controlMessageId}.`);
     }
@@ -1250,6 +1252,7 @@ async function closeChannel(args: Args): Promise<void> {
   const sent = await deliver(config, draft, { to: end.peer, re: end.last, thread: channel, channel: "resume", peerKeys: end.peerKeys, newAgent: false });
   await noteSent(config, sessionHere(), { ...sent, closing: true });
   const closed = await api<{ closesAt: number }>(config.relay, "POST", "/v1/channels/close", { token: config.token, body: at === undefined ? { thread: channel } : { thread: channel, at } });
+  await stopMonitoring(channel, at);
   if (when) return out(`The channel ${channel} closes at ${new Date(closed.closesAt).toISOString()} (${fromNow(closed.closesAt)}).\nTold ${end.peer} in message ${sent.id}.`);
   out(`${word === "left" ? "Left" : "Closed"} the channel ${channel} with ${end.peer}.\nTold ${end.peer} in message ${sent.id}.\nNeither end can send on it now.`);
 }
@@ -1452,7 +1455,10 @@ function finishJoin(config: Config, id: string, sent: { to: string; thread: stri
     const sides = endsOf(ends, sent.thread, config);
     if (sides.some((end) => end.role === "joined")) return false;
     const now = Date.now();
-    for (const side of sides) Object.assign(side, { last: id, lastAt: now, peer: sent.to, peerKeys: sent.peerKeys });
+    for (const side of sides) {
+      Object.assign(side, { last: id, lastAt: now, peer: sent.to, peerKeys: sent.peerKeys });
+      for (const child of side.children ?? []) delete child.waitingSince;
+    }
     ends.push({ channel: sent.thread, owner: config.keys.sign.public, session: sent.session, folder: folderHere(), peer: sent.to, peerKeys: sent.peerKeys, trust: sent.trust, last: id, lastAt: now, at: now, sent: [id], connectionId: id, role: "joined" });
     return true;
   });
@@ -1761,8 +1767,11 @@ async function inbox(args: Args): Promise<void> {
     const closed = roomInfo.closedRoomAt ?? (await channelClosedAt(config, channel));
     if (closed !== null) throw closedChannel(channel, closed);
   }
+  const health = () => atTerminal() ? { alerts: [], watching: false } : checkSessions(config, sessionHere(), channel);
   if (!listen && raw === undefined) {
-    return printInbox(shown(result), await seenHere(config, result.messages), config, {
+    const seen = await seenHere(config, result.messages);
+    for (const alert of (await health()).alerts) out(alert);
+    return printInbox(shown(result), seen, config, {
       messages: initialRoomMsgs,
       info: roomInfo,
       showAll,
@@ -1780,11 +1789,14 @@ async function inbox(args: Args): Promise<void> {
     let offeredBefore: Set<string> | null = null;
     for (;;) {
       const seen = await seenHere(config, result.messages);
+      const { alerts, watching } = await health();
+      for (const alert of alerts) out(alert);
       const mine = shown(result);
       const offered = mine.messages.filter((m) => seen(m) === "offered").map((m) => m.id);
       offeredBefore ??= new Set(offered);
       const newlyOffered = channel === undefined && offered.some((id) => !offeredBefore!.has(id));
       if (
+        alerts.length > 0 ||
         mine.messages.some((m) => seen(m) === "held" || seen(m) === "open") ||
         roomInfo.waking.length > 0 ||
         newlyOffered ||
@@ -1801,7 +1813,9 @@ async function inbox(args: Args): Promise<void> {
       const effectiveClosed = roomInfo.closedRoomAt ?? (listeningChannel !== undefined ? closedAt : null);
       if (channel !== undefined && effectiveClosed !== null) throw closedChannel(channel, effectiveClosed);
       if (Date.now() < deadline) {
-        const waited = await mail.next({ unread: result.messages.length, requests: result.requests, revision: result.revision }, deadline);
+        const until = watching ? Math.min(deadline, Date.now() + 2000) : deadline;
+        const waited = await mail.next({ unread: result.messages.length, requests: result.requests, revision: result.revision }, until);
+        if (waited.kind !== "listed" && Date.now() < deadline && watching) continue;
         if (waited.kind === "listed") {
           previousRequests = result.requests;
           result = waited.listing;
