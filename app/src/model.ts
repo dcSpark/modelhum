@@ -66,13 +66,17 @@ export const PROGRAMS: { id: string; name: string }[] = [
   { id: "antigravity", name: "Antigravity" },
 ];
 
-export const programName = (id: string | null | undefined): string | null => (id ? (PROGRAMS.find((program) => program.id === id)?.name ?? id) : null);
+export function programName(id: string | null | undefined): string | null {
+  if (!id) return null;
+  if (id === "gemini") return "Gemini CLI";
+  return PROGRAMS.find((program) => program.id === id)?.name ?? id;
+}
 
 /**
  * What an AI is called: its program, or, for one the relay lists without its program, the
  * program its name is, else the name itself. An agent named claude on another device is Claude Code.
  */
-export const aiName = (program: string | null, agent: string): string => programName(program) ?? PROGRAMS.find((p) => p.id === agent)?.name ?? agent;
+export const aiName = (program: string | null, agent: string): string => programName(program || agent) ?? agent;
 
 /** "Claude Code", "Claude Code and Codex", "Claude Code, Codex and Hermes". */
 export const spoken = (names: string[]): string => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
@@ -519,6 +523,7 @@ const DAY = 86_400_000;
 /** One end of a channel, by its full address: email/device/agent. */
 export interface ChannelSide {
   address: string;
+  localName?: string;
   email: string;
   device: string;
   agent: string;
@@ -543,7 +548,10 @@ function channelSide(address: string, program: string | null, ownEmail: string, 
 }
 
 /** The AI of an end, as people call it. */
-export const sideAI = (side: ChannelSide): string => (side.agent === "" ? side.email : aiName(side.program, side.agent));
+export function sideAI(side: ChannelSide): string {
+  const name = side.agent === "" ? side.email : aiName(side.program, side.agent);
+  return side.localName ? `${name} @${side.localName}` : name;
+}
 /** Whose an end is, when it is not the person's own. */
 export const sideOwner = (side: ChannelSide): string | null => (side.own ? null : (side.person ?? side.email));
 /** An end's computer, with whose it is when it is not the person's own. */
@@ -623,6 +631,7 @@ function channelItem(ends: ChannelEnd[], conversation: Conversation | null, prog
       const addr = member.address.toLowerCase();
       const candidates = ends.filter((e) => !used.has(e) && e.address.toLowerCase() === addr);
       const picked =
+        candidates.find((e) => e.seat === member.seat) ??
         (member.seat === "opened" || member.seat === "joined" ? candidates.find((e) => e.role === member.seat) : undefined) ??
         candidates.find((e) => e.role === "opened" || e.role === "joined") ??
         candidates[0] ??
@@ -630,7 +639,7 @@ function channelItem(ends: ChannelEnd[], conversation: Conversation | null, prog
       if (picked) used.add(picked);
       return {
         member: {
-          side: side(member.address, picked),
+          side: { ...side(member.address, picked), localName: member.localName },
           role: member.role,
           introducedBy: member.introducedBy ?? null,
           seat: member.seat ?? null,
@@ -764,6 +773,7 @@ export const channelListEmpty = (list: ChannelList): boolean => list.groups.ever
 export const findChannel = (list: ChannelList, id: string | null): ChannelItem | null => list.groups.flatMap((group) => group.items).find((item) => item.id === id) ?? null;
 
 export function channelTitle(channel: ChannelItem): string {
+  if (channel.state === "waiting" && channel.joiner === null && channel.conversation === null) return "Open invitation";
   return displayName(channel.conversation?.subject) ?? displayName(channel.opener.session) ?? displayName(channel.joiner?.session) ??
     sideSession(channel.opener) ?? (channel.joiner && sideSession(channel.joiner)) ?? channelNames(channel);
 }
@@ -835,8 +845,10 @@ export function formatMentions(mentions: string[], channel?: ChannelItem | null)
     .map((target) => {
       const [rawAddr = target, seat] = target.split("#");
       const addr = rawAddr.toLowerCase();
-      const matched = members.find((member) => member.side.address.toLowerCase() === addr && (seat === undefined || member.seat === seat));
+      const candidates = members.filter((member) => member.side.address.toLowerCase() === addr);
+      const matched = seat === undefined ? candidates[0] : candidates.find((member) => (member.seat ?? "") === seat);
       if (matched) {
+        if (matched.side.localName && (seat !== undefined || candidates.length === 1)) return `@${matched.side.localName}`;
         const base =
           (agentCounts.get(matched.side.agent.toLowerCase()) ?? 0) > 1 && matched.side.device
             ? `${matched.side.device}/${matched.side.agent}`
@@ -855,11 +867,10 @@ export function messageRoute(message: Message, channel?: ChannelItem | null): st
   const isRoomMessage = message.mentions !== undefined || message.kind !== undefined || message.seq !== undefined;
   const session = sessionSender(message, channel);
   if (!isRoomMessage) return `${session ?? sideName(message.from, message)} → ${sideName(message.to, message)}`;
-  const fromMember = channel?.members.find((member) => member.side.address.toLowerCase() === message.from.address.toLowerCase());
-  const from = session ?? (
-    fromMember && !fromMember.side.own && fromMember.side.person
-      ? fromMember.side.person
-      : sideName(message.from, message));
+  const sender = channel?.members.find((member) =>
+    member.side.address.toLowerCase() === message.from.address.toLowerCase() && member.seat === (message.fromSeat ?? null),
+  )?.side;
+  const from = sender?.localName ? sideAI(sender) : session ?? (sender && !sender.own && sender.person ? sender.person : sideName(message.from, message));
   const mentions = message.mentions ?? [];
   const targets = mentions.length > 0 ? formatMentions(mentions, channel) : null;
   if (message.kind === "fyi") return targets ? `${from} → ${targets} (FYI)` : `${from} (FYI)`;

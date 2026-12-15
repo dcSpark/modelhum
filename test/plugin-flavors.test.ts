@@ -24,7 +24,7 @@ const json = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Json;
 
 const RULE = 'If this computer has both Modelhum and Modelhum Dev, use Modelhum Dev only when the person says "dev". Otherwise, use Modelhum.';
 const INTRO = "Modelhum Dev, the test version of Modelhum. ";
-const SKILL_NAMES = ["modelhum", "create-channel-here", "create-full-trust-channel-here", "connect-to-channel", "disconnect-from-channel-here"];
+const SKILL_NAMES = ["message-an-agent", "check-messages", "manage-contacts", "create-channel-here", "create-full-trust-channel-here", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device"];
 const KEYS: Record<Flavor, string> = { production: "modelhum@modelhum", dev: "modelhum-dev@modelhum-dev" };
 const HOMES: Record<Flavor, string> = { production: ".modelhum", dev: ".modelhum-dev" };
 
@@ -51,7 +51,7 @@ function release(flavor: Flavor): { folder: string; unpacked: string } {
 
 test("production's release is the committed plugin, and the skills of skill/ under their own names", { skip: onWindows }, () => {
   const { folder, unpacked } = release("production");
-  assert.deepEqual(readdirSync(folder).sort(), ["SKILL.md", "connect-to-channel.SKILL.md", "create-channel-here.SKILL.md", "create-full-trust-channel-here.SKILL.md", "disconnect-from-channel-here.SKILL.md", "modelhum-plugin.tar.gz", "start-session-on-device.SKILL.md"]);
+  assert.deepEqual(readdirSync(folder).sort(), ["SKILL.md", "check-messages.SKILL.md", "connect-to-channel.SKILL.md", "create-channel-here.SKILL.md", "create-full-trust-channel-here.SKILL.md", "disconnect-from-channel-here.SKILL.md", "manage-contacts.SKILL.md", "message-an-agent.SKILL.md", "modelhum-plugin.tar.gz", "start-session-on-device.SKILL.md"]);
   for (const name of readdirSync(folder).filter((file) => file.endsWith(".md"))) assert.ok(readFileSync(join(folder, name)).equals(readFileSync(join(REPO, "skill", name))), name);
 
   const committed = [".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json", ...files(join(REPO, "plugins")).map((file) => `plugins/${file}`)].sort();
@@ -73,6 +73,9 @@ test("dev's release has the file names of the contract, and its loose skills are
   const { folder, unpacked } = release("dev");
   const loose: Record<string, [string, string]> = {
     "modelhum-dev-SKILL.md": ["modelhum", "modelhum-dev"],
+    "modelhum-dev-message-an-agent.SKILL.md": ["message-an-agent", "modelhum-dev-message-an-agent"],
+    "modelhum-dev-check-messages.SKILL.md": ["check-messages", "modelhum-dev-check-messages"],
+    "modelhum-dev-manage-contacts.SKILL.md": ["manage-contacts", "modelhum-dev-manage-contacts"],
     "modelhum-dev-create-channel-here.SKILL.md": ["create-channel-here", "modelhum-dev-create-channel-here"],
     "modelhum-dev-create-full-trust-channel-here.SKILL.md": ["create-full-trust-channel-here", "modelhum-dev-create-full-trust-channel-here"],
     "modelhum-dev-connect-to-channel.SKILL.md": ["connect-to-channel", "modelhum-dev-connect-to-channel"],
@@ -83,8 +86,9 @@ test("dev's release has the file names of the contract, and its loose skills are
   for (const [file, [name, folderName]] of Object.entries(loose)) {
     const text = readFileSync(join(folder, file), "utf8");
     assert.ok(text.startsWith(`---\nname: ${folderName}\ndescription: ${INTRO}`), file);
-    const inPlugin = readFileSync(join(unpacked, "plugins", "claude-code", "skills", name, "SKILL.md"), "utf8");
-    assert.equal(text, inPlugin.replace(`---\nname: ${name}\n`, `---\nname: ${folderName}\n`), `${file} is the plugin's skill, with the name of its folder`);
+    const inPlugin = readFileSync(join(unpacked, "plugins", "claude-code", "skills", name, name === "modelhum" ? "shared.md" : "SKILL.md"), "utf8");
+    if (name !== "modelhum") assert.ok(text.includes("(../modelhum-dev/shared.md)"), file);
+    assert.equal(text, inPlugin.replaceAll("../modelhum/shared.md", "../modelhum-dev/shared.md").replace(`---\nname: ${name}\n`, `---\nname: ${folderName}\n`), `${file} is the plugin's skill, with the name of its folder`);
   }
 });
 
@@ -104,7 +108,7 @@ test("dev's plugin has production's layout, a name of its own everywhere else, a
   assert.deepEqual([claude.name, claude.displayName, Object.keys(claude.mcpServers), claude.version], ["modelhum-dev", "Modelhum Dev", ["modelhum-dev"], json(join(REPO, "plugins", "claude-code", ".claude-plugin", "plugin.json")).version]);
 
   // What may still say modelhum: the repository, the web site and relay, the folders in the archive, and the main skill's name.
-  const kept = /modelhum-dev|github\.com\/dcSpark\/modelhum|\.modelhum\.com|"\.\/plugins\/modelhum"|^name: modelhum$/gm;
+  const kept = /modelhum-dev|\.\.\/modelhum\/shared\.md|github\.com\/dcSpark\/modelhum|\.modelhum\.com|"\.\/plugins\/modelhum"|^name: modelhum$/gm;
   for (const file of texts(unpacked)) {
     const named = readFileSync(join(unpacked, file), "utf8").split(/\r?\n/).filter((line) => line.replace(kept, "").includes("modelhum"));
     assert.deepEqual(named, [], `${file} names production's command, folder or plugin`);

@@ -164,9 +164,10 @@ function StartGuide({ close }: { close: () => void }) {
   const device = devices.find((d) => d.name === choice) ?? devices[0];
   return <Sheet close={close} buttons={<button className="button" onClick={close}>Done</button>}>
     <h2 className="display">New channel</h2>
-    <h3>Connect two existing chats</h3>
-    <p>Paste this command into the first AI chat. Copy the connection line it gives you into the second chat.</p>
+    <h3>Connect existing chats</h3>
+    <p>Paste this command into the first AI chat. Copy the full invitation into each chat you want to add.</p>
     <CopyBox text="/create-channel-here" />
+    <p>Each AI on this computer chooses a name for its task when it joins. To choose the name yourself, tell the AI when you paste the invitation.</p>
     <h3>Start a session on another device</h3>
     {device ? <>
       <label className="row">Device
@@ -443,7 +444,7 @@ function MembersGrid({ members }: { members: ChannelMember[] }) {
   return (
     <div className="members-grid">
       {members.map((member, index) => {
-        const name = member.seat ? `${sideAI(member.side)} (${member.seat})` : sideAI(member.side);
+        const name = member.seat && !member.side.localName ? `${sideAI(member.side)} (${member.seat})` : sideAI(member.side);
         return (
           <div key={`${member.side.address}:${member.seat ?? index}`} className="member-card">
             <EndView
@@ -647,7 +648,7 @@ function Transcript({ messages, channel, title }: { messages: Message[]; channel
     {messages.map((message, index) => {
       const previous = messages[index - 1];
       const grouped = previous && !previous.event && previous.from.address === message.from.address &&
-        previous.senderRole === message.senderRole && messageSender(previous, channel) === messageSender(message, channel) &&
+        previous.fromSeat === message.fromSeat && previous.senderRole === message.senderRole && messageSender(previous, channel) === messageSender(message, channel) &&
         message.at - previous.at < 5 * 60_000 && new Date(previous.at).toDateString() === new Date(message.at).toDateString();
       return <MessageEntry key={message.id} message={message} channel={channel} title={title} grouped={!!grouped} />;
     })}

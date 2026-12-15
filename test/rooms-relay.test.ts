@@ -215,6 +215,23 @@ async function createRoomAndAdd(
   return current;
 }
 
+test("a pair join from another account cannot reuse a room ID", async () => {
+  const host = await makeAccount("host");
+  const guest = await makeAccount("guest");
+  await connectContacts(host, guest);
+  const thread = newId("thr", now());
+  await createRoomAndAdd(thread, host, [], defaultPolicy(1));
+  const envelope = {
+    id: newId("msg", now()), thread, from: guest.address, to: host.address,
+    toBox: keyHash(host.keys.box.public), re: null, at: atOf(now()),
+  };
+  const sealed = sealMessage({ title: "Join", body: "Pair" }, envelope, guest.keys, host.keys.box.public, "0.30.0");
+  const join = () => req("POST", "/v1/messages", guest.token, { envelope, sealed, channel: "join" });
+  for (const result of [await join(), await join()]) {
+    assert.deepEqual([result.status, result.body.error], [409, "room_invitation_required"]);
+  }
+});
+
 test("promote 1:1 channel blocks v4 messages with 409 channel_promoted, lists rooms, and wakes WebSocket", async () => {
   const [ana, bob] = [await makeAccount("ana"), await makeAccount("bob")];
   await connectContacts(ana, bob);
