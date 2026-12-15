@@ -22,6 +22,8 @@ import { listInbox } from "./inbox.ts";
 import { currentPins, decided, keysAt, THREAD_ID } from "./keys.ts";
 import {
   api,
+  AGENT_NAME,
+  PROGRAMS,
   BODY_BYTES,
   Exit,
   EXIT,
@@ -804,7 +806,7 @@ export async function ensureRoom(
 export async function openRoomHere(
   config: Config,
   channel: string,
-  opts: { mode: RoomMode; maxTurns?: number; fullTrust: boolean },
+  opts: { mode: RoomMode; maxTurns?: number; fullTrust: boolean; localName?: string },
 ): Promise<VerifiedRoom> {
   const { verified } = await ensureRoom(config, channel, undefined, opts);
   await updateEnds((ends) => {
@@ -812,6 +814,7 @@ export async function openRoomHere(
       channel,
       owner: config.keys.sign.public,
       session: sessionHere(),
+      localName: opts.localName,
       folder: folderHere(),
       peer: null,
       trust: opts.fullTrust ? "full" : undefined,
@@ -969,12 +972,40 @@ async function joinSeqOf(config: Config, roomId: string, verified: VerifiedRoom)
   return joinSeq > 0 ? joinSeq : current.raw.readSeq;
 }
 
+export function membersWithLocalNames(room: MembershipBody, ends = loadEnds()) {
+  const local = ends.filter((end) => end.channel === room.room && end.localName);
+  return room.members.map((member) => ({
+    ...member,
+    localName: local.find((e) => e.owner === member.sign && e.seat === member.seat)?.localName,
+  }));
+}
+
+export function parseLocalName(raw: string): string;
+export function parseLocalName(raw: string | undefined): string | undefined;
+export function parseLocalName(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const name = raw.toLowerCase();
+  if (!AGENT_NAME.test(name)) {
+    throw new Exit(EXIT.usage, "use 1 to 24 letters, digits or hyphens for the local name.\nStart and end with a letter or digit.");
+  }
+  if (Object.hasOwn(PROGRAMS, name) || /^(all|everyone|opened|joined|default|s[0-9]+)$/.test(name)) {
+    throw new Exit(EXIT.usage, `@${name} is reserved.\nChoose another local name.`);
+  }
+  return name;
+}
+
+export function checkLocalName(name: string, room: MembershipBody, ends: ChannelEnd[], current?: ChannelEnd): void {
+  if (extractMentions("", [name], room.members).length || ends.some((e) => e !== current && e.channel === room.room && e.localName === name)) {
+    throw new Exit(EXIT.refused, `@${name} is already in use or reserved.\nChoose another local name.`);
+  }
+}
+
 async function saveJoinedEnd(
   config: Config,
   roomId: string,
   openerAddr: string,
   verified: VerifiedRoom,
-  opts: { session: string | null; folder?: string; fullTrust?: boolean; seat?: string; seq?: number },
+  opts: { session: string | null; folder?: string; fullTrust?: boolean; seat?: string; seq?: number; localName?: string },
 ): Promise<void> {
   const seq = opts.seq ?? (await joinSeqOf(config, roomId, verified));
   if (seq > verified.raw.readSeq && verified.current.members.filter((m) => m.sign === config.keys.sign.public).length === 1) {
@@ -1019,6 +1050,7 @@ async function saveJoinedEnd(
         lastAt: 0,
         at: now,
         sent: [],
+        localName: opts.localName,
         ...(opts.seat ? { seat: opts.seat } : {}),
         room,
       });
@@ -1031,7 +1063,7 @@ export async function joinRoomWithSeed(
   openerAddr: string,
   roomId: string,
   seed: string,
-  opts: { fullTrust?: boolean; session: string | null; folder?: string; waitSeconds?: number },
+  opts: { fullTrust?: boolean; session: string | null; folder?: string; waitSeconds?: number; localName?: string },
 ): Promise<JoinRoomResult> {
   let invitePub: string;
   try {
@@ -1113,6 +1145,7 @@ export async function joinRoomWithSeed(
         at: atOf(Date.now()),
         invitePub,
       };
+      if (opts.localName !== undefined) checkLocalName(opts.localName, body, loadEnds());
       const membership = signMembership(body, config.keys, seed);
       try {
         const res = await api<MembershipResult>(
@@ -1134,6 +1167,7 @@ export async function joinRoomWithSeed(
           folder: opts.folder,
           fullTrust: opts.fullTrust,
           seat,
+          localName: opts.localName,
           seq: res.seq,
         });
         return {
@@ -1152,6 +1186,7 @@ export async function joinRoomWithSeed(
     }
   }
 
+  if (opts.localName !== undefined) throw new Exit(EXIT.usage, "--name is only for local sessions on your account.");
   if (opts.fullTrust) {
     throw new Exit(
       EXIT.refused,
@@ -1448,11 +1483,11 @@ export async function declineRoomJoin(
   );
 }
 
-function resolveNextTarget(raw: string | undefined, members: readonly RoomMember[]): string | undefined {
+function resolveNextTarget(raw: string | undefined, members: readonly RoomMember[], localTargets: ReadonlyMap<string, string>): string | undefined {
   if (raw === undefined) return undefined;
   const cleaned = raw.trim().replace(/^@/, "");
   if (cleaned === "") return undefined;
-  const resolved = extractMentions("", [cleaned], members);
+  const resolved = extractMentions("", [cleaned], members, localTargets);
   if (resolved.length === 1 && resolved[0] !== "all") return resolved[0];
   return cleaned;
 }
@@ -1499,8 +1534,12 @@ export async function sendRoomMessage(
     assertNoMismatchedPins(verified.current.members);
 
     const fromSeat = end?.seat ?? (myMembers.length === 1 ? myMembers[0]!.seat : undefined);
-    const mentions = extractMentions(draft.body, draft.mentions, verified.current.members);
-    const resolvedNext = resolveNextTarget(draft.next, verified.current.members);
+    const localTargets = new Map<string, string>();
+    for (const member of membersWithLocalNames(verified.current)) {
+      if (member.localName) localTargets.set(member.localName, memberKey(member));
+    }
+    const mentions = extractMentions(draft.body, draft.mentions, verified.current.members, localTargets);
+    const resolvedNext = resolveNextTarget(draft.next, verified.current.members, localTargets);
     const msgId = newId("msg");
     const envelope: RoomEnvelope = {
       id: msgId,

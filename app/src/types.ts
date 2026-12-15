@@ -239,6 +239,7 @@ const messageKind = required(
 
 export interface Message {
   senderRole?: string;
+  fromSeat?: string;
   event?: "connection" | "closing";
   sessionNotice?: string;
   id: string;
@@ -270,6 +271,7 @@ interface PrintedMessage extends Omit<Message, "content"> {
 
 const printedMessage = shape<PrintedMessage>({
   senderRole: optional(text),
+  fromSeat: optional(text),
   event: optional(required((value): value is "connection" | "closing" => value === "connection" || value === "closing")),
   sessionNotice: optional(text),
   id: text,
@@ -312,6 +314,7 @@ export interface RoomMemberInfo {
   role: string;
   introducedBy?: string;
   seat?: string;
+  localName?: string;
 }
 
 export interface PendingRoomJoin {
@@ -325,6 +328,7 @@ const roomMemberInfo = shape<RoomMemberInfo>({
   role: text,
   introducedBy: optional(text),
   seat: optional(text),
+  localName: optional(text),
 });
 
 const pendingRoomJoin = shape<PendingRoomJoin>({
@@ -335,6 +339,7 @@ const pendingRoomJoin = shape<PendingRoomJoin>({
 
 /** One of this computer's ends of a channel (rule A-21). A channel with both ends here comes twice, once for each agent. */
 export interface ChannelEnd {
+  seat?: string;
   fullTrust?: boolean;
   /** The channel's id, which is the thread id of its conversation once it has messages. */
   id: string;
@@ -369,6 +374,7 @@ export interface ChannelEnd {
 }
 
 const channelEnd = shape<ChannelEnd>({
+  seat: optional(text),
   fullTrust: optional(flag),
   id: text,
   agent: text,

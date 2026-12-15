@@ -296,6 +296,29 @@ test("types and model parse unified group channels without breaking 1:1 payloads
   assert.equal(messageRoute(m3, channel), "Grok → all (FYI)");
   assert.equal(messageRoute(m4, channel), "Claude Code (FYI)");
 
+  const gemini = side("ana@acme.test", "Ana", "studio", "gemini");
+  const room = {
+    ...parsedGroup.channels[0],
+    address: anaCodex.address,
+    agent: "codex",
+    members: [
+      { address: anaCodex.address, role: "admin", localName: "planner" },
+      { address: anaCodex.address, role: "member", seat: "s2", localName: "reviewer" },
+      { address: gemini.address, role: "member", localName: "tests" },
+    ],
+  };
+  const named = parse(channelsListed, JSON.stringify({
+    ...parsedGroup,
+    channels: [{ ...room, role: "joined", seat: "s2", session: "Review" }, { ...room, session: "Plan" }],
+  }));
+  const team = findChannel(channelList(named.channels, [], programs, now), groupId)!;
+  assert.equal(channelNames(team), "Codex @planner, Codex @reviewer +1");
+  assert.equal(channelTitle(team), "Plan");
+  assert.equal(messageRoute({ ...m2, fromSeat: "s2", mentions: [anaCodex.address + "#"] }, team), "Codex @reviewer → @planner");
+  assert.equal(messageRoute({ ...m2, mentions: [anaCodex.address + "#s2"] }, team), "Codex @planner → @reviewer");
+  assert.equal(messageRoute({ ...m2, mentions: [anaCodex.address] }, team), "Codex @planner → @studio/codex");
+  assert.equal(messageRoute({ ...m2, from: gemini, mentions: ["all"] }, team), "Gemini CLI @tests → all");
+
   for (const kind of ["handoff", "control"] as const) {
     const parsed = parse(
       conversationDetail,
@@ -423,8 +446,8 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
   const joinMatch = JOIN_LINE.exec(invited);
   assert.ok(joinMatch, invited);
   const [, invAddr, , seed] = joinMatch;
-  await ana.ok(["connect-to-channel", invAddr!, channel!, "--join", seed!, "--full-trust"], undefined, a3);
-  await ana.ok(["send", "--channel", channel!], "@claude @grok Checking in after promotion!", a2);
+  await ana.ok(["connect-to-channel", invAddr!, channel!, "--join", seed!, "--full-trust", "--name", "reviewer"], undefined, a3);
+  await ana.ok(["send", "--channel", channel!], "@claude @reviewer Checking in after promotion!", a2);
   await ana.ok(["send", "--channel", channel!, "--fyi", "--mention", "all"], "Build finished cleanly", a3);
 
   await bob.ok(["connect-to-channel", invAddr!, channel!, "--join", seed!], undefined, b1);
@@ -486,8 +509,9 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
     assert.match(initial.detailText, /Auto-turn limit\s+8 turns/);
     assert.match(initial.detailText, /admin/);
     assert.match(initial.detailText, /member/);
-    assert.ok(initial.middleCuts.some((t) => t.startsWith("Codex → @claude, @grok")), JSON.stringify(initial.middleCuts));
-    assert.ok(initial.middleCuts.some((t) => t.startsWith("Grok → all (FYI)")), JSON.stringify(initial.middleCuts));
+    assert.match(initial.detailText, /Grok @reviewer/);
+    assert.ok(initial.middleCuts.some((t) => t.startsWith("Codex → @claude, @reviewer")), JSON.stringify(initial.middleCuts));
+    assert.ok(initial.middleCuts.some((t) => t.startsWith("Grok @reviewer → all (FYI)")), JSON.stringify(initial.middleCuts));
     assert.ok(initial.middleCuts.some((t) => t.startsWith("Claude Code → Codex")), JSON.stringify(initial.middleCuts));
     assert.ok(initial.middleCuts.includes("bob@partner.test/bob-grp/claude"), JSON.stringify(initial.middleCuts));
     assert.ok(initial.middleCuts.includes("cara@other.test/cara-grp/claude"), JSON.stringify(initial.middleCuts));

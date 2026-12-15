@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { idTime, isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./seal.ts";
-import { Exit, EXIT, FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
+import { AGENT_NAME, Exit, EXIT, FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
 import type { SessionMonitor } from "./session-health.ts";
 import type { RoomMode } from "./rooms.ts";
 import { emailOf, sameKeys } from "./trust.ts";
@@ -27,6 +27,8 @@ export interface ChannelEnd {
   owner: string;
   /** Whether this end opened the channel (create-channel-here or send --to) or joined it (connect-to-channel). */
   role?: "opened" | "joined";
+  /** Local mention name. Never part of a signed membership. */
+  localName?: string;
   session: string | null;
   /** The folder that the session worked in when it took this end. */
   folder?: string;
@@ -50,8 +52,11 @@ const SENT_KEPT_MS = 31 * 24 * 60 * 60 * 1000;
 export const SESSION_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
 export function sessionHere(): string | null {
-  const program = markedBy();
-  const id = program === "claude" ? process.env.CLAUDE_CODE_SESSION_ID : program === "codex" ? (process.env.CODEX_THREAD_ID ?? process.env.CODEX_SESSION_ID) : undefined;
+  const program = harness() ?? markedBy();
+  const id = program === "claude" ? process.env.CLAUDE_CODE_SESSION_ID
+    : program === "codex" ? (process.env.CODEX_THREAD_ID ?? process.env.CODEX_SESSION_ID)
+    : program === "gemini" ? process.env.GEMINI_SESSION_ID
+    : undefined;
   return id !== undefined && SESSION_ID.test(id) ? id : null;
 }
 
@@ -141,6 +146,7 @@ export function loadEnds(): ChannelEnd[] {
     ...end,
     children: Array.isArray(end.children) ? end.children.filter((child) => typeof child?.program === "string" &&
       (child.pid === undefined || (Number.isSafeInteger(child.pid) && child.pid > 0))) : undefined,
+    localName: typeof end.localName === "string" && AGENT_NAME.test(end.localName) ? end.localName : undefined,
     peerKeys: isPublicKeys(end.peerKeys) ? end.peerKeys : undefined,
     sent: ids(end.sent),
     closingIds: end.closingIds ? ids(end.closingIds) : undefined,

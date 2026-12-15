@@ -659,10 +659,12 @@ function addressParts(address: string): { email: string; local: string; device: 
   return { email, local: email.split("@")[0] ?? "", device, agent };
 }
 
-function resolveToken(rawToken: string, members: readonly RoomMember[]): string[] {
+function resolveToken(rawToken: string, members: readonly RoomMember[], localTargets?: ReadonlyMap<string, string>): string[] {
   const token = rawToken.trim().replace(/^@/, "").replace(/\.+$/, "").toLowerCase();
   if (token === "") return [];
   if (token === "all" || token === "everyone") return ["all"];
+  const local = localTargets?.get(token);
+  if (local) return [local];
   if (token.includes("#")) {
     return members.filter((m) => memberKey(m).toLowerCase() === token).map(targetOf);
   }
@@ -684,7 +686,7 @@ function resolveToken(rawToken: string, members: readonly RoomMember[]): string[
   return [];
 }
 
-export function extractMentions(body: string, explicit: readonly string[], members: readonly RoomMember[]): string[] {
+export function extractMentions(body: string, explicit: readonly string[], members: readonly RoomMember[], localTargets?: ReadonlyMap<string, string>): string[] {
   const tokens: string[] = [];
   for (const match of body.matchAll(MENTION_RE)) {
     if (match[1]) tokens.push(match[1]);
@@ -694,7 +696,7 @@ export function extractMentions(body: string, explicit: readonly string[], membe
   const out: string[] = [];
   const seen = new Set<string>();
   for (const token of tokens) {
-    for (const resolved of resolveToken(token, members)) {
+    for (const resolved of resolveToken(token, members, localTargets)) {
       if (!seen.has(resolved)) {
         seen.add(resolved);
         out.push(resolved);
