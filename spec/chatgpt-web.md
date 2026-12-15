@@ -79,8 +79,8 @@ Tool visibility and hidden result metadata control presentation. The relay verif
 
 | Clerk scope | Panel tools |
 | --- | --- |
-| `modelhum:account` | `identity` |
-| `modelhum:link` | `begin_link`, `link_status`, `activate` |
+| `modelhum:account` | `identity`, `agent_info` |
+| `modelhum:link` | `begin_link`, `link_status`, `activate`, `renew_address` |
 | `modelhum:read` | `keys`, `inbox`, `channels`, `fetch_sealed` |
 | `modelhum:send` | `deliver_sealed` |
 | `modelhum:receipts` | `mark_read` |
@@ -92,6 +92,8 @@ Approval follows [A-18](addresses.md). The existing link hash binds the account,
 Activation checks the approval, signed address and public keys in one transaction.
 The existing agent token hash holds a verifier. It cannot authorize a call on its own.
 The relay adds no tables or fields and keeps no OAuth grants.
+If someone renames a device or agent, the panel looks up its current address by agent ID.
+It checks the public keys and signs the new address. The relay accepts this statement only for that agent’s current address and keys.
 
 The browser signs each setup and mail request with ML-DSA-65.
 The signature covers the operation, resource, account, agent, request ID, expiry and ordered input.
@@ -107,6 +109,7 @@ The panel refuses changed keys and checks the key code again before it sends.
 For a reply or a closing message, it checks the signature on the previous message.
 If that message expired, it checks the saved peer keys and resumes the same channel without a reply ID.
 It verifies and scans incoming messages before display. It does not automatically send read receipts.
+A person can connect a closed channel to read and acknowledge earlier messages. The panel disables replies and further closure requests.
 The relay can see routing data, times and sizes. See [Privacy](privacy.md).
 
 ## Key storage and trust

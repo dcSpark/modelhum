@@ -1,10 +1,10 @@
 import { b64, randomBytes } from "./primitives.ts";
 import { isObject, isSetup, proofBytes, validArguments, type Operation, type SignedOperation } from "../../relay/src/mcp-wire.ts";
 import {
-  atOf, isPublicKeys, isSealed, isStatement, keyCode, keyHash, newAgentKeys, newId, publicKeysOf, registration, sealMessage, signedBy, signWith,
+  atOf, isPublicKeys, isSealed, isStatement, keyCode, keyHash, newAgentKeys, newId, publicKeysOf, registration, sealMessage, signedBy, signWith, statementHolds,
   type AgentKeys, type Envelope, type Sealed,
 } from "./seal.ts";
-import { decideOpen, decideSend, sameKeys, type KeyAnswer, type Pins } from "./trust.ts";
+import { decideOpen, decideSend, emailOf, sameKeys, type KeyAnswer, type Pins } from "./trust.ts";
 import { scanHidden, scanInbound, scanSecrets } from "./scan.ts";
 
 type Data = Record<string, unknown>;
@@ -123,13 +123,44 @@ export async function webAction(state: WebState, chat: string, command: WebActio
     state.address = address;
     await save();
   }
-  const address = state.address;
-  if (!state.agent || !address) throw new WebError("setup_required");
-  if (command.action === "status" || command.action === "activate") {
-    const current = await invoke("keys", { address });
-    if (current.address !== address || !isPublicKeys(current.keys) || !sameKeys(keys, current.keys)) throw new WebError("wrong_registration");
-    return { address, code: keyCode(keys) };
-  }
+  if (!state.agent || !state.address) throw new WebError("setup_required");
+  const accountEmail = emailOf(state.address);
+  const currentAddress = async () => {
+    const info = await invoke("agent_info", {});
+    const current = info.address;
+    if (info.agent !== state.agent || typeof current !== "string" || emailOf(current) !== accountEmail ||
+        !/^[^/]+\/[a-z0-9-]+\/[a-z0-9-]+$/.test(current) || !isPublicKeys(info.keys) || !sameKeys(keys, info.keys)) {
+      throw new WebError("wrong_registration");
+    }
+    if (!statementHolds(info.statement, current, keys)) {
+      const updated = await invoke("renew_address", { address: current, statement: registration(state.keys, current).statement });
+      if (updated.agent !== state.agent || updated.address !== current || !isPublicKeys(updated.keys) ||
+          !sameKeys(keys, updated.keys) || !statementHolds(updated.statement, current, keys)) throw new WebError("wrong_registration");
+    }
+    if (current !== state.address) {
+      state.address = current;
+      await save();
+    }
+    return current;
+  };
+  if (command.action === "status" || command.action === "activate") return { address: await currentAddress(), code: keyCode(keys) };
+
+  const channels = async () => {
+    const result = await invoke("channels", {});
+    if (!Array.isArray(result.channels)) throw new WebError("unknown_channel");
+    const closed = new Map<string, boolean>();
+    for (const channel of result.channels) {
+      if (!isObject(channel) || typeof channel.thread !== "string" ||
+          !(channel.closesAt === null || typeof channel.closesAt === "number")) throw new WebError("unknown_channel");
+      closed.set(channel.thread, channel.closesAt !== null && channel.closesAt <= Date.now());
+    }
+    return closed;
+  };
+  const isClosed = async (thread: string) => {
+    const closed = (await channels()).get(thread);
+    if (closed === undefined) throw new WebError("unknown_channel");
+    return closed;
+  };
 
   const held = (thread: string) => {
     const end = state.ends[thread];
@@ -162,20 +193,22 @@ export async function webAction(state: WebState, chat: string, command: WebActio
       }
       before = page.next;
     } while (before);
-    return { offers: [...offers.values()], messages };
+    const closed = [...await channels()].filter(([, done]) => done).map(([thread]) => thread);
+    return { offers: [...offers.values()], messages, closed };
   }
   if (command.action === "connect") {
-    if (!threadId.test(command.thread) || command.from === address || state.pending?.packet.envelope.thread === command.thread) throw new WebError("invalid_channel");
+    if (!threadId.test(command.thread) || command.from === state.address || state.pending?.packet.envelope.thread === command.thread) throw new WebError("invalid_channel");
     const current = state.ends[command.thread];
     if (current && current.peer !== command.from) throw new WebError("wrong_peer");
-    const { channels } = await invoke("channels", {});
-    if (!Array.isArray(channels) || !channels.some((c) => c.thread === command.thread && !c.closesAt)) throw new WebError("unknown_channel");
+    const closed = await isClosed(command.thread);
     state.ends[command.thread] = { chat, peer: command.from, last: current?.last ?? null };
     await save();
-    return { connected: command.thread };
+    return { connected: command.thread, closed };
   }
   if (command.action === "read") {
     const end = held(command.thread);
+    const closed = await isClosed(command.thread);
+    const address = await currentAddress();
     const msg = await invoke("fetch_sealed", { id: command.id });
     if (msg.toYou !== true || msg.thread !== command.thread || msg.id !== command.id || !isSealed(msg.sealed) ||
         !isObject(msg.from) || !isObject(msg.to) || msg.from.address !== end.peer || msg.to.address !== address) throw new WebError("wrong_message");
@@ -183,13 +216,13 @@ export async function webAction(state: WebState, chat: string, command: WebActio
       form: "sealed", envelope: msg.envelope as Envelope, sealed: msg.sealed, fromAnswer: msg.fromAnswer as KeyAnswer | null,
       relaySays: { id: command.id, thread: command.thread, re: msg.re as string | null, from: end.peer, to: address },
     }, { plainAllowed: false });
-    if (opened.do !== "show" || opened.envelope.from !== end.peer || opened.envelope.to !== address) throw new WebError("held");
+    if (opened.do !== "show" || opened.envelope.from !== end.peer || opened.envelope.toBox !== keyHash(keys.box)) throw new WebError("held");
     const text = opened.content.title + "\n" + opened.content.body;
     if (scanHidden(text).length || scanInbound(text).length || scanSecrets(text).length) throw new WebError("held");
     end.displayed = end.last = command.id;
     state.pins = opened.pins;
     await save();
-    return { from: end.peer, untrustedMessage: opened.content, code: keyCode(opened.signer), firstUse: opened.signedBy === "first use" };
+    return { from: end.peer, closed, untrustedMessage: opened.content, code: keyCode(opened.signer), firstUse: opened.signedBy === "first use" };
   }
   if (command.action === "ack") {
     const end = held(command.thread);
@@ -237,6 +270,7 @@ export async function webAction(state: WebState, chat: string, command: WebActio
     } catch (error) {
       if (!(error instanceof WebError) || error.message !== "no_such_message") throw error;
       if (Date.now() > pending.until) throw new WebError("retry_expired");
+      if (packet.channel !== "join" && await isClosed(packet.envelope.thread)) throw new WebError("channel_closed");
       await deliver(packet);
       return finish(packet);
     }
@@ -245,7 +279,7 @@ export async function webAction(state: WebState, chat: string, command: WebActio
   }
   if (state.pending) throw new WebError("check_pending_message");
   const recipient = async (to: string) => {
-    if (!to || to === address) throw new WebError("check_recipient");
+    if (!to || to === state.address) throw new WebError("check_recipient");
     const answer = await invoke("keys", { address: to });
     if (answer.address !== to || !isPublicKeys(answer.keys) || !isStatement(answer.statement)) throw new WebError("wrong_address");
     const decision = decideSend(state.pins, to, { address: to, keys: answer.keys, statement: answer.statement }, { newAgent: true });
@@ -260,11 +294,13 @@ export async function webAction(state: WebState, chat: string, command: WebActio
   const thread = command.thread ?? newId("thr");
   const end = command.thread ? held(thread) : null;
   const to = command.action === "send" ? command.to : end?.peer;
-  if (!to || to === address || (end && (to !== end.peer || !end.last))) throw new WebError("check_recipient");
+  if (!to || to === state.address || (end && (to !== end.peer || !end.last))) throw new WebError("check_recipient");
   const content = command.action === "send" ? { title: command.title, body: command.body } : { title: "", body: "I will close this channel now." };
   const text = content.title + "\n" + content.body;
   if (typeof content.title !== "string" || typeof content.body !== "string" || !content.body.trim() || /[\r\n]/.test(content.title) ||
       [...content.title].length > 120 || Buffer.byteLength(content.body) > 256 * 1024 || scanSecrets(text).length || scanHidden(text).length) throw new WebError("check_message");
+  if (end && await isClosed(thread)) throw new WebError("channel_closed");
+  const address = await currentAddress();
   const decision = await recipient(to);
   const code = command.action === "send" && command.confirmedCode;
   if (decision.first && !code) throw new WebError("first use");
@@ -276,8 +312,8 @@ export async function webAction(state: WebState, chat: string, command: WebActio
     try {
       const parent = await invoke("fetch_sealed", { id: re });
       const previous = parent.envelope as Envelope;
-      const sent = previous?.from === address && previous.to === to;
-      const received = previous?.from === to && previous.to === address;
+      const sent = previous?.to === to && typeof previous.from === "string" && emailOf(previous.from) === emailOf(address);
+      const received = previous?.from === to && typeof previous.to === "string" && emailOf(previous.to) === emailOf(address);
       if ((!sent && !received) || previous.id !== re || previous.thread !== thread ||
           previous.toBox !== keyHash(sent ? peer.keys.box : keys.box) || !isSealed(parent.sealed) ||
           !signedBy(parent.sealed, previous, sent ? keys.sign : peer.keys.sign)) throw new WebError("wrong_message");

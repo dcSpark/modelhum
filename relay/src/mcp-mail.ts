@@ -67,7 +67,7 @@ export async function mailTool(
   if (!response.ok) throw new HttpError(response.status, String(result.error ?? "unavailable"));
   if (name === "fetch_sealed") {
     if (!isObject(result.envelope) || !isObject(result.sealed) || result.sealed.v !== 4 ||
-        (result.toYou !== true && (!isObject(result.from) || result.from.address !== address || result.envelope.from !== address))) {
+        (result.toYou !== true && (!isObject(result.from) || result.from.address !== address))) {
       throw new HttpError(404, "no_such_message");
     }
   }

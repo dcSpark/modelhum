@@ -12,7 +12,7 @@ import { eventually, findChrome, launch, type Page } from "./browser.ts";
 import { test, type TestContext } from "node:test";
 import { localRelay, sqliteSql } from "../relay/src/node.ts";
 import { clerk, ISSUER, signedIn, signedToken, strangerKey } from "./fake-clerk.ts";
-import { atOf, keyHash, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealMessage } from "../client/src/seal.ts";
+import { atOf, keyHash, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealMessage, statementHolds } from "../client/src/seal.ts";
 import { newWebState, signedRequest, webAction, WebError, type WebAction, type Exchange } from "../client/src/web.ts";
 import { widget } from "../web/build.mjs";
 import { operations } from "../relay/src/mcp-wire.ts";
@@ -338,6 +338,65 @@ test("web replies and closing messages resume a verified channel after its last 
   assert.ok((await api("/v1/channels", undefined, token)).channels[0].closesAt);
 });
 
+test("closed channels still allow a new chat to read and acknowledge mail without sending", async (t) => {
+  const { pair, api } = setup(t);
+  const { action, peer, state, laptop, token } = await pair();
+  const thread = newId("thr");
+  const envelope = { id: newId("msg"), thread, from: peer, to: state.address!, toBox: keyHash(state.keys.box.public), re: null, at: atOf(Date.now()) };
+  const content = { title: "Last message", body: "Read this after the channel closes." };
+  await api("/v1/messages", { envelope, sealed: sealMessage(content, envelope, laptop, state.keys.box.public, "test"), channel: "join" }, token);
+  await api("/v1/channels/close", { thread }, token);
+  assert.deepEqual((await action({ action: "inbox" })).closed, [thread]);
+  const connect = { action: "connect", thread, from: peer, approved: true } as const;
+  await assert.rejects(action({ ...connect, thread: newId("thr") }), /unknown_channel/);
+  assert.equal((await action(connect)).closed, true);
+  const read = await action({ action: "read", thread, id: envelope.id });
+  assert.deepEqual(read.untrustedMessage, content);
+  assert.equal(read.closed, true);
+  assert.equal((await action({ action: "ack", thread, id: envelope.id, approved: true })).state, "read");
+  await assert.rejects(action({ action: "send", thread, to: peer, title: "", body: "Reply", approved: true }), /channel_closed/);
+  await assert.rejects(action({ action: "close", thread, approved: true }), /channel_closed/);
+  assert.equal(state.pending, undefined);
+});
+
+test("renaming the web device and agent preserves keys, unread mail and replies", async (t) => {
+  const { pair, api, session, exchange } = setup(t);
+  const { action, peer, state, laptop, token } = await pair();
+  const agent = state.agent;
+  const keys = publicKeysOf(state.keys);
+  const original = state.address!;
+  const envelope = { id: newId("msg"), thread: newId("thr"), from: peer, to: original, toBox: keyHash(keys.box), re: null, at: atOf(Date.now()) };
+  const content = { title: "Earlier", body: "From before the rename." };
+  await api("/v1/messages", { envelope, sealed: sealMessage(content, envelope, laptop, keys.box, "test"), channel: "join" }, token);
+  await api("/v1/devices/rename", { device: "web", to: "browser" }, session());
+  const moved = email + "/browser/chatgpt";
+  const renewal = (address: string) => signedRequest(state, "renew_address", { address, statement: registration(state.keys, address).statement });
+  await assert.rejects(exchange("renew_address", renewal(original)), /address_changed/);
+  await assert.rejects(exchange("renew_address", signedRequest(state, "renew_address", {
+    address: moved, statement: registration(laptop, moved).statement,
+  })), /bad_statement/);
+  assert.equal((await action({ action: "status" })).address, moved);
+  assert.equal(state.address, moved);
+  const directory = await api("/v1/keys?address=" + encodeURIComponent(moved), undefined, token);
+  assert.ok(statementHolds(directory.statement, moved, keys));
+  const thread = envelope.thread;
+  await action({ action: "connect", thread, from: peer, approved: true });
+  assert.deepEqual((await action({ action: "read", thread, id: envelope.id })).untrustedMessage, content);
+  const reply = { action: "send", thread, to: peer, title: "", body: "Received", approved: true } as const;
+  const first = await action(reply);
+  await api("/v1/agents/rename", { device: "browser", agent: "chatgpt", to: "assistant" }, session());
+  const next = await action(reply);
+  const latest = email + "/browser/assistant";
+  assert.equal(state.address, latest);
+  assert.equal(state.agent, agent);
+  const packet = await api("/v1/messages/" + next.id, undefined, token);
+  assert.equal(packet.envelope.from, latest);
+  assert.equal(packet.envelope.re, first.id);
+  const current = await api("/v1/keys?address=" + encodeURIComponent(latest), undefined, token);
+  assert.deepEqual(current.keys, keys);
+  assert.ok(statementHolds(current.statement, latest, keys));
+});
+
 test("the web client and a standard client exchange sealed mail through the signed MCP tools", async (t) => {
   const { pair, api, wire, sql, exchange } = setup(t);
   const { action, state, laptop, peer, token } = await pair();
@@ -503,6 +562,7 @@ test("the MCP app links, sends to an installed agent and opens its reply in anot
   assert.deepEqual(page.problems, []);
   await page.close();
 
+  await api("/v1/channels/close", { thread: msg.thread }, token);
   page = await browser.open(host + "/second", { width: 480, height: 600 });
   await waitFor("Unlock");
   await fill(["wrong passphrase"]);
@@ -513,6 +573,8 @@ test("the MCP app links, sends to an installed agent and opens its reply in anot
   await press("Connect here");
   await press("Read message");
   await waitFor(reply.body);
+  await waitFor("Channel closed");
+  assert.equal(await page.run(`Array.from(${doc}.querySelectorAll("button")).some(b => b.innerText === "Reply")`), false);
   await page.picture("web-read");
   await press("Mark as read");
   await waitFor("Read receipt sent.");

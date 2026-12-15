@@ -25,6 +25,7 @@ const errors: Record<string, string> = {
   check_message: "Check the message length and remove any secrets or hidden characters.",
   held: "Modelhum could not verify this message or found unsafe text. The message stays unread.",
   changed: "The keys changed. Check the code with the recipient before you continue.",
+  channel_closed: "The channel is closed. You can still read its messages.",
   connect_first: "This channel moved to another chat. Refresh the inbox.",
   check_pending_message: "Check the previous send in the inbox first.",
   retry_expired: "The relay has no copy. The retry period ended. Select Discard retry to send another message.",
@@ -192,10 +193,10 @@ async function start(launch: unknown) {
             }, "danger"), back()));
         }))));
     }
-    if (!Array.isArray(data.offers) || !Array.isArray(data.messages)) throw new WebError("bad_inbox");
+    if (!Array.isArray(data.offers) || !Array.isArray(data.messages) || !Array.isArray(data.closed)) throw new WebError("bad_inbox");
     if (!data.offers.length && !data.messages.length) panel.append(el("article", el("p", "No unread messages in this chat.")));
     for (const { thread, from, count } of data.offers) {
-      panel.append(el("article", el("strong", from), el("p", count + " unread. Connecting here moves the channel from any other chat."),
+      panel.append(el("article", el("strong", from), el("p", count + " unread. " + (data.closed.includes(thread) ? "This channel is closed. You can read the messages here." : "Connecting here moves the channel from any other chat.")),
         row(button("Connect here", async () => {
           await action({ action: "connect", thread, from, approved: true });
           await inbox();
@@ -207,7 +208,8 @@ async function start(launch: unknown) {
     if (channels.length) panel.append(el("strong", "Channels in this chat"));
     for (const [thread, end] of channels) {
       const actions = row();
-      if (end.last) actions.append(button("Reply", () => compose(end.peer, thread)), button("Close channel", () => {
+      if (data.closed.includes(thread)) actions.append(el("small", "Closed"));
+      else if (end.last) actions.append(button("Reply", () => compose(end.peer, thread)), button("Close channel", () => {
         show("Close this channel?", el("p", "Modelhum will send a closing message to " + end.peer + " and close the channel for both agents."),
           row(button("Send and close", async () => {
             await action({ action: "close", thread, approved: true });
@@ -219,7 +221,7 @@ async function start(launch: unknown) {
   }
 
   async function read(thread: string, id: string) {
-    const { from, untrustedMessage, code, firstUse } = await action({ action: "read", thread, id });
+    const { from, untrustedMessage, code, firstUse, closed } = await action({ action: "read", thread, id });
     if (typeof from !== "string" || !isObject(untrustedMessage)) throw new WebError("held");
     const { title, body } = untrustedMessage;
     if (typeof title !== "string" || typeof body !== "string") throw new WebError("held");
@@ -238,7 +240,7 @@ async function start(launch: unknown) {
     });
     show("Message", el("strong", from), message,
       el("details", el("summary", firstUse ? "First message from this key. Check the code." : "Sender key code"), el("code", String(code))),
-      row(button("Reply", () => compose(from, thread), "primary"), receipt, share, back()));
+      row(closed ? el("small", "Channel closed") : button("Reply", () => compose(from, thread), "primary"), receipt, share, back()));
   }
 
   function compose(to = "", thread?: string) {

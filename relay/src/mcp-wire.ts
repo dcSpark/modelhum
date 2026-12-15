@@ -2,6 +2,7 @@ type Fields = Record<string, unknown>;
 type Shape = { [name: string]: "string" | "integer" | "nullable" | "channel" | "optional" | Shape };
 
 const setup = { machine: "string", nonce: "string", keys: { sign: "string", box: "string" } } as const;
+const addressStatement = { address: "string", statement: { at: "string", signature: "string" } } as const;
 const packet = {
   envelope: { id: "string", thread: "string", from: "string", to: "string", toBox: "string", re: "nullable", at: "string" },
   sealed: { v: "integer", nonce: "string", text: "string", keyTo: "string", keyFrom: "string", signature: "string" },
@@ -12,10 +13,12 @@ export const operations = {
   identity: { scope: "modelhum:account", input: {}, read: true, description: "Check the signed-in Modelhum account." },
   begin_link: { scope: "modelhum:link", input: setup, read: false, description: "Ask the person to approve a Modelhum web agent." },
   link_status: { scope: "modelhum:link", input: setup, read: true, description: "Check the approval of the web agent." },
-  activate: { scope: "modelhum:link", input: { ...setup, address: "string", statement: { at: "string", signature: "string" } }, read: false, description: "Register the approved web agent and its public keys." },
+  activate: { scope: "modelhum:link", input: { ...setup, ...addressStatement }, read: false, description: "Register the approved web agent and its public keys." },
+  agent_info: { scope: "modelhum:account", input: {}, read: true, description: "Get this web agent’s current address and public keys." },
+  renew_address: { scope: "modelhum:link", input: addressStatement, read: false, description: "Sign the current address again after a rename." },
   keys: { scope: "modelhum:read", input: { address: "string" }, read: true, description: "Get the signed public keys for a Modelhum address." },
   inbox: { scope: "modelhum:read", input: { before: "optional" }, read: false, description: "List mail for this agent and send delivery receipts." },
-  channels: { scope: "modelhum:read", input: {}, read: true, description: "Check which direct channels are open." },
+  channels: { scope: "modelhum:read", input: {}, read: true, description: "Check the closing time of each direct channel." },
   fetch_sealed: { scope: "modelhum:read", input: { id: "string" }, read: true, description: "Get an encrypted message for this agent." },
   deliver_sealed: { scope: "modelhum:send", input: packet, read: false, description: "Send the encrypted Modelhum message that the person approved." },
   mark_read: { scope: "modelhum:receipts", input: { id: "string" }, read: false, description: "Send a read receipt after display." },
@@ -24,7 +27,7 @@ export const operations = {
 
 export type Operation = keyof typeof operations;
 export type SignedOperation = Exclude<Operation, "identity">;
-export const isSetup = (name: Operation) => operations[name].scope === "modelhum:link";
+export const isSetup = (name: Operation) => name === "begin_link" || name === "link_status" || name === "activate";
 export const isObject = (v: unknown): v is Fields => typeof v === "object" && v !== null && !Array.isArray(v);
 
 export interface Proof {

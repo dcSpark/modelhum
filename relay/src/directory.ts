@@ -1276,7 +1276,14 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   }
 
   const webAgent = (account: string, id: string) =>
-    sql.all<Agent & { token_hash: string }>(`SELECT ${AGENT_COLUMNS}, token_hash FROM agents WHERE account = ? AND id = ?`, account, id)[0];
+    sql.all<Agent & { token_hash: string; statement: string | null }>(`SELECT ${AGENT_COLUMNS}, token_hash, statement FROM agents WHERE account = ? AND id = ?`, account, id)[0];
+
+  async function verifiedAddress(input: Record<string, unknown>, keys: PublicKeys) {
+    const statement = statementIn(input.statement);
+    const bytes = new TextEncoder().encode(`modelhum address v1\n${input.address}\n${keys.box}\n${statement.at}`);
+    if (!await signatureHolds(keys.sign, bytes, statement.signature)) throw new HttpError(403, "bad_statement");
+    return statement;
+  }
 
   async function executeMcp(call: McpCall): Promise<Record<string, unknown>> {
     const { resource, sub, from } = call;
@@ -1293,11 +1300,29 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       const verifier = await agentVerifier(owner, agent.machine, keys);
       if (agent.token_hash !== verifier) throw new HttpError(403, "unknown_agent");
       await checkProof(resource, name, args, keys.sign, now);
-      const active = webAgent(owner, agent.id);
-      if (accountForMcp(sub).id !== owner || active?.token_hash !== verifier || active.sign_key !== keys.sign || active.box_key !== keys.box) {
-        throw new HttpError(403, "unknown_agent");
+      const renewal = name === "renew_address" ? await verifiedAddress(input, keys) : null;
+      const current = () => {
+        const active = webAgent(owner, agent.id);
+        const person = accountForMcp(sub);
+        if (person.id !== owner || active?.token_hash !== verifier || active.sign_key !== keys.sign || active.box_key !== keys.box) {
+          throw new HttpError(403, "unknown_agent");
+        }
+        return { requestId, agent: active.id, address: fullAddress(person.email, active), keys, statement: withStatement(active).statement };
+      };
+      const info = current();
+      if (name === "agent_info") return info;
+      if (renewal) {
+        if (info.address !== input.address || args.expiresAt <= now()) throw new HttpError(409, "address_changed");
+        sql.tx(() => {
+          sql.run("UPDATE agents SET statement = ? WHERE id = ?", JSON.stringify(renewal), agent.id);
+          queueNewCopies([owner]);
+        });
+        await publishOwn(owner);
+        waitUntil(publish());
+        if (copyWaitsFor(owner)) throw changeWaits();
+        return current();
       }
-      return mailTool(mailboxes, owner, verifier, fullAddress(account.email, active), resource, name, args);
+      return mailTool(mailboxes, owner, verifier, info.address, resource, name, args);
     }
 
     const machine = parseMachine(input.machine);
@@ -1329,9 +1354,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       return { requestId, state: link.answer, address };
     }
 
-    const statement = statementIn(input.statement);
-    const bytes = new TextEncoder().encode(`modelhum address v1\n${input.address}\n${keys.box}\n${statement.at}`);
-    if (!await signatureHolds(keys.sign, bytes, statement.signature)) throw new HttpError(403, "bad_statement");
+    const statement = await verifiedAddress(input, keys);
     const verifier = await agentVerifier(owner, machine, keys);
     const { link, device, address } = approved();
     if (address !== input.address || args.expiresAt <= now()) throw new HttpError(409, "address_changed");
