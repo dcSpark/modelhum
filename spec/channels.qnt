@@ -2,11 +2,11 @@
 
 // The channels of one computer, rule A-21 in addresses.md: five sessions of two agents here, and
 // far, an agent of another person on another computer. Each step is one command:
-//   create   modelhum create-channel-here, in a session: it opens a channel with no message, which the session holds
+//   create   modelhum create-channel-here --pair, in a session: it opens a channel with no message, which the session holds
 //   start    modelhum send --to <any agent>, in a session: it opens a channel that the session holds
 //   post     the same at a terminal: it opens a channel that no end here holds
 //   arrive   far writes to an agent here: it opens a channel that no session here holds yet
-//   connect  modelhum connect-to-channel <address> <channel> [--end opened|joined], in a session: it
+//   connect  modelhum connect-to-channel <address> <channel> [--end opened|joined|default], in a session: it
 //            takes an end and sends nothing, or on a channel with no message between the two agents
 //            it sends the first message, which joins it
 //   send     modelhum send with no --to, in a session
@@ -163,13 +163,14 @@ module channels {
     nondet s = SESSIONS.keys().oneOf()
     nondet x = AGENTS.union(Set(FAR)).oneOf()
     nondet i = 0.to(made - 1).oneOf()
-    nondet pick = Set("", "opened", "joined").oneOf()
+    nondet pick = Set("", "opened", "joined", "default").oneOf()
     val t = CHANNELS[i]
     val me = agentOf(s)
     val own = endsOf(ends, t, me)
     all {
       made' = made,
-      if (x == me) {
+      if (pick == "default" and (x == me or own.size() != 1)) refuse("usage")
+      else if (x == me) {
         if (own.size() == 0) {
           if (pick == "" and between(messages, t, me, me)) takeEnd(s, t, me)
           else if (pick == "" and messages.exists(m => m.thread == t and m.from == me and AGENTS.contains(m.to) and m.to != me and endsOf(ends, t, m.to) == Set())) refuse("other_agent")
@@ -190,8 +191,9 @@ module channels {
         else if (own.forall(e => e.peer == me)) takeEnd(s, t, me)
         else refuse("wrong_line")
       } else {
-        if (pick != "") refuse("usage")
+        if (pick != "" and pick != "default") refuse("usage")
         else if (own.size() > 1) refuse("wrong_line")
+        else if (pick == "" and own.exists(e => e.session != s)) refuse("choose")
         else if (own.size() > 0) all {
           ends' = ends.map(e => if (e.channel == t and e.agent == me and isFirst(e, own)) { ...e, session: s } else e),
           messages' = messages,

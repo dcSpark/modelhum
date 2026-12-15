@@ -410,7 +410,7 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
   const b1 = claude("grp-bob");
   const c1 = claude("grp-cara");
 
-  const created = await ana.ok(["create-channel-here", "--full-trust"], undefined, a1);
+  const created = await ana.ok(["create-channel-here", "--pair", "--full-trust"], undefined, a1);
   const connectMatch = CONNECT_LINE.exec(created);
   assert.ok(connectMatch, created);
   const [, openerAddr, channel] = connectMatch;
@@ -618,7 +618,7 @@ test("Channels keeps two sessions of the same AI distinct in closed history", { 
   const first = claude("planning");
   const second = claude("review");
   await who.ok(["setup", "--email", "history@acme.test", "--agent", "claude"]);
-  const opened = await who.ok(["create-channel-here", "--full-trust"], undefined, first);
+  const opened = await who.ok(["create-channel-here", "--pair", "--full-trust"], undefined, first);
   const [, address, id] = CONNECT_LINE.exec(opened)!;
   await who.ok(["connect-to-channel", address!, id!, "--full-trust"], undefined, second);
   await who.ok(["send", "--title", "\u2800"], "Starting the review", first);
@@ -698,7 +698,7 @@ test("Inviting another AI keeps both sessions of the original AI identifiable", 
   const first = claude("first");
   const second = claude("second");
   await who.ok(["setup", "--email", "sessions@acme.test", "--agent", "claude"]);
-  const [, address, id] = CONNECT_LINE.exec(await who.ok(["create-channel-here"], undefined, first))!;
+  const [, address, id] = CONNECT_LINE.exec(await who.ok(["create-channel-here", "--pair"], undefined, first))!;
   await who.ok(["connect-to-channel", address!, id!], undefined, second);
   await who.ok(["channel", "invite", id!], undefined, first);
   await who.ok(["send", "--channel", id!], "Planning", first);

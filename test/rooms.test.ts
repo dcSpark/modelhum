@@ -42,7 +42,7 @@ test("1:1 --full-trust channel promotes on same id, 3rd own agent joins with aut
   const a2 = codex("s-codex");
   const a3 = grok("s-grok");
 
-  const created = await m.ok(["create-channel-here", "--full-trust"], undefined, a1);
+  const created = await m.ok(["create-channel-here", "--pair", "--full-trust"], undefined, a1);
   const { address, channel } = parseConnectLine(created);
   const joined2 = await m.ok(["connect-to-channel", address, channel, "--full-trust"], undefined, a2);
   const joinMsgId = messageId(joined2);
@@ -281,6 +281,11 @@ test("external contact join request, approval with introducedBy and full-trust d
   assert.equal(gDone.code, 0, gDone.stderr);
   assert.match(gDone.stdout, /Approved and joined channel/);
 
+  const duplicate = await guille.run(["connect-to-channel", address, channel, "--join", seed], undefined, claude("g2"));
+  assert.equal(duplicate.code, 3);
+  assert.match(duplicate.stderr, /another session holds this end/);
+  assert.match(await guille.ok(["status"], undefined, gSess), new RegExp(channel));
+
   const fromGuille = messageId(await guille.ok(["send", "--channel", channel, "--mention", "all"], "Hola team from Guille", gSess));
   const readByAna1 = await ana.ok(["read", fromGuille], undefined, ana1);
   assert.equal(wrapped(readByAna1), "Hola team from Guille");
@@ -310,7 +315,7 @@ test("leave-channel with admin succession, crash recovery without duplicate memb
   const a2 = codex("l-codex");
   const a3 = grok("l-grok");
 
-  const created = await m.ok(["create-channel-here"], undefined, a1);
+  const created = await m.ok(["create-channel-here", "--pair"], undefined, a1);
   const { address, channel } = parseConnectLine(created);
   const j2 = messageId(await m.ok(["connect-to-channel", address, channel], undefined, a2));
   await m.ok(["read", j2], undefined, a1);
@@ -368,7 +373,8 @@ test("leave-channel with admin succession, crash recovery without duplicate memb
   assert.equal(wrapped(await m.ok(["read", afterLeaveMsg], undefined, a3)), "Still working after admin left");
 
   const a2Crashed = codex("l-codex-recovered");
-  const recovered = await m.ok(["connect-to-channel", address, channel], undefined, a2Crashed);
+  assert.equal((await m.run(["connect-to-channel", address, channel], undefined, a2Crashed)).code, 3);
+  const recovered = await m.ok(["connect-to-channel", address, channel, "--end", "default"], undefined, a2Crashed);
   assert.match(recovered, /2 members, mode: mention/);
   const membersAfterRecover = JSON.parse(await m.ok(["channel", "members", channel, "--json"], undefined, a2Crashed)) as {
     members: { address: string }[];
@@ -402,7 +408,7 @@ test("self-channel promotes to distinct seats, 3rd session of same agent joins w
   const s2 = claude("sess-2");
   const s3 = claude("sess-3");
 
-  const created = await m.ok(["create-channel-here", "--full-trust"], undefined, s1);
+  const created = await m.ok(["create-channel-here", "--pair", "--full-trust"], undefined, s1);
   const { address, channel } = parseConnectLine(created);
   const j2 = messageId(await m.ok(["connect-to-channel", address, channel, "--full-trust"], undefined, s2));
   await m.ok(["read", j2], undefined, s1);
@@ -436,4 +442,51 @@ test("self-channel promotes to distinct seats, 3rd session of same agent joins w
 
   const updated = await m.ok(["channel", "mode", channel, "coordinator", "--max-turns", "4"], undefined, s2);
   assert.match(updated, /Mode: coordinator, max auto turns: 4/);
+});
+
+test("the same invitation adds two sessions without moving the opener or either participant", async () => {
+  const m = await setupThreeOwnAgents("reuse");
+  const opener = claude("first");
+  for (const [second, third, flags] of [
+    [claude("second"), claude("third"), ["--full-trust"]],
+    [codex("second"), codex("third"), []],
+  ] as const) {
+    const created = await m.ok(["create-channel-here", ...flags], undefined, opener);
+    const { channel, address, seed, fullTrust } = parseJoinLine(created);
+    assert.equal(fullTrust, flags.length > 0);
+    const line = ["connect-to-channel", address, channel, "--join", seed, ...flags];
+    assert.match(await m.ok(line, undefined, second), /2 members, mode: direct/);
+    const first = messageId(await m.ok(["send", "--channel", channel], "First message", opener));
+    assert.match(await m.ok(["inbox", "--wait", "1", "--channel", channel], undefined, second), new RegExp(first));
+    assert.equal(wrapped(await m.ok(["read", first], undefined, second)), "First message");
+    assert.match(await m.ok(line, undefined, third), /3 members, mode: mention/);
+    const next = messageId(await m.ok(["send", "--channel", channel, "--mention", "all"], "Together", third));
+    if (fullTrust) {
+      await m.ok(["watch", "--once"]);
+      const hook = await m.ok(["notice", "hook", "--harness", "claude"], hookInput("second", "UserPromptSubmit"));
+      assert.match(hook, new RegExp(channel));
+    }
+    for (const session of [opener, second]) {
+      assert.match(await m.ok(["inbox", "--wait", "1", "--channel", channel], undefined, session), new RegExp(next));
+      assert.equal(wrapped(await m.ok(["read", next], undefined, session)), "Together");
+    }
+    assert.equal((await m.run(line, undefined, second)).code, 3);
+    for (const session of [opener, second, third]) {
+      assert.match(await m.ok(["status"], undefined, session), new RegExp(channel + ".*3 members"));
+      await m.ok(["send", "--channel", channel, "--fyi"], "Still connected", session);
+    }
+  }
+});
+
+test("simultaneous pastes of one invitation give each session its own seat", async () => {
+  const m = machine("together");
+  const opener = claude("first");
+  await m.ok(["setup", "--email", "together@acme.test", "--name", "together"], undefined, opener);
+  const { channel, address, seed } = parseJoinLine(await m.ok(["create-channel-here"], undefined, opener));
+  const line = ["connect-to-channel", address, channel, "--join", seed];
+  const sessions = ["second", "third", "fourth", "fifth", "sixth"].map(claude);
+  await Promise.all(sessions.map((s) => m.ok(line, undefined, s)));
+  for (const session of [opener, ...sessions]) {
+    assert.match(await m.ok(["status"], undefined, session), new RegExp(channel + ".*6 members"));
+  }
 });

@@ -70,7 +70,7 @@ Each program has its command, its name in Modelhum, and its start command:
 5. When Modelhum there has an update, run:
      ssh -o BatchMode=yes <host> 'exec "$SHELL" -ilc "modelhum update"'
    Give that command a time limit of 10 minutes. When it fails, stop and tell the person what it said.
-6. Run `modelhum create-channel-here --full-trust`. Keep the channel id and the `modelhum connect-to-channel` line that it prints, without the comment at its end.
+6. Run `modelhum create-channel-here --pair --full-trust`. Keep the channel id and the `modelhum connect-to-channel` line that it prints, without the comment at its end.
 7. Start the session there. Put the values in place of each `<…>`, and the start command of the program in place of `<start command>`. Start each line of the script at the left edge, as it is here.
    ```sh
 ssh -o BatchMode=yes <host> sh -s <<'MODELHUM_REMOTE'

@@ -89,7 +89,7 @@ If an AI is removed before it reads a message, nobody can read that message. The
 
 ### How do I make two AIs on this computer talk?
 
-In one AI chat, type `/create-channel-here`. The AI gives you a connection line. Paste the line into the other AI chat. The two chats can be in different programs, such as Claude Code and Codex, or in the same program.
+In one AI chat, type `/create-channel-here`. The AI gives you a connection line. Paste the same line with `--join` into each other AI chat. The invitation allows 5 uses in 24 hours. The chats can be in different programs, such as Claude Code and Codex, or in the same program. When a third chat joins, mention an AI to wake it or use `@all` to wake everyone.
 
 If an AI does not know the command, ask it in your own words to open a Modelhum channel.
 

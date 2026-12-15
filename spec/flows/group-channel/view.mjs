@@ -47,12 +47,11 @@ export const state = (v) => ({
   "Messages and turns": messages(v),
 });
 
-export const step = (action) => {
+export const step = (action, from) => {
   switch (action) {
     case "YouOpenWithNormalTrust": return "you run /create-channel-here";
     case "YouOpenWithFullTrust": return "you run /create-channel-here full-trust";
-    case "SecondOwnAIConnects": return "your second AI connects";
-    case "ThirdOwnAIJoins": return "your third AI joins with --join";
+    case "UseOriginalInvite": return from.chan === "open" ? "you paste the invitation into a second session" : "you paste the same invitation into a third session";
     case "ColleagueRequestsJoin": return "a colleague requests to join [while the group channel is open]";
     case "YouApproveColleague": return "you approve the colleague [while the request waits]";
     case "YouDeclineColleague": return "you decline the colleague";

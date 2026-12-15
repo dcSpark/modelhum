@@ -164,8 +164,8 @@ function StartGuide({ close }: { close: () => void }) {
   const device = devices.find((d) => d.name === choice) ?? devices[0];
   return <Sheet close={close} buttons={<button className="button" onClick={close}>Done</button>}>
     <h2 className="display">New channel</h2>
-    <h3>Connect two existing chats</h3>
-    <p>Paste this command into the first AI chat. Copy the connection line it gives you into the second chat.</p>
+    <h3>Connect existing chats</h3>
+    <p>Paste this command into the first AI chat. Paste the same line with --join into each chat you want to add.</p>
     <CopyBox text="/create-channel-here" />
     <h3>Start a session on another device</h3>
     {device ? <>

@@ -49,7 +49,7 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["export", "release", "help", "once", "sent", "listen", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes", "full-trust", "fyi", "all", "here", "unless-kept", "local-only"]);
+const BOOLEAN_FLAGS = new Set(["export", "release", "help", "once", "sent", "listen", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes", "pair", "full-trust", "fyi", "all", "here", "unless-kept", "local-only"]);
 export const GLOBAL_FLAGS = { as: "MODELHUM_AGENT", harness: "MODELHUM_HARNESS" } as const;
 
 export function parseArgs(argv: string[]): Args {
@@ -392,8 +392,12 @@ const onceUnlocked: (() => Promise<void>)[] = [];
 const REFUSED_LOCK_MS = 2000;
 
 export async function locked<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  return withProcessLock("config.lock", () => insideLock.run(true, work), signal);
+}
+
+export async function withProcessLock<T>(name: "config.lock" | `join-${string}.lock`, work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   mkdirSync(home(), { recursive: true, mode: 0o700 });
-  const lock = join(home(), "config.lock");
+  const lock = join(home(), name);
   let refusedSince: number | null = null;
   for (const deadline = Date.now() + 30_000; ; ) {
     signal?.throwIfAborted();
@@ -415,15 +419,17 @@ export async function locked<T>(work: () => Promise<T>, signal?: AbortSignal): P
         if (!alive(Number(readFileSync(lock, "utf8"))) || Date.now() - statSync(lock).mtimeMs > 120_000) rmSync(lock, { force: true });
       } catch {
       }
-      if (Date.now() > deadline) throw new Exit(EXIT.refused, `another ${COMMAND} command is setting up this machine.\nTry again in a moment.`);
+      if (Date.now() > deadline) throw new Exit(EXIT.refused, `another ${COMMAND} command is ${name === "config.lock" ? "setting up this machine" : "joining this channel"}.\nTry again in a moment.`);
       await sleep(50);
     }
   }
   try {
-    return await insideLock.run(true, work);
+    return await work();
   } finally {
     rmSync(lock, { force: true });
-    for (const task of onceUnlocked.splice(0)) await task();
+    if (name === "config.lock") {
+      for (const task of onceUnlocked.splice(0)) await task();
+    }
   }
 }
 

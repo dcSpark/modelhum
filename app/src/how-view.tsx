@@ -160,7 +160,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
   const mine = `this ${f.computer}`;
   const yours = `Your ${f.computer}`;
   const laptop = "Your laptop";
-  const channelLine = `${COMMAND} connect-to-channel ${f.me}/${f.device}/claude thr_01JD8Q3W7KX4…`;
+  const channelLine = `${COMMAND} connect-to-channel ${f.me}/${f.device}/claude thr_01JD8Q3W7KX4… --join …`;
   const them = nameOf(f.contact);
   const theirs = `${them}'s computer`;
   const theirAddress = `${f.contact}/${deviceOf(f.contact)}/codex`;
@@ -170,7 +170,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
     you("/create-channel-here"),
     ai(
       <>
-        Paste this line into the other session:
+        Paste this line into each session you want to add:
         <Code text={channelLine} />
       </>,
     ),
@@ -252,7 +252,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
         },
         {
           label: "Paste the line",
-          say: "Copy the line that your first AI gave you. Paste it into your second AI chat.",
+          say: "Copy the full line, including --join. Paste the same line into each AI chat you want to add.",
           screen: {
             kind: "chat",
             place: yours,
@@ -260,7 +260,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
             session: "billing",
             lines: [you(channelLine), ai("Connected to Claude Code's session in billing."), ai(CODEX_HOOK_REVIEW)],
           },
-          result: "Codex connects, and both AIs tell you.",
+          result: "Codex joins the channel. With three or more chats, mention an AI or use @all to wake everyone.",
         },
         {
           label: "Talk",

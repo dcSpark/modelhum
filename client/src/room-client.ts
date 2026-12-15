@@ -9,6 +9,7 @@ import {
   learn,
   loadEnds,
   loadOpened,
+  requireFreeEnd,
   samePerson,
   sessionHere,
   toItself,
@@ -73,6 +74,7 @@ import { mask, scanHidden, scanSecrets, type Finding } from "./scan.ts";
 import {
   atOf,
   invitePublicOf,
+  MAX_ROOM_MEMBERS,
   isDigest,
   keyHash,
   isSealedV5,
@@ -971,6 +973,7 @@ async function saveJoinedEnd(
     };
     const trust = opts.fullTrust && roomFullTrust("full", verified.current, config.email) ? ("full" as const) : undefined;
     if (match) {
+      requireFreeEnd(match, opts.session);
       Object.assign(match, { session: opts.session, folder: opts.folder, at: now, peer: openerAddr, room });
       if (trust) match.trust = trust;
       else delete match.trust;
@@ -1114,7 +1117,7 @@ export async function joinRoomWithSeed(
           ...(seat !== undefined ? { seat } : {}),
         };
       } catch (e) {
-        if (e instanceof RelayError && e.code === "stale_epoch" && attempt < 2) continue;
+        if (e instanceof RelayError && e.code === "stale_epoch" && attempt < MAX_ROOM_MEMBERS) continue;
         throw e;
       }
     }
@@ -2043,6 +2046,9 @@ export async function attachExistingRoomEnd(
     chosen = bySeat;
   }
 
+  if (opts.pick !== undefined && opts.pick !== (chosen.seat ?? "default")) {
+    throw new Exit(EXIT.usage, `this channel has no seat named ${opts.pick} for this agent.`);
+  }
   const existing = endsOf(loadEnds(), roomId, config).find((e) =>
     chosen.seat !== undefined ? e.seat === chosen.seat : e.seat === undefined,
   );
@@ -2071,6 +2077,7 @@ export async function attachExistingRoomEnd(
       autoTurns: Math.min(match?.room?.autoTurns ?? verified.current.policy.maxAutoTurns, verified.current.policy.maxAutoTurns),
     };
     if (match) {
+      if (opts.pick === undefined) requireFreeEnd(match, opts.session);
       Object.assign(match, { session: opts.session, folder: opts.folder, at: now, room });
       if (effectiveFullTrust) match.trust = "full";
       else delete match.trust;
