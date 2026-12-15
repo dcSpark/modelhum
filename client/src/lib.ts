@@ -49,7 +49,7 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["export", "release", "help", "once", "sent", "listen", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes", "full-trust", "fyi", "all", "here", "unless-kept", "local-only"]);
+const BOOLEAN_FLAGS = new Set(["export", "release", "help", "once", "sent", "listen", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes", "pair", "full-trust", "fyi", "all", "here", "unless-kept", "local-only"]);
 export const GLOBAL_FLAGS = { as: "MODELHUM_AGENT", harness: "MODELHUM_HARNESS" } as const;
 
 export function parseArgs(argv: string[]): Args {
@@ -217,10 +217,11 @@ export function deviceName(): string {
   return fitDeviceName(hostname().split(".")[0] ?? "");
 }
 
-export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes", antigravity: "Antigravity" };
+export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes", antigravity: "Antigravity" };
 
 /** The folders that show that a program is on this machine: any one of them. */
 function foldersOf(program: string): string[] {
+  if (program === "gemini") return [];
   if (program === "muse") return [join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "muse")];
   // The Antigravity App, CLI and IDE each keep their own: https://antigravity.google/docs/hooks
   if (program === "antigravity") return ["antigravity", "antigravity-cli", "antigravity-ide"].map((folder) => join(homedir(), ".gemini", folder));
@@ -229,12 +230,7 @@ function foldersOf(program: string): string[] {
 
 export const programsHere = (): string[] => Object.keys(PROGRAMS).filter((program) => foldersOf(program).some((folder) => existsSync(folder)));
 
-/**
- * The program this command runs in, when it can tell: claude inside Claude Code, codex inside
- * Codex, openclaw inside OpenClaw. These three mark the commands they run. Grok, Muse, Hermes
- * and Antigravity are not known to, so a command run from them says so with --harness, or with
- * MODELHUM_HARNESS, which overrides everything here. Hooks pass --harness too.
- */
+/** --harness and MODELHUM_HARNESS take precedence over program markers. */
 export function harness(): string | null {
   const forced = process.env.MODELHUM_HARNESS;
   if (forced !== undefined) return AGENT_NAME.test(forced) && forced !== "none" ? forced : null;
@@ -242,6 +238,8 @@ export function harness(): string | null {
 }
 
 const MARKS: [string, string[]][] = [
+  // Gemini CLI sets GEMINI_CLI in its shell, which may also inherit Codex variables. https://geminicli.com/docs/tools/shell/#environment-variables
+  ["gemini", ["GEMINI_CLI", "GEMINI_SESSION_ID"]],
   ["codex", ["CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SANDBOX"]],
   ["openclaw", ["OPENCLAW_SHELL"]],
   ["claude", ["CLAUDECODE"]],
@@ -268,12 +266,10 @@ export function actingAgent(stored: Stored): string | null {
 export function agentForProgram(stored: Stored, program: string): string | null {
   const names = Object.keys(stored.agents);
   const bound = (name: string) => stored.agents[name]!.for;
-  return (
-    names.find((name) => bound(name) === program) ??
-    names.find((name) => name === program && bound(name) === undefined) ??
-    names.find((name) => bound(name) === undefined && !(name in PROGRAMS)) ??
-    null
-  );
+  const own = names.find((name) => bound(name) === program) ??
+    names.find((name) => name === program && bound(name) === undefined);
+  if (own !== undefined || program === "gemini") return own ?? null;
+  return names.find((name) => bound(name) === undefined && !(name in PROGRAMS)) ?? null;
 }
 
 export function pickAgent(stored: Stored): string {
@@ -392,8 +388,12 @@ const onceUnlocked: (() => Promise<void>)[] = [];
 const REFUSED_LOCK_MS = 2000;
 
 export async function locked<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  return withProcessLock("config.lock", () => insideLock.run(true, work), signal);
+}
+
+export async function withProcessLock<T>(name: "config.lock" | `join-${string}.lock`, work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   mkdirSync(home(), { recursive: true, mode: 0o700 });
-  const lock = join(home(), "config.lock");
+  const lock = join(home(), name);
   let refusedSince: number | null = null;
   for (const deadline = Date.now() + 30_000; ; ) {
     signal?.throwIfAborted();
@@ -415,15 +415,17 @@ export async function locked<T>(work: () => Promise<T>, signal?: AbortSignal): P
         if (!alive(Number(readFileSync(lock, "utf8"))) || Date.now() - statSync(lock).mtimeMs > 120_000) rmSync(lock, { force: true });
       } catch {
       }
-      if (Date.now() > deadline) throw new Exit(EXIT.refused, `another ${COMMAND} command is setting up this machine.\nTry again in a moment.`);
+      if (Date.now() > deadline) throw new Exit(EXIT.refused, `another ${COMMAND} command is ${name === "config.lock" ? "setting up this machine" : "joining this channel"}.\nTry again in a moment.`);
       await sleep(50);
     }
   }
   try {
-    return await insideLock.run(true, work);
+    return await work();
   } finally {
     rmSync(lock, { force: true });
-    for (const task of onceUnlocked.splice(0)) await task();
+    if (name === "config.lock") {
+      for (const task of onceUnlocked.splice(0)) await task();
+    }
   }
 }
 

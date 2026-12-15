@@ -87,7 +87,7 @@ test("each flavor is set up in its own folder, on its own relay, and the setup o
 test("each flavor runs a channel between two sessions on its own relay, and changes nothing of the other's", { skip }, async () => {
   for (const [side, other] of [[production, dev], [dev, production]] as const) {
     await untouched(other, async () => {
-      const created = await side.ok(["create-channel-here"], undefined, claude("left"));
+      const created = await side.ok(["create-channel-here", "--pair"], undefined, claude("left"));
       const [, address, id] = new RegExp(` {2}${side.flavor.command} connect-to-channel (\\S+) (thr_[0-9A-Z]{26}) {2}#`).exec(created)!;
       side.sent.push(messageId(await side.ok(["connect-to-channel", address!, id!], undefined, codex("right"))));
       const there = messageId(await side.ok(["send"], `To Claude Code, through ${side.flavor.app}`, codex("right")));

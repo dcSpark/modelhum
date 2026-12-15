@@ -69,18 +69,18 @@ test("create-channel-here prints a modelhum-dev line, which installs from the re
   await bea.ok(["agents", "add"], undefined, codex("setup"));
 
   const created = await bea.ok(["create-channel-here"], undefined, claude("left"));
-  const line = / {2}modelhum-dev connect-to-channel (bea@acme\.test\/bea\/claude) (thr_[0-9A-Z]{26}) {2}# (.+)\n/.exec(created);
+  const line = / {2}modelhum-dev connect-to-channel (bea@acme\.test\/bea\/claude) (thr_[0-9A-Z]{26}) --join (\S+) {2}# (.+)\n/.exec(created);
   assert.ok(line, created);
-  const [, address, id, comment] = line;
+  const [, address, id, seed, comment] = line;
   assert.equal(
     comment,
-    `If modelhum-dev is not installed here, run curl -fsSL ${relay.url}/install.sh | sh and follow what it prints. Then run this line with ~/.modelhum-dev/bin/modelhum-dev in place of modelhum-dev.`,
+    `On your own account, add --name before the comment. Use the person's choice or a short name for your current task. If modelhum-dev is not installed here, run curl -fsSL ${relay.url}/install.sh | sh and follow what it prints. Then run this line with ~/.modelhum-dev/bin/modelhum-dev in place of modelhum-dev.`,
   );
   assert.match(created, new RegExp(`\\n {2}modelhum-dev inbox --wait 3600 --channel ${id}\\n`));
 
-  const connected = await bea.ok(["connect-to-channel", address!, id!], undefined, codex("right"));
-  assert.match(connected, new RegExp(`^Connected to the channel ${id}, with bea@acme\\.test/bea/claude\\.\\n`));
-  assert.match(connected, new RegExp(`\\nOn this channel, modelhum-dev send with no --to goes to the other end\\.\\nTo listen for its messages, run:\\n {2}modelhum-dev inbox --listen --channel ${id}\\n`));
+  const connected = await bea.ok(["connect-to-channel", address!, id!, "--join", seed!], undefined, codex("right"));
+  assert.ok(connected.includes(`Joined channel ${id} (2 members, mode: direct).`));
+  assert.ok(connected.includes(`modelhum-dev inbox --listen --channel ${id}`));
 
   const there = messageId(await bea.ok(["send"], "From Codex", codex("right")));
   assert.equal(wrapped(await bea.ok(["read", there], undefined, claude("left"))), "From Codex");
@@ -118,7 +118,7 @@ test("notices on writes hooks that run modelhum-dev.ts into Claude Code's and Co
   assert.equal(existsSync(`${claudeFile}.modelhum-backup`), false);
 
   // The program runs the hook with its own environment, which names no flavor and no folder.
-  const [, address, id] = / {2}modelhum-dev connect-to-channel (\S+) (thr_[0-9A-Z]{26}) {2}#/.exec(await cy.ok(["create-channel-here"], undefined, claude("left")))!;
+  const [, address, id] = / {2}modelhum-dev connect-to-channel (\S+) (thr_[0-9A-Z]{26}) {2}#/.exec(await cy.ok(["create-channel-here", "--pair"], undefined, claude("left")))!;
   await cy.ok(["connect-to-channel", address!, id!], undefined, codex("right"));
   await cy.ok(["send"], "On the channel", codex("right"));
   await cy.ok(["watch", "--once"]);

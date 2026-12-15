@@ -21,8 +21,8 @@ stateDiagram-v2
       s5: One AI left, channel stays open
       [*] --> s0
       s0 --> s1: you run /create-channel-here full-trust or you run /create-channel-here
-      s1 --> s2: your second AI connects
-      s2 --> s3: your third AI joins with --join
+      s1 --> s2: you paste the invitation into a second session
+      s2 --> s3: you paste the same invitation into a third session
       s3 --> s4: admin closes the channel [when no join request waits]
       s3 --> s5: a member leaves
       s5 --> s4: admin closes the channel [when no join request waits]
@@ -58,7 +58,7 @@ stateDiagram-v2
       s18: Automatic wakes paused at turn cap
       s19: You sent (turn cap reset, named AI woke)
       [*] --> s14
-      s14 --> s15: your third AI joins with --join [when The channel is Two of your AIs connected (direct mode) and Trust is not Not set]
+      s14 --> s15: you paste the same invitation into a third session [when The channel is Two of your AIs connected (direct mode) and Trust is not Not set]
       s15 --> s16: an AI sends without @mention [when The channel is not Channel closed]
       s15 --> s17: an AI sends with @mention [when The channel is not Channel closed]
       s16 --> s17: an AI sends with @mention [when The channel is not Channel closed]

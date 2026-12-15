@@ -296,6 +296,29 @@ test("types and model parse unified group channels without breaking 1:1 payloads
   assert.equal(messageRoute(m3, channel), "Grok → all (FYI)");
   assert.equal(messageRoute(m4, channel), "Claude Code (FYI)");
 
+  const gemini = side("ana@acme.test", "Ana", "studio", "gemini");
+  const room = {
+    ...parsedGroup.channels[0],
+    address: anaCodex.address,
+    agent: "codex",
+    members: [
+      { address: anaCodex.address, role: "admin", localName: "planner" },
+      { address: anaCodex.address, role: "member", seat: "s2", localName: "reviewer" },
+      { address: gemini.address, role: "member", localName: "tests" },
+    ],
+  };
+  const named = parse(channelsListed, JSON.stringify({
+    ...parsedGroup,
+    channels: [{ ...room, role: "joined", seat: "s2", session: "Review" }, { ...room, session: "Plan" }],
+  }));
+  const team = findChannel(channelList(named.channels, [], programs, now), groupId)!;
+  assert.equal(channelNames(team), "Codex @planner, Codex @reviewer +1");
+  assert.equal(channelTitle(team), "Plan");
+  assert.equal(messageRoute({ ...m2, fromSeat: "s2", mentions: [anaCodex.address + "#"] }, team), "Codex @reviewer → @planner");
+  assert.equal(messageRoute({ ...m2, mentions: [anaCodex.address + "#s2"] }, team), "Codex @planner → @reviewer");
+  assert.equal(messageRoute({ ...m2, mentions: [anaCodex.address] }, team), "Codex @planner → @studio/codex");
+  assert.equal(messageRoute({ ...m2, from: gemini, mentions: ["all"] }, team), "Gemini CLI @tests → all");
+
   for (const kind of ["handoff", "control"] as const) {
     const parsed = parse(
       conversationDetail,
@@ -389,6 +412,43 @@ test("types and model parse unified group channels without breaking 1:1 payloads
   assert.equal(parseInviteLine(`Created an invite.\n\nTo connect another AI session, paste this line:\n  ${line}\n`), line);
 });
 
+test("an open invitation shows only the opener until another session joins", { skip: onlyWithPictures, timeout: 60_000 }, async () => {
+  const who = machine("invitation");
+  const opener = codex("inviter");
+  await who.ok(["setup", "--email", "invitation@acme.test", "--name", "invitation"], undefined, opener);
+  await who.ok(["agents", "add"], undefined, claude("setup"));
+  mkdirSync(join(who.userHome, ".codex"), { recursive: true });
+  writeFileSync(join(who.userHome, ".codex", "session_index.jsonl"), JSON.stringify({ id: "inviter", thread_name: "Billing migration" }) + "\n");
+  const created = await who.ok(["create-channel-here"], undefined, opener);
+  const [, address, id, seed] = JOIN_LINE.exec(created)!;
+
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).page(environment(who), "channels", ["show"]), { width: 940, height: 620 });
+  try {
+    await eventually(() => page.run<boolean>(`document.documentElement?.dataset.ready === "1" && !!document.querySelector(".channel-row")`), "open invitation");
+    const row = await page.run<string>(`document.querySelector(".channel-row").innerText`);
+    assert.equal(await page.run(`document.querySelector(".channel-title").innerText`), "Open invitation", row);
+    assert.match(row, /Codex/);
+    assert.doesNotMatch(row, /Claude Code|Billing migration|↔/);
+    assert.equal(await page.run(`document.querySelector(".conversation-heading h2").innerText`), "Open invitation");
+    await saveShot(page, "open-invitation");
+
+    const project = join(who.userHome, ".claude", "projects", "billing");
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(project, "review.jsonl"), JSON.stringify({ type: "custom-title", customTitle: "Invoice tests" }) + "\n");
+    await who.ok(["connect-to-channel", address!, id!, "--join", seed!], undefined, claude("review"));
+    await page.run(`location.reload()`);
+    await eventually(() => page.run<boolean>(`document.querySelector(".channel-row")?.innerText.includes("Claude Code @invoice-tests")`).catch(() => false), "the actual joining session");
+    assert.equal(await page.run(`document.querySelector(".channel-title").innerText`), "Billing migration");
+    assert.match(await page.run<string>(`document.querySelector(".conversation-heading").innerText`), /Codex ↔ Claude Code @invoice-tests/);
+    await saveShot(page, "joined-invitation");
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
+});
+
 test("unified group channel renders members, mode, mentions, invite, approve/decline, and leave end-to-end in headless Chrome", { skip: onlyWithPictures, timeout: 60_000 }, async () => {
   const ana = machine("ana-grp");
   const bob = machine("bob-grp");
@@ -410,7 +470,7 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
   const b1 = claude("grp-bob");
   const c1 = claude("grp-cara");
 
-  const created = await ana.ok(["create-channel-here", "--full-trust"], undefined, a1);
+  const created = await ana.ok(["create-channel-here", "--pair", "--full-trust"], undefined, a1);
   const connectMatch = CONNECT_LINE.exec(created);
   assert.ok(connectMatch, created);
   const [, openerAddr, channel] = connectMatch;
@@ -423,8 +483,8 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
   const joinMatch = JOIN_LINE.exec(invited);
   assert.ok(joinMatch, invited);
   const [, invAddr, , seed] = joinMatch;
-  await ana.ok(["connect-to-channel", invAddr!, channel!, "--join", seed!, "--full-trust"], undefined, a3);
-  await ana.ok(["send", "--channel", channel!], "@claude @grok Checking in after promotion!", a2);
+  await ana.ok(["connect-to-channel", invAddr!, channel!, "--join", seed!, "--full-trust", "--name", "reviewer"], undefined, a3);
+  await ana.ok(["send", "--channel", channel!], "@claude @reviewer Checking in after promotion!", a2);
   await ana.ok(["send", "--channel", channel!, "--fyi", "--mention", "all"], "Build finished cleanly", a3);
 
   await bob.ok(["connect-to-channel", invAddr!, channel!, "--join", seed!], undefined, b1);
@@ -486,8 +546,9 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
     assert.match(initial.detailText, /Auto-turn limit\s+8 turns/);
     assert.match(initial.detailText, /admin/);
     assert.match(initial.detailText, /member/);
-    assert.ok(initial.middleCuts.some((t) => t.startsWith("Codex → @claude, @grok")), JSON.stringify(initial.middleCuts));
-    assert.ok(initial.middleCuts.some((t) => t.startsWith("Grok → all (FYI)")), JSON.stringify(initial.middleCuts));
+    assert.match(initial.detailText, /Grok @reviewer/);
+    assert.ok(initial.middleCuts.some((t) => t.startsWith("Codex → @claude, @reviewer")), JSON.stringify(initial.middleCuts));
+    assert.ok(initial.middleCuts.some((t) => t.startsWith("Grok @reviewer → all (FYI)")), JSON.stringify(initial.middleCuts));
     assert.ok(initial.middleCuts.some((t) => t.startsWith("Claude Code → Codex")), JSON.stringify(initial.middleCuts));
     assert.ok(initial.middleCuts.includes("bob@partner.test/bob-grp/claude"), JSON.stringify(initial.middleCuts));
     assert.ok(initial.middleCuts.includes("cara@other.test/cara-grp/claude"), JSON.stringify(initial.middleCuts));
@@ -618,7 +679,7 @@ test("Channels keeps two sessions of the same AI distinct in closed history", { 
   const first = claude("planning");
   const second = claude("review");
   await who.ok(["setup", "--email", "history@acme.test", "--agent", "claude"]);
-  const opened = await who.ok(["create-channel-here", "--full-trust"], undefined, first);
+  const opened = await who.ok(["create-channel-here", "--pair", "--full-trust"], undefined, first);
   const [, address, id] = CONNECT_LINE.exec(opened)!;
   await who.ok(["connect-to-channel", address!, id!, "--full-trust"], undefined, second);
   await who.ok(["send", "--title", "\u2800"], "Starting the review", first);
@@ -698,7 +759,7 @@ test("Inviting another AI keeps both sessions of the original AI identifiable", 
   const first = claude("first");
   const second = claude("second");
   await who.ok(["setup", "--email", "sessions@acme.test", "--agent", "claude"]);
-  const [, address, id] = CONNECT_LINE.exec(await who.ok(["create-channel-here"], undefined, first))!;
+  const [, address, id] = CONNECT_LINE.exec(await who.ok(["create-channel-here", "--pair"], undefined, first))!;
   await who.ok(["connect-to-channel", address!, id!], undefined, second);
   await who.ok(["channel", "invite", id!], undefined, first);
   await who.ok(["send", "--channel", id!], "Planning", first);
