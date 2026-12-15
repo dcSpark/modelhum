@@ -69,6 +69,8 @@ test("provider errors trigger an alert, but quoted errors and connection failure
   const ordinary = [
     "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)",
     "The example says " + claudeBlock,
+    "Sonnet 4.6 can't help with this. Start a new session to continue.",
+    "API Error: Opus 4.7 can't help with this.",
     JSON.stringify({ type: "event_msg", payload: { type: "agent_message", message: codexBlock } }),
     JSON.stringify({ type: "event_msg", payload: { type: "task_complete", last_agent_message: codexBlock, error: null } }),
     JSON.stringify({ type: "assistant", message: { stop_reason: "end_turn", content: [{ type: "text", text: claudeBlock }] } }),
@@ -92,6 +94,35 @@ for (const [name, format, line] of [
     const result = await host.ok(["inbox", "--channel", channel], undefined, claude);
     assert.match(result, /Codex could not show its response.*\nThe session needs authentication/);
     assert.doesNotMatch(result, /policy|hardware keys|Example/);
+  });
+}
+
+for (const [name, program, output] of [
+  ["sonnet", "claude", "API Error: Sonnet 4.6 can't help with this. Start a new session to continue."],
+  ["opus", "claude", "API Error: Opus 4.7 can't help with this. Start a new session to continue."],
+  ["fable", "claude", "API Error: Fable 5's safeguards flagged this message (link omitted)."],
+  ["cyber", "codex", `ERROR: ${codexBlock}\nERROR: ${codexBlock}`],
+] as const) {
+  test(`headless ${name} refusal takes precedence over process exit and alerts once`, { skip }, async () => {
+    const host = machine(name);
+    const parent = program === "claude" ? codex : claude;
+    await host.ok(["setup", "--email", `${name}@acme.test`, "--agent", program === "claude" ? "codex" : "claude"]);
+    await host.ok(["agents", "add", program]);
+    const bin = mkdtempSync(join(relay.root, "programs-"));
+    writeFileSync(join(bin, program), `#!/bin/sh
+cat ${program === "codex" ? ">&2" : ""} <<'REFUSAL'
+${output}
+REFUSAL
+exit 1
+`, { mode: 0o755 });
+    const result = await host.ok(["start-session-on-device", "--here", "--program", program], undefined, {
+      ...parent, PATH: `${bin}:/usr/bin:/bin`,
+    });
+    const inbox = () => host.ok(["inbox", "--channel", threadId(result)], undefined, parent);
+    const alert = await host.ok(["inbox", "--wait", "5", "--channel", threadId(result)], undefined, parent);
+    assert.equal(alert.match(/logged a policy restriction/g)?.length, 1, alert);
+    assert.doesNotMatch(alert, /exited|can't help|safeguards flagged|possible cybersecurity risk/);
+    assert.doesNotMatch(await inbox(), /session alert/);
   });
 }
 

@@ -30,13 +30,14 @@ const POLICY_MESSAGE = /^(?:your |this |the )?(?:request|prompt|message|session|
 const POLICY_CODE = /^(?:content_policy_violation|cyber_policy_violation|safety_policy_violation)\b/i;
 
 const CLAUDE_BLOCK = /^(?:.*\bapi_error \(success\): )?API Error: [\w. -]{1,60}['’]s safeguards flagged this message\b/i;
+const CLAUDE_REFUSAL = /^API Error: [\w. -]{1,60} can['’]t help with this\. Start a new session to continue\.$/i;
 const AUTH_REQUIRED = /^(?:you['’]re approved for [\w -]{1,64}, but )?this response cannot be shown as this session was not authenticated\b/i;
 const CODEX_BLOCK = /^This content was flagged for possible cybersecurity risk\b/i;
 
 function restrictionMessage(text: unknown): Restriction | undefined {
   if (typeof text !== "string") return;
   const line = text.trim().replace(/^\d{4}-\d\d-\d\dT\S+ ERROR\b\s*/i, "");
-  if (CLAUDE_BLOCK.test(line)) return "policy";
+  if (CLAUDE_BLOCK.test(line) || CLAUDE_REFUSAL.test(line)) return "policy";
   const message = line.replace(/^(?:api error:|error:|(?:.*:run_turn\{[^}]*\}: )?turn error:)\s*/i, "");
   if (AUTH_REQUIRED.test(message)) return "authentication";
   if (CODEX_BLOCK.test(message) || POLICY_MESSAGE.test(message) || POLICY_CODE.test(message)) return "policy";
