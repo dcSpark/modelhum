@@ -705,15 +705,32 @@ test("max-size 20-member v5 message passes Node HTTP server room request limit",
   assert.equal(res.seq, finalBody.epoch + 1);
 });
 
-test("a room has no daily cap on messages", async () => {
+test("a group send shares its daily count with direct sends by every agent of the account", async () => {
   const [ana, bob] = [await makeAccount("ana-many"), await makeAccount("bob-many")];
   const room = newId("thr", now());
   const members = [asMember(ana, "admin"), asMember(bob, "member")];
   const { epoch } = await createRoomAndAdd(room, ana, [asMember(bob, "member")], { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" });
-  for (let i = 0; i < 250; i++) {
-    const { envelope, sealed } = buildMessage(ana, room, epoch, members, `m${i}`);
-    await ok("POST", `/v1/rooms/${room}/messages`, ana.token, { envelope, sealed });
-  }
+  const other = await addAgentTo(ana, "other", "second");
+  const path = `/v1/rooms/${room}/messages`;
+  const post = (body: string) => {
+    const { envelope, sealed } = buildMessage(ana, room, epoch, members, body);
+    return { envelope, sealed };
+  };
+  const first = post("first");
+  await ok("POST", path, ana.token, first);
+  const direct = () => {
+    const envelope = { from: other.address, to: ana.address, toBox: keyHash(ana.keys.box.public), thread: newId("thr"), id: newId("msg"), re: null, at: atOf(now()) };
+    return req("POST", "/v1/messages", other.token, { envelope, sealed: sealMessage({ title: "", body: "direct" }, envelope, other.keys, ana.keys.box.public, "dev") });
+  };
+  assert.equal((await direct()).status, 201);
+  for (let i = 2; i < 99; i++) await ok("POST", path, ana.token, post(`m${i}`));
+  const results = await Promise.all([direct(), req("POST", path, ana.token, post("race"))]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [201, 429]);
+  await ok("POST", path, ana.token, first);
+  assert.equal((await req("POST", path, ana.token, post("over"))).status, 429);
+  assert.equal((await direct()).status, 429);
+  clockOffset += DAY;
+  await ok("POST", path, ana.token, post("next day"));
 });
 
 test("a room has no cap on active invites", async () => {

@@ -96,7 +96,7 @@ function texts(): { where: string; text: string }[] {
 
 // The labels that seal.ts signs and hashes under. They name the protocol, not the command, and
 // are the same in both flavors.
-const SIGNED_LABEL = /^modelhum (?:key code|address|message key|message) v\d/;
+const SIGNED_LABEL = /^modelhum (?:key code|address|message key|message|file) v\d/;
 
 test("no text of the client or of the app's window names the command modelhum or the folder .modelhum directly: each names the flavor's", () => {
   const all = texts();

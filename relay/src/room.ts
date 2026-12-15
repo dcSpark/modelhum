@@ -1,5 +1,5 @@
 import {
-  base64urlBytes, canonicalJson, DAY, HttpError, internalError, json, KEY_BYTES, keyHash, LIMITS, parseAddress, parseRoomRoute, pathOf, readJson, replyOf,
+  base64urlBytes, canonicalJson, dailyLimit, DAY, HttpError, internalError, json, KEY_BYTES, keyHash, LIMITS, parseAddress, parseRoomRoute, pathOf, readJson, replyOf,
   ROOM_JOIN_ID, roomEnvelopeIn, sealedV5In, sha256Base64Url, signedRoomInviteIn, signedRoomJoinRequestIn, signedRoomMembershipIn,
   signatureHolds,
   type AccountId, type Mailboxes, type Room, type RoomCaller, type RoomDirectory, type RoomEnvelope, type RoomEventWire, type RoomJoinView,
@@ -945,9 +945,7 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
       throw new HttpError(409, "address_changed", `this agent's full address is ${caller.address}`);
     }
 
-    const t = now();
-
-    const committed = sql.tx(() => {
+    function commit(reserved: boolean) {
       const row = requireRoom(roomId);
       assertNotClosed(row);
       const current = JSON.parse(row.current_json) as SignedRoomMembershipWire;
@@ -963,6 +961,7 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
         const stored = JSON.parse(existing.payload_json) as { envelope: RoomEnvelope; sealed: SealedV5 };
         if (stored.sealed.signature === sealed.signature && stored.envelope.fromSign === envelope.fromSign) {
           return {
+            duplicate: true,
             seq: existing.seq,
             epoch: existing.epoch,
             at: existing.created_at,
@@ -986,6 +985,8 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
         }
       }
 
+      if (!reserved) return null;
+      const t = now();
       const seq = row.last_seq + 1;
       sql.run(
         `INSERT INTO room_events (room, seq, kind, epoch, msg_id, actor_sign, payload_json, created_at)
@@ -998,6 +999,7 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
 
       return {
         seq,
+        duplicate: false,
         epoch: row.epoch,
         at: t,
         closesAt: row.closes_at,
@@ -1005,7 +1007,19 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
         members: current.body.members,
         waiting: waitingSummary(roomId),
       };
-    });
+    }
+
+    let committed = commit(false);
+    if (!committed) {
+      const mailbox = mailboxes.of(caller.account);
+      const day = await mailbox.reserve("messages", caller.agent);
+      if (day === null) throw dailyLimit("messages");
+      try {
+        committed = sql.tx(() => commit(true)!);
+      } finally {
+        if (!committed || committed.duplicate) await mailbox.refund("messages", day);
+      }
+    }
 
     const memberEmails = new Set(committed.members.map((m) => emailOfAddress(m.address)));
     await wakeAccounts(

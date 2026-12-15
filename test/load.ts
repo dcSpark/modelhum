@@ -4,7 +4,7 @@ import http from "node:http";
 import http2 from "node:http2";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { KEY_BYTES, keyHash, SEALED_BYTES } from "../relay/src/core.ts";
+import { KEY_BYTES, keyHash, LIMITS, SEALED_BYTES } from "../relay/src/core.ts";
 
 export type Mode = "healthz" | "unknown-token" | "send" | "cycle";
 
@@ -83,7 +83,7 @@ export function keysBody(): { box: string; json: string } {
 
 let refusedStreams = 0;
 const REQUEST_TIMEOUT_MS = 30_000;
-const SENDS_PER_ACCOUNT = 200;
+const SENDS_PER_ACCOUNT = LIMITS.perDay.messages;
 
 function client(base: URL): { call: Call; close: () => void } {
   if (base.protocol !== "https:") {

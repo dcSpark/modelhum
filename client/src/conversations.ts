@@ -81,6 +81,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { connectLine, endsOf, fullTrust, heard, learn, loadEnds, offerLine, toItself, updateEnds, withInstallHint } from "./channels.ts";
+import { withFileNotice } from "./files.ts";
 import { listInbox } from "./inbox.ts";
 import { MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
 import { api, Exit, EXIT, flag, fullAddress, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, RelayError, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
@@ -220,7 +221,7 @@ function entryOf(one: Known, opened: Opened, boxes: Set<string>): Entry {
     state: info.state,
     encrypted: opened.do !== "show plain",
     title: opened.do === "hold" ? null : opened.content.title,
-    body: opened.do === "hold" ? null : opened.content.body,
+    body: opened.do === "hold" ? null : withFileNotice(opened.content),
     client: opened.do === "show" ? opened.client : null,
     held: opened.do === "hold" ? whyHeld(opened) : null,
     unread: one.reader !== undefined && info.state !== "read",
@@ -464,7 +465,7 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
         try {
           const payload = openRoomMessage(sealed, envelope, sender.sign, opener.config.keys.box);
           title = payload.title;
-          body = payload.body;
+          body = withFileNotice(payload);
           client = payload.client;
           mentions = payload.mentions;
           kind = payload.kind;

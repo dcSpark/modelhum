@@ -17,6 +17,7 @@ const FILES = [
   "account-header",
   "analytics",
   "client",
+  "files",
   "inbox-watch",
   "mcp",
   "notice-config-timeout",

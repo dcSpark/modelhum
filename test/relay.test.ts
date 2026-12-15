@@ -575,8 +575,8 @@ test("the Node relay retries a failed retention sweep and stops scheduling on cl
   assert.equal(cleanup.mock.callCount(), 2);
 });
 
-test("limits: size and shape, and no daily cap on messages", async () => {
-  const { call, pair } = start();
+test("limits: message size, shape, and 100 accepted sends per UTC day", async () => {
+  const { call, pair, tick, now } = start();
   const { ana } = await pair();
   const send = (message: Partial<Message>) => sendSealed(call, ana, { to: "bob@acme.test", body: "x", ...message });
   for (const body of ["x".repeat(LIMITS.bodyBytes), "\n".repeat(LIMITS.bodyBytes), '"'.repeat(LIMITS.bodyBytes)]) {
@@ -620,7 +620,14 @@ test("limits: size and shape, and no daily cap on messages", async () => {
   const again = await post(sealed);
   assert.deepEqual([again.status, again.body.error], [409, "duplicate"], "and no other message gets it");
 
-  for (let i = 0; i < 250; i++) assert.equal((await send({ body: `m${i}` })).status, 201, `message ${i} of the day`);
+  const sent = (await call("GET", "/v1/sent", { token: ana })).body.messages.length;
+  for (let i = sent; i < 99; i++) assert.equal((await send({ body: `m${i}` })).status, 201);
+  const last = await Promise.all([send({}), send({})]);
+  assert.deepEqual(last.map((r) => r.status).sort(), [201, 429]);
+  tick(86_400_000 - now() % 86_400_000 - 1);
+  assert.equal((await send({})).status, 429);
+  tick(1);
+  assert.equal((await send({})).status, 201);
 });
 
 test("limits: a request over the size limit is refused before the relay has taken all of it", async () => {

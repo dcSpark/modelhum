@@ -3,6 +3,7 @@ import {
   sendIn, signedRoomMembershipIn, SOCKET_PATH, THREAD_ID, unknownToken,
   type AccountId, type Directory, type Mailbox, type Outgoing, type Reply, type RoomCaller, type Rooms,
 } from "./core.ts";
+import { FILE_PATH, type FileStorage } from "./files.ts";
 
 export interface Edge {
   handle(request: Request, from?: string): Promise<Response>;
@@ -10,7 +11,7 @@ export interface Edge {
   watch(request: Request): Promise<Response>;
 }
 
-type AgentMailbox = Pick<Mailbox, "handle" | "knows" | "callerOf" | "send" | "watch">;
+type AgentMailbox = Pick<Mailbox, "reserve" | "refund" | "handle" | "knows" | "callerOf" | "send" | "watch">;
 
 export interface AgentMailboxes {
   of(account: AccountId): AgentMailbox;
@@ -38,7 +39,7 @@ const unknownTokenResponse = () => {
   return json(reply.status, reply.body);
 };
 
-export function createEdge(directory: Directory, mailboxes: AgentMailboxes, rooms?: Rooms): Edge {
+export function createEdge(directory: Directory, mailboxes: AgentMailboxes, rooms?: Rooms, files?: FileStorage): Edge {
   const accounts = new Map<string, AccountId>();
   const remember = (tokenHash: string, account: AccountId) => {
     accounts.delete(tokenHash);
@@ -107,17 +108,18 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes, room
     }
   };
 
-  async function toRoom(request: Request, path: string, tokenHash: string): Promise<Response> {
-    if (!rooms) throw new HttpError(404, "not_found");
-    const caller = await inMailbox<RoomCaller | null>(
+  function callerFor(request: Request, tokenHash: string) {
+    return inMailbox<RoomCaller | null>(
       tokenHash,
       namedAccount(request),
       (mailbox) => mailbox.callerOf(tokenHash),
       (found) => found === null,
       () => null,
     );
-    if (caller === null) return unknownTokenResponse();
+  }
 
+  async function toRoom(request: Request, path: string, caller: RoomCaller): Promise<Response> {
+    if (!rooms) throw new HttpError(404, "not_found");
     if (request.method === "POST" && path === "/v1/rooms") {
       const body = await readJson(request, LIMITS.roomRequestBytes);
       const roomId = signedRoomMembershipIn(body.membership).body.room;
@@ -135,12 +137,18 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes, room
       answered(async () => {
         const path = pathOf(new URL(request.url));
         if (path === SOCKET_PATH) throw notAWebSocket();
-        if (ROOM_ROUTES.test(`${request.method} ${path}`)) {
+        if (path === FILE_PATH || ROOM_ROUTES.test(`${request.method} ${path}`)) {
           const bearer = bearerOf(request);
           checkProtocol(request, bearer);
           const tokenHash = await agentHashOf(bearer);
           if (tokenHash === null) throw noToken();
-          return toRoom(request, path, tokenHash);
+          const caller = await callerFor(request, tokenHash);
+          if (caller === null) return unknownTokenResponse();
+          if (path !== FILE_PATH) return toRoom(request, path, caller);
+          if (!files) throw new HttpError(501, "files_unavailable");
+          if (request.method === "POST") return files.upload(request, mailboxes.of(caller.account), caller.agent);
+          if (request.method === "GET") return files.download(request);
+          throw new HttpError(405, "method_not_allowed");
         }
         const by = askedBy(request.method, path);
         if (by === null) return directory.handle(request, from);

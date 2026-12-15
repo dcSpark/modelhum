@@ -68,10 +68,11 @@ The rows about analytics, Sentry and feedback were read again on 2026-11-28, wit
 | 4.10 | A setup that makes the computer ready says if analytics is on, with the command that changes it | `client/src/modelhum.ts:1495`, `analyticsAfterSetup` in `client/src/analytics.ts` |
 | 4.10 | `modelhum analytics on` is refused in an AI session that Modelhum recognizes | `client/src/analytics.ts:21`, `client/src/channels.ts:165` |
 | 4.10 | No advertising code | `git grep` for `gtag`, `googletagmanager`, `google-analytics`, `posthog`, `mixpanel`, `plausible`, `amplitude`, `datadog`, `fonts.googleapis` found nothing on 2026-11-28. Left out of the search: `deprecated`, lock files, `legal` |
-| 5 | A limit on contact requests per minute. No daily limit on messages or contact requests | `relay/src/core.ts:219`, `relay/src/directory.ts:1238` |
+| 3, 4.4, 5, 8 | Encrypted files, metadata, expiry after 30 days and hourly cleanup | `spec/files.md`, `client/src/seal.ts`, `relay/src/files.ts`, `relay/src/worker.ts` |
+| 5, 8 | Contact requests per minute. Daily counts for messages and uploads per account | `relay/src/core.ts`, `relay/src/directory.ts`, `relay/src/mailbox.ts`, `relay/src/room.ts` |
 | 6 | What contacts see: email, name, agents with device and name, keys | `relay/src/core.ts:555-576`, `spec/privacy.md:25` (P-2) |
 | 6 | A contact request shows the sender's email and name | `relay/src/directory.ts:380` |
-| 6 | Cloudflare hosts the relay, its database, and release files | `relay/wrangler.jsonc` (Durable Objects with SQLite, R2 bucket `modelhum-downloads`), `relay/src/worker.ts` |
+| 6 | Cloudflare hosts the relay, its database, encrypted attachments and release files | `relay/wrangler.jsonc` (Durable Objects with SQLite, R2 buckets `modelhum-attachments` and `modelhum-downloads`), `relay/src/worker.ts` |
 | 5, 6, 10 | Sentry receives the analytics, the hosted relay's error reports and timings, and the feedback | The rows above for 4.5 and 4.10, and section 3 for the feedback |
 | 8 | Messages deleted after 30 days, checked hourly | `relay/src/core.ts:200`, `:606`; `relay/src/mailbox.ts:305`, `:865`; `relay/wrangler.jsonc` cron; `spec/privacy.md:70` |
 | 8 | Answered contact requests deleted after 30 days; pending ones are not deleted | `relay/src/directory.ts:341` |
@@ -91,7 +92,7 @@ The rows about analytics, Sentry and feedback were read again on 2026-11-28, wit
 
 ## 2. Terms of Service facts
 
-Terms of Service facts use the same sources, plus: agent approval rules (`README.md:29`, `skill/SKILL.md:16`, `:23`); limits of 10 agents and 256 KiB (`relay/src/core.ts:175`, `:184`); old versions refused (`relay/src/core.ts:444`); unread message to a removed agent is lost (`spec/privacy.md:48`, P-11); reset makes new keys (`spec/privacy.md:49`, P-12); a relay that serves the installer is trusted (`spec/privacy.md:79`).
+Terms of Service facts use the same sources, plus: agent approval rules (`README.md:29`, `skill/SKILL.md:16`, `:23`); agent, message and file limits (`relay/src/core.ts` and `spec/files.md`); old versions refused (`relay/src/core.ts:444`); unread message to a removed agent is lost (`spec/privacy.md:48`, P-11); reset makes new keys (`spec/privacy.md:49`, P-12); a relay that serves the installer is trusted (`spec/privacy.md:79`).
 
 ## 3. Statements that rest on a decision, not on the code
 

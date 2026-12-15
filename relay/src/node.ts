@@ -6,6 +6,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { CLEANUP_INTERVAL_MS, LIMITS, pathOf, SOCKET_PATH, type RelayOptions, type Sql, type SqlValue } from "./core.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
 import { createEdge, type Edge } from "./edge.ts";
+import { FILE_PATH, fileStorage } from "./files.ts";
 import { latestKey } from "./flavor.ts";
 import { createParts, type Parts } from "./parts.ts";
 import { answerUpgrade, handshakeKey } from "./websocket.ts";
@@ -62,7 +63,15 @@ export type LocalRelay = Edge & Pick<Parts, "cleanup" | "waiting" | "watchers">;
 
 export function localRelay(options: RelayOptions): LocalRelay {
   const parts = createParts(options);
-  return { ...createEdge(parts.directory, parts.mailboxes, parts.rooms), cleanup: parts.cleanup, waiting: parts.waiting, watchers: parts.watchers };
+  const files = options.attachments && fileStorage(options.attachments, options.flavor, options.now);
+  return {
+    ...createEdge(parts.directory, parts.mailboxes, parts.rooms, files),
+    async cleanup() {
+      await Promise.all([parts.cleanup(), files?.cleanup()]);
+    },
+    waiting: parts.waiting,
+    watchers: parts.watchers,
+  };
 }
 
 function requestOf(req: IncomingMessage, init: { body?: Uint8Array<ArrayBuffer>; signal?: AbortSignal } = {}): Request {
@@ -81,7 +90,8 @@ export function serve(options: RelayOptions, files?: FileStore): { server: Serve
     const gone = new AbortController();
     res.on("close", () => gone.abort());
     try {
-      const maxBytes = (req.url ?? "").startsWith("/v1/rooms") ? LIMITS.roomRequestBytes : LIMITS.requestBytes;
+      const maxBytes = req.url === FILE_PATH ? LIMITS.sealedFileBytes
+        : (req.url ?? "").startsWith("/v1/rooms") ? LIMITS.roomRequestBytes : LIMITS.requestBytes;
       const chunks: Buffer[] = [];
       let size = 0;
       for await (const chunk of req) {

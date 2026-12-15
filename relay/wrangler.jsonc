@@ -44,7 +44,10 @@
       "enabled": true
     }
   },
-  "r2_buckets": [{ "binding": "DOWNLOADS", "bucket_name": "modelhum-downloads" }],
+  "r2_buckets": [
+    { "binding": "DOWNLOADS", "bucket_name": "modelhum-downloads" },
+    { "binding": "ATTACHMENTS", "bucket_name": "modelhum-attachments" }
+  ],
   "rules": [{ "type": "Text", "globs": ["**/*.sh", "**/*.ps1", "**/*.md"], "fallthrough": true }],
   "vars": {}
 }

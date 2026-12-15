@@ -77,6 +77,8 @@ Do these steps before the first build of Modelhum Dev, which the first push to m
 
 ### Cloudflare
 
+Before the first deployment with file support, create the private R2 bucket `modelhum-attachments` in the Workers account. Keep public access disabled. Add a 30-day lifecycle rule for the prefix `files-v1/` as a backup to hourly cleanup. The `ATTACHMENTS` binding is separate from `DOWNLOADS`. Production and Dev use different prefixes in the private bucket.
+
 - Do not make a DNS record for `relay-dev.modelhum.com`. The deploy makes the Worker `modelhum-relay-dev` and the custom domain `relay-dev.modelhum.com`, in the zone `modelhum.com`, as it does for production's relay. A record with that name can stop the deploy.
 - The deploy uses the API token in `CLOUDFLARE_API_TOKEN`, with the permissions that the deploy of production's relay uses.
 - After the first deploy, make sure that `https://relay-dev.modelhum.com/healthz` answers. `relay-dev.modelhum.com` is one level under `modelhum.com`, so Cloudflare's Universal SSL covers it.

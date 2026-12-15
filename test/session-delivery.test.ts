@@ -65,14 +65,20 @@ test("channels and their session visibility follow a local agent rename", async 
   assert.match(await m.ok(["send"], "Back to its new address", right), /to names@example\.test\/names\/reviewer on the channel/);
 });
 
+let ledgerTime = Date.now();
+const ledger = relayAndMachines({ now: () => ledgerTime });
+
 test("on a self-channel the sender of more than 100 messages still sees none of its own", async () => {
-  const m = machine("ledger");
+  const m = ledger.machine("ledger");
   await m.ok(["setup", "--email", "ledger@example.test"], undefined, left);
   const opened = await m.ok(["send", "--to", "claude"], "Message 0", left);
   const [address, channel] = line(opened);
   await m.ok(["connect-to-channel", address, channel], undefined, other);
   const first = messageId(opened);
-  for (let i = 1; i <= 100; i++) await m.ok(["send"], "Message " + i, left);
+  for (let i = 1; i < 100; i++) await m.ok(["send"], "Message " + i, left);
+  assert.match((await m.run(["send"], "One more", left)).stderr, /too_many_messages/);
+  ledgerTime += 86_400_000;
+  await m.ok(["send"], "First message of the next day", left);
   assert.equal((await m.run(["read", first], undefined, left)).code, 3);
   assert.match(await m.ok(["inbox"], undefined, other), new RegExp(first));
 });

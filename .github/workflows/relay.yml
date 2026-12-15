@@ -10,6 +10,7 @@ on:
     paths:
       - relay/**
       - test/client.test.ts
+      - test/files.test.ts
       - test/harness.ts
       - test/lying-relay.ts
       - install.sh

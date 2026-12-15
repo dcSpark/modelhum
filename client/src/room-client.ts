@@ -16,6 +16,7 @@ import {
   type ChannelEnd,
   type RoomState,
 } from "./channels.ts";
+import type { Upload } from "./files.ts";
 import { listInbox } from "./inbox.ts";
 import { currentPins, decided, keysAt, THREAD_ID } from "./keys.ts";
 import {
@@ -196,6 +197,7 @@ export interface PendingRoomJoin {
 }
 
 export interface RoomDraft {
+  upload?: Upload;
   title: string;
   body: string;
   allowed: Set<string>;
@@ -1485,6 +1487,7 @@ export async function sendRoomMessage(
       kind: draft.kind,
       title: draft.title,
       body: draft.body,
+      file: await draft.upload?.(),
       mentions,
       ...(fromSeat !== undefined ? { fromSeat } : {}),
       ...(draft.human ? { human: true } : {}),
@@ -1558,7 +1561,10 @@ export async function sendRoomMessage(
         ...(resolvedNext !== undefined ? { next: resolvedNext } : {}),
       };
     } catch (e) {
-      if (e instanceof RelayError && e.code === "stale_epoch" && attempt < 2) continue;
+      if (e instanceof RelayError && e.code === "stale_epoch" && attempt < 2) {
+        if (draft.upload) throw new Exit(EXIT.refused, "the group changed during the upload.\nNo message was sent.\nCheck the group members before you send the file again.");
+        continue;
+      }
       throw e;
     }
   }

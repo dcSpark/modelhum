@@ -236,9 +236,59 @@ export function newId(prefix: "msg" | "thr" | "rjn", ms = Date.now()): string {
 /** When an id from newId was made, by its maker's clock. */
 export const idTime = (id: string): number => [...id.slice(4, 14)].reduce((t, c) => t * 32 + CROCKFORD.indexOf(c), 0);
 
+export const FILE_BYTES = 1024 * 1024;
+export const paddedFileBytes = (bytes: number) => Math.max(1, Math.ceil(bytes / 4096)) * 4096;
+
+export interface Attachment {
+  v: 1;
+  name: string;
+  bytes: number;
+  key: string;
+  digest: string;
+  token: string;
+  expires: number;
+}
+
+export function validFilename(name: unknown): name is string {
+  return typeof name === "string" && name.trim() !== "" && name !== "." && name !== ".." &&
+    Buffer.byteLength(name) <= 255 && !/[\\/\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name);
+}
+
+function attachmentOf(value: unknown): Attachment {
+  const a = value as Partial<Attachment> | null;
+  if (a?.v !== 1 || !validFilename(a.name) ||
+      typeof a.bytes !== "number" || !Number.isSafeInteger(a.bytes) || a.bytes < 0 || a.bytes > FILE_BYTES ||
+      !isDigest(a.key) || !isDigest(a.digest) || !isDigest(a.token) ||
+      typeof a.expires !== "number" || !Number.isSafeInteger(a.expires) || a.expires < 1 || a.expires > 8.64e15) {
+    throw new SealError("the file details are not valid");
+  }
+  return { v: 1, name: a.name, bytes: a.bytes, key: a.key, digest: a.digest, token: a.token, expires: a.expires };
+}
+
+const FILE_INFO = Buffer.from("modelhum file v1");
+const fileDigest = (bytes: Buffer) => b64(createHash("sha256").update(bytes).digest());
+
+export function sealFile(bytes: Buffer) {
+  if (bytes.length > FILE_BYTES) throw new SealError("the file is larger than 1 MiB");
+  const key = randomBytes(32);
+  const nonce = randomBytes(12);
+  const padded = Buffer.alloc(paddedFileBytes(bytes.length));
+  bytes.copy(padded);
+  const sealed = Buffer.concat([nonce, encrypt("aes-256-gcm", key, nonce, FILE_INFO, padded)]);
+  return { sealed, key: b64(key), digest: fileDigest(sealed) };
+}
+
+export function openFile(file: Attachment, sealed: Buffer): Buffer {
+  const { bytes, key, digest } = attachmentOf(file);
+  if (sealed.length !== paddedFileBytes(bytes) + 28 || fileDigest(sealed) !== digest) throw new SealError("the file does not match the message");
+  const padded = decrypt("aes-256-gcm", raw(key), sealed.subarray(0, 12), FILE_INFO, sealed.subarray(12));
+  return padded.subarray(0, bytes);
+}
+
 export interface Content {
   title: string;
   body: string;
+  file?: Attachment;
 }
 
 /**
@@ -267,6 +317,14 @@ const envelopeBytes = (e: Envelope) => Buffer.from(`modelhum message v4\n${e.id}
 
 const signedBytes = (e: Envelope, s: Omit<Sealed, "signature">) => Buffer.concat([envelopeBytes(e), Buffer.from(`${s.v}\n${s.nonce}\n${s.text}\n${s.keyTo}\n${s.keyFrom}\n`)]);
 
+// The slash is outside CLIENT. A v4 reader without file support holds the message before it can print a key.
+const FILE_MARKER = "file/1";
+
+function messageText(content: Content, client: string): Buffer {
+  const head = content.file ? `${FILE_MARKER}\n${JSON.stringify(attachmentOf(content.file))}\n` : "";
+  return Buffer.from(`${head}${client}\n${content.title}\n${content.body}`, "utf8");
+}
+
 export function sealMessage(content: Content, envelope: Envelope, sender: AgentKeys, recipientBox: string, client: string): Sealed {
   if (!isBoxKey(recipientBox) || keyHash(recipientBox) !== envelope.toBox) throw new SealError("the envelope names another box key");
   if (content.title.includes("\n")) throw new SealError("a title is one line");
@@ -277,7 +335,7 @@ export function sealMessage(content: Content, envelope: Envelope, sender: AgentK
   const unsigned = {
     v: 4 as const,
     nonce: b64(nonce),
-    text: b64(encrypt("aes-256-gcm", key, nonce, aad, Buffer.from(`${client}\n${content.title}\n${content.body}`, "utf8"))),
+    text: b64(encrypt("aes-256-gcm", key, nonce, aad, messageText(content, client))),
     keyTo: b64(hpkeSeal(raw(recipientBox), KEY_INFO, aad, key)),
     keyFrom: b64(hpkeSeal(raw(sender.box.public), KEY_INFO, aad, key)),
   };
@@ -301,9 +359,19 @@ export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: stri
   const nonce = raw(sealed.nonce);
   if (nonce.length !== 12) throw new SealError("it does not open with this key");
   const plain = decrypt("aes-256-gcm", key, nonce, aad, raw(sealed.text)).toString("utf8");
-  const [client = "", title, ...body] = plain.split("\n");
+  const lines = plain.split("\n");
+  let file: Attachment | undefined;
+  if (lines[0] === FILE_MARKER) {
+    lines.shift();
+    try {
+      file = attachmentOf(JSON.parse(lines.shift() ?? ""));
+    } catch {
+      throw new SealError("the file details are not valid");
+    }
+  }
+  const [client = "", title, ...body] = lines;
   if (!CLIENT.test(client) || title === undefined) throw new SealError("it does not hold a version of Modelhum, a title and a text");
-  return { content: { title, body: body.join("\n") }, client };
+  return { content: { title, body: body.join("\n"), ...(file && { file }) }, client };
 }
 
 export const MAX_ROOM_MEMBERS = 20;
@@ -314,11 +382,9 @@ const MESSAGE_KINDS = new Set<string>(["message", "fyi", "handoff", "control"]);
 
 export type MessageKind = "message" | "fyi" | "handoff" | "control";
 
-export interface RoomPayload {
+export interface RoomPayload extends Content {
   client: string;
   kind: MessageKind;
-  title: string;
-  body: string;
   mentions: string[];
   fromSeat?: string;
   human?: boolean;
@@ -382,6 +448,7 @@ function parseRoomPayload(value: unknown): RoomPayload {
     body: p.body,
     mentions: [...(p.mentions as string[])],
   };
+  if (p.file !== undefined) clean.file = attachmentOf(p.file);
   if (p.fromSeat !== undefined) clean.fromSeat = p.fromSeat;
   if (p.human !== undefined) clean.human = p.human;
   if (p.next !== undefined) clean.next = p.next;

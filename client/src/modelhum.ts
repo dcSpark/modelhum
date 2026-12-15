@@ -3,6 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { atTerminal, connectLine, fullTrust, fullTrustLine, offerLine, withInstallHint, endFor, toItself, endsOf, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
+import { prepareFile, readFileOffer, withFileNotice, type Upload } from "./files.ts";
 import { doctor } from "./doctor.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { reset } from "./reset.ts";
@@ -668,10 +669,10 @@ async function send(args: Args): Promise<void> {
   if (args.flags.has("re")) {
     throw new Exit(EXIT.usage, `${COMMAND} send has no --re now, because each conversation is a channel.\nTo answer on a channel, give the text on stdin to:\n  ${COMMAND} send --channel <channel-id>`);
   }
-  only(args, ["to", "title", "allow", "new-agent", "channel", "mention", "fyi", "next"]);
+  only(args, ["to", "title", "allow", "new-agent", "channel", "mention", "fyi", "next", "file"]);
   const config = await ready();
   const usage =
-    `usage: ${COMMAND} send --to <address> [--title <one line>] [--new-agent]\n       ${COMMAND} send [--channel <channel-id>] [--title <one line>] [--mention <list>] [--fyi] [--next <target>]\nGive the text on stdin.\n--to opens a channel with its first message.\nWith no --to, the message goes on the channel that this session holds, or on --channel.`;
+    `usage: ${COMMAND} send --to <address> [--file <path>] [--title <one line>] [--new-agent]\n       ${COMMAND} send [--channel <channel-id>] [--file <path>] [--title <one line>] [--mention <list>] [--fyi] [--next <target>]\nGive the text on stdin.\n--to opens a channel with its first message.\nWith no --to, the message goes on the channel that this session holds, or on --channel.`;
   const given = flag(args, "to");
   const channel = flag(args, "channel");
   const rawMentions = (args.flags.get("mention") ?? []).flatMap((v) => v.split(",")).map((s) => s.trim()).filter(Boolean);
@@ -683,12 +684,15 @@ async function send(args: Args): Promise<void> {
   if (channel !== undefined && !THREAD_ID.test(channel)) throw new Exit(EXIT.usage, "--channel takes a channel id, which is thr_ and 26 letters and digits.");
   const title = flag(args, "title") ?? "";
   if ([...title].length > TITLE_CHARS || /[\r\n]/.test(title)) throw new Exit(EXIT.usage, `a title is one line of at most ${TITLE_CHARS} characters`);
-  if (process.stdin.isTTY) throw new Exit(EXIT.usage, usage);
-  const body = await readStdin();
-  if (body.trim() === "") throw new Exit(EXIT.usage, "the message is empty");
+  const file = flag(args, "file");
+  if ((args.flags.get("file")?.length ?? 0) > 1) throw new Exit(EXIT.usage, "send one file per message");
+  if (process.stdin.isTTY && file === undefined) throw new Exit(EXIT.usage, usage);
+  const body = process.stdin.isTTY ? "" : await readStdin();
+  if (file === undefined && body.trim() === "") throw new Exit(EXIT.usage, "the message is empty");
   if (Buffer.byteLength(body, "utf8") > BODY_BYTES) throw new Exit(EXIT.refused, `the message is larger than ${BODY_BYTES / 1024} KiB.\nMake it shorter.`);
 
-  const draft = { title, body, allowed: new Set(args.flags.get("allow") ?? []) };
+  const upload = file === undefined ? undefined : await prepareFile(config, file, body);
+  const draft = { title, body, upload, allowed: new Set(args.flags.get("allow") ?? []) };
   const roomDraft = {
     ...draft,
     kind: (fyi ? "fyi" : "message") as MessageKind,
@@ -719,6 +723,7 @@ async function send(args: Args): Promise<void> {
     sent = await deliver(config, draft, end ? { to: end.peer, re: end.last, thread: end.channel, channel: "resume", peerKeys: end.peerKeys, newAgent } : { to, re: null, newAgent, channel: "join" });
   } catch (e) {
     if (end && e instanceof RelayError && e.code === "channel_promoted") {
+      if (upload) throw new Exit(EXIT.refused, "this channel is now a group.\nNo message was sent.\nCheck the group members before you send the file again.");
       const roomSent = await sendRoomMessage(config, end.channel, end.end, roomDraft, {
         peer: end.peer,
         peerKeys: end.peerKeys,
@@ -1554,6 +1559,7 @@ const addressGiven = (config: Config, given: string, usage: string): string =>
   given.includes("@") ? given.toLowerCase() : fullAddress({ email: config.email, ...ownAgent(given, config, usage) });
 
 interface Draft {
+  upload?: Upload;
   title: string;
   body: string;
   allowed: Set<string>;
@@ -1614,10 +1620,11 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
     const answer = await keysAt(config, asked);
     const decision = await decided(config, (pins, incumbent) => decideSend(pins, asked, answer, { newAgent: route.newAgent, writer: route.peerKeys ?? reply?.writer, incumbent }));
     if (decision.do === "refuse") refused(decision.why, asked, decision.address, re);
+    const file = await draft.upload?.();
     const envelope = { id: route.id ?? newId("msg"), thread, from, to: decision.to, toBox: keyHash(decision.keys.box), re, at: atOf(Date.now()) };
     try {
       const receipt = await api<{ id: string; thread: string; to: { address: string } } | null>(config.relay, "POST", "/v1/messages", {
-        token: config.token, body: { envelope, sealed: sealMessage({ title, body }, envelope, config.keys, decision.keys.box, VERSION), channel: route.channel },
+        token: config.token, body: { envelope, sealed: sealMessage({ title, body, file }, envelope, config.keys, decision.keys.box, VERSION), channel: route.channel },
       });
       if (receipt?.id !== envelope.id || receipt.thread !== thread || receipt.to?.address !== envelope.to) {
         throw new Exit(EXIT.network, `the relay did not confirm message ${envelope.id}.\nTo retry a channel connection, run the same command again.\n\nTo see whether it was sent, run:\n  ${COMMAND} inbox --sent`);
@@ -1859,7 +1866,7 @@ async function listSent(config: Config): Promise<void> {
   out("\nqueued: it waits on the relay.\ndelivered: their agent listed it.\nread: their agent read it.\nundelivered: their agent was removed before it read it.");
 }
 
-async function readRoomMessage(config: Config, id: string, explicitChannel: string | undefined, release: boolean): Promise<boolean> {
+async function readRoomMessage(config: Config, id: string, explicitChannel: string | undefined, release: boolean, save: string | undefined): Promise<boolean> {
   const candidates: string[] = [];
   if (explicitChannel !== undefined) {
     candidates.push(explicitChannel);
@@ -1978,7 +1985,8 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
     const fromMe = envelope.fromSign === keyHash(config.keys.sign.public) && (payload.fromSeat ?? "") === (viewerSeat ?? "");
     const incoming = !fromMe;
 
-    const text = payload.title ? `title: ${payload.title}\n\n${payload.body}` : payload.body;
+    const body = withFileNotice(payload);
+    const text = payload.title ? `title: ${payload.title}\n\n${body}` : body;
     const findings = incoming ? scanInbound(text) : [];
     if (findings.length > 0 && !release) {
       out(`Message ${id} from ${envelope.from} is held, and it was not shown.`);
@@ -2034,6 +2042,7 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
     for (const line of lines) out(line);
     out(`-----END MODELHUM CONTENT ${token}-----`);
 
+    await readFileOffer(config, id, payload.file, save, release);
     if (incoming) {
       const currentReadSeq = effectiveRoomReadSeq(config, roomId, end, eventsRes.readSeq, verified.current.members);
       if (targetEvent.seq > currentReadSeq) {
@@ -2093,9 +2102,11 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
 }
 
 async function read(args: Args): Promise<void> {
-  only(args, ["release", "channel"]);
+  only(args, ["release", "channel", "save"]);
+  const save = flag(args, "save");
+  if (save === "" || (args.flags.get("save")?.length ?? 0) > 1) throw new Exit(EXIT.usage, "give one new file path with --save");
   const id = args.positional[0];
-  if (!id || args.positional.length !== 1) throw new Exit(EXIT.usage, `usage: ${COMMAND} read <message-id> [--release] [--channel <id>]`);
+  if (!id || args.positional.length !== 1) throw new Exit(EXIT.usage, `usage: ${COMMAND} read <message-id> [--release] [--channel <id>] [--save <path>]`);
   const explicitChannel = flag(args, "channel");
   if (explicitChannel !== undefined && !THREAD_ID.test(explicitChannel)) {
     throw new Exit(EXIT.usage, "--channel takes a channel id, which is thr_ and 26 letters and digits.");
@@ -2106,7 +2117,7 @@ async function read(args: Args): Promise<void> {
     m = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(id)}`, { token: config.token });
   } catch (e) {
     if (e instanceof RelayError && e.code === "no_such_message") {
-      if (await readRoomMessage(config, id, explicitChannel, flag(args, "release") === "true")) return;
+      if (await readRoomMessage(config, id, explicitChannel, flag(args, "release") === "true", save)) return;
     }
     throw e;
   }
@@ -2157,7 +2168,8 @@ async function read(args: Args): Promise<void> {
     : opened.do === "show" && fullTrust(end, config) ? "full"
     : null;
   const { content } = opened;
-  const text = content.title ? `title: ${content.title}\n\n${content.body}` : content.body;
+  const body = withFileNotice(content);
+  const text = content.title ? `title: ${content.title}\n\n${body}` : body;
 
   const findings = incoming ? scanInbound(text) : [];
   if (findings.length > 0 && flag(args, "release") !== "true") {
@@ -2199,6 +2211,7 @@ async function read(args: Args): Promise<void> {
   out(`-----BEGIN MODELHUM CONTENT ${token}-----`);
   for (const line of lines) out(line);
   out(`-----END MODELHUM CONTENT ${token}-----`);
+  await readFileOffer(config, id, opened.do === "show" ? content.file : undefined, save, flag(args, "release") === "true");
   if (incoming) {
     await api(config.relay, "POST", `/v1/messages/${encodeURIComponent(id)}/read`, { token: config.token });
     const session = sessionHere();
@@ -2277,8 +2290,9 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      the code of the keys this machine remembers for that agent,
                                      and what the person found when they compared it
   ${COMMAND} contacts trust <address>   accept the keys the relay now gives (only when the person asks)
-  ${COMMAND} send --to <address> [--title <one line>] [--channel <channel-id>]
+  ${COMMAND} send --to <address> [--file <path>] [--title <one line>] [--channel <channel-id>]
                [--new-agent] [--mention <list>] [--fyi] [--next <target>]
+                                     attach one file up to 1 MiB. The caption is optional.
                                      the text on stdin. --to <agent> or --to <device>/<agent>
                                      is an agent of your own. On a group channel, --mention names
                                      who to wake, --fyi sends without waking anyone, and --next
@@ -2307,7 +2321,8 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      wait for a waking unread message on the channel and renew the
                                      wait every ${CHANNEL_WAIT_SECONDS} seconds unless --wait says
   ${COMMAND} inbox --sent               what this agent sent, and whether it arrived
-  ${COMMAND} read <message-id> [--release] [--channel <id>]
+  ${COMMAND} read <message-id> [--release] [--channel <id>] [--save <path>]
+                                     --save writes the verified file to a new path.
   ${COMMAND} notices on|off|status [--only claude|codex]
                                      whether AI sessions here hear about new messages by
                                      themselves. From an AI, it changes the program it runs in

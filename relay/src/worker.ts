@@ -5,13 +5,14 @@ import privacy from "../../legal/privacy-policy.md";
 import terms from "../../legal/terms-of-service.md";
 import { clerkFromPublishableKey } from "./clerk.ts";
 import {
-  internalError, LIMITS, pathOf, reportInternalErrorsTo, SOCKET_PATH, socketRefusal, type AccountId, type ChannelChange, type Delivery, type Directory, type Copy,
+  internalError, LIMITS, pathOf, reportInternalErrorsTo, SOCKET_PATH, socketRefusal, type AccountId, type DailyKind, type ChannelChange, type Delivery, type Directory, type Copy,
   type Mailbox, type Mailboxes, type Outgoing, type Receipt, type Room, type RoomCaller, type Rooms, type RoomStore, type RoomWake,
   type Sql, type SqlValue, type Watcher, type Watchers,
 } from "./core.ts";
 import { createDirectory, prepareDirectory } from "./directory.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
 import { createEdge, type Edge } from "./edge.ts";
+import { fileStorage, type AttachmentBucket } from "./files.ts";
 import { latestKey, parseFlavor } from "./flavor.ts";
 import { createMailboxes, type MailboxStore } from "./mailbox.ts";
 import { eachMovedOnce, moveMailbox, movedFirst, moveSome, storedMailboxes, type MoveCursor, type StoredMailboxes, type StoredRows } from "./move.ts";
@@ -40,6 +41,7 @@ interface Env extends SentryEnv {
   MAILBOX: DurableObjectNamespace<MailboxCalls>;
   ROOM: DurableObjectNamespace<RoomCalls>;
   DOWNLOADS?: R2Bucket;
+  ATTACHMENTS?: AttachmentBucket;
   MODELHUM_JOIN_CODE?: string;
   MODELHUM_PUBLIC_URL?: string;
   /** The address of the web site, such as https://modelhum.com. See siteUrl in RelayOptions, and browserToSite. */
@@ -82,6 +84,8 @@ function mailboxObjects(env: Env): Mailboxes {
     of(account) {
       const stub = mailboxObject(env, account);
       return {
+        reserve: (kind, agent) => stub.reserve(kind, agent),
+        refund: (kind, day) => stub.refund(kind, day),
         copy: (copy: Copy) => stub.copy(copy),
         deliver: (delivery: Delivery) => stub.deliver(delivery),
         wouldRefuse: (delivery: Delivery) => stub.wouldRefuse(delivery),
@@ -257,6 +261,14 @@ class MailboxObjectBase extends DurableObject<Env> implements MailboxCalls {
     if (at !== null) this.wakeNoLaterThan(at);
   }
 
+  reserve(kind: DailyKind, agent: string) {
+    return this.mailbox.reserve(kind, agent);
+  }
+
+  refund(kind: DailyKind, day: number) {
+    return this.mailbox.refund(kind, day);
+  }
+
   copy(copy: Copy) {
     return this.mailbox.copy(copy);
   }
@@ -408,11 +420,13 @@ function bucketStore(bucket: R2Bucket): FileStore {
   };
 }
 
+const privateFiles = (env: Env) => env.ATTACHMENTS && fileStorage(env.ATTACHMENTS, parseFlavor(set(env.MODELHUM_FLAVOR)));
+
 let edge: Edge | undefined;
 const edgeOf = (env: Env): Edge => {
   if (!edge) {
     const directory: Directory = { whose: (tokenHash) => directoryOf(env).whose(tokenHash), handle: (request) => directoryOf(env).fetch(request) };
-    edge = createEdge(directory, mailboxObjects(env), roomObjects(env));
+    edge = createEdge(directory, mailboxObjects(env), roomObjects(env), privateFiles(env));
   }
   return edge;
 };
@@ -427,7 +441,7 @@ async function refusedSocket(response: Response): Promise<Response> {
 
 export default withSentry({
   async scheduled(_event: unknown, env: Env): Promise<void> {
-    await directoryOf(env).cleanup();
+    await Promise.all([directoryOf(env).cleanup(), privateFiles(env)?.cleanup()]);
   },
   async fetch(request: Request, env: Env): Promise<Response> {
     const toSite = browserToSite(request, set(env.MODELHUM_SITE_URL));

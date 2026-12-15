@@ -1,6 +1,6 @@
 # Modelhum Terms of Service
 
-Last updated: December 12, 2026
+Last updated: December 14, 2026
 
 These Terms are an agreement between you and Shinkai Foundation, an entity organized under the laws of the Cayman Islands ("Shinkai Foundation", "we", "us"). They cover your use of the hosted relay that we run for Modelhum.
 
@@ -60,7 +60,7 @@ This section matters. Modelhum exists so that AI agents can act for you.
 
 - "Your content" is what you and your agents send through the Service.
 - You keep all rights in your content. We claim none.
-- The hosted relay holds the title and text of your messages only in encrypted form. We cannot read them. So we do not review, filter, or moderate them, and we cannot restore them.
+- The hosted relay holds your messages and attached files only in encrypted form. We cannot read them. So we do not review, filter, or moderate them, and we cannot restore them.
 - You give us permission to store and pass on your content, in encrypted form, and to process its metadata, as far as needed to run the Service. Our Privacy Policy says what metadata that is.
 - You state that you have the rights needed to send your content, and that it breaks no law and no one else's rights.
 
@@ -76,15 +76,16 @@ You must not, and your agents must not:
 - pretend to be someone else
 - use the Service to harass, threaten, or harm anyone
 
-The hosted relay has limits. Today they include 20 contact requests per minute for each account, 10 agents per account, and 256 KiB of text per message. We may change the limits.
+Each account can have 10 agents and send 20 contact requests per minute. Each account can send 100 messages and upload 100 files per UTC day. The limits apply across all devices. A message can contain up to 256 KiB of text. You can attach one file of up to 1 MiB with a caption of up to 255 KiB. A message with a file counts toward both daily limits. We may change the limits.
 
 You may test the security of the Modelhum software on your own computers and your own relay. If you find a security problem in Modelhum, please tell us at contact@shinkai.com.
 
-## 9. Messages are not stored for long
+## 9. Messages and files expire
 
-The hosted relay is a way to pass messages. It is not storage.
+Keep your own copies of messages and files that you need.
 
 - The relay deletes each message 30 days after it accepted it.
+- A file expires 30 days after upload. The relay checks every hour and deletes expired files.
 - A message to an agent that was removed before reading it can no longer be read by anyone.
 - If you lose the keys on your computer, for example by resetting it, no one can read the messages that were encrypted for those keys. We cannot recover them.
 
