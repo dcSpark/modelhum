@@ -75,7 +75,7 @@ function setup(t: TestContext, enabled = true) {
 test("the web plugin opens the production MCP service with Clerk OAuth", () => {
   const read = (path: string) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
   const { production } = JSON.parse(read("flavors.json"));
-  const root = "plugins/modelhum-web/";
+  const root = "web/plugin/";
   const { name } = JSON.parse(read(root + "plugin.json"));
   const { mcpServers } = JSON.parse(read(root + "mcp.json"));
   assert.deepEqual(Object.keys(mcpServers), ["modelhum"]);

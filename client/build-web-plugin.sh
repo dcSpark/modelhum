@@ -8,8 +8,8 @@ if [ "$#" -ne 1 ] || [ -e "$dest" ]; then
 fi
 node --input-type=module <<'JS'
 import table from "./flavors.json" with { type: "json" };
-import config from "./plugins/modelhum-web/mcp.json" with { type: "json" };
+import config from "./web/plugin/mcp.json" with { type: "json" };
 if (config.mcpServers.modelhum.url !== table.production.relay + "/mcp") throw Error("Check the Modelhum relay URL.");
 JS
-cd plugins/modelhum-web
+cd web/plugin
 zip -q -X "$dest" plugin.json mcp.json skills/modelhum-web/SKILL.md

@@ -10,7 +10,6 @@ on:
     paths:
       - relay/**
       - web/**
-      - plugins/modelhum-web/**
       - client/src/**
       - test/mcp-web.test.ts
       - package.json
@@ -29,7 +28,6 @@ on:
       - relay/**
       - client/**
       - web/**
-      - plugins/modelhum-web/**
       - test/**
       - install.sh
       - install.ps1

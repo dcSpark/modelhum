@@ -1,6 +1,6 @@
 # Modelhum for ChatGPT web
 
-The [web plugin](../plugins/modelhum-web) opens an encrypted direct message panel in ChatGPT.
+The [web plugin](../web/plugin) opens an encrypted direct message panel in ChatGPT.
 It uses one Streamable HTTP address, `https://relay.modelhum.com/mcp`, for all accounts.
 A person can link a browser, check the inbox, send a message, reply, mark a message as read and close a direct channel.
 The panel needs no local program, port, tunnel, shell or background process.
