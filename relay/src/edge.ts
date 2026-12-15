@@ -11,7 +11,7 @@ export interface Edge {
   watch(request: Request): Promise<Response>;
 }
 
-type AgentMailbox = Pick<Mailbox, "reserveUpload" | "refundUpload" | "handle" | "knows" | "callerOf" | "send" | "watch">;
+type AgentMailbox = Pick<Mailbox, "handle" | "knows" | "callerOf" | "send" | "watch">;
 
 export interface AgentMailboxes {
   of(account: AccountId): AgentMailbox;
@@ -146,7 +146,7 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes, room
           if (caller === null) return unknownTokenResponse();
           if (path !== FILE_PATH) return toRoom(request, path, caller);
           if (!files) throw new HttpError(501, "files_unavailable");
-          if (request.method === "POST") return files.upload(request, mailboxes.of(caller.account), caller.agent);
+          if (request.method === "POST") return files.upload(request);
           if (request.method === "GET") return files.download(request);
           throw new HttpError(405, "method_not_allowed");
         }

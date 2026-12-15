@@ -6,7 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { COMMAND } from "./flavor.ts";
 import { accountIdFor, Exit, EXIT, out, relayHeaders, type Config } from "./lib.ts";
 import { INVISIBLE, scanInbound, scanSecrets } from "./scan.ts";
-import { FILE_BYTES, MAX_ATTACHMENTS, isDigest, openFile, paddedFileBytes, sealFile, validFilename, type Attachment, type Content } from "./seal.ts";
+import { isDigest, openFile, paddedFileBytes, sealFile, validFilename, type Attachment, type Content } from "./seal.ts";
 
 export type Upload = () => Promise<Attachment[]>;
 export type AttachmentInfo = Pick<Attachment, "name" | "bytes" | "expires">;
@@ -24,7 +24,6 @@ async function snapshot(path: string): Promise<Buffer> {
     try {
       const stat = await source.stat();
       if (!stat.isFile()) throw invalid();
-      if (stat.size > FILE_BYTES) throw new Exit(EXIT.refused, "the file is larger than 1 MiB.\nChoose a smaller file.");
       const buffer = Buffer.alloc(stat.size + 1);
       let size = 0;
       while (size < buffer.length) {
@@ -53,7 +52,9 @@ async function request(config: Config, data: Buffer<ArrayBuffer>[] | Attachment)
       }
     : { method: "GET", headers: { ...headers, "modelhum-file": `${data.expires}.${data.token}` } };
   const response = await fetch(`${config.relay}/v1/files`, { ...init, redirect: "error", signal: AbortSignal.timeout(60_000) });
-  if (init.method === "POST" && response.status === 429) throw new Exit(EXIT.refused, "this upload would exceed the daily limit of 10 files.\nSend fewer files or try again after midnight UTC.");
+  if (init.method === "POST" && (response.status === 413 || response.status === 429)) {
+    throw await uploadRefusal(response);
+  }
   if (init.method === "GET" && [404, 410].includes(response.status)) throw new Exit(EXIT.refused, "the file expired or is unavailable.\nAsk the sender to send it again.");
   if ([404, 501].includes(response.status)) throw new Exit(EXIT.refused, "this relay does not support files.\nAsk the relay operator to enable file storage.");
   if (!response.ok || response.headers.get("modelhum-protocol") !== headers["modelhum-protocol"]) throw new Error("file request failed");
@@ -63,18 +64,34 @@ async function request(config: Config, data: Buffer<ArrayBuffer>[] | Attachment)
 async function boundedBody(response: Response, limit: number): Promise<Buffer> {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("missing response body");
-  const bytes = Buffer.alloc(limit);
+  const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) return bytes.subarray(0, size);
+    if (done) return Buffer.concat(chunks, size);
     if (size + value.length > limit) {
       await reader.cancel();
       throw new Error("too many bytes");
     }
-    bytes.set(value, size);
+    chunks.push(value);
     size += value.length;
   }
+}
+
+async function uploadRefusal(response: Response): Promise<Exit> {
+  if (response.status === 429) return new Exit(EXIT.refused, "the relay refused the upload.\nTry again later.");
+  let reason = "the upload is too large for this relay.";
+  try {
+    const { fileBytes } = JSON.parse((await boundedBody(response, 1024)).toString("utf8"));
+    if (Number.isSafeInteger(fileBytes) && fileBytes > 0) {
+      const mib = 1024 ** 2;
+      const amount = fileBytes % mib === 0 ? `${fileBytes / mib} MiB` : `${fileBytes} bytes`;
+      reason = `this relay accepts up to ${amount} per file.`;
+    }
+  } catch {
+    // An HTTP proxy can refuse an upload before the relay replies.
+  }
+  return new Exit(EXIT.refused, `${reason}\nSend smaller files or fewer files.`);
 }
 
 interface PreparedFile {
@@ -86,7 +103,9 @@ interface PreparedFile {
 async function upload(config: Config, files: PreparedFile[]): Promise<Attachment[]> {
   try {
     const response = await request(config, files.map((file) => file.encrypted.sealed));
-    const { tokens, expires } = JSON.parse((await boundedBody(response, 1024)).toString("utf8")) as { tokens?: unknown; expires?: unknown };
+    // Each receipt token uses 43 base64url characters, two quotes and a comma.
+    const receipt = await boundedBody(response, 1024 + files.length * 46);
+    const { tokens, expires } = JSON.parse(receipt.toString("utf8")) as { tokens?: unknown; expires?: unknown };
     if (response.status !== 201 || !Array.isArray(tokens) || tokens.length !== files.length || !tokens.every(isDigest) ||
         new Set(tokens).size !== files.length || typeof expires !== "number" || !Number.isSafeInteger(expires) || expires <= Date.now() || expires > 8.64e15) {
       throw new Error("invalid file receipt");
@@ -99,7 +118,6 @@ async function upload(config: Config, files: PreparedFile[]): Promise<Attachment
 }
 
 export async function prepareFiles(config: Config, paths: string[]): Promise<Upload> {
-  if (paths.length > MAX_ATTACHMENTS) throw new Exit(EXIT.usage, `attach at most ${MAX_ATTACHMENTS} files to a message.`);
   const files: PreparedFile[] = [];
   for (const path of paths) {
     const name = basename(path);

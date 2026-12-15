@@ -30,6 +30,7 @@ export interface RelayOptions {
   windowsInstallScript?: string;
   downloads?: boolean;
   attachments?: AttachmentBucket;
+  fileBytes?: number;
   /** The flavor of Modelhum whose newest release and installers the relay serves. Production when not set. */
   flavor?: FlavorName;
   /**
@@ -138,10 +139,8 @@ export interface Copy {
   outgoing: { email: string; at: number }[];
 }
 
+/** Each call is plain data, and can be repeated with no other effect (rule S-6). */
 export interface Mailbox {
-  /** Unlike the outbox calls (S-6), never repeat a reservation or refund with an unknown outcome. */
-  reserveUpload(agent: string, count: number): Promise<number | null>;
-  refundUpload(day: number, count: number): Promise<void>;
   /** A copy with a lower version than the one held changes nothing. */
   copy(copy: Copy): Promise<void>;
   /** null when the message is stored, also when it was stored before. */
@@ -205,9 +204,8 @@ export interface RoomDirectory {
 
 const TEXT_BYTES = 256 * 1024;
 const FILE_BYTES = 1024 * 1024;
-const UPLOADS_PER_DAY = 10;
-// Each encrypted attachment descriptor fits in 1 KiB, including the escaped name.
-const SEALED_TEXT_BYTES = 40 + 1 + 120 * 4 + 1 + TEXT_BYTES + UPLOADS_PER_DAY * 1024 + 16;
+const ATTACHMENT_METADATA_BYTES = 10 * 1024;
+const SEALED_TEXT_BYTES = 40 + 1 + 120 * 4 + 1 + TEXT_BYTES + ATTACHMENT_METADATA_BYTES + 16;
 
 export const LIMITS = {
   requestBytes: Math.ceil((SEALED_TEXT_BYTES * 4) / 3) + 16 * 1024,
@@ -236,7 +234,6 @@ export const LIMITS = {
   contactRequestsPerMinute: 20,
   waitSeconds: 30,
   keepDays: 30,
-  uploadsPerDay: UPLOADS_PER_DAY,
   fileBytes: FILE_BYTES,
   sealedFileBytes: FILE_BYTES + 28,
   listed: 50,
@@ -1257,10 +1254,6 @@ export async function readJson(request: Request, maxBytes: number = LIMITS.reque
 }
 
 export async function readText(request: Request, maxBytes: number = LIMITS.requestBytes): Promise<string> {
-  return (await readBlob(request, maxBytes)).text();
-}
-
-export async function readBlob(request: Request, maxBytes: number): Promise<Blob> {
   const pieces: Uint8Array<ArrayBuffer>[] = [];
   const reader = request.body?.getReader();
   for (let size = 0; reader; ) {
@@ -1273,7 +1266,7 @@ export async function readBlob(request: Request, maxBytes: number): Promise<Blob
     }
     pieces.push(value);
   }
-  return new Blob(pieces);
+  return new Blob(pieces).text();
 }
 
 export function parseJsonObject(text: string): Record<string, unknown> {

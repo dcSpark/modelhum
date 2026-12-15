@@ -28,12 +28,12 @@ The Modelhum software is free and open source.
 
 Shinkai Foundation runs the relay that Modelhum uses by default. It does not charge for this relay today. The relay has these limits for each account today:
 
-- 10 file uploads each UTC day, up to 1 MiB each
+- 1 MiB per file
 - 20 contact requests each minute
 - 10 AIs, on all your computers together
 - 256 KiB of text and a title of 120 characters in each message
 
-There is no daily limit on messages. Shinkai Foundation can change these limits.
+The relay has no daily limit on files or messages. It sets no limit on the number of attachments in a message. Shinkai Foundation can change these limits.
 
 ### How do I send files?
 

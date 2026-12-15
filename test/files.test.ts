@@ -4,8 +4,8 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { conversationDetail } from "../app/src/types.ts";
-import { FILE_BYTES, MAX_ATTACHMENTS, newAgentKeys, newId, atOf, keyHash, openFile, openMessage, openRoomMessage, sealFile, sealMessage, sealRoomMessage, SealError, type Attachment, type Content } from "../client/src/seal.ts";
-import { DAY, LIMITS } from "../relay/src/core.ts";
+import { newAgentKeys, newId, atOf, keyHash, openFile, openMessage, openRoomMessage, sealFile, sealMessage, sealRoomMessage, SealError, type Attachment, type Content } from "../client/src/seal.ts";
+import { DAY, HttpError, LIMITS } from "../relay/src/core.ts";
 import { fileStorage, type AttachmentBucket } from "../relay/src/files.ts";
 import { messageId, PROTOCOL_HEADER, relayAndMachines, threadId, wrapped } from "./harness.ts";
 
@@ -41,6 +41,7 @@ const bucket = new Bucket();
 let now = Date.now();
 const { relay, machine } = relayAndMachines({ attachments: bucket, now: () => now });
 const noFiles = relayAndMachines();
+const largerFiles = relayAndMachines({ attachments: new Bucket(), fileBytes: 2 * LIMITS.fileBytes });
 const external = !!process.env.MODELHUM_TEST_RELAY;
 const localOnly = { skip: external && "uses a test clock or inspects the test bucket" };
 const tag = randomBytes(4).toString("hex");
@@ -49,14 +50,13 @@ const bob = machine("file-bob");
 const address = external ? `bob-${tag}@files.test` : "bob@example.com";
 
 test("a file has its own key, a signed digest and a padded length", () => {
-  assert.equal(FILE_BYTES, LIMITS.fileBytes);
+  assert.equal(LIMITS.fileBytes, 1024 * 1024);
   const bytes = Buffer.from("private content");
   const { sealed, key, digest } = sealFile(bytes);
   const file: Attachment = { name: "report", bytes: bytes.length, v: 1, key, digest, token: randomBytes(32).toString("base64url"), expires: Date.now() + DAY };
   assert.deepEqual(openFile(file, sealed), bytes);
   assert.notEqual(sealFile(bytes).key, key);
   assert.equal(sealed.length, sealFile(Buffer.alloc(4096)).sealed.length);
-  assert.throws(() => sealFile(Buffer.alloc(FILE_BYTES + 1)), SealError);
   assert.throws(() => openFile(file, sealed.subarray(1)), SealError);
   const changed = Buffer.from(sealed);
   changed[30]! ^= 1;
@@ -69,11 +69,8 @@ test("a file has its own key, a signed digest and a padded length", () => {
   const message = sealMessage(content, env, a, b.box.public, "dev");
   for (const secret of [file.key, file.digest, file.token, file.name]) assert.ok(!JSON.stringify(message).includes(secret));
   assert.deepEqual(openMessage(message, env, a.sign.public, b.box, "to").content, content);
-  assert.equal(MAX_ATTACHMENTS, LIMITS.uploadsPerDay);
-  for (const attachments of [[], Array(MAX_ATTACHMENTS + 1).fill(file)]) {
-    assert.throws(() => sealMessage({ ...content, attachments }, env, a, b.box.public, "dev"), SealError);
-  }
-  const largest = { ...content, body: "x".repeat(LIMITS.bodyBytes), attachments: Array(MAX_ATTACHMENTS).fill({ ...file, name: '"'.repeat(255) }) };
+  assert.throws(() => sealMessage({ ...content, attachments: [] }, env, a, b.box.public, "dev"), SealError);
+  const largest = { ...content, body: "x".repeat(LIMITS.bodyBytes), attachments: Array(12).fill({ ...file, name: '"'.repeat(255) }) };
   const sealedMax = sealMessage(largest, env, a, b.box.public, "dev");
   assert.ok(Buffer.from(sealedMax.text, "base64url").length <= LIMITS.sealedBytes);
   for (const name of ["../file", "folder\\file", "\n", "a\x1bb", ".", "..", "a\u202eb"]) {
@@ -109,7 +106,7 @@ test("send one encrypted file, read without a download, and save after the sende
   await ana.ok(["contacts", "add", address]);
   await bob.ok(["contacts", "accept", from]);
   const input = join(ana.home, "private-name.bin");
-  const bytes = randomBytes(FILE_BYTES);
+  const bytes = randomBytes(LIMITS.fileBytes);
   writeFileSync(input, bytes);
   const args = ["send", "--to", address, "--file", input, "--title", "Sample"];
   assert.match((await ana.run(args)).stderr, /--new-agent/);
@@ -337,18 +334,52 @@ test("an unconfigured relay refuses files and still accepts text", localOnly, as
   await sender.ok(args, "plain text");
 });
 
+test("the same client sends a larger file when the relay permits it", localOnly, async () => {
+  const big = largerFiles.machine("larger");
+  await big.ok(["setup", "--email", "larger@files.test"]);
+  await big.ok(["agents", "add", "second"]);
+  const file = join(ana.home, "large.bin");
+  const data = Buffer.alloc(LIMITS.fileBytes + 1, 0);
+  data[data.length - 1] = 42;
+  writeFileSync(file, data);
+  const count = bucket.objects.size;
+  const refused = await ana.run(["send", "--to", address, "--file", file]);
+  assert.equal(refused.code, 3);
+  assert.match(refused.stderr, /this relay accepts up to 1 MiB per file/);
+  assert.equal(bucket.objects.size, count);
+  const send = ["--as", "main", "send", "--to", "second", "--new-agent", "--file", file];
+  const id = messageId(await big.ok(send));
+  const dest = join(big.home, "received.bin");
+  await big.ok(["--as", "second", "read", id, "--save", dest]);
+  assert.deepEqual(readFileSync(dest), data);
+  writeFileSync(file, Buffer.alloc(2 * LIMITS.fileBytes + 1));
+  assert.match((await big.run(send)).stderr, /this relay accepts up to 2 MiB per file/);
+});
+
+test("a message can carry more than ten full-size files and a receipt larger than 1 KiB", async () => {
+  const large = join(ana.home, "large.bin");
+  const small = join(ana.home, "last.txt");
+  writeFileSync(large, Buffer.alloc(LIMITS.fileBytes));
+  writeFileSync(small, "Last file");
+  const files = [...Array(11).fill(large), ...Array(13).fill(small)];
+  const sent = await ana.ok(["send", "--to", address, ...files.flatMap((file) => ["--file", file])]);
+  const id = messageId(sent);
+  const dest = join(bob.home, "file-24");
+  const read = await bob.ok(["read", id, "--attachment", "24", "--save", dest]);
+  assert.match(wrapped(read), /Attachment 24: "last.txt"/);
+  assert.equal(readFileSync(dest, "utf8"), "Last file");
+  const next = messageId(await ana.ok(["send", "--to", address, "--file", small]));
+  assert.match(wrapped(await bob.ok(["read", next])), /Attachment 1: "last.txt"/);
+});
+
 test("file checks run before upload and a failed upload sends no message", localOnly, async () => {
   const file = join(ana.home, "bad.txt");
   const count = bucket.objects.size;
   const send = () => ana.run(["send", "--to", address, "--file", file]);
-  writeFileSync(file, Buffer.alloc(FILE_BYTES + 1));
-  assert.match((await send()).stderr, /larger than 1 MiB/);
   writeFileSync(file, "-----BEGIN PRIVATE KEY-----");
   assert.match((await send()).stderr, /secret/);
   writeFileSync(file, "ok");
   assert.equal((await ana.run(["send", "--to", address, "--file", file], "-----BEGIN PRIVATE KEY-----")).code, 3);
-  const many = Array.from({ length: 11 }, () => ["--file", file]).flat();
-  assert.equal((await ana.run(["send", "--to", address, ...many])).code, 1);
   assert.equal((await ana.run(["send", "--to", address, "--file", file, "--file", ana.home])).code, 3);
   assert.equal((await ana.run(["send", "--to", address, "--file", ana.home])).code, 3);
   bucket.broken = true;
@@ -387,19 +418,43 @@ test("a group shares one copy of each attachment across its verified members", a
     assert.equal(readFileSync(dest, "utf8"), i === 0 ? "file from a group" : "group notes");
   }
   if (!external) assert.equal(bucket.objects.size, count + 2);
-  const fileOnly = await group.ok(["send", "--channel", line[2]!, "--file", input, "--file", extra], undefined, sender);
+  const files = Array.from({ length: 11 }, () => ["--file", input]).flat();
+  const fileOnly = await group.ok(["send", "--channel", line[2]!, ...files, "--file", extra], undefined, sender);
   const detail = JSON.parse(await group.ok(["channels", line[2]!, "--json"]));
   const last = detail.messages.at(-1);
   assert.equal(last.id, messageId(fileOnly));
   assert.equal(Object.hasOwn(last, "body"), false);
-  assert.equal(last.attachments.length, 2);
+  assert.equal(last.attachments.length, 12);
   const saved = extra + "-received";
-  const read = await group.ok(["read", last.id, "--channel", line[2]!, "--attachment", "2", "--save", saved], undefined, reader);
+  const read = await group.ok(["read", last.id, "--channel", line[2]!, "--attachment", "12", "--save", saved], undefined, reader);
   assert.match(wrapped(read), /^Attachment 1: "hello.txt"/);
   assert.equal(readFileSync(saved, "utf8"), "group notes");
 });
 
-test("the relay requires both credentials, limits uploads per account, and expires files before cleanup", localOnly, async () => {
+test("the relay removes partial uploads when the request ends early or has extra data", async () => {
+  const store = new Bucket();
+  const files = fileStorage(store);
+  assert.throws(() => fileStorage(store, "production", Date.now, 4097), /multiple of 4096/);
+  const send = (bytes: number) => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(42));
+        controller.enqueue(new Uint8Array(bytes - 42));
+        controller.close();
+      },
+    });
+    const init = { method: "POST", body, duplex: "half", headers: { "content-type": "application/octet-stream", "modelhum-file-sizes": "4124,4124" } };
+    return files.upload(new Request("http://relay.test/v1/files", init));
+  };
+  for (const [bytes, expected] of [[8247, 400], [8249, 413]] as const) {
+    await assert.rejects(send(bytes), (e) => e instanceof HttpError && e.status === expected);
+    assert.equal(store.objects.size, 0);
+  }
+  assert.equal((await send(8248)).status, 201);
+  assert.equal(store.objects.size, 2);
+});
+
+test("the relay checks file sizes and credentials and expires files before cleanup", localOnly, async () => {
   const uploader = machine("uploader");
   await uploader.ok(["setup", "--email", "uploader@files.test"]);
   await uploader.ok(["agents", "add", "other"]);
@@ -419,7 +474,6 @@ test("the relay requires both credentials, limits uploads per account, and expir
   assert.equal((await post(main!.token, two, "4124")).status, 413);
   assert.equal((await post(main!.token, two, "4124,4124,4124")).status, 400);
   assert.equal((await post(main!.token, two, "4124,0")).status, 400);
-  assert.equal((await post(main!.token, two, Array(11).fill(4124).join(","))).status, 400);
   const before = bucket.objects.size;
   bucket.failAtSize = before + 1;
   assert.equal((await post(main!.token, two, "4124,4124")).status, 503);
@@ -440,22 +494,8 @@ test("the relay requires both credentials, limits uploads per account, and expir
   assert.ok(bucket.objects.has(`files-v1/production/${file.expires}/${hash}`));
   assert.ok([...bucket.objects.keys()].every((name) => !name.includes(file.token)));
   assert.equal((await get(`${file.expires + DAY}.${file.token}`, main!.token)).status, 404);
-  assert.equal(LIMITS.uploadsPerDay, 10);
-  for (let i = 1; i < LIMITS.uploadsPerDay - 1; i++) assert.equal((await post(main!.token)).status, 201);
-  assert.equal((await post(other!.token, two, "4124,4124")).status, 429);
-  assert.equal(bucket.objects.size, before + 9, "an over-quota batch stores nothing");
-  const pair = await Promise.all([post(main!.token), post(other!.token)]);
-  assert.deepEqual(pair.map((r) => r.status).sort(), [201, 429]);
-  const input = join(uploader.home, "results.csv");
-  writeFileSync(input, "result,1");
-  const send = ["--as", "other", "send", "--to", "main", "--new-agent"];
-  const over = await uploader.run([...send, "--file", input], "Over the file limit");
-  assert.equal(over.code, 3);
-  assert.match(over.stderr, /daily limit of 10 files/);
-  await uploader.ok(send, "Text still works");
-  assert.equal((await get(key, main!.token)).status, 200);
-  now += DAY - now % DAY - 1;
-  assert.equal((await post(other!.token)).status, 429);
+  const uploads = await Promise.all(Array.from({ length: 12 }, (_, i) => post(i % 2 ? main!.token : other!.token)));
+  assert.ok(uploads.every((r) => r.status === 201));
   now++;
   assert.equal((await post(other!.token)).status, 201);
   now = file.expires - 1;

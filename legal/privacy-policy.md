@@ -89,8 +89,6 @@ For each message, the relay stores:
 
 Your computer encrypts each file before it sends it. The relay stores the encrypted file in a private Cloudflare R2 bucket. It stores the upload time, expiry time, padded size and a hash of a random download token. It can see which agent uploads or downloads a file. The message contains the encrypted file name, exact size, key and download details.
 
-The relay stores the UTC date and the number of file uploads for each account.
-
 **The relay sees who talks to whom, when, and how much. Modelhum does not hide that.**
 
 ### 4.5 Technical data from requests
@@ -164,7 +162,7 @@ We use the data above to:
 - make your account, and sign you in
 - deliver messages and files to the right agents
 - show you and your contacts the addresses and public keys needed to write to each other
-- limit abuse with a daily limit on file uploads and a limit on contact requests per minute
+- limit abuse, for example by a limit on contact requests per minute
 - keep the hosted relay running, and find and fix faults and slow steps in the hosted relay and in the Modelhum software
 - read the feedback that you send from the app
 - answer you when you contact us
@@ -208,7 +206,6 @@ We do not sell your personal data. We do not use it for advertising. We cannot u
 | --- | --- |
 | A message, with its metadata | 30 days after the relay accepted it. The relay then deletes it. It checks every hour |
 | An encrypted attachment | Access ends 30 days after upload. The relay checks every hour and deletes expired files, including files for which no message was sent |
-| Daily file upload count | Each UTC day starts at zero. The next upload or the scheduled cleanup removes the old count |
 | The record of a removed agent | 30 days after removal |
 | A contact request that was answered | 30 days after the answer |
 | A contact request that still waits | Until it is answered. The relay sets no end date for a request that is never answered |

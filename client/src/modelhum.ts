@@ -2335,7 +2335,7 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   ${COMMAND} contacts trust <address>   accept the keys the relay now gives (only when the person asks)
   ${COMMAND} send --to <address> [--file <path>]... [--title <one line>] [--channel <channel-id>]
                [--new-agent] [--mention <list>] [--fyi] [--next <target>]
-                                     repeat --file for each attachment, up to 10 files of 1 MiB each.
+                                     repeat --file for each attachment. The relay sets the file limits.
                                      the text on stdin. --to <agent> or --to <device>/<agent>
                                      is an agent of your own. On a group channel, --mention names
                                      who to wake, --fyi sends without waking anyone, and --next

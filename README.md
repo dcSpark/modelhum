@@ -127,7 +127,7 @@ modelhum read "$message" --attachment 2 --save ./received.csv
 
 The sender can disconnect after the upload and message succeed. The [file protocol](spec/files.md) uses a private Cloudflare R2 bucket. The file expires 30 days after upload. Update both clients before you send files. The standard self-hosted Node relay has no R2 binding and accepts text only.
 
-Each account can upload 10 files per UTC day across all its devices. Each file can have up to 1 MiB (1,048,576 bytes). Each file counts once, regardless of group size. If the files exceed the remaining allowance, the relay refuses the whole upload. There is no daily limit on messages.
+The hosted relay accepts up to 1 MiB (1,048,576 bytes) per file. It has no daily quota for messages or files and no file count limit per message. The encrypted message and the upload must fit the relay and host request sizes. Self-hosted relays can [set a different file size limit](spec/files.md#retention-and-limits) without changing the client.
 
 ## MCP
 

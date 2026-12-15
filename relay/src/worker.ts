@@ -42,6 +42,7 @@ interface Env extends SentryEnv {
   ROOM: DurableObjectNamespace<RoomCalls>;
   DOWNLOADS?: R2Bucket;
   ATTACHMENTS?: AttachmentBucket;
+  MODELHUM_FILE_BYTES?: string;
   MODELHUM_JOIN_CODE?: string;
   MODELHUM_PUBLIC_URL?: string;
   /** The address of the web site, such as https://modelhum.com. See siteUrl in RelayOptions, and browserToSite. */
@@ -84,8 +85,6 @@ function mailboxObjects(env: Env): Mailboxes {
     of(account) {
       const stub = mailboxObject(env, account);
       return {
-        reserveUpload: (agent, count) => stub.reserveUpload(agent, count),
-        refundUpload: (day, count) => stub.refundUpload(day, count),
         copy: (copy: Copy) => stub.copy(copy),
         deliver: (delivery: Delivery) => stub.deliver(delivery),
         wouldRefuse: (delivery: Delivery) => stub.wouldRefuse(delivery),
@@ -261,14 +260,6 @@ class MailboxObjectBase extends DurableObject<Env> implements MailboxCalls {
     if (at !== null) this.wakeNoLaterThan(at);
   }
 
-  reserveUpload(agent: string, count: number) {
-    return this.mailbox.reserveUpload(agent, count);
-  }
-
-  refundUpload(day: number, count: number) {
-    return this.mailbox.refundUpload(day, count);
-  }
-
   copy(copy: Copy) {
     return this.mailbox.copy(copy);
   }
@@ -420,7 +411,9 @@ function bucketStore(bucket: R2Bucket): FileStore {
   };
 }
 
-const privateFiles = (env: Env) => env.ATTACHMENTS && fileStorage(env.ATTACHMENTS, parseFlavor(set(env.MODELHUM_FLAVOR)));
+const privateFiles = (env: Env) => env.ATTACHMENTS && fileStorage(
+  env.ATTACHMENTS, parseFlavor(set(env.MODELHUM_FLAVOR)), Date.now, Number(set(env.MODELHUM_FILE_BYTES) ?? LIMITS.fileBytes),
+);
 
 let edge: Edge | undefined;
 const edgeOf = (env: Env): Edge => {

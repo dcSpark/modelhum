@@ -236,8 +236,6 @@ export function newId(prefix: "msg" | "thr" | "rjn", ms = Date.now()): string {
 /** When an id from newId was made, by its maker's clock. */
 export const idTime = (id: string): number => [...id.slice(4, 14)].reduce((t, c) => t * 32 + CROCKFORD.indexOf(c), 0);
 
-export const FILE_BYTES = 1024 * 1024;
-export const MAX_ATTACHMENTS = 10;
 export const paddedFileBytes = (bytes: number) => Math.max(1, Math.ceil(bytes / 4096)) * 4096;
 
 export interface Attachment {
@@ -258,7 +256,7 @@ export function validFilename(name: unknown): name is string {
 function attachmentOf(value: unknown): Attachment {
   const a = value as Partial<Attachment> | null;
   if (a?.v !== 1 || !validFilename(a.name) ||
-      typeof a.bytes !== "number" || !Number.isSafeInteger(a.bytes) || a.bytes < 0 || a.bytes > FILE_BYTES ||
+      typeof a.bytes !== "number" || !Number.isSafeInteger(a.bytes) || a.bytes < 0 || !Number.isSafeInteger(paddedFileBytes(a.bytes) + 28) ||
       !isDigest(a.key) || !isDigest(a.digest) || !isDigest(a.token) ||
       typeof a.expires !== "number" || !Number.isSafeInteger(a.expires) || a.expires < 1 || a.expires > 8.64e15) {
     throw new SealError("the file details are not valid");
@@ -267,7 +265,7 @@ function attachmentOf(value: unknown): Attachment {
 }
 
 function attachmentsOf(value: unknown): Attachment[] {
-  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_ATTACHMENTS) {
+  if (!Array.isArray(value) || value.length === 0) {
     throw new SealError("the attachment list is not valid");
   }
   return value.map(attachmentOf);
@@ -277,7 +275,6 @@ const FILE_INFO = Buffer.from("modelhum file v1");
 const fileDigest = (bytes: Buffer) => b64(createHash("sha256").update(bytes).digest());
 
 export function sealFile(bytes: Buffer) {
-  if (bytes.length > FILE_BYTES) throw new SealError("the file is larger than 1 MiB");
   const key = randomBytes(32);
   const nonce = randomBytes(12);
   const padded = Buffer.alloc(paddedFileBytes(bytes.length));

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { DAY, HttpError, json, LIMITS, PROTOCOL, readBlob, sha256Base64Url, type Mailbox } from "./core.ts";
+import { DAY, HttpError, json, LIMITS, PROTOCOL, sha256Base64Url } from "./core.ts";
 import type { FlavorName } from "./flavor.ts";
 
 export const FILE_PATH = "/v1/files";
@@ -11,44 +11,65 @@ export interface AttachmentBucket {
   delete(keys: string[]): Promise<void>;
 }
 
-export function fileStorage(bucket: AttachmentBucket, flavor: FlavorName = "production", now = Date.now) {
+async function* encryptedFiles(request: Request, lengths: number[]) {
+  const reader = request.body?.getReader();
+  if (!reader) throw new HttpError(400, "bad_file");
+  const declared = request.headers.get("content-length");
+  if (declared !== null) {
+    const total = lengths.reduce((sum, n) => sum + n, 0);
+    if (Number(declared) > total) throw new HttpError(413, "too_large");
+    if (Number(declared) !== total) throw new HttpError(400, "bad_file");
+  }
+
+  let chunk: Uint8Array = new Uint8Array();
+  for (const length of lengths) {
+    const file = new Uint8Array(length);
+    let offset = 0;
+    while (offset < length) {
+      if (!chunk.length) {
+        const { done, value } = await reader.read();
+        if (done) throw new HttpError(400, "bad_file");
+        chunk = value;
+      }
+      const take = Math.min(chunk.length, length - offset);
+      file.set(chunk.subarray(0, take), offset);
+      offset += take;
+      chunk = chunk.subarray(take);
+    }
+    yield file.buffer;
+  }
+  if (chunk.length || !(await reader.read()).done) throw new HttpError(413, "too_large");
+}
+
+export function fileStorage(bucket: AttachmentBucket, flavor: FlavorName = "production", now = Date.now, fileBytes: number = LIMITS.fileBytes) {
+  if (!Number.isSafeInteger(fileBytes + 28) || fileBytes <= 0 || fileBytes % 4096 !== 0) {
+    throw new Error("The file size limit must be a positive multiple of 4096 bytes.");
+  }
   const prefix = `files-v1/${flavor}/`;
   const keyOf = async (expires: number, token: string) => `${prefix}${expires}/${await sha256Base64Url(token)}`;
 
-  async function upload(request: Request, mailbox: Pick<Mailbox, "reserveUpload" | "refundUpload">, agent: string): Promise<Response> {
+  async function upload(request: Request): Promise<Response> {
     if (request.headers.get("content-type") !== "application/octet-stream") throw new HttpError(415, "bad_file");
     const sizes = (request.headers.get("modelhum-file-sizes") ?? "").split(",");
-    if (sizes.length > LIMITS.uploadsPerDay || sizes.some((s) => !/^[1-9]\d{0,6}$/.test(s))) throw new HttpError(400, "bad_file");
+    if (sizes.some((s) => !/^[1-9]\d*$/.test(s))) throw new HttpError(400, "bad_file");
     const lengths = sizes.map(Number);
-    if (lengths.some((n) => n > LIMITS.sealedFileBytes)) throw new HttpError(413, "too_large");
+    if (lengths.some((n) => n > fileBytes + 28)) throw new HttpError(413, "too_large", "", { fileBytes });
     if (lengths.some((n) => n <= 28 || (n - 28) % 4096 !== 0)) throw new HttpError(400, "bad_file");
-    const total = lengths.reduce((a, b) => a + b);
-    const bytes = await readBlob(request, total);
-    if (bytes.size !== total) throw new HttpError(400, "bad_file");
-
-    const day = await mailbox.reserveUpload(agent, lengths.length);
-    if (day === null) throw new HttpError(429, "too_many_files", `this upload would exceed the daily limit of ${LIMITS.uploadsPerDay} files.\nSend fewer files or try again after midnight UTC.`);
     const expires = now() + LIMITS.keepDays * DAY;
     const tokens: string[] = [];
     const written: string[] = [];
     try {
-      let offset = 0;
-      for (const length of lengths) {
+      for await (const data of encryptedFiles(request, lengths)) {
         const token = randomBytes(32).toString("base64url");
         const key = await keyOf(expires, token);
-        const data = await bytes.slice(offset, offset + length).arrayBuffer();
         const stored = await bucket.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } });
         if (!stored) throw new Error("file already exists");
         written.push(key);
         tokens.push(token);
-        offset += length;
       }
-    } catch {
-      try {
-        if (written.length) await bucket.delete(written);
-      } finally {
-        await mailbox.refundUpload(day, lengths.length);
-      }
+    } catch (error) {
+      if (written.length) await bucket.delete(written);
+      if (error instanceof HttpError) throw error;
       throw new HttpError(503, "file_unavailable");
     }
     return json(201, { tokens, expires });
