@@ -32,6 +32,7 @@ export const text = (selector: string) => `document.querySelector(${JSON.stringi
 
 export interface Page {
   run<T>(expression: string): Promise<T>;
+  call<A extends unknown[], T>(fn: (...args: A) => T, ...args: A): Promise<T>;
   picture(name: string): Promise<void>;
   /** A picture of what the page shows now, as a PNG. */
   shot(): Promise<Buffer>;
@@ -98,6 +99,19 @@ export async function launch(program: string): Promise<Browser> {
           const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId);
           if (exceptionDetails) throw new Error(`${expression}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
           return result!.value as T;
+        },
+        async call<A extends unknown[], T>(fn: (...args: A) => T, ...args: A): Promise<T> {
+          const { result: page } = await send("Runtime.evaluate", { expression: "globalThis" }, sessionId);
+          try {
+            const { result, exceptionDetails } = await send("Runtime.callFunctionOn", {
+              objectId: page.objectId, functionDeclaration: fn.toString(), arguments: args.map((value) => ({ value })),
+              awaitPromise: true, returnByValue: true,
+            }, sessionId);
+            if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+            return result!.value as T;
+          } finally {
+            await send("Runtime.releaseObject", { objectId: page.objectId }, sessionId);
+          }
         },
         async picture(name: string) {
           if (!process.env.MODELHUM_SCREENSHOTS) return;

@@ -58,7 +58,8 @@ export const looksLikeJwt = (token: string) => /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\
 function claimsVerifier(options: ClerkOptions, now: () => number, kind: "oauth" | "session") {
   const issuer = options.issuer.replace(/\/+$/, "");
   const keys = new Map<string, CryptoKey>();
-  let fetchedAt = 0;
+  let fetchedAt = -Infinity;
+  let attemptedAt = -Infinity;
   let refreshing: Promise<void> | undefined;
 
   async function refresh() {
@@ -71,13 +72,16 @@ function claimsVerifier(options: ClerkOptions, now: () => number, kind: "oauth" 
     }
     keys.clear();
     for (const [id, key] of updated) keys.set(id, key);
+    fetchedAt = Date.now();
   }
 
   async function keyFor(kid: string): Promise<CryptoKey> {
-    const age = Date.now() - fetchedAt;
-    if (age > KEY_LIFETIME_MS) keys.clear();
-    if (!keys.has(kid) && age > REFETCH_AFTER_MS) {
-      fetchedAt = Date.now();
+    const time = Date.now();
+    if (time - fetchedAt >= KEY_LIFETIME_MS) keys.clear();
+    const cached = keys.get(kid);
+    if (cached) return cached;
+    if (!refreshing && time - attemptedAt >= REFETCH_AFTER_MS) {
+      attemptedAt = time;
       refreshing = refresh().finally(() => { refreshing = undefined; });
     }
     if (refreshing) await refreshing;

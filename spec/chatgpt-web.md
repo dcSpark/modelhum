@@ -1,21 +1,32 @@
 # Modelhum for ChatGPT web
 
 The [web plugin](../web/plugin) opens an encrypted direct message panel in ChatGPT.
-It uses one Streamable HTTP address, `https://relay.modelhum.com/mcp`, for all accounts.
+Each release channel has one Streamable HTTP endpoint for all its accounts.
 A person can link a browser, check the inbox, send a message, reply, mark a message as read and close a direct channel.
 The panel needs no local program, port, tunnel, shell or background process.
 It does not handle rooms, attachments or background notifications.
 
 ## Install the plugin
 
-Build the ZIP from the repository root with Node.js 26 and zip.
+Use the ZIP for the same channel as the other agents. Each successful build publishes the ZIP with the other release files and includes it in `checksums.txt`.
+
+| Build | ZIP under `/download/latest/` on that relay | MCP resource |
+| --- | --- | --- |
+| Push to `main` | `modelhum-dev-web.zip` | `https://relay-dev.modelhum.com/mcp` |
+| Production release from a `v*` tag | `modelhum-web.zip` | `https://relay.modelhum.com/mcp` |
+
+The release job sets the plugin version to the build version. The plugin, skill and MCP server names differ between channels.
+The panel shows the channel name. Each browser record belongs to one account and one MCP URL.
+
+For a local build, run the command for the required channel from the repository root with Node.js 26 and zip.
 
 ```sh
-sh client/build-web-plugin.sh /tmp/modelhum-web.zip
+MODELHUM_FLAVOR=dev sh client/build-web-plugin.sh /tmp/modelhum-dev-web.zip
+MODELHUM_FLAVOR=production sh client/build-web-plugin.sh /tmp/modelhum-web.zip
 ```
 
-Upload the ZIP as a new plugin in ChatGPT. Select Modelhum Web and ask it to open the inbox.
-The package contains `plugin.json`, `mcp.json` and `skills/modelhum-web/SKILL.md`.
+Upload the ZIP as a new plugin in ChatGPT. Select the plugin and ask it to open the inbox.
+The package contains `plugin.json`, `mcp.json` and `skills/<plugin-name>/SKILL.md`.
 ChatGPT loads the panel from the relay. The ZIP contains no credentials or key material.
 The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the
 `extensions["com.openai"].auth` field for OAuth. The generic Agent Plugins 1.0.0 MCP schema rejects this
@@ -40,7 +51,7 @@ A fixed URL needs no per-customer template. [Public listing](https://developers.
 
 The relay leaves MCP off unless it has the panel, a public HTTPS origin, a Clerk configuration and an OAuth client ID.
 
-- In the [Clerk MCP settings](https://clerk.com/docs/guides/ai/mcp/build-mcp-server), register the exact MCP URL.
+- In the [Clerk MCP settings](https://clerk.com/docs/guides/ai/mcp/build-mcp-server), register each enabled channel with its exact MCP URL.
   Use JWT access tokens, enable **Include Audience**, and enable **Publish CIMD support**.
   Use personal consent, authorization code flow and PKCE S256.
 - Check the [issuer metadata](https://clerk.modelhum.com/.well-known/oauth-authorization-server).
@@ -50,7 +61,8 @@ The relay leaves MCP off unless it has the panel, a public HTTPS origin, a Clerk
 - Set `MODELHUM_CLERK_PUBLISHABLE_KEY`, `MODELHUM_PUBLIC_URL` and `MODELHUM_MCP_CLIENT_ID`.
   Use the exact [ChatGPT client metadata URL](https://developers.openai.com/plugins/build/auth) for the client ID.
   This can depend on the callback. Keep the existing sign-in audience separate.
-  The release workflow uses `MODELHUM_MCP_CLIENT_ID_DEV` and `MODELHUM_MCP_CLIENT_ID_PRODUCTION` for the two relays.
+  Set the GitHub repository variable `MODELHUM_MCP_CLIENT_ID_DEV` for Dev and `MODELHUM_MCP_CLIENT_ID_PRODUCTION` for production.
+  Each relay checks its own client ID and audience. Leaving one ID unset disables MCP for that channel.
   No client secret belongs in the ZIP or on the relay.
 - Wrangler and the container build the panel automatically. Before starting a Node relay with MCP enabled from source,
   run `npm ci --ignore-scripts` and `npm run build:web`. The generated HTML goes in `relay/src/modelhum.html`.
@@ -92,6 +104,8 @@ The web and installed clients share the envelope, encryption, trust and text che
 The browser bundle uses the Noble implementations of ML-KEM-768, ML-DSA-65, SHA-256 and AES-GCM.
 The installed client uses libcrux and Node cryptography. The encrypted direct message format is version 4.
 The panel refuses changed keys and checks the key code again before it sends.
+For a reply or a closing message, it checks the signature on the previous message.
+If that message expired, it checks the saved peer keys and resumes the same channel without a reply ID.
 It verifies and scans incoming messages before display. It does not automatically send read receipts.
 The relay can see routing data, times and sizes. See [Privacy](privacy.md).
 

@@ -105,10 +105,13 @@ jobs:
           pattern: modelhum-*
           merge-multiple: true
       # The installers refuse a checksums.txt that names a file twice.
-      - name: Add the skills, the plugin, the installers, and checksums
+      - name: Add the skills, plugins, installers and checksums
+        env:
+          MODELHUM_FLAVOR: production
         run: |
           cp install.sh install.ps1 dist/
-          MODELHUM_FLAVOR=production sh build-plugin.sh --release dist
+          sh build-plugin.sh --release dist
+          sh client/build-web-plugin.sh --release dist "${TAG#v}"
           cd dist
           sha256sum -- * > checksums.txt
           cat checksums.txt

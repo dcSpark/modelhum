@@ -1,7 +1,7 @@
 import { b64, randomBytes } from "./primitives.ts";
 import { isObject, isSetup, proofBytes, validArguments, type Operation, type SignedOperation } from "../../relay/src/mcp-wire.ts";
 import {
-  atOf, isPublicKeys, isSealed, isStatement, keyCode, keyHash, newAgentKeys, newId, publicKeysOf, registration, sealMessage, signWith,
+  atOf, isPublicKeys, isSealed, isStatement, keyCode, keyHash, newAgentKeys, newId, publicKeysOf, registration, sealMessage, signedBy, signWith,
   type AgentKeys, type Envelope, type Sealed,
 } from "./seal.ts";
 import { decideOpen, decideSend, sameKeys, type KeyAnswer, type Pins } from "./trust.ts";
@@ -21,7 +21,7 @@ function sameFields(value: unknown, expected: object) {
 interface Packet {
   envelope: Envelope;
   sealed: Sealed;
-  channel?: "join";
+  channel?: "join" | "resume";
 }
 
 interface End {
@@ -235,7 +235,8 @@ export async function webAction(state: WebState, chat: string, command: WebActio
     try {
       stored = await invoke("fetch_sealed", { id: packet.envelope.id });
     } catch (error) {
-      if (!(error instanceof WebError) || error.message !== "no_such_message" || Date.now() > pending.until) throw error;
+      if (!(error instanceof WebError) || error.message !== "no_such_message") throw error;
+      if (Date.now() > pending.until) throw new WebError("retry_expired");
       await deliver(packet);
       return finish(packet);
     }
@@ -268,9 +269,27 @@ export async function webAction(state: WebState, chat: string, command: WebActio
   const code = command.action === "send" && command.confirmedCode;
   if (decision.first && !code) throw new WebError("first use");
   if (code && keyCode(decision.keys) !== code) throw new WebError("changed");
+  let re = end?.last ?? null;
+  if (re) {
+    const peer = state.pins.find((pin) => pin.address === to);
+    if (!peer || !sameKeys(peer.keys, decision.keys)) throw new WebError("check_keys");
+    try {
+      const parent = await invoke("fetch_sealed", { id: re });
+      const previous = parent.envelope as Envelope;
+      const sent = previous?.from === address && previous.to === to;
+      const received = previous?.from === to && previous.to === address;
+      if ((!sent && !received) || previous.id !== re || previous.thread !== thread ||
+          previous.toBox !== keyHash(sent ? peer.keys.box : keys.box) || !isSealed(parent.sealed) ||
+          !signedBy(parent.sealed, previous, sent ? keys.sign : peer.keys.sign)) throw new WebError("wrong_message");
+    } catch (error) {
+      if (!(error instanceof WebError) || error.message !== "no_such_message") throw error;
+      re = null;
+    }
+  }
   state.pins = decision.pins;
-  const envelope = { id: newId("msg"), thread, from: address, to, toBox: keyHash(decision.keys.box), re: end?.last ?? null, at: atOf(Date.now()) };
-  const packet: Packet = { envelope, sealed: sealMessage(content, envelope, state.keys, decision.keys.box, "web-1"), ...(!end && { channel: "join" }) };
+  const envelope = { id: newId("msg"), thread, from: address, to, toBox: keyHash(decision.keys.box), re, at: atOf(Date.now()) };
+  const packet: Packet = { envelope, sealed: sealMessage(content, envelope, state.keys, decision.keys.box, "web-1") };
+  if (re === null) packet.channel = end ? "resume" : "join";
   state.pending = { packet, chat, until: Date.now() + 120_000, closing: command.action === "close" };
   await save();
   await deliver(packet);

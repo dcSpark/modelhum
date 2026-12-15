@@ -68,7 +68,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           MODELHUM_JOIN_CODE: ${{ secrets.MODELHUM_JOIN_CODE }}
           MODELHUM_CLERK_PUBLISHABLE_KEY: ${{ vars.MODELHUM_CLERK_PUBLISHABLE_KEY }}
-          MODELHUM_MCP_CLIENT_ID: ${{ vars[format('MODELHUM_MCP_CLIENT_ID_{0}', inputs.flavor)] }}
+          MODELHUM_MCP_CLIENT_ID: ${{ vars[inputs.flavor == 'dev' && 'MODELHUM_MCP_CLIENT_ID_DEV' || 'MODELHUM_MCP_CLIENT_ID_PRODUCTION'] }}
           MODELHUM_RELAY_SENTRY_DSN: ${{ vars.MODELHUM_RELAY_SENTRY_DSN }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then

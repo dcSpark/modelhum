@@ -1,3 +1,4 @@
+import { appName, clientOf } from "./flavor.ts";
 import { createOAuthVerifier } from "./clerk.ts";
 import { bearerOf, HttpError, json, LIMITS, readJson, sha256Hex, type RelayOptions } from "./core.ts";
 import { isObject, operations, toolSchema, validArguments, type Operation, type Proof, type SignedOperation } from "./mcp-wire.ts";
@@ -7,20 +8,6 @@ const versions = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const discovery = "/.well-known/oauth-protected-resource";
 const names = Object.keys(operations) as Operation[];
 const scopes = [...new Set(names.map((name) => operations[name].scope))];
-
-const uri = "ui://modelhum/inbox-v1.html";
-const ui = { uri, name: "Modelhum inbox", mimeType: "text/html;profile=mcp-app" };
-const securitySchemes = [{ type: "oauth2", scopes }];
-const launch = {
-  name: "open_modelhum", title: "Open Modelhum",
-  description: "Open the Modelhum panel to link this browser, read or send encrypted direct messages, reply and manage channels.",
-  inputSchema: toolSchema("identity"), securitySchemes,
-  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-  _meta: {
-    securitySchemes, ui: { resourceUri: uri, visibility: ["model"] },
-    "openai/outputTemplate": uri,
-  },
-};
 
 const privateTools = names.map((name) => {
   const { scope, description, read } = operations[name];
@@ -53,6 +40,21 @@ export function createMcp(opts: RelayOptions, execute: (call: McpCall) => Promis
   const origin = new URL(opts.publicUrl).origin;
   if (origin !== opts.publicUrl.replace(/\/+$/, "") || !origin.startsWith("https://")) return null;
   const resource = origin + "/mcp";
+  const app = appName(opts.flavor);
+  const { command } = clientOf(opts.flavor);
+  const uri = `ui://${command}/inbox-v1.html`;
+  const ui = { uri, name: app + " inbox", mimeType: "text/html;profile=mcp-app" };
+  const securitySchemes = [{ type: "oauth2", scopes }];
+  const launch = {
+    name: "open_modelhum", title: "Open " + app,
+    description: "Open the " + app + " panel to link this browser, read or send encrypted direct messages, reply and manage channels.",
+    inputSchema: toolSchema("identity"), securitySchemes,
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    _meta: {
+      securitySchemes, ui: { resourceUri: uri, visibility: ["model"] },
+      "openai/outputTemplate": uri,
+    },
+  };
   const widget = {
     ...ui, text: opts.mcpUi,
     _meta: {
@@ -91,7 +93,7 @@ export function createMcp(opts: RelayOptions, execute: (call: McpCall) => Promis
     if (method === "initialize") {
       const asked = isObject(params) ? params.protocolVersion : null;
       const protocolVersion = typeof asked === "string" && versions.includes(asked) ? asked : versions[0];
-      return ok({ protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: "modelhum", version: opts.version ?? "dev" } });
+      return ok({ protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: command, version: opts.version ?? "dev" } });
     }
     if (method === "ping") return ok({});
     if (method === "resources/list") return ok({ resources: [ui] });
@@ -130,10 +132,11 @@ export function createMcp(opts: RelayOptions, execute: (call: McpCall) => Promis
     try {
       const result = await execute(name === "identity" ? { ...context, name } : { ...context, name, args: args as SignedCall });
       if (opening) {
+        result.app = app;
         const session = isObject(params._meta) && params._meta["openai/session"];
         if (typeof session === "string" && session) result.chat = await sha256Hex(JSON.stringify([resource, result.account, session]));
       }
-      const text = opening ? "Open the Modelhum panel to continue." : "Modelhum completed the request.";
+      const text = opening ? "Open the " + app + " panel to continue." : "Modelhum completed the request.";
       return ok({ content: [{ type: "text", text }], _meta: { modelhum: result } });
     } catch (error) {
       const code = error instanceof HttpError ? error.code : "unavailable";

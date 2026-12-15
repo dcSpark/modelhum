@@ -12,6 +12,8 @@ export function parseFlavor(name: string | undefined): FlavorName {
   return flavor as FlavorName;
 }
 
+export const appName = (flavor: FlavorName = "production"): string => table[flavor].app;
+
 /** The key in the downloads that holds the tag of the flavor's newest release. */
 export const latestKey = (flavor: FlavorName = "production"): string => table[flavor].latest;
 

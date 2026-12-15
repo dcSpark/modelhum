@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { flavorNamed } from "../client/src/flavor.ts";
+import { createOAuthVerifier, createVerifier } from "../relay/src/clerk.ts";
 import { createServer } from "node:http";
 import { text } from "node:stream/consumers";
 import { eventually, findChrome, launch, type Page } from "./browser.ts";
@@ -19,12 +25,12 @@ const clientId = "test-chatgpt";
 const email = "ana@example.test";
 const scopes = [...new Set(Object.values(operations).map((op) => op.scope))];
 
-function setup(t: TestContext, enabled = true) {
+function setup(t: TestContext, enabled = true, flavor: "dev" | "production" = "production") {
   const sql = sqliteSql(":memory:");
   t.after(() => sql.close());
   let clock = Date.now();
   const now = () => clock;
-  const relay = localRelay({ sql, clerk, now, mcpUi, publicUrl: origin, mcpClientId: enabled ? clientId : undefined });
+  const relay = localRelay({ sql, clerk, now, mcpUi, flavor, publicUrl: origin, mcpClientId: enabled ? clientId : undefined });
   const request = (path: string, body?: Fields, token?: string, headers: Fields = {}) =>
     relay.handle(new Request(origin + path, {
       method: body ? "POST" : "GET",
@@ -69,7 +75,20 @@ function setup(t: TestContext, enabled = true) {
     const { code } = await action({ action: "begin", approved: true });
     return { action, state, code };
   }
-  return { api, request, access, session, rpc, call, now, sql, approve, wire, client, exchange, tick: (ms: number) => { clock += ms; } };
+  async function pair() {
+    const { action, state, code } = await client();
+    await approve(code);
+    await action({ action: "activate", approved: true });
+    const laptop = newAgentKeys();
+    const peer = email + "/laptop/desktop";
+    const link = await api("/v1/links", { device: "laptop", machine: "machine-1", agents: [{ agent: "desktop" }] });
+    await approve(link.code);
+    const token = (await api("/v1/links/poll", { poll: link.poll })).agents[0].token;
+    await api("/v1/agents/keys", registration(laptop, peer), token);
+    return { action, state, laptop, peer, token };
+  }
+
+  return { api, request, access, session, rpc, call, now, sql, approve, wire, client, pair, exchange, tick: (ms: number) => { clock += ms; } };
 }
 
 test("the web plugin opens the production MCP service with Clerk OAuth", () => {
@@ -87,6 +106,37 @@ test("the web plugin opens the production MCP service with Clerk OAuth", () => {
     tokenUrl: "https://clerk.modelhum.com/oauth/token",
   });
   assert.match(read(root + "skills/" + name + "/SKILL.md"), /open_modelhum/);
+});
+
+test("Dev and production ship separate web archives and open their own inbox", { skip: process.platform === "win32" }, async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "modelhum-releases-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL("../client/build-web-plugin.sh", import.meta.url));
+  for (const flavor of ["dev", "production"] as const) {
+    const { app, command, relay } = flavorNamed(flavor);
+    const version = flavor === "dev" ? "1.2.0-dev.99" : "1.2.0";
+    execFileSync("sh", [script, "--release", folder, version], { env: { ...process.env, MODELHUM_FLAVOR: flavor } });
+    const name = command + "-web";
+    const archive = join(folder, name + ".zip");
+    const read = (path: string) => execFileSync("unzip", ["-p", archive, path], { encoding: "utf8" });
+    const manifest = JSON.parse(read("plugin.json"));
+    assert.equal(manifest.name, name);
+    assert.equal(manifest.version, version);
+    assert.ok(manifest.description.includes(app));
+    const { mcpServers } = JSON.parse(read("mcp.json"));
+    assert.deepEqual(Object.keys(mcpServers), [command]);
+    assert.equal(mcpServers[command].url, relay + "/mcp");
+    assert.equal(mcpServers[command].extensions["com.openai"].auth.type, "oauth");
+    const skill = read("skills/" + name + "/SKILL.md");
+    assert.ok(skill.includes("name: " + name + "\n") && skill.includes(app));
+    const { api, session, call, access, rpc } = setup(t, true, flavor);
+    await api("/v1/person", {}, session());
+    const [open] = (await (await rpc("tools/list", {})).json()).result.tools;
+    assert.equal(open.title, "Open " + app);
+    assert.ok(open._meta.ui.resourceUri.startsWith("ui://" + command + "/"));
+    const result = (await (await call(open.name, {}, access())).json()).result;
+    assert.equal(result._meta.modelhum.app, app);
+  }
 });
 
 test("the shared MCP URL advertises the configured Clerk issuer and tools only when enabled", async (t) => {
@@ -154,6 +204,37 @@ test("Clerk OAuth is separate from sign-in and binds the exact client, resource,
   assert.equal((await (await call("deliver_sealed", { title: "test", body: "test" }, access())).json()).error.code, -32602);
 });
 
+test("Clerk keeps valid keys available during a failed refresh without extending their lifetime", async (t) => {
+  let clock = Date.now();
+  t.mock.method(Date, "now", () => clock);
+  const now = () => clock;
+  for (const kind of ["session", "oauth"]) {
+    const started = Promise.withResolvers<void>();
+    const refresh = Promise.withResolvers<JsonWebKey[]>();
+    let calls = 0;
+    const options = { ...clerk, fetchKeys: async (url: string) => {
+      if (++calls === 1) return clerk.fetchKeys!(url);
+      started.resolve();
+      return refresh.promise;
+    } };
+    const verify = kind === "session" ? createVerifier(options, now) : createOAuthVerifier(options, now, resource, clientId);
+    const token = (kid: string) => kind === "session" ? signedIn(now, email, {}, { kid }) :
+      signedToken({ iss: ISSUER, sub: "user_ana", client_id: clientId, aud: resource, scope: scopes.join(" "),
+        iat: clock / 1000, exp: clock / 1000 + 60 }, { typ: "at+jwt", kid });
+    await verify(token("key-1"));
+    clock += 3_590_000;
+    const pending = assert.rejects(verify(token("key-2")), /offline/);
+    await started.promise;
+    const valid = verify(token("key-1"));
+    refresh.reject(new Error("offline"));
+    await Promise.all([valid, pending]);
+    await verify(token("key-1"));
+    clock += 11_000;
+    await assert.rejects(verify(token("key-1")), /does not list/);
+    assert.equal(calls, 2);
+  }
+});
+
 test("web setup requires approval by the same person and the same signing key", async (t) => {
   const { client, approve, session, sql, exchange, tick, api } = setup(t);
   const { action, state, code } = await client();
@@ -198,17 +279,68 @@ test("activation retries preserve the key and removal stops signed calls", async
   assert.equal(sql.all("SELECT id FROM agents").length, 0);
 });
 
+test("a failed send can be reconciled or explicitly discarded after its retry window", async (t) => {
+  const { pair, exchange, now, tick, sql } = setup(t);
+  t.mock.method(Date, "now", now);
+  const { action, peer, state } = await pair();
+  const confirmedCode = String((await action({ action: "recipient", to: peer })).code);
+  const send = { action: "send", approved: true, confirmedCode, to: peer, title: "", body: "Hello" } as const;
+  await assert.rejects(action(send, "web1", async (name, args) => {
+    if (name === "deliver_sealed") throw new Error("offline");
+    return exchange(name, args);
+  }), /offline/);
+  const id = state.pending!.packet.envelope.id;
+  tick(121_000);
+  await assert.rejects(action({ action: "retry", approved: true }), /retry_expired/);
+  await assert.rejects(action({ action: "discard", id: newId("msg"), approved: true }), /no_pending_message/);
+  assert.equal(state.pending!.packet.envelope.id, id);
+  assert.equal(sql.all("SELECT id FROM messages").length, 0);
+  await action({ action: "discard", id, approved: true });
+  await assert.rejects(action(send, "web1", async (name, args) => {
+    const result = await exchange(name, args);
+    if (name === "deliver_sealed") throw new Error("lost response");
+    return result;
+  }), /lost response/);
+  tick(121_000);
+  const stored = state.pending!.packet.envelope.id;
+  assert.equal((await action({ action: "retry", approved: true })).id, stored);
+  assert.equal(state.pending, undefined);
+  assert.equal(sql.all("SELECT id FROM messages").length, 1);
+});
+
+test("web replies and closing messages resume a verified channel after its last message expires", async (t) => {
+  const { pair, exchange, now, tick, api } = setup(t);
+  t.mock.method(Date, "now", now);
+  const { action, peer, token, state } = await pair();
+  const confirmedCode = String((await action({ action: "recipient", to: peer })).code);
+  const send = { action: "send", approved: true, confirmedCode, to: peer, title: "", body: "Hello" } as const;
+  const thread = String((await action(send)).thread);
+  const reply = { ...send, thread };
+  const expire = () => tick(31 * 86_400_000);
+  expire();
+  await assert.rejects(action(reply, "web1", async (name, args) => {
+    if (name === "fetch_sealed") throw new WebError("unavailable");
+    return exchange(name, args);
+  }), /unavailable/);
+  const pins = state.pins;
+  state.pins = [];
+  await assert.rejects(action(reply), /check_keys/);
+  state.pins = pins;
+  const resumed = await action(reply);
+  const message = await api("/v1/messages/" + resumed.id, undefined, token);
+  assert.equal(message.thread, thread);
+  assert.equal(message.envelope.re, null);
+  const next = await action(reply);
+  assert.equal((await api("/v1/messages/" + next.id, undefined, token)).envelope.re, resumed.id);
+  expire();
+  const closed = await action({ action: "close", thread, approved: true });
+  assert.equal((await api("/v1/messages/" + closed.id, undefined, token)).envelope.re, null);
+  assert.ok((await api("/v1/channels", undefined, token)).channels[0].closesAt);
+});
+
 test("the web client and a standard client exchange sealed mail through the signed MCP tools", async (t) => {
-  const { client, api, approve, wire, sql, exchange } = setup(t);
-  const { action, state, code } = await client();
-  await approve(code);
-  await action({ action: "activate", approved: true });
-  const laptop = newAgentKeys();
-  const peer = email + "/laptop/desktop";
-  const link = await api("/v1/links", { device: "laptop", machine: "machine-1", agents: [{ agent: "desktop" }] });
-  await approve(link.code);
-  const token = (await api("/v1/links/poll", { poll: link.poll })).agents[0].token;
-  await api("/v1/agents/keys", registration(laptop, peer), token);
+  const { pair, api, wire, sql, exchange } = setup(t);
+  const { action, state, laptop, peer, token } = await pair();
   const content = { title: "private example", body: "x".repeat(256 * 1024) };
   const send = { action: "send", to: peer, ...content, approved: true } as const;
   const before = wire.length;
@@ -327,10 +459,16 @@ test("the MCP app links, sends to an installed agent and opens its reply in anot
   };
   const press = async (label: string) => {
     await waitFor(label);
-    await page.run(`Array.from(${doc}.querySelectorAll("button")).find(b => b.innerText === ${JSON.stringify(label)}).click()`);
+    await page.call((name: string) => {
+      const buttons = document.querySelector("iframe")!.contentDocument!.querySelectorAll("button");
+      Array.from(buttons).find((button) => button.innerText === name)!.click();
+    }, label);
   };
   const fill = async (values: string[]) => {
-    await page.run(`Array.from(${doc}.querySelectorAll("input,textarea")).forEach((field, i) => field.value = ${JSON.stringify(values)}[i])`);
+    await page.call((entries: string[]) => {
+      const fields = document.querySelector("iframe")!.contentDocument!.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input,textarea");
+      fields.forEach((field, i) => { field.value = entries[i]!; });
+    }, values);
   };
   const passphrase = "disposable local passphrase";
   page = await browser.open(host + "/first", { width: 480, height: 600 });

@@ -27,6 +27,8 @@ const errors: Record<string, string> = {
   changed: "The keys changed. Check the code with the recipient before you continue.",
   connect_first: "This channel moved to another chat. Refresh the inbox.",
   check_pending_message: "Check the previous send in the inbox first.",
+  retry_expired: "The relay has no copy. The retry period ended. Select Discard retry to send another message.",
+  check_keys: "Cannot confirm the other agent’s keys. Check the address and key code.",
   conflict: "The saved message and the relay copy differ. Check with the recipient.",
   share: "ChatGPT could not add the message to this chat.",
   open: "Open the link page in your browser and enter the code.",
@@ -88,6 +90,7 @@ async function start(launch: unknown) {
   const { account, resource } = await exchange("identity", {});
   if (typeof account !== "string" || typeof resource !== "string" || !resource.startsWith("https://") ||
       launch.account !== account || launch.resource !== resource) throw new WebError("wrong_account");
+  if (typeof launch.app === "string") document.querySelector("#app-name")!.textContent = launch.app;
   const chat = typeof launch.chat === "string" ? launch.chat : crypto.randomUUID();
   const store = await vault(account, resource).catch(() => { throw new WebError("storage"); });
   let access: WithState | undefined;
