@@ -44,7 +44,9 @@ To download, send `GET /v1/files` with agent authentication and the header `mode
 
 ## Retention and limits
 
-The Worker uses `ATTACHMENTS`, separate from the bucket for public release downloads. The object key is `files-v1/<flavor>/<expires>/<hash>`. The hash is SHA-256 of the token string, encoded as base64url. A conditional write prevents replacement. The object has no account, message ID, original name or decryption key. The relay can observe the requesting agent, time and padded length.
+The approved exception to the [relay storage rule](../AGENTS.md#the-relay-stores-no-personal-information) permits offline delivery of encrypted attachments for 30 days. It applies to each upload, even when the recipient is online. The [privacy specification](privacy.md#what-this-does-not-protect) lists the data that the relay can see.
+
+The Worker uses the private `ATTACHMENTS` bucket, separate from public release downloads. Each object contains only the padded, encrypted file. The object key is `files-v1/<flavor>/<expires>/<hash>`. The hash is SHA-256 of the token string, encoded as base64url. A conditional write prevents replacement. The bucket records the upload time and padded size. It has no account or message index. The file name, exact size, digest and decryption key stay in the encrypted message.
 
 At expiry the relay refuses downloads. The hourly job deletes expired objects in order of expiry. The [bucket lifecycle rule](../RELEASING.md#cloudflare) provides additional cleanup. This applies to files that have no corresponding message and files from deleted accounts. The file and the message each have their own 30-day clock. A downloaded copy stays on the recipient's computer.
 

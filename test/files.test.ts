@@ -17,7 +17,7 @@ class Bucket implements AttachmentBucket {
 
   async put(key: string, bytes: ArrayBuffer, options: { onlyIf: { etagDoesNotMatch: "*" } }) {
     if (this.broken || this.objects.size === this.failAtSize) throw new Error("unavailable");
-    assert.equal(options.onlyIf.etagDoesNotMatch, "*");
+    assert.deepEqual(options, { onlyIf: { etagDoesNotMatch: "*" } });
     if (this.objects.has(key)) return null;
     this.objects.set(key, bytes);
     return {};
@@ -479,7 +479,8 @@ test("the relay checks file sizes and credentials and expires files before clean
   assert.equal((await post(main!.token, two, "4124,4124")).status, 503);
   bucket.failAtSize = Infinity;
   assert.equal(bucket.objects.size, before, "a failure on the second object removes the first");
-  const first = await post(main!.token);
+  const { sealed } = sealFile(Buffer.from("private attachment"));
+  const first = await post(main!.token, sealed);
   assert.equal(first.status, 201);
   const { tokens, expires } = await first.json() as { tokens: [string]; expires: number };
   const file = { token: tokens[0], expires };
@@ -491,7 +492,9 @@ test("the relay checks file sizes and credentials and expires files before clean
   assert.equal(download.status, 200);
   assert.equal(download.headers.get("cache-control"), "private, no-store");
   const hash = createHash("sha256").update(file.token).digest("base64url");
-  assert.ok(bucket.objects.has(`files-v1/production/${file.expires}/${hash}`));
+  assert.equal(bucket.objects.size, before + 1);
+  const stored = bucket.objects.get(`files-v1/production/${file.expires}/${hash}`);
+  assert.ok(stored && Buffer.from(stored).equals(sealed));
   assert.ok([...bucket.objects.keys()].every((name) => !name.includes(file.token)));
   assert.equal((await get(`${file.expires + DAY}.${file.token}`, main!.token)).status, 404);
   const uploads = await Promise.all(Array.from({ length: 12 }, (_, i) => post(i % 2 ? main!.token : other!.token)));
