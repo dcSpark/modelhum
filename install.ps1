@@ -43,9 +43,8 @@
 #                          start or end with a hyphen.
 #
 # It downloads the client for this machine from a release, checks it against the release's
-# checksums, and puts it at ~\.modelhum\bin\modelhum.exe. It copies the skills (modelhum, and
-# create-channel-here and connect-to-channel when the release has them) to where each program
-# that is present reads skills:
+# checksums, and puts it at ~\.modelhum\bin\modelhum.exe. It copies the skills and
+# shared instructions to each program's skills folder:
 #
 #   ~\.claude\skills\<skill>     Claude Code
 #   ~\.grok\skills\<skill>       Grok, and the Grok apps on this computer
@@ -245,16 +244,17 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     Confirm-ReleaseFile $asset
     Confirm-ReleaseFile "${FlavorSkillPrefix}SKILL.md"
     # The skills that are one command each, which the release has when it is new enough.
-    $channelSkills = @()
+    $commandSkills = @()
     # The standard channel skill is create-channel-here, or
     # in 0.21.0 open-channel. The skill of the other kind goes.
     $opener = if (-not (Test-Listed "${FlavorSkillPrefix}create-channel-here.SKILL.md") -and (Test-Listed "${FlavorSkillPrefix}open-channel.SKILL.md")) { "open-channel" } else { "create-channel-here" }
     $older = if ($opener -eq "open-channel") { @("create-channel-here") } else { @("open-channel") }
-    foreach ($name in @($opener, "create-full-trust-channel-here", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device")) {
+    $shared = if (Test-Listed "${FlavorSkillPrefix}message-an-agent.SKILL.md") { "shared.md" } else { "SKILL.md" }
+    foreach ($name in @("message-an-agent", "check-messages", "manage-contacts", $opener, "create-full-trust-channel-here", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device")) {
       if (Test-Listed "$FlavorSkillPrefix$name.SKILL.md") {
         Get-ReleaseFile "$FlavorSkillPrefix$name.SKILL.md"
         Confirm-ReleaseFile "$FlavorSkillPrefix$name.SKILL.md"
-        $channelSkills += $name
+        $commandSkills += $name
       }
     }
 
@@ -372,21 +372,25 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     # agent later, such as one installed after this ran, so that it knows Modelhum (rule A-20). A
     # release has each flavor's skills under the flavor's skill prefix, and the flavor's folder keeps
     # them under production's names.
-    foreach ($file in @("SKILL.md") + ($channelSkills | ForEach-Object { "$_.SKILL.md" })) {
+    foreach ($file in @("SKILL.md") + ($commandSkills | ForEach-Object { "$_.SKILL.md" })) {
       Copy-Item -LiteralPath (Join-Path $tmp "$FlavorSkillPrefix$file") -Destination (Join-Path $Dir $file) -Force
     }
     foreach ($name in $older) { Remove-Item -LiteralPath (Join-Path $Dir "$name.SKILL.md") -Force -ErrorAction SilentlyContinue }
 
     $skills = @()
-    # In a program's skills folder, which both flavors share, the main skill's folder is the command,
+    # In a program's skills folder, which both flavors share, the shared folder has the command's name,
     # and each other one has the skill prefix.
     function Install-Skill([string]$folder) {
       $to = Join-Path $UserHome $folder
       New-Item -ItemType Directory -Force -Path (Join-Path $to $FlavorCommand) | Out-Null
-      Copy-Item -LiteralPath (Join-Path $tmp "${FlavorSkillPrefix}SKILL.md") -Destination (Join-Path $to "$FlavorCommand\SKILL.md") -Force
-      foreach ($name in $channelSkills) {
+      Copy-Item -LiteralPath (Join-Path $tmp "${FlavorSkillPrefix}SKILL.md") -Destination (Join-Path $to "$FlavorCommand\$shared") -Force
+      foreach ($name in $commandSkills) {
         New-Item -ItemType Directory -Force -Path (Join-Path $to "$FlavorSkillPrefix$name") | Out-Null
         Copy-Item -LiteralPath (Join-Path $tmp "$FlavorSkillPrefix$name.SKILL.md") -Destination (Join-Path $to "$FlavorSkillPrefix$name\SKILL.md") -Force
+      }
+      $legacy = Join-Path $to "$FlavorCommand\SKILL.md"
+      if ($shared -eq "shared.md" -and (Test-Path -LiteralPath $legacy -PathType Leaf) -and ((Get-Content -LiteralPath $legacy -TotalCount 6) -ccontains "name: $FlavorCommand")) {
+        Remove-Item -LiteralPath $legacy -Force
       }
       foreach ($name in $older) {
         $old = Join-Path $to "$FlavorSkillPrefix$name"
@@ -422,7 +426,7 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     if ($muse) { $skills += Install-Skill ".agents\skills" }
     $dropped = $false
     if (-not $muse) {
-      foreach ($name in @($FlavorCommand) + @("create-channel-here", "create-full-trust-channel-here", "open-channel", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device" | ForEach-Object { "$FlavorSkillPrefix$_" })) {
+      foreach ($name in @($FlavorCommand) + @("message-an-agent", "check-messages", "manage-contacts", "create-channel-here", "create-full-trust-channel-here", "open-channel", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device" | ForEach-Object { "$FlavorSkillPrefix$_" })) {
         $old = Join-Path $UserHome ".agents\skills\$name"
         $file = Join-Path $old "SKILL.md"
         if ((Test-Path -LiteralPath $file -PathType Leaf) -and ((Get-Content -LiteralPath $file -TotalCount 6) -ccontains "name: $name")) {
@@ -441,7 +445,9 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
 
     Write-Output "Installed $FlavorCommand $(& $client version) at $client."
     if ($skills.Count -gt 0) {
-      Write-Output "Installed the skills $((@($FlavorCommand) + @($channelSkills | ForEach-Object { "$FlavorSkillPrefix$_" })) -join " ") in: $($skills -join " ")"
+      $names = @($commandSkills | ForEach-Object { "$FlavorSkillPrefix$_" })
+      if ($shared -eq "SKILL.md") { $names = @($FlavorCommand) + $names }
+      Write-Output "Installed the skills $($names -join " ") in: $($skills -join " ")"
     } elseif (-not $codex -and -not $claudePlugin) {
       Write-Output "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, or Antigravity, so no skill was installed."
     }

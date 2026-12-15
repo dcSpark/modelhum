@@ -44,8 +44,8 @@ const write = (file: string, text: string) => {
   writeFileSync(file, text);
 };
 
-const skillOf = (who: Machine, folder: string, name = "modelhum") => join(who.userHome, folder, "skills", name, "SKILL.md");
-const CHANNEL_SKILLS = ["create-channel-here", "create-full-trust-channel-here", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device"];
+const skillOf = (who: Machine, folder: string, name = "modelhum") => join(who.userHome, folder, "skills", name, name === "modelhum" ? "shared.md" : "SKILL.md");
+const COMMAND_SKILLS = ["message-an-agent", "check-messages", "manage-contacts", "create-channel-here", "create-full-trust-channel-here", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device"];
 
 test("A-18: a setup that stopped waiting finishes when the machine's status is looked at, once the person approved", { skip }, async () => {
   const kit = machine("kit");
@@ -132,7 +132,7 @@ test("A-20: each program that gets an agent gets the Modelhum skills, from the c
   withPrograms(tia, ".claude");
   write(skillOf(tia, ".claude"), "the skill Claude Code has\n");
   write(join(tia.home, "SKILL.md"), "the skill the installer checked\n");
-  for (const name of CHANNEL_SKILLS) {
+  for (const name of COMMAND_SKILLS) {
     write(skillOf(tia, ".claude", name), `the ${name} skill Claude Code has\n`);
     write(join(tia.home, `${name}.SKILL.md`), `the ${name} skill the installer checked\n`);
   }
@@ -142,7 +142,7 @@ test("A-20: each program that gets an agent gets the Modelhum skills, from the c
   const said = await setUp(tia, "tia@acme.test");
   assert.match(said, /\n\nThis machine also has these agents:\n(?: {2}tia@acme\.test\/tia\/(?:codex for Codex|grok for Grok)\n){2}Gave the Modelhum skills to Grok\.\n/);
   assert.equal(readFileSync(skillOf(tia, ".grok"), "utf8"), "the skill the installer checked\n");
-  for (const name of CHANNEL_SKILLS) assert.equal(readFileSync(skillOf(tia, ".grok", name), "utf8"), `the ${name} skill the installer checked\n`);
+  for (const name of COMMAND_SKILLS) assert.equal(readFileSync(skillOf(tia, ".grok", name), "utf8"), `the ${name} skill the installer checked\n`);
   assert.equal(existsSync(join(tia.userHome, ".agents")), false);
   assert.equal(readFileSync(skillOf(tia, ".claude"), "utf8"), "the skill Claude Code has\n", "a skill that is there stays as it is");
 
@@ -152,7 +152,7 @@ test("A-20: each program that gets an agent gets the Modelhum skills, from the c
     /^Added the agent tia@acme\.test\/tia\/hermes\.\nCommands run from Hermes on this machine now act as it\.\nGave the Modelhum skills to Hermes\.\n$/,
   );
   assert.equal(readFileSync(skillOf(tia, ".hermes"), "utf8"), "the skill the installer checked\n");
-  for (const name of CHANNEL_SKILLS) assert.equal(readFileSync(skillOf(tia, ".hermes", name), "utf8"), `the ${name} skill the installer checked\n`);
+  for (const name of COMMAND_SKILLS) assert.equal(readFileSync(skillOf(tia, ".hermes", name), "utf8"), `the ${name} skill the installer checked\n`);
 
   // Antigravity reads the skills of its app, its IDE and its CLI in one folder, under ~/.gemini.
   withPrograms(tia, ".gemini/antigravity-ide");
@@ -161,7 +161,7 @@ test("A-20: each program that gets an agent gets the Modelhum skills, from the c
     /^Added the agent tia@acme\.test\/tia\/antigravity\.\nCommands run from Antigravity on this machine now act as it\.\nGave the Modelhum skills to Antigravity\.\n$/,
   );
   assert.equal(readFileSync(skillOf(tia, ".gemini/config"), "utf8"), "the skill the installer checked\n");
-  for (const name of CHANNEL_SKILLS) assert.equal(readFileSync(skillOf(tia, ".gemini/config", name), "utf8"), `the ${name} skill the installer checked\n`);
+  for (const name of COMMAND_SKILLS) assert.equal(readFileSync(skillOf(tia, ".gemini/config", name), "utf8"), `the ${name} skill the installer checked\n`);
 
   const vic = machine("vic");
   withPrograms(vic, ".claude");

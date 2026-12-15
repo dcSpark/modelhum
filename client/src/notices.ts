@@ -13,7 +13,8 @@ import { syncRoomEvents, type ChannelsResponse } from "./room-client.ts";
 import { watcherAtLogin } from "./startup.ts";
 import { updateItself, updateNews } from "./update.ts";
 import { COMMAND, commandWord, FLAVOR } from "./flavor.ts";
-import { answerStartRequests, mayAskToStart } from "./start-session.ts";
+import { checkSessions } from "./session-health.ts";
+import { answerStartRequests, mayAskToStart, reportRemoteSessionAlerts } from "./start-session.ts";
 
 const POLL_SECONDS = 25;
 const STALE_MS = 90_000;
@@ -395,11 +396,13 @@ async function runWatcher(once: boolean): Promise<void> {
   if (once) {
     await Promise.all(Object.entries(stored.agents).map(([agent, entry]) => follow(agent, entry.token)));
     await Promise.all(notifying);
+    await reportRemoteSessionAlerts();
     return;
   }
   const following = new Map<string, Promise<void>>();
   for (;;) {
     void updateItself("due");
+    await reportRemoteSessionAlerts().catch((e) => logFailure("report session alerts", 0, e));
     for (const [agent, entry] of Object.entries(loadStored()?.agents ?? {})) {
       if (!following.has(agent) && revoked.get(agent) !== entry.token) following.set(agent, follow(agent, entry.token).finally(() => following.delete(agent)));
     }
@@ -609,6 +612,7 @@ async function hookAnnounce(config: Config, session: string, input: HookInput): 
   writeAtomic(activeFile(), session);
   const snap = await currentSnapshot(config);
   if (snap) await learn(config, snap.unread.map((i) => ({ id: i.id, thread: i.thread, at: i.at, from: i.from || null })));
+  for (const alert of (await checkSessions(config, session)).alerts) out(alert);
   const seen = snap ? await seenWithRooms(loadEnds(), config, session, snap, RELAY_CHECK_TIMEOUT_MS) : null;
   const unheard = await updateSession(session, (state) => {
     // The person typing lifts the hold that a wake put on reading. A prompt event right after
@@ -710,6 +714,12 @@ async function hookWaiter(config: Config, session: string): Promise<void> {
   while (Date.now() < deadline) {
     await sleep(WAITER_POLL_MS);
     if (readText(waiterFile(session)) !== String(process.pid)) return;
+    const { alerts } = await checkSessions(config, session);
+    if (alerts.length) {
+      rmSync(waiterFile(session), { force: true });
+      process.stderr.write(alerts.join("\n") + "\n");
+      process.exit(2);
+    }
     // Without a watcher, as over SSH where launchd does not start one, the waiter asks the relay.
     const snap = await currentSnapshot(config, WAITER_RELAY_EVERY_MS);
     if (!snap) continue;

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { idTime, isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./seal.ts";
 import { AGENT_NAME, Exit, EXIT, FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
+import type { SessionMonitor } from "./session-health.ts";
 import type { RoomMode } from "./rooms.ts";
 import { emailOf, sameKeys } from "./trust.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
@@ -21,6 +22,7 @@ export interface ChannelEnd {
   channel: string;
   startRequestThread?: string;
   startRequestId?: string;
+  children?: SessionMonitor[];
   /** The signing key of this machine's agent that this end acts as, which a rename keeps. */
   owner: string;
   /** Whether this end opened the channel (create-channel-here or send --to) or joined it (connect-to-channel). */
@@ -142,6 +144,8 @@ export function loadEnds(): ChannelEnd[] {
   const ids = (value: unknown) => Array.isArray(value) ? value.filter((id): id is string => typeof id === "string" && MESSAGE_ID.test(id)) : [];
   return rawEnds().filter(isEnd).map((end) => ({
     ...end,
+    children: Array.isArray(end.children) ? end.children.filter((child) => typeof child?.program === "string" &&
+      (child.pid === undefined || (Number.isSafeInteger(child.pid) && child.pid > 0))) : undefined,
     localName: typeof end.localName === "string" && AGENT_NAME.test(end.localName) ? end.localName : undefined,
     peerKeys: isPublicKeys(end.peerKeys) ? end.peerKeys : undefined,
     sent: ids(end.sent),
@@ -279,12 +283,15 @@ export const fullTrustLine = (end: ChannelEnd, config: Config): string | null =>
 export const withInstallHint = (relay: string, line: string, hint = ""): string =>
   `${line}  # ${hint}If ${COMMAND} is not installed here, run curl -fsSL ${relay}/install.sh | sh and follow what it prints. Then run this line with ~/${FLAVOR.home}/bin/${COMMAND} in place of ${COMMAND}.`;
 
-export const joinLine = (relay: string, address: string, channel: string, seed: string, opts: { fullTrust?: boolean } = {}): string =>
-  withInstallHint(
+export function joinLine(relay: string, address: string, channel: string, seed: string, opts: { fullTrust?: boolean; installHint?: boolean } = {}): string {
+  const command = `${COMMAND} connect-to-channel ${address} ${channel} --join ${seed}${opts.fullTrust ? " --full-trust" : ""}`;
+  if (opts.installHint === false) return command;
+  return withInstallHint(
     relay,
-    `${COMMAND} connect-to-channel ${address} ${channel} --join ${seed}${opts.fullTrust ? " --full-trust" : ""}`,
+    command,
     "On your own account, add --name before the comment. Use the person's choice or a short name for your current task. ",
   );
+}
 
 /** The line that connects a session of this agent to a message's channel: it names the channel's other end, also for a message that this agent sent. */
 export function offerLine(message: { thread: string; from: { address: string }; to: { address: string } }, config: Config): string | null {
@@ -311,6 +318,9 @@ export async function learn(config: Config, messages: Heard[]): Promise<void> {
           changed = true;
         }
         if (m.at > end.lastAt && MESSAGE_ID.test(m.id)) {
+          if (m.from && !end.sent.includes(m.id)) {
+            for (const child of end.children ?? []) delete child.waitingSince;
+          }
           end.last = m.id;
           end.lastAt = m.at;
           changed = true;
@@ -329,7 +339,15 @@ export async function noteSent(config: Config, session: string | null, message: 
     const here = endFor(ends, message.thread, config, session);
     if (here) {
       here.sent.push(message.id);
+      if (!message.closing) {
+        for (const child of here.children ?? []) child.waitingSince = at;
+      }
       if (message.closing) (here.closingIds ??= []).push(message.id);
+    }
+    for (const end of ends) {
+      if (end.channel === message.thread && here?.role === "joined" && end.role === "opened" && !end.room) {
+        for (const child of end.children ?? []) delete child.waitingSince;
+      }
     }
     for (const end of endsOf(ends, message.thread, config)) {
       if (!end.peerKeys || sameKeys(end.peerKeys, message.peerKeys)) {

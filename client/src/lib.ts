@@ -5,7 +5,7 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFil
 import { homedir, hostname, platform, userInfo } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { isBoxKey, isBoxSeed, isSignKey, isSignSeed, newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type PublicKeys, type Statement } from "./seal.ts";
-import { claudePluginOn, claudeSkills } from "./claude.ts";
+import { claudePluginOn, claudeSkillFiles, claudeSkills } from "./claude.ts";
 import { codexPluginOn } from "./codex.ts";
 import { report, timed, type Failure } from "./telemetry.ts";
 import { COMMAND, FLAVOR, SKILLS as SKILL_FILES, skillFolder } from "./flavor.ts";
@@ -303,7 +303,11 @@ const SKILL_FOLDERS: Record<string, string> = {
   antigravity: ".gemini/config/skills",
 };
 
-const SKILLS = SKILL_FILES.map(({ name, file }) => ({ name: skillFolder(FLAVOR, name), kept: file }));
+const SKILLS = SKILL_FILES.map(({ name, file }) => ({
+  name: skillFolder(FLAVOR, name),
+  kept: file,
+  installed: file === "SKILL.md" ? "shared.md" : "SKILL.md",
+}));
 
 export function giveSkill(programs: string[]): { given: string[]; missing: string[]; plugin: boolean } {
   const given: string[] = [];
@@ -315,8 +319,8 @@ export function giveSkill(programs: string[]): { given: string[]; missing: strin
     const folder = SKILL_FOLDERS[program];
     if (!folder || program === running || (program === "claude" && claudePluginOn())) continue;
     let gave = false;
-    for (const { name, kept } of SKILLS) {
-      const file = join(homedir(), folder, name, "SKILL.md");
+    for (const { name, kept, installed } of SKILLS) {
+      const file = join(homedir(), folder, name, installed);
       const copy = join(home(), kept);
       if (existsSync(file)) continue;
       if (!existsSync(copy)) {
@@ -338,7 +342,7 @@ const skillsFolderOf = (program: string): string | null => (program === "claude"
 export function skillsToPut(program: string): { name: string; copy: string; file: string }[] {
   const folder = skillsFolderOf(program);
   if (!folder) return [];
-  return SKILLS.map(({ name, kept }) => ({ name, copy: join(home(), kept), file: join(folder, name, "SKILL.md") })).filter(
+  return SKILLS.map(({ name, kept, installed }) => ({ name, copy: join(home(), kept), file: join(folder, name, installed) })).filter(
     ({ copy, file }) => existsSync(copy) && !(existsSync(file) && readFileSync(file).equals(readFileSync(copy))),
   );
 }
@@ -349,6 +353,13 @@ export function putSkills(program: string): string | null {
   for (const { copy, file } of stale) {
     mkdirSync(dirname(file), { recursive: true });
     copyFileSync(copy, file);
+  }
+  if (program === "claude" && existsSync(join(home(), "message-an-agent.SKILL.md"))) {
+    const previous = join(claudeSkills(), COMMAND, "SKILL.md");
+    if (claudeSkillFiles().includes(previous)) {
+      rmSync(previous);
+      return claudeSkills();
+    }
   }
   return stale.length > 0 ? skillsFolderOf(program) : null;
 }
