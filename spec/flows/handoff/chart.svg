@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-state" viewBox="0 0 370 1073" width="370" height="1073" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_tw:var(--pele-title-weight,bold);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="state"><style>.pele {
+  --pele-bg: #ffffff;
+  --pele-fg: #1c1c1c;
+  --pele-muted: #656565;
+  --pele-line: #808080;
+  --pele-surface: #fcfcfc;
+  --pele-surface-alt: #f1f1f1;
+  --pele-border: #c9c9c9;
+}
+.pele .blue rect { fill: #c3e0ff; }
+.pele .orange rect { fill: #f0d3bf; }
+.pele .purple rect { fill: #e3d5ff; }
+.pele .yellow rect { fill: #f0dcbf; }
+.pele .teal rect { fill: #bfe3df; }
+.pele .tan rect { fill: #e5d9ce; }
+.pele .pink rect { fill: #ffcbe6; }
+.pele .breaks rect {
+  fill: #ffecee !important;
+  stroke: #e72e3b !important;
+  stroke-width: 2.5px !important;
+}
+.pele .breaks text {
+  fill: #cd2834 !important;
+}
+.pele .mayBreak rect {
+  fill: #fff3e6 !important;
+  stroke: #e8730c !important;
+  stroke-width: 2.5px !important;
+}
+.pele .mayBreak text {
+  fill: #b85a06 !important;
+}
+.pele .bugPath rect {
+  stroke: #1680f3 !important;
+  stroke-width: 2.5px !important;
+}
+.pele .repeats rect {
+  stroke: #9b35d6 !important;
+  stroke-width: 2.5px !important;
+  stroke-dasharray: 6 3;
+}
+@media (prefers-color-scheme: dark) {
+  .pele {
+    --pele-bg: #1f1f1f;
+    --pele-fg: #f5f5f5;
+    --pele-muted: #acacac;
+    --pele-line: #939393;
+    --pele-surface: #121212;
+    --pele-surface-alt: #2c2c2c;
+    --pele-border: #4e4e4e;
+  }
+  .pele .blue rect { fill: #1b3857; }
+  .pele .orange rect { fill: #573117; }
+  .pele .purple rect { fill: #3c2e57; }
+  .pele .yellow rect { fill: #573d17; }
+  .pele .teal rect { fill: #174641; }
+  .pele .tan rect { fill: #3d3127; }
+  .pele .pink rect { fill: #57233e; }
+  .pele .breaks rect {
+    fill: #2e2021 !important;
+    stroke: #cf2b35 !important;
+  }
+  .pele .breaks text {
+    fill: #ff6463 !important;
+  }
+  .pele .mayBreak rect {
+    fill: #2e2619 !important;
+    stroke: #d0700f !important;
+  }
+  .pele .mayBreak text {
+    fill: #ffa257 !important;
+  }
+  .pele .bugPath rect {
+    stroke: #116dd2 !important;
+  }
+  .pele .repeats rect {
+    stroke: #9a3fcf !important;
+  }
+}
+</style><text class="pele-title" font-weight="var(--_tw)" text-anchor="middle" xml:space="preserve"><tspan x="185" y="25.6">Does Codex join the same channel as Claude?</tspan></text><g transform="translate(12,36)"><g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge pele-transition" data-id="edge0"><path d="M160.08,22L160.08,59"/><path class="pele-marker" d="M160.08,66L156.72,58L163.44,58Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge1"><path d="M160.08,110L160.08,172"/><path class="pele-marker" d="M160.08,179L156.72,171L163.44,171Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge2"><path d="M142.72,223C142.72,257.5 73.53,257.5 73.53,292L73.53,464C73.53,492 149.4,492 149.4,520L149.4,526"/><path class="pele-marker" d="M149.4,533L146.04,525L152.76,525Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge3"><path d="M177.44,223C177.44,232.25 246.63,232.25 246.63,241.5L246.63,285"/><path class="pele-marker" d="M246.63,292L243.27,284L249.99,284Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge4"><path d="M160.08,577L160.08,639"/><path class="pele-marker" d="M160.08,646L156.72,638L163.44,638Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge5"><path d="M246.63,336L246.63,413"/><path class="pele-marker" d="M246.63,420L243.27,412L249.99,412Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge6"><path d="M160.08,690L160.08,752"/><path class="pele-marker" d="M160.08,759L156.72,751L163.44,751Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge7"><path d="M246.63,464L246.63,507.5C246.63,514.44 170.76,514.44 170.76,521.38L170.76,526"/><path class="pele-marker" d="M170.76,533L167.4,525L174.12,525Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge8"><path d="M160.08,803L160.08,865"/><path class="pele-marker" d="M160.08,872L156.72,864L163.44,864Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge9"><path d="M160.08,916L160.08,978"/><path class="pele-marker" d="M160.08,985L156.72,977L163.44,977Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-edge-labels" font-size="14"><g class="pele-edge-label" data-id="edge1"><rect x="80.59" y="130.5" width="158.98" height="21" rx="3" fill="var(--_bg)"/><text x="160.08" y="145.9" text-anchor="middle">Claude opens a channel</text></g><g class="pele-edge-label" data-id="edge2"><rect x="10" y="303.5" width="127.06" height="21" rx="3" fill="var(--_bg)"/><text x="73.53" y="318.9" text-anchor="middle">copy the whole line</text></g><g class="pele-edge-label" data-id="edge3"><rect x="185.83" y="243.5" width="121.61" height="21" rx="3" fill="var(--_bg)"/><text x="246.63" y="258.9" text-anchor="middle">omit the join token</text></g><g class="pele-edge-label" data-id="edge4"><rect x="119.51" y="597.5" width="81.14" height="21" rx="3" fill="var(--_bg)"/><text x="160.08" y="612.9" text-anchor="middle">Codex joins</text></g><g class="pele-edge-label" data-id="edge5"><rect x="158.99" y="356.5" width="175.29" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="246.63" y="370.4">relay asks for the complete</tspan><tspan x="246.63" y="388.4">invitation</tspan></text></g><g class="pele-edge-label" data-id="edge6"><rect x="114.44" y="710.5" width="91.27" height="21" rx="3" fill="var(--_bg)"/><text x="160.08" y="725.9" text-anchor="middle">save the seat</text></g><g class="pele-edge-label" data-id="edge7"><rect x="169.5" y="484.5" width="154.27" height="21" rx="3" fill="var(--_bg)"/><text x="246.63" y="499.9" text-anchor="middle">retry with the whole line</text></g><g class="pele-edge-label" data-id="edge8"><rect x="113.28" y="823.5" width="93.6" height="21" rx="3" fill="var(--_bg)"/><text x="160.08" y="838.9" text-anchor="middle">Claude sends</text></g><g class="pele-edge-label" data-id="edge9"><rect x="116.4" y="936.5" width="87.37" height="21" rx="3" fill="var(--_bg)"/><text x="160.08" y="951.9" text-anchor="middle">Codex reads</text></g></g><g class="pele-nodes"><g class="pele-node pele-state" data-id="s0" transform="translate(160.08,88)"><rect x="-56.46" y="-22" width="112.93" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">No channel</text></g><g class="pele-node pele-state" data-id="s1" transform="translate(160.08,201)"><rect x="-69.36" y="-22" width="138.72" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Open invitation</text></g><g class="pele-node pele-state" data-id="s2" transform="translate(160.08,555)"><rect x="-62.68" y="-22" width="125.36" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Full invitation</text></g><g class="pele-node pele-state" data-id="s3" transform="translate(246.63,314)"><rect x="-79.58" y="-22" width="159.15" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Missing join token</text></g><g class="pele-node pele-state" data-id="s4" transform="translate(160.08,668)"><rect x="-93.8" y="-22" width="187.6" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Codex on member list</text></g><g class="pele-node pele-state" data-id="s5" transform="translate(246.63,442)"><rect x="-90.7" y="-22" width="181.41" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">No connection saved</text></g><g class="pele-node pele-state" data-id="s6" transform="translate(160.08,781)"><rect x="-71.59" y="-22" width="143.18" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Both connected</text></g><g class="pele-node pele-state" data-id="s7" transform="translate(160.08,894)"><rect x="-59.14" y="-22" width="118.29" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Sent to both</text></g><g class="pele-node pele-state" data-id="s8" transform="translate(160.08,1007)"><rect x="-96.03" y="-22" width="192.06" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Codex reads message</text></g><g class="pele-node pele-state-start" data-id="root_start" transform="translate(160.08,15)"><circle r="7" fill="var(--_l)"/></g></g></g></svg>

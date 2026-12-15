@@ -116,6 +116,8 @@ Seven deliberately broken versions of the relay are each caught: by 400 historie
 
 ## The channel model
 
+[handoff.qnt](handoff.qnt) checks the connection reported by the CLI against the signed member list. It also checks local task names, Gemini identification and named mentions. The [handoff chart](flows/handoff/chart.svg) shows how to retry after a missing join token. The relay refuses a pair join when the mailbox has a room with that ID. The client can then use the complete invitation. See the [TLA+ report](flows/handoff/report.md). Run the [verification skill](../.agents/skills/verify-channel-handoff/SKILL.md) for the model and CLI comparisons.
+
 [invitations.qnt](invitations.qnt) checks rule A-21 for three sessions of one agent. The first session opens a channel. The other two sessions can paste the same line in either order and can paste it again. The model compares the list of local holders with the set of sessions entitled to a seat.
 
 - With a valid reusable invitation, each new session gets a seat. All previous sessions keep their seats.

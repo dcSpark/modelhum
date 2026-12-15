@@ -466,12 +466,15 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
    * its own routes and records. It stores nothing.
    */
   function place(owner: AccountId, envelope: Envelope, channel: Outgoing["channel"], { from, to }: Pick<Delivery, "from" | "to">): void {
-    const promoted = sql.all<{ promoted: number }>(
-      "SELECT promoted FROM room_refs WHERE owner = ? AND thread = ? AND promoted = 1 LIMIT 1",
+    const room = sql.all<{ promoted: number }>(
+      "SELECT promoted FROM room_refs WHERE owner = ? AND thread = ? LIMIT 1",
       owner, envelope.thread,
     )[0];
-    if (promoted) {
+    if (room?.promoted) {
       throw new HttpError(409, "channel_promoted", `this channel is now a multi-agent room; sync it with GET /v1/rooms/${envelope.thread}`);
+    }
+    if (room && channel === "join") {
+      throw new HttpError(409, "room_invitation_required", "This channel needs an invitation.\nPaste the complete invitation, including --join and the code after it.");
     }
     const route = routeOf(owner, envelope.thread);
     if (envelope.re === null && channel !== "resume") {

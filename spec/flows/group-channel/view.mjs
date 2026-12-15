@@ -3,7 +3,9 @@ export const title = "A group channel with your AIs and an optional colleague";
 const channel = (v) => {
   switch (v.chan) {
     case "none": return "No channel";
-    case "open": return "Channel open in your first AI";
+    case "open": return "Open invitation";
+    case "launched": return "Local group started in mention mode";
+    case "oneGuest": return "One local guest connected";
     case "two": return "Two of your AIs connected (direct mode)";
     case "three": return "Three or more AIs (mention-only, turn cap on)";
     case "left": return "One AI left, channel stays open";
@@ -31,7 +33,7 @@ const colleague = (v) => {
 
 const messages = (v) => {
   switch (v.msg) {
-    case "off": return "Direct mode before third AI joins";
+    case "off": return "Waiting for the third AI";
     case "ready": return "Mention-only ready";
     case "unmentioned": return "Unmentioned message sent (no AI woke)";
     case "woke": return "Named AI woke (turn cap reached)";
@@ -51,7 +53,13 @@ export const step = (action, from) => {
   switch (action) {
     case "YouOpenWithNormalTrust": return "you run /create-channel-here";
     case "YouOpenWithFullTrust": return "you run /create-channel-here full-trust";
-    case "UseOriginalInvite": return from.chan === "open" ? "you paste the invitation into a second session" : "you paste the same invitation into a third session";
+    case "StartLocalGroup": return "you start two local AIs";
+    case "UseOriginalInvite": return ({
+      open: "you paste the invitation into a second session",
+      two: "you paste the same invitation into a third session",
+      launched: "the first guest joins",
+      oneGuest: "the other guest joins with the same invitation",
+    })[from.chan];
     case "ColleagueRequestsJoin": return "a colleague requests to join [while the group channel is open]";
     case "YouApproveColleague": return "you approve the colleague [while the request waits]";
     case "YouDeclineColleague": return "you decline the colleague";
@@ -68,7 +76,7 @@ export const step = (action, from) => {
 
 export const group = (v) => {
   if (v.chan === "closed") return "closed";
-  if (v.chan === "none" || v.chan === "open" || v.chan === "two") return "setup";
+  if (["none", "open", "two", "launched", "oneGuest"].includes(v.chan)) return "setup";
   return "active";
 };
 

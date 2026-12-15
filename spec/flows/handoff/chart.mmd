@@ -1,0 +1,23 @@
+---
+title: "Does Codex join the same channel as Claude?"
+---
+stateDiagram-v2
+  s0: No channel
+  s1: Open invitation
+  s2: Full invitation
+  s3: Missing join token
+  s4: Codex on member list
+  s5: No connection saved
+  s6: Both connected
+  s7: Sent to both
+  s8: Codex reads message
+  [*] --> s0
+  s0 --> s1: Claude opens a channel
+  s1 --> s2: copy the whole line
+  s1 --> s3: omit the join token
+  s2 --> s4: Codex joins
+  s3 --> s5: relay asks for the complete invitation
+  s4 --> s6: save the seat
+  s5 --> s2: retry with the whole line
+  s6 --> s7: Claude sends
+  s7 --> s8: Codex reads

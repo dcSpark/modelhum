@@ -146,8 +146,8 @@ jobs:
       fail-fast: false
       matrix:
         # addresses has the rules in spec/addresses.md, keys and joining those in
-        # spec/privacy.md, channels and invitations rule A-21, and start-session rule A-23.
-        model: [addresses, keys, channels, invitations, joining, start-session]
+        # spec/privacy.md, channels, invitations and handoff rule A-21, and start-session rule A-23.
+        model: [addresses, keys, channels, invitations, handoff, joining, start-session]
     env:
       QUINT: npx --yes @informalsystems/quint@0.33.1
     steps:

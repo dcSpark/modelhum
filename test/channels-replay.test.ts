@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { messageId, relayAndMachines } from "./harness.ts";
+import { messageId, relayAndMachines, wrapped } from "./harness.ts";
 import { readItfStates } from "./itf.ts";
 import { type Asked, lyingRelay } from "./lying-relay.ts";
 
@@ -213,6 +213,92 @@ for (const outcome of ["third", "choose", "recoveredRequest", "recoveredReceipt"
         const status = await m.ok(["status"], undefined, env(s));
         assert.equal(status.includes(`This session holds the channel ${channel}`), state.holders.includes(s), `${state.answer} in ${session}, status of ${s}:\n${status}`);
       }
+    }
+  });
+}
+
+const HANDOFF = join(import.meta.dirname, "../spec/handoff.qnt");
+interface Handoff {
+  answer: string;
+  s: {
+    phase: string; intact: boolean; gemini: boolean; registered: boolean; program: string;
+    request: string; task: string; first: string; second: string;
+    members: string[]; connected: boolean; wake: string[];
+  };
+}
+
+for (const outcome of ["noAgent", "geminiJoined", "override", "duplicate", "mentioned", "read", "retryRead"]) {
+  test(`A-21: invitation handoff agrees with Quint (${outcome})`, { skip }, async () => {
+    const history = endingIn<Handoff>(HANDOFF, outcome);
+    const state = history.at(-1)!.s;
+    const guest = history.find(({ answer }) => answer === "pending" || answer === "noAgent" || answer === "needInvitation")!.s;
+    const host = env("c1");
+    const first = guest.gemini ? { ...env("x1"), GEMINI_CLI: "1" } : env("x1");
+    const second = env("x2");
+    const name = `flow-${outcome.toLowerCase()}`;
+    const m = machine(name);
+    await m.ok(["setup", "--email", `${name}@acme.test`, "--name", name], undefined, host);
+    await m.ok(["agents", "add"], undefined, env("x1"));
+    if (guest.gemini && guest.registered) await m.ok(["agents", "add"], undefined, first);
+    const opened = await m.ok(["create-channel-here"], undefined, host);
+    const line = /modelhum (connect-to-channel \S+ thr_\w+ --join [\w-]{43})  #/.exec(opened)![1]!.split(" ");
+    const channel = line[2]!;
+    const members = async () => (JSON.parse(await m.ok(["channel", "members", channel, "--json"], undefined, host)) as {
+      members: { address: string; seat?: string; localName?: string }[];
+    }).members;
+    const initial = await members();
+    assert.equal(initial.length, 1);
+    assert.equal(initial[0]!.localName, undefined);
+
+    const index = join(m.userHome, ".codex");
+    mkdirSync(index, { recursive: true });
+    writeFileSync(join(index, "session_index.jsonl"), [
+      JSON.stringify({ id: "x1", thread_name: guest.task }),
+      JSON.stringify({ id: "x2", thread_name: "billing" }),
+    ].join("\n") + "\n");
+    const command = guest.intact ? [...line] : line.slice(0, 3);
+    if (guest.request) command.push("--name", guest.request);
+    const result = await m.run(command, undefined, first);
+    const saved = history.find(({ s }) => ["ready", "done", "rejected"].includes(s.phase))!.s;
+    assert.equal(result.code, saved.connected ? 0 : 3, result.stdout + result.stderr);
+    const roster = await members();
+    assert.equal(roster.length, saved.members.length);
+    if (!guest.registered) {
+      assert.match(result.stderr, /Gemini CLI has no agent/);
+      return;
+    }
+    if (guest.intact) {
+      const member = roster.find((m) => m.address.endsWith("/" + guest.program));
+      assert.ok(member);
+      assert.equal(member.localName ?? "", saved.first);
+    } else {
+      assert.match(result.stderr, /--join/);
+      assert.deepEqual(roster, initial);
+      await m.ok(line, undefined, first);
+      const joined = await members();
+      assert.equal(joined.length, state.members.length);
+      assert.ok(joined.some((m) => m.address.endsWith("/codex")));
+    }
+
+    if (outcome === "duplicate" || outcome === "mentioned") {
+      const next = await m.run(outcome === "duplicate" ? [...line, "--name", "billing"] : line, undefined, second);
+      assert.equal(next.code, outcome === "duplicate" ? 3 : 0, next.stderr);
+      const after = await members();
+      assert.equal(after.length, state.members.length);
+      assert.equal(after.find((m) => m.seat === "s2")?.localName ?? "", state.second);
+      if (outcome === "mentioned") {
+        const id = messageId(await m.ok(["send", "--channel", channel], "@billing-2 check this", host));
+        for (const [key, session] of [["guest", first], ["second", second]] as const) {
+          const inbox = await m.ok(["inbox", "--channel", channel], undefined, session);
+          assert.equal(inbox.includes(id), state.wake.includes(key));
+        }
+      }
+    }
+    if (outcome === "read" || outcome === "retryRead") {
+      const id = messageId(await m.ok(["send", "--channel", channel], "First message", host));
+      const read = await m.run(["read", id], undefined, first);
+      assert.equal(read.code, 0, read.stderr);
+      assert.equal(wrapped(read.stdout), "First message");
     }
   });
 }
