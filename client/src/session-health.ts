@@ -8,7 +8,7 @@ export interface SessionMonitor {
   pid?: number;
   address?: string;
   waitingSince?: number;
-  policyReported?: boolean;
+  restrictionReported?: boolean;
   finished?: boolean;
   stopAt?: number;
 }
@@ -24,44 +24,72 @@ export function alive(pid: number): boolean {
   }
 }
 
+type Restriction = "policy" | "authentication";
+
 const POLICY_MESSAGE = /^(?:your |this |the )?(?:request|prompt|message|session|task) (?:was |has been |is )?(?:blocked|flagged|refused) (?:by|for|due to) (?:our |the |a |potential )?(?:cybersecurity|safety|content|usage) (?:policy|policies|risk|reasons|guidelines|filters)\b/i;
 const POLICY_CODE = /^(?:content_policy_violation|cyber_policy_violation|safety_policy_violation)\b/i;
 
-function policyLine(line: string): boolean {
-  const message = line.trim().replace(/^(?:api error:|error:|\d{4}-\d\d-\d\dT\S+ ERROR\b)\s*/i, "");
-  if (POLICY_MESSAGE.test(message) || POLICY_CODE.test(message)) return true;
-  if (!message.startsWith("{")) return false;
+const CLAUDE_BLOCK = /^(?:.*\bapi_error \(success\): )?API Error: [\w. -]{1,60}['’]s safeguards flagged this message\b/i;
+const AUTH_REQUIRED = /^(?:you['’]re approved for [\w -]{1,64}, but )?this response cannot be shown as this session was not authenticated\b/i;
+const CODEX_BLOCK = /^This content was flagged for possible cybersecurity risk\b/i;
+
+function restrictionMessage(text: unknown): Restriction | undefined {
+  if (typeof text !== "string") return;
+  const line = text.trim().replace(/^\d{4}-\d\d-\d\dT\S+ ERROR\b\s*/i, "");
+  if (CLAUDE_BLOCK.test(line)) return "policy";
+  const message = line.replace(/^(?:api error:|error:|(?:.*:run_turn\{[^}]*\}: )?turn error:)\s*/i, "");
+  if (AUTH_REQUIRED.test(message)) return "authentication";
+  if (CODEX_BLOCK.test(message) || POLICY_MESSAGE.test(message) || POLICY_CODE.test(message)) return "policy";
+}
+
+function restrictionLine(line: string): Restriction | undefined {
+  if (!line.trimStart().startsWith("{")) return restrictionMessage(line);
   try {
-    const { error } = JSON.parse(message);
-    return typeof error?.code === "string" && POLICY_CODE.test(error.code) ||
-      typeof error?.message === "string" && POLICY_MESSAGE.test(error.message);
+    const record = JSON.parse(line);
+    if (record?.type === "assistant") {
+      if (record.isApiErrorMessage === true && record.message?.stop_reason === "refusal") return "policy";
+      return;
+    }
+    const event = record?.type === "event_msg" ? record.payload : record;
+    const error = event?.error ?? (event?.type === "error" ? event : undefined);
+    // Codex uses cyber_policy for both content flags and missing session authentication.
+    const restriction = restrictionMessage(error?.message);
+    if (restriction) return restriction;
+    if (error?.codex_error_info === "cyber_policy" || error?.code === "cyber_policy" ||
+      (typeof error?.code === "string" && POLICY_CODE.test(error.code))) return "policy";
   } catch {
-    return false;
+    return;
   }
 }
 
-function policyError(file: string): boolean {
+function loggedRestriction(file: string): Restriction | undefined {
   try {
     const fd = openSync(file, "r");
     try {
       const size = fstatSync(fd).size;
       const tail = Buffer.alloc(Math.min(16384, size));
       const count = readSync(fd, tail, 0, tail.length, size - tail.length);
-      return tail.toString("utf8", 0, count).split(/\r?\n/).some(policyLine);
+      for (const line of tail.toString("utf8", 0, count).split(/\r?\n/).reverse()) {
+        const restriction = restrictionLine(line);
+        if (restriction) return restriction;
+      }
     } finally {
       closeSync(fd);
     }
   } catch {
-    return false;
+    return;
   }
 }
 
-type SessionIssue = "policy" | "exit" | "quiet";
+type SessionIssue = Restriction | "exit" | "quiet";
 
 export function sessionIssue(child: SessionMonitor, channel: string, group: boolean): SessionIssue | undefined {
   if (!Object.hasOwn(PROGRAMS, child.program)) return;
   if (child.pid !== undefined) {
-    if (!child.policyReported && policyError(sessionLog(group ? `${channel}-${child.program}` : channel))) return "policy";
+    if (!child.restrictionReported) {
+      const restriction = loggedRestriction(sessionLog(group ? `${channel}-${child.program}` : channel));
+      if (restriction) return restriction;
+    }
     if (!alive(child.pid)) return "exit";
   }
   if (child.waitingSince !== undefined && Date.now() - child.waitingSince >= 300_000) return "quiet";
@@ -69,6 +97,7 @@ export function sessionIssue(child: SessionMonitor, channel: string, group: bool
 
 export function describeIssue(program: string, issue: SessionIssue): string {
   const name = PROGRAMS[program];
+  if (issue === "authentication") return `${name} could not show its response.\nThe session needs authentication.`;
   if (issue === "policy") return `${name} logged a policy restriction.`;
   if (issue === "exit") return `${name} exited.\nModelhum cannot confirm that it finished the task.`;
   return `${name} has not replied for five minutes.\nIt may still be working.`;
@@ -86,7 +115,7 @@ export async function checkSessions(config: Config, session: string | null, chan
         const issue = sessionIssue(child, end.channel, end.children.length > 1);
         if (!issue) continue;
         if (consume) {
-          if (issue === "policy") child.policyReported = true;
+          if (issue === "policy" || issue === "authentication") child.restrictionReported = true;
           if (issue === "exit" || (child.pid && !alive(child.pid))) child.finished = true;
           delete child.waitingSince;
         }

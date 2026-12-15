@@ -9,6 +9,10 @@ const { machine, relay } = relayAndMachines();
 const codex = { CODEX_THREAD_ID: "host" };
 const claude = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "host" };
 
+const claudeBlock = "API Error: Fable 5.2's safeguards flagged this message (link omitted).";
+const codexBlock = "This content was flagged for possible cybersecurity risk.";
+const authBlock = "You’re approved for Example, but this response cannot be shown as this session was not authenticated with one of your authorized hardware keys.";
+
 async function launch(t: TestContext, name: string, parent: typeof claude | typeof codex, group = false) {
   const host = machine(name);
   const [owner, child] = "CODEX_THREAD_ID" in parent ? ["codex", "claude"] : ["claude", "codex"];
@@ -21,7 +25,7 @@ echo "The user asked about a cybersecurity policy." >&2
 touch "$HOME/ready"
 while [ ! -f "$HOME/block" ]; do [ -d "$HOME" ] || exit 0; sleep 0.1; done
 echo "private child output" >&2
-echo "Error: Your request was blocked by our cybersecurity policy." >&2
+echo "${child === "claude" ? claudeBlock : codexBlock}" >&2
 touch "$HOME/blocked"
 exec sleep 60
 `, { mode: 0o755 });
@@ -53,6 +57,56 @@ async function wake(waiting: Running, trigger: () => void) {
     await waiting.stop();
   }
 }
+
+test("provider errors trigger an alert, but quoted errors and connection failures do not", { skip }, async (t) => {
+  const { host, channel } = await launch(t, "formats", claude);
+  await until(() => existsSync(join(host.userHome, "ready")), "the session to start");
+  const log = join(host.home, "logs", `session-${channel}.log`);
+  const check = async (line: string) => {
+    writeFileSync(log, line);
+    return host.ok(["inbox", "--channel", channel], undefined, claude);
+  };
+  const ordinary = [
+    "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)",
+    "The example says " + claudeBlock,
+    JSON.stringify({ type: "event_msg", payload: { type: "agent_message", message: codexBlock } }),
+    JSON.stringify({ type: "event_msg", payload: { type: "task_complete", last_agent_message: codexBlock, error: null } }),
+    JSON.stringify({ type: "assistant", message: { stop_reason: "end_turn", content: [{ type: "text", text: claudeBlock }] } }),
+  ];
+  assert.doesNotMatch(await check(ordinary.join("\n")), /session alert/);
+  const event = { type: "event_msg", payload: { type: "task_complete", error: { codex_error_info: "cyber_policy" } } };
+  assert.match(await check(JSON.stringify(event)), /Codex logged a policy restriction/);
+});
+
+for (const [name, format, line] of [
+  ["turn", "turn error", `session_task.run:run_turn{redacted}: Turn error: ${authBlock}`],
+  ["record", "session record", JSON.stringify({
+    type: "event_msg",
+    payload: { type: "task_complete", error: { codex_error_info: "cyber_policy", message: authBlock } },
+  })],
+] as const) {
+  test(`Codex authentication failure in a ${format} is distinct from a content flag`, { skip }, async (t) => {
+    const { host, channel } = await launch(t, name, claude);
+    await until(() => existsSync(join(host.userHome, "ready")), "the session to start");
+    writeFileSync(join(host.home, "logs", `session-${channel}.log`), line);
+    const result = await host.ok(["inbox", "--channel", channel], undefined, claude);
+    assert.match(result, /Codex could not show its response.*\nThe session needs authentication/);
+    assert.doesNotMatch(result, /policy|hardware keys|Example/);
+  });
+}
+
+test("Claude Code reports an API refusal in an assistant record", { skip }, async (t) => {
+  const { host, channel } = await launch(t, "refusal", codex);
+  await until(() => existsSync(join(host.userHome, "ready")), "the session to start");
+  const record = {
+    type: "assistant", isApiErrorMessage: true, error: "invalid_request",
+    message: { stop_reason: "refusal", content: [{ type: "text", text: claudeBlock.replace("5.2", "5") }] },
+  };
+  writeFileSync(join(host.home, "logs", `session-${channel}.log`), JSON.stringify(record));
+  const result = await host.ok(["inbox", "--channel", channel], undefined, codex);
+  assert.match(result, /Claude Code logged a policy restriction/);
+  assert.doesNotMatch(result, /Fable|link omitted/);
+});
 
 test("a live Claude process can report a block without joining or sending a message", { skip }, async (t) => {
   const { host, channel, trigger } = await launch(t, "individual", codex);
@@ -156,7 +210,7 @@ test("the remote watcher reports a block over an existing channel without sendin
   const bin = mkdtempSync(join(relay.root, "remote-"));
   writeFileSync(join(bin, "claude"), `#!/bin/sh
 echo "private child output"
-echo "Error: Your request was blocked by our cybersecurity policy."
+echo "api_error (success): ${claudeBlock}"
 exec sleep 60
 `, { mode: 0o755 });
   const channel = threadId(await home.ok(["start-session-on-device", "studio", "--program", "claude", "--wait", "0"], undefined, codex));
