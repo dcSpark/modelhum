@@ -16,6 +16,7 @@
     ]
   },
   "include": [
+    "web/**/*.ts",
     "client/**/*.ts",
     "relay/**/*.ts",
     "test/**/*.ts"

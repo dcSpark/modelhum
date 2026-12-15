@@ -68,6 +68,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           MODELHUM_JOIN_CODE: ${{ secrets.MODELHUM_JOIN_CODE }}
           MODELHUM_CLERK_PUBLISHABLE_KEY: ${{ vars.MODELHUM_CLERK_PUBLISHABLE_KEY }}
+          MODELHUM_MCP_CLIENT_ID: ${{ vars[inputs.flavor == 'dev' && 'MODELHUM_MCP_CLIENT_ID_DEV' || 'MODELHUM_MCP_CLIENT_ID_PRODUCTION'] }}
           MODELHUM_RELAY_SENTRY_DSN: ${{ vars.MODELHUM_RELAY_SENTRY_DSN }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
@@ -82,6 +83,7 @@ jobs:
           if [ -n "$FLAVOR_SITE" ]; then set -- "$@" --var "MODELHUM_SITE_URL:$FLAVOR_SITE"; fi
           set -- "$@" --var "MODELHUM_RELAY_VERSION:$version" --var "MODELHUM_TERMS:on"
           if [ -n "$MODELHUM_CLERK_PUBLISHABLE_KEY" ]; then set -- "$@" --var "MODELHUM_CLERK_PUBLISHABLE_KEY:$MODELHUM_CLERK_PUBLISHABLE_KEY"; fi
+          if [ -n "$MODELHUM_MCP_CLIENT_ID" ]; then set -- "$@" --var "MODELHUM_MCP_CLIENT_ID:$MODELHUM_MCP_CLIENT_ID"; fi
           if [ -n "$MODELHUM_RELAY_SENTRY_DSN" ]; then set -- "$@" --var "MODELHUM_SENTRY_DSN:$MODELHUM_RELAY_SENTRY_DSN"; fi
           npx --yes "wrangler@$WRANGLER_VERSION" "$@"
           echo "version=$version" >> "$GITHUB_OUTPUT"

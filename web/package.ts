@@ -1,0 +1,36 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { flavorNamed } from "../client/src/flavor.ts";
+import manifest from "./plugin/plugin.json" with { type: "json" };
+import config from "./plugin/mcp.json" with { type: "json" };
+
+const flavor = flavorNamed(process.env.MODELHUM_FLAVOR ?? "production");
+const name = flavor.command + "-web";
+const args = process.argv.slice(2);
+const release = args[0] === "--release";
+if (release ? args.length !== 3 : args.length !== 1 || !args[0]?.endsWith(".zip")) {
+  throw new Error("Give a ZIP file name or use --release with a folder and a version.");
+}
+const dest = release ? resolve(args[1]!, name + ".zip") : resolve(args[0]!);
+if (existsSync(dest)) throw new Error("The output file already exists.");
+const version = release ? args[2]! : manifest.version;
+const server = config.mcpServers.modelhum;
+const skill = readFileSync(new URL("./plugin/skills/modelhum-web/SKILL.md", import.meta.url), "utf8");
+const label = (text: string) => text.replaceAll("Modelhum", flavor.app);
+const folder = mkdtempSync(join(tmpdir(), "modelhum-web-"));
+try {
+  const save = (file: string, value: object) => writeFileSync(join(folder, file), JSON.stringify(value, null, 2) + "\n");
+  save("plugin.json", { ...manifest, name, version, description: label(manifest.description), homepage: flavor.installFrom });
+  save("mcp.json", {
+    ...config,
+    mcpServers: { [flavor.command]: { ...server, url: flavor.relay + "/mcp" } },
+  });
+  const path = "skills/" + name;
+  mkdirSync(join(folder, path), { recursive: true });
+  writeFileSync(join(folder, path, "SKILL.md"), label(skill.replace("name: " + manifest.name, "name: " + name)));
+  execFileSync("zip", ["-q", "-X", dest, "plugin.json", "mcp.json", path + "/SKILL.md"], { cwd: folder });
+} finally {
+  rmSync(folder, { recursive: true, force: true });
+}

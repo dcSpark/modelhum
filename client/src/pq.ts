@@ -7,19 +7,10 @@
 import { randomBytes } from "node:crypto";
 import { PQ_WASM } from "./pq-wasm.ts";
 
-export const PQ_BYTES = {
-  kemSeed: 64,
-  kemPublic: 1184,
-  kemCiphertext: 1088,
-  kemShared: 32,
-  sigSeed: 32,
-  sigPublic: 1952,
-  signature: 3309,
-} as const;
+import { PQ_BYTES, PqError } from "./pq-parameters.ts";
+export { PQ_BYTES, PqError };
 
 const RANDOM = 32;
-
-export class PqError extends Error {}
 
 interface Exports {
   memory: WebAssembly.Memory;

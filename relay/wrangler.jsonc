@@ -1,6 +1,7 @@
 {
   "name": "modelhum-relay",
   "main": "src/worker.ts",
+  "build": { "command": "node ../web/build.mjs", "watch_dir": ["../web", "../client/src", "src/mcp-wire.ts"] },
   "compatibility_date": "2025-06-01",
   // webcrypto_modern_algorithms gives crypto.subtle ML-DSA, which checks each signature.
   "compatibility_flags": ["nodejs_compat", "webcrypto_modern_algorithms"],
@@ -45,6 +46,6 @@
     }
   },
   "r2_buckets": [{ "binding": "DOWNLOADS", "bucket_name": "modelhum-downloads" }],
-  "rules": [{ "type": "Text", "globs": ["**/*.sh", "**/*.ps1", "**/*.md"], "fallthrough": true }],
+  "rules": [{ "type": "Text", "globs": ["**/*.sh", "**/*.ps1", "**/*.md", "**/*.html"], "fallthrough": true }],
   "vars": {}
 }

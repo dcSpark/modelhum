@@ -1,4 +1,9 @@
-// Wrangler turns an imported .sh, .ps1 or .md file into its text (rules in wrangler.jsonc).
+// Wrangler imports these files as text (rules in wrangler.jsonc).
+declare module "*.html" {
+  const text: string;
+  export default text;
+}
+
 declare module "*.sh" {
   const text: string;
   export default text;

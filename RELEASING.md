@@ -9,6 +9,10 @@ Modelhum has two flavors. `flavors.json` gives all the names of each flavor.
 
 Each flavor's relay answers `/download/latest` with the tag that its key on R2 names. An installed client updates to that tag with the relay's `install.sh`. So the key on R2 and the relay decide what each flavor has.
 
+Both workflows include a [ChatGPT web plugin](spec/chatgpt-web.md) in the release files and checksums.
+Dev builds `modelhum-dev-web.zip`. Production builds `modelhum-web.zip`.
+Each ZIP points to its own relay. The relay requires the matching Clerk OAuth configuration to open the inbox.
+
 ## Modelhum Dev: each push to main
 
 The Dev workflow starts for each push to main. It does these steps in this sequence:
@@ -119,4 +123,3 @@ To make or renew a profile:
 Make both profiles again after you change the certificate. `build-app.sh` stops when a profile does not fit.
 
 In the Clerk dashboard, under Native applications, each of the two App IDs is also an iOS app, with its App ID Prefix and Bundle ID.
-
