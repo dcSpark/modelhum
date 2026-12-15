@@ -2,7 +2,7 @@
 // A Gemini marker can accompany it. Only the opener holds a seat at creation.
 module handoff {
   type State = {
-    phase: str, intact: bool, gemini: bool, registered: bool, program: str,
+    phase: str, retried: bool, intact: bool, gemini: bool, registered: bool, program: str,
     request: str, task: str, first: str, second: str,
     members: Set[str], localEnd: str, connected: bool, recipients: Set[str], wake: Set[str]
   }
@@ -10,7 +10,7 @@ module handoff {
   var answer: str
 
   action init = all {
-    s' = { phase: "start", intact: false, gemini: false, registered: false, program: "",
+    s' = { phase: "start", retried: false, intact: false, gemini: false, registered: false, program: "",
       request: "", task: "", first: "", second: "", members: Set(), localEnd: "",
       connected: false, recipients: Set(), wake: Set() },
     answer' = "start",
@@ -43,12 +43,12 @@ module handoff {
     val program = if (s.gemini) "gemini" else "codex"
     val refused = program == "gemini" and not(s.registered)
     all {
-      (s.intact or (name == "" and title == "")),
+      ((s.intact and not(s.retried)) or (name == "" and title == "")),
       (not(s.gemini) or title == ""),
       s' = { ...s, program: program, request: name, task: title,
-        phase: if (refused) "done" else "commit",
+        phase: if (refused) "done" else if (s.intact) "commit" else "rejected",
         members: if (s.intact and not(refused)) s.members.union(Set("guest")) else s.members },
-      answer' = if (refused) "noAgent" else "pending",
+      answer' = if (refused) "noAgent" else if (s.intact) "pending" else "needInvitation",
     },
   }
 
@@ -70,14 +70,13 @@ module handoff {
   action read = all {
     s.phase == "sent",
     s' = { ...s, phase: if (s.recipients.contains("guest")) "done" else "missing" },
-    answer' = if (s.recipients.contains("guest")) "read" else "missing",
+    answer' = if (not(s.recipients.contains("guest"))) "missing" else if (s.retried) "retryRead" else "read",
   }
 
   action retry = all {
-    s.phase == "missing",
-    // verifyLocal1to1Promotion expects a promotion after a pair has been saved.
-    s' = { ...s, phase: "done", connected: false },
-    answer' = "refusedRetry",
+    s.phase == "rejected",
+    s' = { ...s, phase: "paste", retried: true, intact: true },
+    answer' = "retry",
   }
 
   // A second Codex guest has the same title. A conflicting explicit choice is refused.
@@ -104,6 +103,8 @@ module handoff {
   val reportedConnectionHasMembership = not(s.connected) or s.members.contains("guest")
   val routingAndNames = and {
     s.phase != "open" or (s.members == Set("host") and s.first == "" and s.second == ""),
+    s.phase != "rejected" or (s.localEnd == "" and not(s.connected) and s.members == Set("host")),
+    answer != "retry" or (s.phase == "paste" and s.intact and s.localEnd == ""),
     s.program == "" or s.program == (if (s.gemini) "gemini" else "codex"),
     s.registered or (not(s.connected) and not(s.members.contains("guest"))),
     not(s.connected) or not(s.intact) or (s.localEnd == "room" and s.members.contains("guest")),

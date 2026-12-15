@@ -227,11 +227,11 @@ interface Handoff {
   };
 }
 
-for (const outcome of ["noAgent", "geminiJoined", "override", "duplicate", "mentioned", "read", "refusedRetry"]) {
-  test(`A-21: invitation handoff agrees with Quint (${outcome})`, { skip }, async (t) => {
+for (const outcome of ["noAgent", "geminiJoined", "override", "duplicate", "mentioned", "read", "retryRead"]) {
+  test(`A-21: invitation handoff agrees with Quint (${outcome})`, { skip }, async () => {
     const history = endingIn<Handoff>(HANDOFF, outcome);
     const state = history.at(-1)!.s;
-    const guest = history.find(({ answer }) => answer === "pending" || answer === "noAgent")!.s;
+    const guest = history.find(({ answer }) => answer === "pending" || answer === "noAgent" || answer === "needInvitation")!.s;
     const host = env("c1");
     const first = guest.gemini ? { ...env("x1"), GEMINI_CLI: "1" } : env("x1");
     const second = env("x2");
@@ -259,7 +259,7 @@ for (const outcome of ["noAgent", "geminiJoined", "override", "duplicate", "ment
     const command = guest.intact ? [...line] : line.slice(0, 3);
     if (guest.request) command.push("--name", guest.request);
     const result = await m.run(command, undefined, first);
-    const saved = history.find(({ answer, s }) => s.phase === "ready" || answer === "noAgent")!.s;
+    const saved = history.find(({ s }) => ["ready", "done", "rejected"].includes(s.phase))!.s;
     assert.equal(result.code, saved.connected ? 0 : 3, result.stdout + result.stderr);
     const roster = await members();
     assert.equal(roster.length, saved.members.length);
@@ -272,8 +272,12 @@ for (const outcome of ["noAgent", "geminiJoined", "override", "duplicate", "ment
       assert.ok(member);
       assert.equal(member.localName ?? "", saved.first);
     } else {
-      assert.match(result.stdout, /^Connected to the channel/);
-      t.diagnostic("BUG: the CLI reported a connection while the room still had only the opener.");
+      assert.match(result.stderr, /--join/);
+      assert.deepEqual(roster, initial);
+      await m.ok(line, undefined, first);
+      const joined = await members();
+      assert.equal(joined.length, state.members.length);
+      assert.ok(joined.some((m) => m.address.endsWith("/codex")));
     }
 
     if (outcome === "duplicate" || outcome === "mentioned") {
@@ -290,20 +294,11 @@ for (const outcome of ["noAgent", "geminiJoined", "override", "duplicate", "ment
         }
       }
     }
-    if (outcome === "read" || outcome === "refusedRetry") {
+    if (outcome === "read" || outcome === "retryRead") {
       const id = messageId(await m.ok(["send", "--channel", channel], "First message", host));
       const read = await m.run(["read", id], undefined, first);
-      if (outcome === "read") {
-        assert.equal(read.code, 0, read.stderr);
-        assert.equal(wrapped(read.stdout), "First message");
-      } else {
-        assert.equal(read.code, 3);
-        assert.match(read.stderr, /no_such_message/);
-        const retry = await m.run(line, undefined, first);
-        assert.equal(retry.code, 3);
-        assert.match(retry.stderr, /invalid promotion/);
-        assert.deepEqual(await members(), initial);
-      }
+      assert.equal(read.code, 0, read.stderr);
+      assert.equal(wrapped(read.stdout), "First message");
     }
   });
 }

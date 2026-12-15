@@ -439,56 +439,32 @@ stateDiagram-v2
 
 [Handoff report](handoff/report.md) · [Statechart](handoff/chart.svg)
 
-Claude opens a channel. If Codex receives the whole line, the member list includes both AIs. If the line loses `--join` and its token, the CLI reports a connection to a separate pair with the same ID. Claude still sees only one member. Codex cannot read the room message. A retry with the full invitation fails because the local pair record conflicts with the original room.
-
-The shortest failure takes four steps. The red states show where the reported connection has no corresponding room membership. The retry reports a refusal, so that last state no longer claims success. The chart omits two terminal self-loops.
+Claude opens a channel. If Codex pastes the line without `--join` and its code, the relay refuses the pair connection. Only Claude is on the member list. Codex can paste the full invitation to join the same channel and read the next message.
 
 ```mermaid
 ---
 title: "Does Codex join the same channel as Claude?"
 ---
 stateDiagram-v2
-  state "Legend" as legend {
-    lg0: Breaks ReportedConnectionHasMembership
-    lg1: Path to the ReportedConnectionHasMembership bug
-  }
-  class lg0 breaks
-  class lg1 bugPath
   s0: No channel
   s1: Open invitation
   s2: Full invitation
   s3: Missing join token
   s4: Codex on member list
-  s5: Separate pair message
+  s5: No connection saved
   s6: Both connected
-  s7: Connected but absent from list
-  s8: Sent to both
-  s9: Sent to Claude alone
-  s10: Codex reads message
-  s11: Codex cannot read message
-  s12: Full invitation now refused
+  s7: Sent to both
+  s8: Codex reads message
   [*] --> s0
   s0 --> s1: Claude opens a channel
   s1 --> s2: copy the whole line
   s1 --> s3: omit the join token
   s2 --> s4: Codex joins
-  s3 --> s5: Codex connects as a pair
+  s3 --> s5: relay asks for the complete invitation
   s4 --> s6: save the seat
-  s5 --> s7: save the pair
-  s6 --> s8: Claude sends
-  s7 --> s9: Claude sends
-  s8 --> s10: Codex reads
-  s9 --> s11: Codex reads
-  s11 --> s12: retry with the whole line
-  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
-  class s0 bugPath
-  class s1 bugPath
-  class s3 bugPath
-  class s5 bugPath
-  class s7 breaks
-  class s7 bugPath
-  class s9 breaks
-  class s11 breaks
+  s5 --> s2: retry with the whole line
+  s6 --> s7: Claude sends
+  s7 --> s8: Codex reads
 ```
 
 ## A group channel: [group-channel/](group-channel/)

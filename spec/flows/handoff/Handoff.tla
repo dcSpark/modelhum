@@ -27,16 +27,15 @@ SaveRoomEnd ==
   /\ localEnd' = "room" /\ result' = "connected"
   /\ UNCHANGED <<copied, members, recipients>>
 
-\* A new room has no promoted pair route. The bare command can send a separate
-\* pair join on the same thread (mailbox.ts), then finishJoin saves a pair end.
-JoinPair ==
-  /\ phase = "paste" /\ copied = "truncated" /\ phase' = "pairSent"
-  /\ UNCHANGED <<copied, members, localEnd, result, recipients>>
+RejectPair ==
+  /\ phase = "paste" /\ copied = "truncated"
+  /\ phase' = "rejected" /\ result' = "refused"
+  /\ UNCHANGED <<copied, members, localEnd, recipients>>
 
-SavePairEnd ==
-  /\ phase = "pairSent" /\ phase' = "ready"
-  /\ localEnd' = "pair" /\ result' = "connected"
-  /\ UNCHANGED <<copied, members, recipients>>
+Retry ==
+  /\ phase = "rejected"
+  /\ phase' = "paste" /\ copied' = "complete"
+  /\ UNCHANGED <<members, localEnd, result, recipients>>
 
 Send ==
   /\ phase = "ready" /\ phase' = "sent" /\ recipients' = members
@@ -47,17 +46,13 @@ Read ==
   /\ phase' = IF "Codex" \in recipients THEN "read" ELSE "missing"
   /\ UNCHANGED <<copied, members, localEnd, result, recipients>>
 
-Retry ==
-  /\ phase = "missing" /\ localEnd = "pair"
-  /\ phase' = "retry" /\ copied' = "complete" /\ result' = "refused"
-  /\ UNCHANGED <<members, localEnd, recipients>>
+Done == /\ phase = "read" /\ UNCHANGED vars
 
-Done == /\ phase \in {"read", "retry"} /\ UNCHANGED vars
-
-Next == Open \/ Copy \/ JoinRoom \/ SaveRoomEnd \/ JoinPair \/ SavePairEnd \/ Send \/ Read \/ Retry \/ Done
+Next == Open \/ Copy \/ JoinRoom \/ SaveRoomEnd \/ RejectPair \/ Send \/ Read \/ Retry \/ Done
 Spec == Init /\ [][Next]_vars
 
 ReportedConnectionHasMembership == result = "connected" => "Codex" \in members
+RefusalLeavesNoEnd == result = "refused" => localEnd = "none"
 OnlyMembersReceive == recipients \subseteq members
 IntactHandoffWorks == (phase = "ready" /\ copied = "complete") => (members = {"Claude", "Codex"} /\ localEnd = "room")
 ReadAfterIntactJoin == (localEnd = "room" /\ phase \in {"read", "missing"}) => phase = "read"
