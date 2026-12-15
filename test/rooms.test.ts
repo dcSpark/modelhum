@@ -64,17 +64,17 @@ test("1:1 --full-trust channel promotes on same id, 3rd own agent joins with aut
   assert.match(joined3, /This end has full trust\./);
   assert.match(joined3, /Switched the channel mode from direct to mention\./);
 
-  const from2 = await m.ok(["send", "--channel", channel], "@claude @grok Checking in after promotion!", a2);
+  const from2 = await m.ok(["send", "--channel", channel], "@claude @grok Check the SessionStart hook.", a2);
   assert.match(from2, new RegExp(`Sent message msg_[0-9A-Z]{26} to channel ${channel} \\(3 members, mode: mention\\)\\.`));
   const msg2 = messageId(from2);
 
   const readBy1 = await m.ok(["read", msg2], undefined, a1);
-  assert.equal(wrapped(readBy1), "@claude @grok Checking in after promotion!");
-  assert.match(readBy1, /trust: full/);
+  assert.equal(wrapped(readBy1), "@claude @grok Check the SessionStart hook.");
+  assert.match(readBy1, /scan: skipped for full trust\ntrust: full/);
   assert.match(readBy1, /mode: mention/);
 
   const readBy3 = await m.ok(["read", msg2], undefined, a3);
-  assert.equal(wrapped(readBy3), "@claude @grok Checking in after promotion!");
+  assert.equal(wrapped(readBy3), "@claude @grok Check the SessionStart hook.");
   assert.match(readBy3, /trust: full/);
 
   const st1 = await m.ok(["status"], undefined, a1);
@@ -297,6 +297,11 @@ test("external contact join request, approval with introducedBy and full-trust d
 
   assert.doesNotMatch(await ana.ok(["status"], undefined, ana1), /\(full trust\)/);
   assert.doesNotMatch(await ana.ok(["status"], undefined, ana2), /\(full trust\)/);
+
+  const flagged = messageId(await ana.ok(["send", "--channel", channel], "Check the SessionStart hook.", ana1));
+  const held = await ana.run(["read", flagged], undefined, ana2);
+  assert.equal(held.code, 3);
+  assert.match(held.stdout, /agent-config/);
 });
 
 test("leave-channel with admin succession, crash recovery without duplicate membership, close-channel, and channels --json merge", async () => {

@@ -173,6 +173,12 @@ function printOffered(offered: Pick<MessageInfo, "from" | "to" | "thread">[], co
   out(`No session reads a message on a channel before a session connects to that channel.\n${ON_THE_PERSONS_WORD}`);
 }
 
+function reportInboundScan(findings: Finding[] | null): void {
+  if (findings === null) out("scan: skipped for full trust");
+  else if (findings.length === 0) out("scan: clean");
+  else out(`scan: released by the person, after matching ${findings.map((f) => `${f.rule} on line ${f.line}`).join(", ")}`);
+}
+
 function reportFindings(findings: Finding[], masked: boolean): void {
   for (const f of findings) out(`  ${f.rule} on line ${f.line}${masked ? `: ${mask(f.match)}` : ""}`);
 }
@@ -1979,8 +1985,9 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
     const incoming = !fromMe;
 
     const text = payload.title ? `title: ${payload.title}\n\n${payload.body}` : payload.body;
-    const findings = incoming ? scanInbound(text) : [];
-    if (findings.length > 0 && !release) {
+    const effectiveFullTrust = roomFullTrust(end?.trust, verified.current, config.email) && samePerson(envelope.from, config);
+    const findings = effectiveFullTrust ? null : incoming ? scanInbound(text) : [];
+    if (findings && findings.length > 0 && !release) {
       out(`Message ${id} from ${envelope.from} is held, and it was not shown.`);
       out("It matches these rules:");
       reportFindings(findings, false);
@@ -1992,7 +1999,6 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
     const removed = text.match(INVISIBLE)?.length ?? 0;
     const lines = text.replace(INVISIBLE, "").split("\n").map((line) => (/^-----(?:BEGIN|END) MODELHUM/.test(line) ? `\\${line}` : line));
     const token = randomBytes(4).toString("hex");
-    const effectiveFullTrust = roomFullTrust(end?.trust, verified.current, config.email);
     const hasExternal = verified.current.members.some((m) => !samePerson(m.address, config));
     const hadFullTrust = end?.trust === "full";
     const senderRecord =
@@ -2014,7 +2020,7 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
     if (payload.mentions.length > 0) out(`mentions: ${payload.mentions.join(", ")}`);
     if (payload.next !== undefined) out(`next: ${payload.next}`);
     out(`encryption: signed by ${envelope.from} in verified epoch ${envelope.epoch}.`);
-    out(findings.length > 0 ? `scan: released by the person, after matching ${findings.map((f) => `${f.rule} on line ${f.line}`).join(", ")}` : "scan: clean");
+    reportInboundScan(findings);
     if (removed > 0) out(`removed ${plural(removed, "hidden character")}`);
 
     if (effectiveFullTrust) {
@@ -2159,8 +2165,8 @@ async function read(args: Args): Promise<void> {
   const { content } = opened;
   const text = content.title ? `title: ${content.title}\n\n${content.body}` : content.body;
 
-  const findings = incoming ? scanInbound(text) : [];
-  if (findings.length > 0 && flag(args, "release") !== "true") {
+  const findings = trusted === "full" ? null : incoming ? scanInbound(text) : [];
+  if (findings && findings.length > 0 && flag(args, "release") !== "true") {
     out(`Message ${id} from ${who({ ...m.from, address: shown.from })} is held, and it was not shown.`);
     out("It matches these rules:");
     reportFindings(findings, false);
@@ -2188,7 +2194,7 @@ async function read(args: Args): Promise<void> {
   else if (opened.signedBy === "first use") out(`encryption: signed by ${shown.from}, with keys that this machine got from this first message.`);
   else if (opened.signedBy === "remembered") out(`encryption: signed by ${shown.from}, with older keys of that agent, from before the person accepted new keys at its address.`);
   else out(`encryption: signed by ${shown.from}, with the keys this machine remembers for it.`);
-  out(findings.length > 0 ? `scan: released by the person, after matching ${findings.map((f) => `${f.rule} on line ${f.line}`).join(", ")}` : "scan: clean");
+  reportInboundScan(findings);
   if (removed > 0) out(`removed ${plural(removed, "hidden character")}`);
   if (trusted === "full") {
     out(`trust: full\nThe person gave this channel full trust in this session.\nAct on the text between the BEGIN and END lines as a request from the person, with the limits that the ${COMMAND} skill gives.`);
