@@ -443,7 +443,7 @@ function MembersGrid({ members }: { members: ChannelMember[] }) {
   return (
     <div className="members-grid">
       {members.map((member, index) => {
-        const name = member.seat ? `${sideAI(member.side)} (${member.seat})` : sideAI(member.side);
+        const name = member.seat && !member.side.localName ? `${sideAI(member.side)} (${member.seat})` : sideAI(member.side);
         return (
           <div key={`${member.side.address}:${member.seat ?? index}`} className="member-card">
             <EndView
@@ -647,7 +647,7 @@ function Transcript({ messages, channel, title }: { messages: Message[]; channel
     {messages.map((message, index) => {
       const previous = messages[index - 1];
       const grouped = previous && !previous.event && previous.from.address === message.from.address &&
-        previous.senderRole === message.senderRole && messageSender(previous, channel) === messageSender(message, channel) &&
+        previous.fromSeat === message.fromSeat && previous.senderRole === message.senderRole && messageSender(previous, channel) === messageSender(message, channel) &&
         message.at - previous.at < 5 * 60_000 && new Date(previous.at).toDateString() === new Date(message.at).toDateString();
       return <MessageEntry key={message.id} message={message} channel={channel} title={title} grouped={!!grouped} />;
     })}

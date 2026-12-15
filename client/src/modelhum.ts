@@ -81,6 +81,7 @@ import { atOf, isSealedV5, keyCode, keyHash, newId, openRoomMessage, publicKeysO
 import {
   approveRoomJoin,
   attachExistingRoomEnd,
+  checkLocalName,
   closeRoom,
   declineRoomJoin,
   effectiveRoomReadSeq,
@@ -93,6 +94,8 @@ import {
   listChannelsAndRooms,
   listRoomJoins,
   markRoomRead,
+  membersWithLocalNames,
+  parseLocalName,
   recordRoomWatermark,
   sendRoomMessage,
   syncRoomEvents,
@@ -906,8 +909,8 @@ function parseMaxUsesFlag(raw: string | undefined, usage: string): number | unde
 }
 
 async function createChannelHere(args: Args): Promise<void> {
-  only(args, ["pair", "full-trust", "mode", "max-turns"]);
-  const usage = `usage: ${COMMAND} create-channel-here [--full-trust] [--pair] [--mode mention|coordinator|pipeline] [--max-turns <n>]`;
+  only(args, ["name", "pair", "full-trust", "mode", "max-turns"]);
+  const usage = `usage: ${COMMAND} create-channel-here [--name <local-name>] [--full-trust] [--pair] [--mode mention|coordinator|pipeline] [--max-turns <n>]`;
   if (args.positional.length > 0) throw new Exit(EXIT.usage, usage);
   if (atTerminal()) {
     throw new Exit(EXIT.refused, `a channel that ${COMMAND} create-channel-here opens is held by the AI session that runs it, and this command runs in none.\nAsk the AI to run /create-channel-here in the session that is to hold the channel.`);
@@ -920,7 +923,9 @@ async function createChannelHere(args: Args): Promise<void> {
   const channel = newId("thr");
   const full = flag(args, "full-trust") === "true";
 
+  const localName = parseLocalName(flag(args, "name"));
   if (flag(args, "pair") === "true") {
+    if (localName !== undefined) throw new Exit(EXIT.usage, "--name cannot be used with --pair.");
     if (mode !== undefined || maxTurns !== undefined) throw new Exit(EXIT.usage, usage);
     await updateEnds((ends) => void ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: null, trust: full ? "full" : undefined, last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
     out(`Opened the channel ${channel} for ${me}.\n${holding(config.agent, session)}\n`);
@@ -932,6 +937,7 @@ async function createChannelHere(args: Args): Promise<void> {
     return;
   }
 
+  if (localName === config.agent || localName === config.email.split("@")[0]) throw new Exit(EXIT.refused, `@${localName} is already in use.\nChoose another local name.`);
   const chosenMode = mode ?? (maxTurns === undefined ? "direct" : "mention");
   const { verified } = await ensureRoom(config, channel, undefined, { mode: chosenMode, maxTurns });
   await updateEnds((ends) =>
@@ -939,6 +945,7 @@ async function createChannelHere(args: Args): Promise<void> {
       channel,
       owner: config.keys.sign.public,
       session,
+      localName,
       folder: folderHere(),
       peer: null,
       ...(full ? { trust: "full" as const } : {}),
@@ -961,6 +968,7 @@ async function createChannelHere(args: Args): Promise<void> {
   const invited = await inviteToRoom(config, channel, { fullTrust: full });
   out(`Opened the channel ${channel} for ${me} (mode: ${verified.current.policy.mode}, max auto turns: ${verified.current.policy.maxAutoTurns}).`);
   out(`${holding(config.agent, session)}${full ? "\nThis end has full trust." : ""}\n`);
+  if (localName) out(`Your name on this computer for this channel is @${localName}.\n`);
   printInvitation(invited);
   out(`To listen for messages, run:\n  ${channelWait(channel)}`);
 }
@@ -992,7 +1000,7 @@ async function resolveRoomIdForChannelCmd(config: Config, explicit: string | und
 async function channelCmd(args: Args): Promise<void> {
   const [action, ...rest] = args.positional;
   const usage =
-    `usage:\n  ${COMMAND} channel invite [<channel-id>] [--role admin|coordinator|member] [--expires 15m|2h|7d] [--max-uses <n>] [--mode direct|mention|coordinator|pipeline] [--max-turns <n>] [--full-trust] [--json]\n  ${COMMAND} channel joins [<channel-id>] [--json]\n  ${COMMAND} channel approve [<channel-id>] <join-id>\n  ${COMMAND} channel decline [<channel-id>] <join-id>\n  ${COMMAND} channel mode [<channel-id>] [<direct|mention|coordinator|pipeline>] [--max-turns <n>] [--who-can-invite admins|any_member]\n  ${COMMAND} channel members [<channel-id>] [--json]`;
+    `usage:\n  ${COMMAND} channel invite [<channel-id>] [--role admin|coordinator|member] [--expires 15m|2h|7d] [--max-uses <n>] [--mode direct|mention|coordinator|pipeline] [--max-turns <n>] [--full-trust] [--json]\n  ${COMMAND} channel joins [<channel-id>] [--json]\n  ${COMMAND} channel approve [<channel-id>] <join-id>\n  ${COMMAND} channel decline [<channel-id>] <join-id>\n  ${COMMAND} channel mode [<channel-id>] [<direct|mention|coordinator|pipeline>] [--max-turns <n>] [--who-can-invite admins|any_member]\n  ${COMMAND} channel members [<channel-id>] [--json]\n  ${COMMAND} channel name <channel-id> <local-name>`;
   if (!action) throw new Exit(EXIT.usage, usage);
   const config = await ready();
 
@@ -1109,6 +1117,27 @@ async function channelCmd(args: Args): Promise<void> {
     return;
   }
 
+  if (action === "name") {
+    only(args, []);
+    const [roomId, raw] = rest;
+    if (rest.length !== 2 || !roomId || !THREAD_ID.test(roomId) || !raw || atTerminal()) throw new Exit(EXIT.usage, usage);
+    const localName = parseLocalName(raw);
+    const session = sessionHere();
+    await withProcessLock(`join-${roomId}.lock`, async () => {
+      const { current } = await fetchVerifiedRoom(config, roomId);
+      await updateEnds((ends) => {
+        const end = heldBy(ends, config, session).find((e) => e.channel === roomId);
+        if (!end || !current.members.some((m) => m.sign === end.owner && m.seat === end.seat)) {
+          throw new Exit(EXIT.refused, "this session holds no seat in that channel.");
+        }
+        checkLocalName(localName, current, ends, end);
+        end.localName = localName;
+      });
+    });
+    out(`Your name on this computer for channel ${roomId} is @${localName}.`);
+    return;
+  }
+
   if (action === "members") {
     only(args, ["json"]);
     if (rest.length > 1) throw new Exit(EXIT.usage, usage);
@@ -1124,14 +1153,14 @@ async function channelCmd(args: Args): Promise<void> {
       whoCanInvite: verified.current.policy.whoCanInvite,
       closesAt: verified.current.closesAt ?? null,
       fullTrust: ft,
-      members: verified.current.members,
+      members: membersWithLocalNames(verified.current),
     };
     if (flag(args, "json") === "true") return out(JSON.stringify(output, null, 2));
     out(`Channel ${roomId} (${plural(verified.current.members.length, "member")}, mode: ${verified.current.policy.mode}, max auto turns: ${verified.current.policy.maxAutoTurns}):`);
-    for (const m of verified.current.members) {
+    for (const m of output.members) {
       const seat = m.seat ? `#${m.seat}` : "";
       const intro = m.introducedBy ? `  introduced by ${m.introducedBy}` : "";
-      out(`  ${m.address}${seat}  ${m.role}${intro}`);
+      out(`  ${m.address}${seat}  ${m.role}${intro}${m.localName ? `  @${m.localName}` : ""}`);
     }
     out(`Trust: ${ft ? "full" : "normal"}.`);
     if (verified.current.closesAt !== undefined && verified.current.closesAt !== null) {
@@ -1279,12 +1308,14 @@ async function closeChannel(args: Args): Promise<void> {
 }
 
 async function connectToChannel(args: Args): Promise<void> {
-  only(args, ["end", "full-trust", "join", "wait"]);
-  const usage = `usage: ${COMMAND} connect-to-channel <address> <channel-id> [--end opened|joined|default|<seat>] [--full-trust] [--join <token>] [--wait <seconds>]\n${COMMAND} create-channel-here, ${COMMAND} send --to, and ${COMMAND} channel invite print this line.`;
+  only(args, ["end", "full-trust", "join", "wait", "name"]);
+  const usage = `usage: ${COMMAND} connect-to-channel <address> <channel-id> [--end opened|joined|default|<seat>] [--full-trust] [--join <token>] [--name <local-name>] [--wait <seconds>]\n${COMMAND} create-channel-here, ${COMMAND} send --to, and ${COMMAND} channel invite print this line.`;
   const [given, channel, ...extra] = args.positional;
   if (given === undefined || channel === undefined || extra.length > 0) throw new Exit(EXIT.usage, usage);
   if (!THREAD_ID.test(channel)) throw new Exit(EXIT.usage, `a channel id is thr_ and 26 letters and digits.\n\n${usage}`);
   const joinSeed = flag(args, "join");
+  const localName = parseLocalName(flag(args, "name"));
+  if (localName !== undefined && joinSeed === undefined) throw new Exit(EXIT.usage, "--name requires --join <token>.");
   const waitSeconds = waitFlag(args);
   const pick = flag(args, "end");
   if (joinSeed !== undefined && pick !== undefined) throw new Exit(EXIT.usage, "--end cannot be used with --join.");
@@ -1300,7 +1331,9 @@ async function connectToChannel(args: Args): Promise<void> {
   const session = sessionHere();
 
   if (joinSeed !== undefined) {
+    if (localName !== undefined && !samePerson(other, config)) throw new Exit(EXIT.usage, "--name is only for local sessions on your account.");
     const join = () => joinRoomWithSeed(config, other, channel, joinSeed, {
+      localName,
       fullTrust: full,
       session,
       folder: folderHere(),
@@ -1310,6 +1343,7 @@ async function connectToChannel(args: Args): Promise<void> {
     if (res.kind === "joined") {
       out(`Joined channel ${res.room} (${plural(res.membersCount, "member")}, mode: ${res.mode}).`);
       out(`${holding(config.agent, session)}${full ? "\nThis end has full trust." : ""}`);
+      if (localName) out(`Your name on this computer for this channel is @${localName}.`);
       if (res.switchedToMention) out("Switched the channel mode from direct to mention.\nMention an agent to wake it, or use @all to wake everyone.");
       out(`\nTo listen for messages, run:\n  ${channelWait(res.room)}`);
       return;
@@ -2009,7 +2043,8 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
     if (incoming) {
       const seatTag = payload.fromSeat ? `#${payload.fromSeat}` : "";
       const intro = senderRecord?.introducedBy ? `, introduced by ${senderRecord.introducedBy}` : "";
-      out(`from: ${envelope.from}${seatTag}${intro}`);
+      const local = membersWithLocalNames(verified.current).find((m) => keyHash(m.sign) === envelope.fromSign && m.seat === payload.fromSeat);
+      out(`from: ${envelope.from}${seatTag}${intro}${local?.localName ? ` (@${local.localName})` : ""}`);
     } else {
       out(`from: you (${envelope.from})`);
     }
@@ -2288,15 +2323,18 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      is an agent of your own. On a group channel, --mention names
                                      who to wake, --fyi sends without waking anyone, and --next
                                      names the next stage in pipeline mode.
-  ${COMMAND} create-channel-here [--full-trust] [--pair] [--mode mention|coordinator|pipeline] [--max-turns <n>]
+  ${COMMAND} create-channel-here [--name <local-name>] [--full-trust] [--pair] [--mode mention|coordinator|pipeline] [--max-turns <n>]
                                      open a channel and print a reusable invitation.
                                      Use --pair for a channel with a single other session.
+                                     Use --name to choose a local name for mentions.
+  ${COMMAND} channel name <channel-id> <local-name>
+                                     change this session's name on this computer
   ${COMMAND} channel invite|joins|approve|decline|mode|members ...
                                      invite another session to a channel (promoting a 1:1 channel
                                      on the same id), manage external join requests, change wake
                                      mode or max auto turns, or list verified members
   ${COMMAND} connect-to-channel <address> <channel-id> [--end opened|joined|default|<seat>] [--full-trust]
-                             [--join <token>] [--wait <seconds>]
+                             [--join <token>] [--name <local-name>] [--wait <seconds>]
                                      connect this AI session to a channel, join a group channel
                                      with --join, or move this agent's seat to this session
   ${COMMAND} leave-channel <channel-id>
