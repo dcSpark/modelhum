@@ -49,7 +49,7 @@ function plugin(folder: string): void {
     if (!entry.isFile() || entry.name.endsWith(".png")) continue;
     const file = join(entry.parentPath, entry.name);
     const text = readFileSync(file, "utf8");
-    const changed = /[/\\]skills[/\\][^/\\]+[/\\]SKILL\.md$/.test(file) ? skill(text) : renamed(text);
+    const changed = /[/\\]skills[/\\][^/\\]+[/\\](?:SKILL|shared)\.md$/.test(file) ? skill(text) : renamed(text);
     if (changed !== text) writeFileSync(file, changed);
   }
 }
@@ -58,7 +58,7 @@ function plugin(folder: string): void {
 function skills(folder: string): void {
   for (const { name, file } of SKILLS) {
     const text = readFileSync(join(import.meta.dirname, "..", "skill", file), "utf8");
-    writeFileSync(join(folder, skillReleaseFile(FLAVOR, file)), skill(text, skillFolder(FLAVOR, name)));
+    writeFileSync(join(folder, skillReleaseFile(FLAVOR, file)), skill(text, skillFolder(FLAVOR, name)).replaceAll("../modelhum/shared.md", `../${FLAVOR.command}/shared.md`));
   }
 }
 

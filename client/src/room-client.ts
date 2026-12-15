@@ -5,7 +5,7 @@ import {
   endFor,
   endsOf,
   heard,
-  joinLine,
+  joinCommand,
   learn,
   loadEnds,
   loadOpened,
@@ -14,6 +14,7 @@ import {
   sessionHere,
   toItself,
   updateEnds,
+  withInstallHint,
   type ChannelEnd,
   type RoomState,
 } from "./channels.ts";
@@ -91,6 +92,7 @@ import {
   type SealedV5,
 } from "./seal.ts";
 import { decideSend } from "./trust.ts";
+import { folderHere } from "./sessions.ts";
 import { COMMAND } from "./flavor.ts";
 
 export interface RoomRef {
@@ -799,12 +801,38 @@ export async function ensureRoom(
   return { verified, promoted: action === "promote", created: action === "create" };
 }
 
+export async function openRoomHere(
+  config: Config,
+  channel: string,
+  opts: { mode: RoomMode; maxTurns?: number; fullTrust: boolean },
+): Promise<VerifiedRoom> {
+  const { verified } = await ensureRoom(config, channel, undefined, opts);
+  await updateEnds((ends) => {
+    ends.push({
+      channel,
+      owner: config.keys.sign.public,
+      session: sessionHere(),
+      folder: folderHere(),
+      peer: null,
+      trust: opts.fullTrust ? "full" : undefined,
+      last: null,
+      lastAt: 0,
+      at: Date.now(),
+      sent: [],
+      role: "opened",
+      room: roomStateFrom(verified, undefined, { readSeq: verified.raw.lastSeq }),
+    });
+  });
+  return verified;
+}
+
 export async function inviteToRoom(
   config: Config,
   roomId: string,
   opts: {
     role?: MemberRole;
     expiresMs?: number;
+    installHint?: boolean;
     maxUses?: number;
     mode?: RoomMode;
     maxTurns?: number;
@@ -887,12 +915,13 @@ export async function inviteToRoom(
     { token: config.token, body: { invite } },
   );
 
+  const command = joinCommand(me, roomId, inv.seed, { fullTrust: ft });
   return {
     room: roomId,
     seed: inv.seed,
     invitePub: inv.public,
     expiresAt,
-    line: joinLine(config.relay, me, roomId, inv.seed, { fullTrust: ft }),
+    line: opts.installHint === false ? command : withInstallHint(config.relay, command),
     mode: verified.current.policy.mode,
     membersCount: verified.current.members.length,
     maxUses,

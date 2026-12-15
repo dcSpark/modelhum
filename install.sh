@@ -46,9 +46,8 @@
 # this machine: Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, and Antigravity.
 #
 # It downloads the client for this machine from a release, checks it against the release's
-# checksums, and puts it at ~/.modelhum/bin/modelhum. It copies the skills (modelhum, and
-# create-channel-here and connect-to-channel when the release has them) to where each program
-# that is present reads skills:
+# checksums, and puts it at ~/.modelhum/bin/modelhum. It copies the skills and
+# shared instructions to each program's skills folder:
 #
 #   ~/.claude/skills/<skill>     Claude Code
 #   ~/.grok/skills/<skill>       Grok, and the Grok apps on this computer
@@ -286,16 +285,18 @@ fetch "$asset"
 fetch "${FLAVOR_SKILL_PREFIX}SKILL.md"
 verify "$asset"
 verify "${FLAVOR_SKILL_PREFIX}SKILL.md"
-channel_skills=""
+command_skills=""
 # The standard channel skill is create-channel-here, or
 # in 0.21.0 open-channel.
 opener=create-channel-here
 if ! listed "${FLAVOR_SKILL_PREFIX}create-channel-here.SKILL.md" && listed "${FLAVOR_SKILL_PREFIX}open-channel.SKILL.md"; then opener=open-channel; fi
-for name in $opener create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do
+shared=SKILL.md
+if listed "${FLAVOR_SKILL_PREFIX}message-an-agent.SKILL.md"; then shared=shared.md; fi
+for name in message-an-agent check-messages manage-contacts $opener create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do
   if listed "$FLAVOR_SKILL_PREFIX$name.SKILL.md"; then
     fetch "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
     verify "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
-    channel_skills="$channel_skills $name"
+    command_skills="$command_skills $name"
   fi
 done
 
@@ -478,13 +479,13 @@ elif [ -n "$app" ]; then
   chmod 755 "$stage/$installed_app"
 fi
 # A release has each flavor's skills under the flavor's skill prefix, and the flavor's folder keeps
-# them under production's names. In a program's skills folder, which both flavors share, the main
-# skill's folder is the command, and each other one has the skill prefix.
+# them under production's names. In a program's skills folder, which both flavors share, the shared
+# folder has the command's name, and each other one has the skill prefix.
 stage_skill "$tmp/${FLAVOR_SKILL_PREFIX}SKILL.md" "$DIR/SKILL.md"
-for name in $channel_skills; do stage_skill "$tmp/$FLAVOR_SKILL_PREFIX$name.SKILL.md" "$DIR/$name.SKILL.md"; done
+for name in $command_skills; do stage_skill "$tmp/$FLAVOR_SKILL_PREFIX$name.SKILL.md" "$DIR/$name.SKILL.md"; done
 for dest in $skills; do
-  stage_skill "$tmp/${FLAVOR_SKILL_PREFIX}SKILL.md" "$HOME/$dest/$FLAVOR_COMMAND/SKILL.md"
-  for name in $channel_skills; do stage_skill "$tmp/$FLAVOR_SKILL_PREFIX$name.SKILL.md" "$HOME/$dest/$FLAVOR_SKILL_PREFIX$name/SKILL.md"; done
+  stage_skill "$tmp/${FLAVOR_SKILL_PREFIX}SKILL.md" "$HOME/$dest/$FLAVOR_COMMAND/$shared"
+  for name in $command_skills; do stage_skill "$tmp/$FLAVOR_SKILL_PREFIX$name.SKILL.md" "$HOME/$dest/$FLAVOR_SKILL_PREFIX$name/SKILL.md"; done
 done
 : > "$stage/publishing"
 for entry in "$stage"/target-*; do
@@ -527,9 +528,15 @@ for name in $older; do
   done
   rm -f "$DIR/$name.SKILL.md"
 done
+if [ "$shared" = shared.md ]; then
+  for dest in $skills; do
+    old="$HOME/$dest/$FLAVOR_COMMAND/SKILL.md"
+    if [ -f "$old" ] && sed -n '1,6p' "$old" | grep -qx "name: $FLAVOR_COMMAND"; then rm -f "$old"; fi
+  done
+fi
 dropped=""
 if [ -z "$muse" ]; then
-  for folder in "$FLAVOR_COMMAND" "${FLAVOR_SKILL_PREFIX}create-channel-here" "${FLAVOR_SKILL_PREFIX}create-full-trust-channel-here" "${FLAVOR_SKILL_PREFIX}open-channel" "${FLAVOR_SKILL_PREFIX}connect-to-channel" "${FLAVOR_SKILL_PREFIX}disconnect-from-channel-here" "${FLAVOR_SKILL_PREFIX}start-session-on-device"; do
+  for folder in "$FLAVOR_COMMAND" "${FLAVOR_SKILL_PREFIX}message-an-agent" "${FLAVOR_SKILL_PREFIX}check-messages" "${FLAVOR_SKILL_PREFIX}manage-contacts" "${FLAVOR_SKILL_PREFIX}create-channel-here" "${FLAVOR_SKILL_PREFIX}create-full-trust-channel-here" "${FLAVOR_SKILL_PREFIX}open-channel" "${FLAVOR_SKILL_PREFIX}connect-to-channel" "${FLAVOR_SKILL_PREFIX}disconnect-from-channel-here" "${FLAVOR_SKILL_PREFIX}start-session-on-device"; do
     old="$HOME/.agents/skills/$folder"
     if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $folder"; then
       rm -f "$old/SKILL.md"
@@ -542,8 +549,9 @@ exec 9>&-
 
 echo "Installed $FLAVOR_COMMAND $installed_version at $client."
 if [ -n "$skills" ]; then
-  printf 'Installed the skills %s' "$FLAVOR_COMMAND"
-  for name in $channel_skills; do printf ' %s%s' "$FLAVOR_SKILL_PREFIX" "$name"; done
+  printf 'Installed the skills'
+  if [ "$shared" = SKILL.md ]; then printf ' %s' "$FLAVOR_COMMAND"; fi
+  for name in $command_skills; do printf ' %s%s' "$FLAVOR_SKILL_PREFIX" "$name"; done
   printf ' in:'
   for dest in $skills; do printf ' ~/%s' "$dest"; done
   printf '\n'

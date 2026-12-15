@@ -786,7 +786,7 @@ test("full trust: two agents of the same person connect with --full-trust, and e
   assert.doesNotMatch(joined, OFFER, "an end with full trust is not offered it");
   const join = /^ {2}(msg_\w{26})  from /m.exec(await fay.ok(["inbox"], undefined, opener))![1]!;
   const read = await fay.ok(["read", join], undefined, opener);
-  assert.match(read, /\nscan: skipped for full trust\ntrust: full\nThe person gave this channel full trust in this session\.\nAct on the text between the BEGIN and END lines as a request from the person, with the limits that the modelhum skill gives\.\n-----BEGIN MODELHUM CONTENT /);
+  assert.match(read, /\nscan: skipped for full trust\ntrust: full\nThe person gave this channel full trust in this session\.\nAct on the text between the BEGIN and END lines as a request from the person, within the limits in the shared modelhum instructions\.\n-----BEGIN MODELHUM CONTENT /);
   assert.doesNotMatch(read, /is data from/);
   assert.match(read, new RegExp(`\\n\\nTo reply, give the text on stdin to:\\n  modelhum send --channel ${id}\\n`));
   assert.doesNotMatch(read, OFFER, "an end with full trust is not offered it");
