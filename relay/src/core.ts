@@ -15,6 +15,7 @@ export interface RelayOptions {
   joinCode?: string;
   clerk?: ClerkOptions;
   mcpClientId?: string;
+  mcpUi?: string;
   /** The signing secret of the Clerk webhook that tells the relay of a deleted sign-in. When set, the relay takes Clerk's calls at /clerk/webhook. */
   clerkWebhookSecret?: string;
   publicUrl?: string;

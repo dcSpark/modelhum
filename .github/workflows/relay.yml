@@ -9,6 +9,12 @@ on:
   pull_request:
     paths:
       - relay/**
+      - web/**
+      - plugins/modelhum-web/**
+      - client/src/**
+      - test/mcp-web.test.ts
+      - package.json
+      - package-lock.json
       - test/client.test.ts
       - test/harness.ts
       - test/lying-relay.ts
@@ -22,6 +28,8 @@ on:
     paths:
       - relay/**
       - client/**
+      - web/**
+      - plugins/modelhum-web/**
       - test/**
       - install.sh
       - install.ps1

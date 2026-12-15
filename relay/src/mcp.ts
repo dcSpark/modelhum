@@ -1,5 +1,5 @@
 import { createOAuthVerifier } from "./clerk.ts";
-import { bearerOf, HttpError, json, LIMITS, readJson, type RelayOptions } from "./core.ts";
+import { bearerOf, HttpError, json, LIMITS, readJson, sha256Hex, type RelayOptions } from "./core.ts";
 import { isObject, operations, toolSchema, validArguments, type Operation, type Proof, type SignedOperation } from "./mcp-wire.ts";
 
 type Fields = Record<string, unknown>;
@@ -8,11 +8,29 @@ const discovery = "/.well-known/oauth-protected-resource";
 const names = Object.keys(operations) as Operation[];
 const scopes = [...new Set(names.map((name) => operations[name].scope))];
 
-const tools = names.map((name) => {
+const uri = "ui://modelhum/inbox-v1.html";
+const ui = { uri, name: "Modelhum inbox", mimeType: "text/html;profile=mcp-app" };
+const securitySchemes = [{ type: "oauth2", scopes }];
+const launch = {
+  name: "open_modelhum", title: "Open Modelhum",
+  description: "Open the Modelhum panel to link this browser, read or send encrypted direct messages, reply and manage channels.",
+  inputSchema: toolSchema("identity"), securitySchemes,
+  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+  _meta: {
+    securitySchemes, ui: { resourceUri: uri, visibility: ["model"] },
+    "openai/outputTemplate": uri,
+  },
+};
+
+const privateTools = names.map((name) => {
   const { scope, description, read } = operations[name];
   const securitySchemes = [{ type: "oauth2", scopes: [scope] }];
   return {
-    name, description, inputSchema: toolSchema(name), securitySchemes, _meta: { securitySchemes },
+    name, description, inputSchema: toolSchema(name), securitySchemes,
+    _meta: {
+      securitySchemes, ui: { visibility: ["app"] },
+      "openai/visibility": "private", "openai/widgetAccessible": true,
+    },
     annotations: { readOnlyHint: read, destructiveHint: name === "close_channel", openWorldHint: name === "deliver_sealed" },
   };
 });
@@ -31,20 +49,20 @@ function methodNotAllowed(allow: string) {
 // Streamable HTTP with one JSON response per call and no server-side sessions.
 // https://modelcontextprotocol.io/specification/2025-11-25/basic/transports
 export function createMcp(opts: RelayOptions, execute: (call: McpCall) => Promise<Fields>) {
-  if (!opts.clerk || !opts.mcpClientId || !opts.publicUrl) return null;
+  if (!opts.clerk || !opts.mcpClientId || !opts.mcpUi || !opts.publicUrl) return null;
   const origin = new URL(opts.publicUrl).origin;
   if (origin !== opts.publicUrl.replace(/\/+$/, "") || !origin.startsWith("https://")) return null;
   const resource = origin + "/mcp";
+  const widget = {
+    ...ui, text: opts.mcpUi,
+    _meta: {
+      ui: { domain: origin, prefersBorder: true, csp: { connectDomains: [], resourceDomains: [] } },
+      "openai/widgetCSP": { connect_domains: [], resource_domains: [], redirect_domains: [origin] },
+    },
+  };
   const issuer = opts.clerk.issuer.replace(/\/+$/, "");
   const verify = createOAuthVerifier(opts.clerk, opts.now ?? Date.now, resource, opts.mcpClientId);
   const metadata = { resource, authorization_servers: [issuer], scopes_supported: scopes, bearer_methods_supported: ["header"] };
-
-  function challenge(scope: string, error?: "invalid_token" | "insufficient_scope") {
-    const auth = `Bearer resource_metadata="${origin}${discovery}/mcp", scope="${scope}"` + (error ? `, error="${error}"` : "");
-    const response = json(error === "insufficient_scope" ? 403 : 401, { error: error ?? "unauthorized" });
-    response.headers.set("www-authenticate", auth);
-    return response;
-  }
 
   return async (request: Request, from: string | null): Promise<Response> => {
     const url = new URL(request.url);
@@ -73,28 +91,54 @@ export function createMcp(opts: RelayOptions, execute: (call: McpCall) => Promis
     if (method === "initialize") {
       const asked = isObject(params) ? params.protocolVersion : null;
       const protocolVersion = typeof asked === "string" && versions.includes(asked) ? asked : versions[0];
-      return ok({ protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "modelhum", version: opts.version ?? "dev" } });
+      return ok({ protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: "modelhum", version: opts.version ?? "dev" } });
     }
     if (method === "ping") return ok({});
-    if (method === "tools/list") return ok({ tools });
+    if (method === "resources/list") return ok({ resources: [ui] });
+    if (method === "resources/templates/list") return ok({ resourceTemplates: [] });
+    if (method === "resources/read") {
+      if (!isObject(params) || params.uri !== uri) return bad(-32002, "Unknown resource.");
+      return ok({ contents: [widget] });
+    }
+    if (method === "tools/list") return ok({ tools: [launch, ...privateTools] });
     if (method !== "tools/call") return bad(-32601, "Unknown method.");
-    const name = isObject(params) && names.find((n) => n === params.name);
+    if (!isObject(params)) return bad(-32602, "Missing tool.");
+    const opening = params.name === launch.name;
+    const name = opening ? "identity" : names.find((n) => n === params.name);
     if (!name) return bad(-32602, "Unknown tool.");
-    const { scope } = operations[name];
+    const required = opening ? scopes : [operations[name].scope];
+    const scope = required.join(" ");
+    function challenge(error?: "invalid_token" | "insufficient_scope") {
+      const auth = `Bearer resource_metadata="${origin}${discovery}/mcp", scope="${scope}"` + (error ? `, error="${error}"` : "");
+      // ChatGPT uses the tool result for account linking. https://developers.openai.com/plugins/build/auth
+      if (opening) return ok({
+        isError: true, _meta: { "mcp/www_authenticate": [auth] },
+        content: [{ type: "text", text: "Connect your Modelhum account to open the inbox." }],
+      });
+      const response = json(error === "insufficient_scope" ? 403 : 401, { error: error ?? "unauthorized" });
+      response.headers.set("www-authenticate", auth);
+      return response;
+    }
     const token = bearerOf(request);
-    if (!token) return challenge(scope);
+    if (!token) return challenge();
     const person = await verify(token).catch(() => null);
-    if (!person) return challenge(scope, "invalid_token");
-    if (!person.scopes.has(scope)) return challenge(scope, "insufficient_scope");
+    if (!person) return challenge("invalid_token");
+    if (!required.every((s) => person.scopes.has(s))) return challenge("insufficient_scope");
     const args = params.arguments ?? {};
     if (!validArguments(name, args)) return bad(-32602, "Invalid tool arguments.");
     const context = { sub: person.sub, resource, from };
     try {
       const result = await execute(name === "identity" ? { ...context, name } : { ...context, name, args: args as SignedCall });
-      return ok({ content: [{ type: "text", text: "Modelhum completed the request." }], _meta: { modelhum: result } });
+      if (opening) {
+        const session = isObject(params._meta) && params._meta["openai/session"];
+        if (typeof session === "string" && session) result.chat = await sha256Hex(JSON.stringify([resource, result.account, session]));
+      }
+      const text = opening ? "Open the Modelhum panel to continue." : "Modelhum completed the request.";
+      return ok({ content: [{ type: "text", text }], _meta: { modelhum: result } });
     } catch (error) {
       const code = error instanceof HttpError ? error.code : "unavailable";
-      return ok({ isError: true, content: [{ type: "text", text: code }] });
+      const text = opening && code === "modelhum_sign_in_required" ? "Sign in to Modelhum first. Then open the panel again." : code;
+      return ok({ isError: true, content: [{ type: "text", text }] });
     }
   };
 }

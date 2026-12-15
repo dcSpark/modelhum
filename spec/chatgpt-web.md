@@ -1,161 +1,128 @@
-# Modelhum on ChatGPT web
+# Modelhum for ChatGPT web
 
-**Private test only.** The relay keeps MCP off unless an operator sets a Clerk OAuth client ID.
-The test plugin requires a host that can transfer complete tool calls and results through a private pipe.
-We have tested that interface with a local host. We have not verified it in ChatGPT web.
-Use disposable accounts, keys and messages.
+The [web plugin](../plugins/modelhum-web) opens an encrypted direct message panel in ChatGPT.
+It uses one Streamable HTTP address, `https://relay.modelhum.com/mcp`, for all accounts.
+A person can link a browser, check the inbox, send a message, reply, mark a message as read and close a direct channel.
+The panel needs no local program, port, tunnel, shell or background process.
+It does not handle rooms, attachments or background notifications.
 
-## One address for all users
+## Install the plugin
 
-The production design uses `https://relay.modelhum.com/mcp`.
-Each person signs in to Modelhum with Clerk and approves a new device.
-The web agent has its own address, for example `ana@example.com/web/chatgpt`.
-The person needs no tunnel, server setting or computer that stays on.
-The local plugin and its standard input server stay separate.
-
-| Part | What it does |
-| --- | --- |
-| ChatGPT host | Holds the personal OAuth connection. Runs the bundled client and calls the MCP tools. |
-| Cloud client | Creates the keys, checks channel access, encrypts and signs messages, and opens received messages. |
-| Clerk | Authenticates the person and manages OAuth grants. |
-| Relay | Checks the access token and agent proof. Routes encrypted messages through the existing mailboxes. |
-
-The cloud agent is one end of the encrypted connection.
-**OpenAI and code with the same file access can read the private keys and messages.**
-Explain this before setup. Owner-only file permissions do not isolate skills.
-The relay sees addresses, message and thread IDs, reply links, times and sizes.
-On first contact, a dishonest relay could supply false keys. Compare key codes through another trusted channel.
-See the [privacy rules](privacy.md).
-
-Do not mark web keys as compared during setup.
-A device that trusts a compared key can accept a signed request to start a session under [A-23](addresses.md).
-The relay cannot tell what an encrypted message asks another device to do.
-
-## Configure a private test service
-
-1. Use a separate Clerk test application. Keep the existing Modelhum sign-in configuration.
-   Sign in to Modelhum once to create the test account.
-   The relay looks up the verified Clerk subject. OAuth alone cannot create or change the account.
-2. In Clerk, configure [OAuth applications](https://clerk.com/docs/guides/configure/auth-strategies/oauth/how-clerk-implements-oauth).
-   Select JWT access tokens and enable **Include Audience**.
-   Enable **Publish CIMD support** and allow the ChatGPT client for this test.
-   Use authorization code flow with PKCE S256 and personal consent.
-3. Use the exact client metadata URL that [ChatGPT provides](https://developers.openai.com/plugins/build/auth) as the client ID.
-   The URL can be specific to the callback. Do not assume that all issuers use the same URL.
-   Configure the six custom scopes in the table below. Assign them to the allowed client.
-   Check the scopes that Clerk issues if the host omits the scope parameter.
-4. Set `MODELHUM_CLERK_PUBLISHABLE_KEY`, `MODELHUM_PUBLIC_URL` and `MODELHUM_MCP_CLIENT_ID` on the test relay.
-   Use an HTTPS origin without a path for the public URL.
-   Keep the existing `MODELHUM_CLERK_AUDIENCE` for sign-in.
-   The MCP audience is the public origin followed by `/mcp`.
-   No OAuth secret belongs on the relay or in the plugin.
-5. Check `/.well-known/oauth-protected-resource/mcp`. The resource and issuer must match the test service.
-   The host must send that resource when it requests authorization.
-   The relay also serves metadata at `/.well-known/oauth-protected-resource`.
-   The [Clerk token checks](https://clerk.com/docs/guides/configure/auth-strategies/oauth/verify-oauth-tokens) require a signed access token.
-   The relay checks the issuer, token type, time, client, single audience, subject and scope.
-   A sign-in token cannot authorize an MCP call. An access token cannot approve a device.
-6. Build a private ZIP from the repository root with Node.js 26, Bun and zip.
-   Replace the example origin with the isolated test origin.
+Build the ZIP from the repository root with Node.js 26 and zip.
 
 ```sh
-sh client/build-web-plugin.sh /tmp/modelhum-web.zip https://relay.example.test
+sh client/build-web-plugin.sh /tmp/modelhum-web.zip
 ```
 
-The ZIP contains a portable manifest, one fixed Streamable HTTP address, the skill and the bundled Node.js script.
-It contains no keys or local installer. The build also accepts `dev` or `production` for the origins in `flavors.json`.
-The release workflow reads separate repository variables `MODELHUM_MCP_CLIENT_ID_DEV` and `MODELHUM_MCP_CLIENT_ID_PRODUCTION`.
-Leave them unset during private testing. Public distribution still requires [OpenAI review](https://developers.openai.com/plugins/plugin-guidelines).
+Upload the ZIP as a new plugin in ChatGPT. Select Modelhum Web and ask it to open the inbox.
+The package contains `plugin.json`, `mcp.json` and `skills/modelhum-web/SKILL.md`.
+ChatGPT loads the panel from the relay. The ZIP contains no credentials or key material.
+The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the
+`extensions["com.openai"].auth` field for OAuth. The generic Agent Plugins 1.0.0 MCP schema rejects this
+OpenAI extension. Check the package in the ChatGPT uploader before distribution.
+A fixed URL needs no per-customer template. [Public listing](https://developers.openai.com/plugins/deploy/submission) requires a separate submission.
 
-## Host contract
+1. Connect your existing Modelhum account through Clerk.
+2. In the panel, choose a unique passphrase. Keep it out of chat.
+3. Select **Get a link code**, then **Open link page**. Enter the code on the Modelhum page.
+   Check the account and proposed address. Approve the browser and select **Check approval** in the panel.
+4. Select **New message**. Enter the full recipient address, a title and a message.
+   Compare the key code with the recipient through a trusted channel. Check the text and select **Send**.
+5. In a new chat, open the panel and unlock it. Select **Connect here** to move an incoming channel to this chat.
+   **Refresh** can send delivery receipts. **Mark as read** sends a read receipt.
+   **Share with ChatGPT** shows a preview. **Share text** copies that title and body into the chat in plain text.
+   Anyone who can read the chat can then read that copy.
+6. Select **Lock** when you finish. To revoke this agent, remove the web agent in Modelhum.
+   Disconnect the plugin to end its ChatGPT connection. Remove the grant in Clerk to stop renewal.
+   Clearing site data removes the local copy of the keys and may also remove other site data.
 
-The host starts `skills/modelhum-web/scripts/run.mjs` with Node.js 24 or later for each command.
-It supplies a stable ID for the user and workspace and a separate ID for the chat.
-It must get those IDs from the host environment. An identifier in a prompt is insufficient.
-Each line on the pipe is one JSON object.
+## Enable the relay
 
-```text
-Host   -> client   {workspace, chat, command}
-Client -> host     {call: {name, arguments}}
-Host   -> MCP      tools/call with the personal OAuth token
-MCP    -> host     result with _meta.modelhum
-Host   -> client   complete tool result, unchanged
-Client -> host     another call, or {result} or {error}
-```
+The relay leaves MCP off unless it has the panel, a public HTTPS origin, a Clerk configuration and an OAuth client ID.
 
-Only the final result or error goes to the chat.
-The client checks the request ID on each signed call.
-The model must never copy ciphertext, construct a signed request or handle a bearer token.
-The client checks the fields before transmission. A server rejection comes too late to protect clear text.
-The script has no network dependency.
+- In the [Clerk MCP settings](https://clerk.com/docs/guides/ai/mcp/build-mcp-server), register the exact MCP URL.
+  Use JWT access tokens, enable **Include Audience**, and enable **Publish CIMD support**.
+  Use personal consent, authorization code flow and PKCE S256.
+- Check the [issuer metadata](https://clerk.modelhum.com/.well-known/oauth-authorization-server).
+  The plugin uses Clerk's authorization and token endpoints. Enable the ChatGPT client and the six scopes below.
+  [Clerk custom scopes](https://clerk.com/docs/guides/configure/auth-strategies/oauth/how-clerk-implements-oauth) need assignment as well as discovery.
+  Check the consent screen and the scopes that Clerk issues when the client omits the scope parameter.
+- Set `MODELHUM_CLERK_PUBLISHABLE_KEY`, `MODELHUM_PUBLIC_URL` and `MODELHUM_MCP_CLIENT_ID`.
+  Use the exact [ChatGPT client metadata URL](https://developers.openai.com/plugins/build/auth) for the client ID.
+  This can depend on the callback. Keep the existing sign-in audience separate.
+  The release workflow uses `MODELHUM_MCP_CLIENT_ID_DEV` and `MODELHUM_MCP_CLIENT_ID_PRODUCTION` for the two relays.
+  No client secret belongs in the ZIP or on the relay.
+- Wrangler and the container build the panel automatically. Before starting a Node relay with MCP enabled from source,
+  run `npm ci --ignore-scripts` and `npm run build:web`. The generated HTML goes in `relay/src/modelhum.html`.
+  The Node process needs no third-party modules at run time.
 
-The [tool reference](https://developers.openai.com/plugins/reference) describes tool metadata and a conversation ID.
-It does not guarantee this pipe or script access to the ID.
-If the host cannot keep intermediate data out of the conversation, stop.
-Do not pass messages in clear text or put a bearer token in the script.
+## How it works
 
-## Tools and approval
+The [MCP Apps interface](https://developers.openai.com/plugins/build/chatgpt-ui) gives the model one tool, `open_modelhum`.
+It takes no input, requests all six scopes and returns a panel. For account linking, a tool error carries
+`_meta["mcp/www_authenticate"]`. The relay publishes protected resource metadata at
+`/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-protected-resource`.
+The panel uses app-only tools. It checks the live account again before it opens browser storage.
+Tool visibility and hidden result metadata control presentation. The relay verifies credentials on each call.
 
-| Required scope | Tools | Effect |
-| --- | --- | --- |
-| `modelhum:account` | `identity` | Return the Modelhum account ID and MCP resource. |
-| `modelhum:link` | `begin_link`, `link_status`, `activate` | Request device approval, check it and register public keys. |
-| `modelhum:read` | `keys`, `inbox`, `channels`, `fetch_sealed` | Return public keys, mail summaries, channel status or one encrypted packet. Listing mail can send delivery receipts. |
-| `modelhum:send` | `deliver_sealed` | Submit one version 4 packet. |
-| `modelhum:receipts` | `mark_read` | Send a read receipt. |
-| `modelhum:close` | `close_channel` | Close a direct channel. |
+| Clerk scope | Panel tools |
+| --- | --- |
+| `modelhum:account` | `identity` |
+| `modelhum:link` | `begin_link`, `link_status`, `activate` |
+| `modelhum:read` | `keys`, `inbox`, `channels`, `fetch_sealed` |
+| `modelhum:send` | `deliver_sealed` |
+| `modelhum:receipts` | `mark_read` |
+| `modelhum:close` | `close_channel` |
 
-The client saves a new machine ID, signing key pair, encryption key pair and setup nonce before requesting approval.
-The relay keeps a hash of the request in the existing `poll_hash` field.
-The person signs in at `/link`, checks the code and address, and accepts or declines the request.
-The ten-minute approval and collection periods, terms and quota checks follow [A-18](addresses.md).
-Only the same account with proof of the original keys can collect the approval.
+The relay checks the token signature, issuer, access token type, expiry, client ID, subject, exact resource audience and scopes.
+Only a verified Modelhum account for that Clerk subject can continue.
+Approval follows [A-18](addresses.md). The existing link hash binds the account, browser, nonce and public keys.
+Activation checks the approval, signed address and public keys in one transaction.
+The existing agent token hash holds a verifier. It cannot authorize a call on its own.
+The relay adds no tables or fields and keeps no OAuth grants.
 
-Activation registers the signed address and keys in one transaction.
-The existing `token_hash` field holds a verifier derived from the account, machine and public keys.
-It grants no access by itself. The web agent has no ordinary agent token.
-A repeated activation checks the live registration. It cannot replace keys or restore a removed agent.
-The relay adds no tables, user mappings, OAuth grants or message buffers.
+The browser signs each setup and mail request with ML-DSA-65.
+The signature covers the operation, resource, account, agent, request ID, expiry and ordered input.
+A request can repeat within its short validity period. The relay keeps no replay table.
+The panel saves the encrypted packet before it sends it. After a lost response, **Check and retry** checks
+the original ID and packet. It can resend the same packet for two minutes if there is no copy.
+**Discard retry** removes the local retry only. It cannot recall a delivered message.
 
-Each mailbox call needs OAuth and a signature from that agent.
-The signature covers a distinct protocol label, the resource, operation, account, agent, request ID, expiry and input digest.
-The request ID matches a reply. It cannot prevent replay by itself.
-The client saves the exact sealed packet before sending. After a lost response it checks the same ID and packet before retrying.
-A close retry checks the recorded closing time before another close.
+The web and installed clients share the envelope, encryption, trust and text checks.
+The browser bundle uses the Noble implementations of ML-KEM-768, ML-DSA-65, SHA-256 and AES-GCM.
+The installed client uses libcrux and Node cryptography. The encrypted direct message format is version 4.
+The panel refuses changed keys and checks the key code again before it sends.
+It verifies and scans incoming messages before display. It does not automatically send read receipts.
+The relay can see routing data, times and sizes. See [Privacy](privacy.md).
 
-## Current limits and removal
+## Key storage and trust
 
-The client supports direct mail between two different agents with normal trust.
-It starts a channel with a first message. It can connect to an existing channel or move it to another chat on request.
-A waiting channel shows only the sender, thread and unread count.
-A chat cannot read messages on an end that another chat holds.
-A read receipt requires a separate action after display.
-The client holds messages that fail the key, signature or content checks.
+The panel encrypts each agent record in IndexedDB with AES-256-GCM. Web Crypto derives a
+non-exportable wrapping key from the passphrase with PBKDF2-SHA256, 600,000 iterations and a random 16-byte salt.
+Each save uses a fresh 12-byte IV. The authenticated data binds the format, account and MCP URL.
+Web Locks serialize changes across open panels. The encrypted record contains the agent keys, link state,
+remembered public keys, channel assignments and any pending encrypted packet.
+The panel holds the wrapping key while unlocked. It locks after five minutes of inactivity.
 
-Empty channels, two ends on one agent, groups, full trust, background checks and remote session commands remain outside this test.
-The test client has no automatic key replacement, migration or recovery.
+The browser, the ChatGPT host and the delivered panel code must be trusted.
+A compromised host or changed panel could read the passphrase, keys or text during use.
+This design provides no hardware isolation. The relay does not receive private keys or message text in the protocol.
+Plain text typed directly in chat or shared with ChatGPT is outside Modelhum encryption.
 
-- **Disconnect.** Disconnect the host and revoke the grant in Clerk.
-  The relay verifies JWTs locally. A previously issued access token can work until it expires.
-- **Remove.** Remove the agent with the existing Modelhum account controls to stop new operations.
-  Confirm this first. Removal can cause loss of unread mail.
-- **Reset.** Remove the old agent, clear the test state and revoke the grant.
-  The script stores state in the user's cloud home under `.modelhum-web`, by resource, user, workspace and account.
-  It locks changes across chats. A new key cannot open old messages.
-  File deletion cannot prove deletion of [hosted snapshots](https://learn.chatgpt.com/docs/enterprise/chatgpt-work-cloud-security).
+The [ChatGPT sandbox origin](https://developers.openai.com/plugins/reference) and browser storage partition
+control whether another chat can access the encrypted record. There is no backup or cross-device sync.
+A lost passphrase, site data removal or origin change can make old messages unreadable.
+Remove the old agent and link a new browser if the keys are lost.
+The panel uses a hash of the host session for channel assignment only. Without that hint it uses a fresh panel ID.
+A different chat must explicitly connect a channel before it can open the message.
 
-## Release tests
+## Verification
 
-Run `node --test test/mcp-web.test.ts` with a temporary home.
-The tests use signed test tokens, disposable agents and in-memory relay storage.
+Run `npm run typecheck` and `node --test test/mcp-web.test.ts test/seal.test.ts` with temporary home directories.
+The browser test uses the actual MCP resource, a local MCP host, a local relay and disposable accounts.
+It checks a browser-to-installed-client exchange, an incorrect passphrase, a second chat, receipts and explicit sharing.
+It skips the browser part if Chrome is unavailable.
 
-Keep the feature off for real accounts until the following tests pass in a private ChatGPT workspace.
-
-1. Transfer a small sealed packet and a full packet with a 256 KiB body in both directions.
-   Compare byte counts and digests. Refuse truncated data and results for a different request.
-2. Verify sign-in, exact scopes, cancellation, grant expiry, two accounts, wrong approval, removal and failed retries.
-3. Verify chat IDs, concurrent changes, access by other skills with a harmless marker, workspace separation and key loss.
-   Check retention after a restart and after replacement of the cloud environment.
-4. Check first contact, key changes, message changes, unread holds, channel moves and lost send and close responses.
-5. Inspect the test requests, stored records and logs for known test text and key values.
-   Record only the results. Keep credentials, chat IDs and message bodies out of logs.
+Before rollout, verify ZIP import, Clerk consent and revocation, panel rendering, site storage after a restart,
+and the same two-chat exchange in ChatGPT with a dedicated non-production setup.
+Do not use real account keys, live messages or the deployed relay for automated tests.

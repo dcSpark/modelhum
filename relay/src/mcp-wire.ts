@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-
 type Fields = Record<string, unknown>;
 type Shape = { [name: string]: "string" | "integer" | "nullable" | "channel" | "optional" | Shape };
 
@@ -72,7 +70,7 @@ export const validArguments = (name: Operation, value: unknown) => matches(shape
 export function proofBytes(resource: string, name: SignedOperation, proof: Proof): Uint8Array {
   const order = (fields: Shape, input: Fields): Fields => Object.fromEntries(Object.entries(fields).map(([key, kind]) =>
     [key, typeof kind === "object" ? order(kind, input[key] as Fields) : input[key]]));
-  const digest = createHash("sha256").update(JSON.stringify(order(operations[name].input, proof.input))).digest("hex");
+  const input = order(operations[name].input, proof.input);
   const label = isSetup(name) ? "modelhum mcp setup v1" : "modelhum mcp mail v1";
-  return new TextEncoder().encode(JSON.stringify([label, resource, name, proof.account, proof.agent, proof.requestId, proof.expiresAt, digest]));
+  return new TextEncoder().encode(JSON.stringify([label, resource, name, proof.account, proof.agent, proof.requestId, proof.expiresAt, input]));
 }

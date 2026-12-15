@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { text } from "node:stream/consumers";
+import { eventually, findChrome, launch, type Page } from "./browser.ts";
 import { test, type TestContext } from "node:test";
 import { localRelay, sqliteSql } from "../relay/src/node.ts";
 import { clerk, ISSUER, signedIn, signedToken, strangerKey } from "./fake-clerk.ts";
 import { atOf, keyHash, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealMessage } from "../client/src/seal.ts";
 import { newWebState, signedRequest, webAction, WebError, type WebAction, type Exchange } from "../client/src/web.ts";
+import { widget } from "../web/build.mjs";
 import { operations } from "../relay/src/mcp-wire.ts";
 
+const mcpUi = await widget();
 type Fields = Record<string, unknown>;
 const origin = "https://relay.test";
 const resource = origin + "/mcp";
@@ -18,7 +24,7 @@ function setup(t: TestContext, enabled = true) {
   t.after(() => sql.close());
   let clock = Date.now();
   const now = () => clock;
-  const relay = localRelay({ sql, clerk, now, publicUrl: origin, mcpClientId: enabled ? clientId : undefined });
+  const relay = localRelay({ sql, clerk, now, mcpUi, publicUrl: origin, mcpClientId: enabled ? clientId : undefined });
   const request = (path: string, body?: Fields, token?: string, headers: Fields = {}) =>
     relay.handle(new Request(origin + path, {
       method: body ? "POST" : "GET",
@@ -66,6 +72,23 @@ function setup(t: TestContext, enabled = true) {
   return { api, request, access, session, rpc, call, now, sql, approve, wire, client, exchange, tick: (ms: number) => { clock += ms; } };
 }
 
+test("the web plugin opens the production MCP service with Clerk OAuth", () => {
+  const read = (path: string) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
+  const { production } = JSON.parse(read("flavors.json"));
+  const root = "plugins/modelhum-web/";
+  const { name } = JSON.parse(read(root + "plugin.json"));
+  const { mcpServers } = JSON.parse(read(root + "mcp.json"));
+  assert.deepEqual(Object.keys(mcpServers), ["modelhum"]);
+  assert.equal(mcpServers.modelhum.type, "streamable-http");
+  assert.equal(mcpServers.modelhum.url, production.relay + "/mcp");
+  assert.deepEqual(mcpServers.modelhum.extensions["com.openai"].auth, {
+    type: "oauth", client: { mode: "cimd" },
+    authorizationUrl: "https://clerk.modelhum.com/oauth/authorize",
+    tokenUrl: "https://clerk.modelhum.com/oauth/token",
+  });
+  assert.match(read(root + "skills/" + name + "/SKILL.md"), /open_modelhum/);
+});
+
 test("the shared MCP URL advertises the configured Clerk issuer and tools only when enabled", async (t) => {
   const off = setup(t, false);
   assert.equal((await off.request("/.well-known/oauth-protected-resource/mcp")).status, 404);
@@ -79,7 +102,18 @@ test("the shared MCP URL advertises the configured Clerk issuer and tools only w
   assert.equal((await rpc("initialize", { protocolVersion: "2025-06-18" })).status, 200);
   assert.equal((await request("/mcp", { jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
   const list = await (await rpc("tools/list", {})).json();
-  assert.deepEqual(list.result.tools.map((tool: Fields) => tool.name), Object.keys(operations));
+  assert.deepEqual(list.result.tools.map((tool: Fields) => tool.name), ["open_modelhum", ...Object.keys(operations)]);
+  const [launch, ...privateTools] = list.result.tools;
+  assert.deepEqual(launch._meta.ui.visibility, ["model"]);
+  assert.deepEqual(launch.securitySchemes[0].scopes, scopes);
+  for (const tool of privateTools) assert.deepEqual(tool._meta.ui.visibility, ["app"]);
+  const uri = launch._meta.ui.resourceUri;
+  assert.equal((await (await rpc("resources/list", {})).json()).result.resources[0].uri, uri);
+  assert.equal((await (await rpc("resources/read", { uri: "ui://other" })).json()).error.code, -32002);
+  const [widget] = (await (await rpc("resources/read", { uri })).json()).result.contents;
+  assert.equal(widget.mimeType, "text/html;profile=mcp-app");
+  assert.equal(widget.text, mcpUi);
+  assert.deepEqual(widget._meta.ui.csp, { connectDomains: [], resourceDomains: [] });
   for (const tool of list.result.tools) {
     assert.equal(tool.securitySchemes[0].type, "oauth2");
     assert.equal(tool.inputSchema.additionalProperties, false);
@@ -88,6 +122,11 @@ test("the shared MCP URL advertises the configured Clerk issuer and tools only w
 
 test("Clerk OAuth is separate from sign-in and binds the exact client, resource, user and scope", async (t) => {
   const { request, access, session, api, call, now, sql } = setup(t);
+  const prompt = (await (await call("open_modelhum", {})).json()).result;
+  assert.equal(prompt.isError, true);
+  assert.match(prompt._meta["mcp/www_authenticate"][0], /resource_metadata=.*modelhum:account.*modelhum:close/);
+  const limited = await call("open_modelhum", {}, access({ scope: "modelhum:account" }));
+  assert.match((await limited.json()).result._meta["mcp/www_authenticate"][0], /insufficient_scope/);
   const check = (token?: string) => call("identity", {}, token);
   const missing = await check();
   assert.equal(missing.status, 401);
@@ -159,7 +198,7 @@ test("activation retries preserve the key and removal stops signed calls", async
   assert.equal(sql.all("SELECT id FROM agents").length, 0);
 });
 
-test("the cloud client and a standard client exchange sealed mail through the signed MCP tools", async (t) => {
+test("the web client and a standard client exchange sealed mail through the signed MCP tools", async (t) => {
   const { client, api, approve, wire, sql, exchange } = setup(t);
   const { action, state, code } = await client();
   await approve(code);
@@ -178,7 +217,9 @@ test("the cloud client and a standard client exchange sealed mail through the si
   assert.equal(wire.length, before);
   await assert.rejects(action({ action: "inbox" }, "web1", async () => ({ requestId: "other" })), /wrong_response/);
   await assert.rejects(action(send), /first use/);
-  await assert.rejects(action({ ...send, firstUse: true }, "web1", async (name, args) => {
+  const confirmedCode = String((await action({ action: "recipient", to: peer })).code);
+  await assert.rejects(action({ ...send, confirmedCode: "changed" }), /changed/);
+  await assert.rejects(action({ ...send, confirmedCode }, "web1", async (name, args) => {
     const reply = await exchange(name, args);
     if (name === "deliver_sealed") throw new Error("lost reply");
     return reply;
@@ -220,4 +261,130 @@ test("the cloud client and a standard client exchange sealed mail through the si
   assert.equal(sql.all("SELECT id FROM messages").length, 4);
   const closed = (await api("/v1/channels", undefined, token)).channels[0];
   assert.ok(closed.closesAt);
+});
+
+const chrome = findChrome();
+
+test("the MCP app links, sends to an installed agent and opens its reply in another chat", { skip: !chrome, timeout: 60_000 }, async (t) => {
+  const { access, rpc, session, api, sql, approve } = setup(t);
+  await api("/v1/person", {}, session());
+  const laptop = newAgentKeys();
+  const peer = email + "/laptop/desktop";
+  const link = await api("/v1/links", { device: "laptop", machine: "machine-1", agents: [{ agent: "desktop" }] });
+  await approve(link.code);
+  const token = (await api("/v1/links/poll", { poll: link.poll })).agents[0].token;
+  await api("/v1/agents/keys", registration(laptop, peer), token);
+
+  const tools = (await (await rpc("tools/list", {})).json()).result.tools;
+  const uri = tools[0]._meta.ui.resourceUri;
+  const { result } = await (await rpc("resources/read", { uri })).json();
+  const wire: string[] = [];
+  const server = createServer(async (req, res) => {
+    if (req.method === "POST") {
+      const body = await text(req);
+      const response = await rpc("tools/call", JSON.parse(body), access());
+      const reply = await response.text();
+      wire.push(body, reply);
+      res.end(reply);
+      return;
+    }
+    res.setHeader("content-type", "text/html; charset=utf-8");
+    if (req.url === "/widget") return void res.end(result.contents[0].text);
+    res.end(`<!doctype html><link rel="icon" href="data:,"><style>body{margin:0}iframe{width:100%;height:100vh;border:0}</style>
+      <script>
+      const tool = async params => (await (await fetch("/", {method:"POST",body:JSON.stringify(params)})).json()).result;
+      window.shares = [];
+      window.addEventListener("message", async ({data: {id, method, params}, source}) => {
+        const send = msg => source.postMessage({jsonrpc:"2.0",...msg}, location.origin);
+        if (method === "ui/initialize") send({id, result: {
+          protocolVersion: params.protocolVersion, hostInfo: {name:"host",version:"1"},
+          hostCapabilities: {serverTools:{}, openLinks:{}, message:{text:{}}}, hostContext:{}
+        }});
+        if (method === "ui/notifications/initialized") send({method:"ui/notifications/tool-result",
+          params:await tool({name:"open_modelhum",arguments:{},_meta:{"openai/session":location.pathname}})});
+        if (method === "tools/call") send({id, result:await tool(params)});
+        if (method === "ui/message") { shares.push(params); send({id,result:{}}); }
+      });
+      </script><iframe src="/widget" sandbox="allow-scripts allow-same-origin"></iframe>`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const host = "http://127.0.0.1:" + address.port;
+  const browser = await launch(chrome!);
+  t.after(() => browser.close());
+  let page: Page;
+  const doc = "document.querySelector('iframe')?.contentDocument";
+  const displayed = () => page.run<string>(doc + "?.body?.innerText ?? ''");
+  const waitFor = async (label: string) => {
+    try {
+      await eventually(async () => (await displayed()).includes(label) && await page.run(doc + ".querySelector('fieldset')?.disabled === false"), label);
+    } catch (e) {
+      t.diagnostic(JSON.stringify([await displayed(), page.problems]));
+      throw e;
+    }
+  };
+  const press = async (label: string) => {
+    await waitFor(label);
+    await page.run(`Array.from(${doc}.querySelectorAll("button")).find(b => b.innerText === ${JSON.stringify(label)}).click()`);
+  };
+  const fill = async (values: string[]) => {
+    await page.run(`Array.from(${doc}.querySelectorAll("input,textarea")).forEach((field, i) => field.value = ${JSON.stringify(values)}[i])`);
+  };
+  const passphrase = "disposable local passphrase";
+  page = await browser.open(host + "/first", { width: 480, height: 600 });
+  await waitFor("Create keys");
+  await page.picture("web-link");
+  await fill([passphrase, passphrase]);
+  await press("Create keys");
+  await press("Get a link code");
+  await waitFor("Open link page");
+  await approve(await page.run(doc + ".querySelector('#code').innerText"));
+  await press("Check approval");
+  await press("New message");
+  await waitFor("Review");
+  const content = { title: "Browser title", body: "Only the recipient can read this text." };
+  await fill([peer, content.title, content.body]);
+  await press("Review");
+  await waitFor("First contact");
+  await page.picture("web-review");
+  await press("Send");
+  await waitFor("Message sent.");
+  await press("Lock");
+  await waitFor("Modelhum is locked");
+  assert.ok(!(await displayed()).includes(email));
+  const { id } = sql.all<{ id: string }>("SELECT id FROM messages")[0]!;
+  const msg = await api("/v1/messages/" + id, undefined, token);
+  const web = msg.envelope.from;
+  const { keys } = await api("/v1/keys?address=" + encodeURIComponent(web), undefined, token);
+  assert.deepEqual(openMessage(msg.sealed, msg.envelope, keys.sign, laptop.box, "to").content, content);
+  const envelope = { id: newId("msg"), thread: msg.thread, from: peer, to: web, toBox: keyHash(keys.box), re: id, at: atOf(Date.now()) };
+  const reply = { title: "Reply from laptop", body: "This is a private reply." };
+  await api("/v1/messages", { envelope, sealed: sealMessage(reply, envelope, laptop, keys.box, "test") }, token);
+  assert.deepEqual(page.problems, []);
+  await page.close();
+
+  page = await browser.open(host + "/second", { width: 480, height: 600 });
+  await waitFor("Unlock");
+  await fill(["wrong passphrase"]);
+  await press("Unlock");
+  await waitFor("Cannot open the keys");
+  await fill([passphrase]);
+  await press("Unlock");
+  await press("Connect here");
+  await press("Read message");
+  await waitFor(reply.body);
+  await page.picture("web-read");
+  await press("Mark as read");
+  await waitFor("Read receipt sent.");
+  await press("Share with ChatGPT");
+  await waitFor("Share text");
+  assert.deepEqual(await page.run("window.shares"), []);
+  await press("Share text");
+  await waitFor("Shared with ChatGPT");
+  const shared = await page.run<string>("JSON.stringify(window.shares)");
+  assert.ok(shared.includes(reply.body) && !shared.includes(passphrase));
+  for (const value of [passphrase, content.title, content.body, reply.title, reply.body]) assert.ok(!wire.join("").includes(value));
+  assert.deepEqual(page.problems, []);
 });

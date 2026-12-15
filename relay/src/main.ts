@@ -54,6 +54,7 @@ const { server } = serve(
     version: env("MODELHUM_RELAY_VERSION"),
     clerk: env("MODELHUM_CLERK_PUBLISHABLE_KEY") ? clerkFromPublishableKey(env("MODELHUM_CLERK_PUBLISHABLE_KEY")!, env("MODELHUM_CLERK_AUDIENCE")) : undefined,
     mcpClientId: env("MODELHUM_MCP_CLIENT_ID"),
+    mcpUi: env("MODELHUM_MCP_CLIENT_ID") ? readFileSync(new URL("./modelhum.html", import.meta.url), "utf8") : undefined,
     clerkWebhookSecret: env("MODELHUM_CLERK_WEBHOOK_SECRET"),
   },
   downloadsDir ? folderStore(downloadsDir) : undefined,
