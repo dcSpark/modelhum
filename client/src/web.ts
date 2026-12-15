@@ -259,6 +259,7 @@ export async function webAction(state: WebState, chat: string, command: WebActio
     }, { plainAllowed: false });
     if (opened.do !== "show" || opened.envelope.toBox !== keyHash(keys.box) ||
         (known ? !sameKeys(opened.signer, known.keys) : end.last !== null || opened.other?.address !== end.peer)) throw new WebError("held");
+    if (opened.content.attachments) throw new WebError("attachments_unsupported");
     const text = opened.content.title + "\n" + opened.content.body;
     if (scanHidden(text).length || scanInbound(text).length || scanSecrets(text).length) throw new WebError("held");
     end.displayed = end.last = command.id;

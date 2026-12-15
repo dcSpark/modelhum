@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +13,7 @@ import { eventually, findChrome, launch, type Page } from "./browser.ts";
 import { test, type TestContext } from "node:test";
 import { localRelay, sqliteSql } from "../relay/src/node.ts";
 import { clerk, ISSUER, signedIn, signedToken, strangerKey } from "./fake-clerk.ts";
-import { atOf, keyHash, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealMessage, statementHolds } from "../client/src/seal.ts";
+import { atOf, keyHash, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealFile, sealMessage, statementHolds, type Attachment } from "../client/src/seal.ts";
 import { newWebState, signedRequest, webAction, WebError, type WebAction, type Exchange } from "../client/src/web.ts";
 import { widget } from "../web/build.mjs";
 import { operations } from "../relay/src/mcp-wire.ts";
@@ -337,6 +338,27 @@ test("web replies and closing messages resume a verified channel after its last 
   assert.equal((await api("/v1/messages/" + closed.id, undefined, token)).envelope.re, null);
   assert.ok((await api("/v1/channels", undefined, token)).channels[0].closesAt);
 });
+
+for (const body of [undefined, "See the report."]) {
+  test(`the web reader leaves attachments unread ${body ? "with" : "without"} a caption`, async (t) => {
+    const { pair, api, sql } = setup(t);
+    const { action, peer, state, laptop, token } = await pair();
+    const thread = newId("thr");
+    const id = newId("msg");
+    const envelope = { id, thread, from: peer, to: state.address!, toBox: keyHash(state.keys.box.public), re: null, at: atOf(Date.now()) };
+    const { key, digest } = sealFile(Buffer.from("report"));
+    const file: Attachment = { v: 1, name: "report.txt", bytes: 6, key, digest, token: randomBytes(32).toString("base64url"), expires: Date.now() + 60_000 };
+    const content = { title: "", attachments: [file] };
+    const sealed = sealMessage(body ? { ...content, body } : content, envelope, laptop, state.keys.box.public, "test");
+    await api("/v1/messages", { envelope, sealed, channel: "join" }, token);
+    await action({ action: "connect", thread, from: peer, approved: true });
+    const before = structuredClone(state);
+    await assert.rejects(action({ action: "read", thread, id }), /attachments_unsupported/);
+    assert.deepEqual(state, before);
+    await assert.rejects(action({ action: "ack", thread, id, approved: true }), /display_first/);
+    assert.equal(sql.all<{ read_at: number | null }>("SELECT read_at FROM messages WHERE id = ?", id)[0]?.read_at, null);
+  });
+}
 
 test("closed channels still allow a new chat to read and acknowledge mail without sending", async (t) => {
   const { pair, api } = setup(t);
