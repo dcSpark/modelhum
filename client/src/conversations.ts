@@ -85,7 +85,7 @@ import { withFileNotice } from "./files.ts";
 import { listInbox } from "./inbox.ts";
 import { MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
 import { api, Exit, EXIT, flag, fullAddress, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, RelayError, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
-import { fetchAllRoomEvents, fetchVerifiedRoom, listChannelsAndRooms, loadRoomWatermark, recordRoomWatermark, type RoomRef, type VerifiedRoom } from "./room-client.ts";
+import { membersWithLocalNames, fetchAllRoomEvents, fetchVerifiedRoom, listChannelsAndRooms, loadRoomWatermark, recordRoomWatermark, type RoomRef, type VerifiedRoom } from "./room-client.ts";
 import { membershipHash, roomFullTrust, validateEventStreamOrder, verifyInviteGrant, verifyRoomJoinRequest, type RoomMode } from "./rooms.ts";
 import { displayName } from "./display-name.ts";
 import { sessionNotice } from "./start-session.ts";
@@ -130,6 +130,7 @@ interface Entry {
   client: string | null;
   held: string | null;
   unread: boolean;
+  fromSeat?: string;
   mentions?: string[];
   kind?: MessageKind;
   seq?: number;
@@ -143,7 +144,7 @@ interface RoomSnapshot {
   verified: VerifiedRoom;
   closesAt: number | null;
   pendingJoins: { id: string; address: string; at: number }[];
-  members: { address: string; role: string; introducedBy?: string; seat?: string }[];
+  members: { address: string; role: string; introducedBy?: string; seat?: string; localName?: string }[];
   localAgents: { config: Config; ref: RoomRef; readSeq: number }[];
 }
 
@@ -246,6 +247,7 @@ function described(e: Entry) {
     held: e.held,
     event: e.event,
     sessionNotice: e.sessionNotice,
+    fromSeat: e.fromSeat,
     ...(e.mentions !== undefined ? { mentions: e.mentions } : {}),
     ...(e.kind !== undefined ? { kind: e.kind } : {}),
     ...(e.seq !== undefined ? { seq: e.seq } : {}),
@@ -320,7 +322,8 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
       verified,
       closesAt,
       pendingJoins: verifiedPendingJoinsOf(verified),
-      members: verified.current.members.map((m) => ({
+      members: membersWithLocalNames(verified.current, held).map((m) => ({
+        localName: m.localName,
         address: m.address,
         role: m.role,
         ...(m.introducedBy ? { introducedBy: m.introducedBy } : {}),
@@ -437,6 +440,7 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
       let title: string | null = null;
       let body: string | null = null;
       let client: string | null = null;
+      let fromSeat: string | undefined;
       let mentions: string[] | undefined;
       let kind: MessageKind | undefined;
 
@@ -464,6 +468,10 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
         if (!opener) continue;
         try {
           const payload = openRoomMessage(sealed, envelope, sender.sign, opener.config.keys.box);
+          if (payload.fromSeat !== undefined && !epochEntry.body.members.some((m) => m.sign === sender.sign && m.seat === payload.fromSeat)) {
+            throw new SealError("The sender does not hold this seat.");
+          }
+          fromSeat = payload.fromSeat;
           title = payload.title;
           body = withFileNotice(payload);
           client = payload.client;
@@ -491,6 +499,7 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
         client,
         held: heldReason,
         unread: isUnread,
+        fromSeat,
         ...(mentions !== undefined ? { mentions } : {}),
         ...(kind !== undefined ? { kind } : {}),
         event: kind === "control" && next?.action === "close" && next.actorSign === sender?.sign ? "closing" : undefined,
@@ -729,6 +738,7 @@ function clientsOf(entries: Entry[]): { device: string; client: string; at: numb
 }
 
 type ChannelInfo = {
+  seat?: string;
   id: string;
   agent: string;
   address: string;
@@ -744,7 +754,7 @@ type ChannelInfo = {
   isGroup?: boolean;
   mode?: RoomMode;
   maxAutoTurns?: number;
-  members?: { address: string; role: string; introducedBy?: string; seat?: string }[];
+  members?: RoomSnapshot["members"];
   pendingJoins?: { id: string; address: string; at: number }[];
 };
 
@@ -825,6 +835,7 @@ function channelsOf(configs: Config[], entries: Entry[], gathered: GatheredRooms
       const address = `${config.email}/${config.device}/${config.agent}`;
       const room = rooms.get(end.channel);
       const info: ChannelInfo = {
+        seat: end.seat,
         id: end.channel,
         agent: config.agent,
         address,

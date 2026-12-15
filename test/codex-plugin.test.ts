@@ -14,6 +14,9 @@ const REPO = join(import.meta.dirname, "..");
 const PLUGIN = join(REPO, "plugins", "modelhum");
 const SKILLS: Record<string, string> = {
   modelhum: "skill/SKILL.md",
+  "message-an-agent": "skill/message-an-agent.SKILL.md",
+  "check-messages": "skill/check-messages.SKILL.md",
+  "manage-contacts": "skill/manage-contacts.SKILL.md",
   "create-channel-here": "skill/create-channel-here.SKILL.md",
   "create-full-trust-channel-here": "skill/create-full-trust-channel-here.SKILL.md",
   "connect-to-channel": "skill/connect-to-channel.SKILL.md",
@@ -35,7 +38,7 @@ const sha256 = (data: string | Buffer) => createHash("sha256").update(data).dige
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.22.0", files: "64875c37cc9c3939a62d57849f4b4ac1a0aabac363dc6da917d5fcb1e8865ffc" };
+const RELEASED = { version: "0.22.0", files: "b5481003f91567d43d2eb98369cddb1c074b47b8e9120f93288616c14b216cce" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -58,11 +61,12 @@ function builtPlugin(): { archive: string; unpacked: string } {
 
 test("the plugin's skills and icons are copies of their one source, as build-plugin.sh makes them", () => {
   for (const [name, source] of Object.entries(SKILLS)) {
-    assert.equal(readFileSync(join(PLUGIN, "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"), `${name}: run sh build-plugin.sh and commit what it changes`);
+    assert.equal(readFileSync(join(PLUGIN, "skills", name, name === "modelhum" ? "shared.md" : "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"), `${name}: run sh build-plugin.sh and commit what it changes`);
   }
   for (const [copy, source] of Object.entries(ICONS)) {
     assert.ok(readFileSync(join(PLUGIN, copy)).equals(readFileSync(join(REPO, source))), `${copy}: run sh build-plugin.sh and commit what it changes`);
   }
+  assert.deepEqual(readdirSync(join(PLUGIN, "skills", "modelhum")), ["shared.md"]);
   assert.deepEqual(readdirSync(join(PLUGIN, "skills")).sort(), Object.keys(SKILLS).sort(), "the plugin has the Modelhum skills and no others");
 });
 
@@ -132,7 +136,7 @@ test("the release's archive holds the marketplace and the plugin as they are in 
   assert.deepEqual(json(join(unpacked, ".agents", "plugins", "marketplace.json")), json(join(REPO, ".agents", "plugins", "marketplace.json")));
   const manifest = json(join(unpacked, "plugins", "modelhum", ".codex-plugin", "plugin.json"));
   assert.deepEqual(manifest, json(join(PLUGIN, ".codex-plugin", "plugin.json")));
-  for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(unpacked, "plugins", "modelhum", "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
+  for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(unpacked, "plugins", "modelhum", "skills", name, name === "modelhum" ? "shared.md" : "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
   assert.deepEqual(json(join(unpacked, "plugins", "modelhum", ".mcp.json")), json(join(PLUGIN, ".mcp.json")));
   assert.ok(statSync(join(unpacked, "plugins", "modelhum", "hooks", "mcp.sh")).mode & 0o100);
   assert.deepEqual(readdirSync(join(unpacked, "plugins", "modelhum")).sort(), [".codex-plugin", ".mcp.json", "assets", "hooks", "skills"]);
@@ -635,7 +639,7 @@ function release(withPlugin: boolean, opener = "create-channel-here"): string {
   const asset = `modelhum-${process.platform}-${process.arch}`;
   writeFileSync(join(folder, asset), '#!/bin/sh\nif [ "$1" = version ]; then echo 9.8.7; exit 0; fi\nprintf \'%s\\n\' "$*" >> "${MODELHUM_HOME:-$HOME/.modelhum}/client-calls.log"\necho "The client ran: $*"\n', { mode: 0o755 });
   for (const [name, source] of Object.entries(SKILLS)) {
-    if (opener !== "create-channel-here" && (name === "create-full-trust-channel-here" || name === "disconnect-from-channel-here" || name === "start-session-on-device")) continue;
+    if (opener !== "create-channel-here" && !["modelhum", "create-channel-here", "connect-to-channel"].includes(name)) continue;
     const named = name === "create-channel-here" ? opener : name;
     writeFileSync(join(folder, named === "modelhum" ? "SKILL.md" : `${named}.SKILL.md`), readFileSync(join(REPO, source)));
   }
@@ -701,7 +705,7 @@ test("modelhum update runs the plugin step after the installer, and shows what i
 test("modelhum update gives the installer the folders of the person's shell, so that it finds the claude command when the Modelhum app starts the update", { skip: onWindows }, async () => {
   const bin = mkdtempSync(join(root, "claude-bin-"));
   writeFileSync(join(bin, "claude"), "#!/bin/sh\n", { mode: 0o755 });
-  const skill = (who: Machine) => join(who.userHome, ".claude", "skills", "modelhum", "SKILL.md");
+  const skill = (who: Machine) => join(who.userHome, ".claude", "skills", "modelhum", "shared.md");
 
   const uma = updating("uma");
   mkdirSync(join(uma.userHome, ".claude"));
@@ -755,9 +759,9 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
   const run = await install(local, release(false));
   assert.equal(run.code, 0, run.out);
   for (const folder of [".claude", ".grok", ".openclaw", ".hermes", ".gemini/config"]) {
-    for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(local, folder, "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"), `${folder} ${name}`);
+    for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(local, folder, "skills", name, name === "modelhum" ? "shared.md" : "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"), `${folder} ${name}`);
   }
-  assert.match(run.out, /\nInstalled the skills modelhum create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device in: ~\/\.claude\/skills ~\/\.grok\/skills ~\/\.openclaw\/skills ~\/\.hermes\/skills ~\/\.gemini\/config\/skills\nRemoved the Modelhum skills that an earlier install put in ~\/\.agents\/skills\.\nCodex gets them from the Modelhum plugin now\.\n/);
+  assert.match(run.out, /\nInstalled the skills message-an-agent check-messages manage-contacts create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device in: ~\/\.claude\/skills ~\/\.grok\/skills ~\/\.openclaw\/skills ~\/\.hermes\/skills ~\/\.gemini\/config\/skills\nRemoved the Modelhum skills that an earlier install put in ~\/\.agents\/skills\.\nCodex gets them from the Modelhum plugin now\.\n/);
   assert.deepEqual(readdirSync(shared).sort(), ["find-skills", "open-channel"]);
   for (const old of olds) {
     assert.deepEqual(readdirSync(join(shared, old)), ["notes.txt"]);
@@ -776,10 +780,10 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
 
   const muse = mkdtempSync(join(root, "muse-"));
   mkdirSync(join(muse, ".config", "muse"), { recursive: true });
-  assert.match((await install(muse, release(false))).out, /\nInstalled the skills modelhum create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device in: ~\/\.agents\/skills\n/);
+  assert.match((await install(muse, release(false))).out, /\nInstalled the skills message-an-agent check-messages manage-contacts create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device in: ~\/\.agents\/skills\n/);
   const sandbox = mkdtempSync(join(root, "muse-harness-"));
   await install(sandbox, release(false), ["--harness", "muse"]);
-  assert.equal(readFileSync(join(sandbox, ".agents", "skills", "modelhum", "SKILL.md"), "utf8"), readFileSync(join(REPO, "skill", "SKILL.md"), "utf8"));
+  assert.equal(readFileSync(join(sandbox, ".agents", "skills", "modelhum", "shared.md"), "utf8"), readFileSync(join(REPO, "skill", "SKILL.md"), "utf8"));
   const grok = mkdtempSync(join(root, "grok-harness-"));
   await install(grok, release(false), ["--harness", "grok"]);
   assert.deepEqual(readdirSync(grok).filter((name) => name !== ".modelhum"), [".grok"]);

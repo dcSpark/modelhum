@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { idTime, isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./seal.ts";
-import { FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
+import { AGENT_NAME, Exit, EXIT, FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
+import type { SessionMonitor } from "./session-health.ts";
 import type { RoomMode } from "./rooms.ts";
 import { emailOf, sameKeys } from "./trust.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
@@ -21,10 +22,13 @@ export interface ChannelEnd {
   channel: string;
   startRequestThread?: string;
   startRequestId?: string;
+  children?: SessionMonitor[];
   /** The signing key of this machine's agent that this end acts as, which a rename keeps. */
   owner: string;
   /** Whether this end opened the channel (create-channel-here or send --to) or joined it (connect-to-channel). */
   role?: "opened" | "joined";
+  /** Local mention name. Never part of a signed membership. */
+  localName?: string;
   session: string | null;
   /** The folder that the session worked in when it took this end. */
   folder?: string;
@@ -48,8 +52,11 @@ const SENT_KEPT_MS = 31 * 24 * 60 * 60 * 1000;
 export const SESSION_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
 export function sessionHere(): string | null {
-  const program = markedBy();
-  const id = program === "claude" ? process.env.CLAUDE_CODE_SESSION_ID : program === "codex" ? (process.env.CODEX_THREAD_ID ?? process.env.CODEX_SESSION_ID) : undefined;
+  const program = harness() ?? markedBy();
+  const id = program === "claude" ? process.env.CLAUDE_CODE_SESSION_ID
+    : program === "codex" ? (process.env.CODEX_THREAD_ID ?? process.env.CODEX_SESSION_ID)
+    : program === "gemini" ? process.env.GEMINI_SESSION_ID
+    : undefined;
   return id !== undefined && SESSION_ID.test(id) ? id : null;
 }
 
@@ -137,6 +144,9 @@ export function loadEnds(): ChannelEnd[] {
   const ids = (value: unknown) => Array.isArray(value) ? value.filter((id): id is string => typeof id === "string" && MESSAGE_ID.test(id)) : [];
   return rawEnds().filter(isEnd).map((end) => ({
     ...end,
+    children: Array.isArray(end.children) ? end.children.filter((child) => typeof child?.program === "string" &&
+      (child.pid === undefined || (Number.isSafeInteger(child.pid) && child.pid > 0))) : undefined,
+    localName: typeof end.localName === "string" && AGENT_NAME.test(end.localName) ? end.localName : undefined,
     peerKeys: isPublicKeys(end.peerKeys) ? end.peerKeys : undefined,
     sent: ids(end.sent),
     closingIds: end.closingIds ? ids(end.closingIds) : undefined,
@@ -256,7 +266,12 @@ export const samePerson = (address: string, config: Config): boolean => emailOf(
 
 export const fullTrust = (end: ChannelEnd, config: Config): boolean => end.trust === "full" && (end.peer === null || samePerson(end.peer, config));
 
-export const connectLine = (address: string, channel: string, opts: { end?: "opened" | "joined"; fullTrust?: boolean } = {}): string =>
+export function requireFreeEnd(end: ChannelEnd, session: string | null): void {
+  if (end.session === null || end.session === session) return;
+  throw new Exit(EXIT.refused, `another session holds this end of channel ${end.channel}.\nNo connection changed.\n\nTo add a session, ask the channel admin for an invitation with --join.\nOnly if the person wants to replace the current session, use --end ${end.seat ?? "default"}.`);
+}
+
+export const connectLine = (address: string, channel: string, opts: { end?: "opened" | "joined" | "default"; fullTrust?: boolean } = {}): string =>
   `${COMMAND} connect-to-channel ${address} ${channel}${opts.end === undefined ? "" : ` --end ${opts.end}`}${opts.fullTrust ? " --full-trust" : ""}`;
 
 /** The line that gives a 2-agent end full trust, run in the session that holds it, or null when its other end is no agent of the same person or it has full trust. */
@@ -265,11 +280,18 @@ export const fullTrustLine = (end: ChannelEnd, config: Config): string | null =>
     ? null
     : connectLine(end.peer, end.channel, { end: toItself(end, config) ? (end.role ?? "opened") : undefined, fullTrust: true });
 
-export const withInstallHint = (relay: string, line: string): string =>
-  `${line}  # If ${COMMAND} is not installed here, run curl -fsSL ${relay}/install.sh | sh and follow what it prints. Then run this line with ~/${FLAVOR.home}/bin/${COMMAND} in place of ${COMMAND}.`;
+export const withInstallHint = (relay: string, line: string, hint = ""): string =>
+  `${line}  # ${hint}If ${COMMAND} is not installed here, run curl -fsSL ${relay}/install.sh | sh and follow what it prints. Then run this line with ~/${FLAVOR.home}/bin/${COMMAND} in place of ${COMMAND}.`;
 
-export const joinLine = (relay: string, address: string, channel: string, seed: string, opts: { fullTrust?: boolean } = {}): string =>
-  withInstallHint(relay, `${COMMAND} connect-to-channel ${address} ${channel} --join ${seed}${opts.fullTrust ? " --full-trust" : ""}`);
+export function joinLine(relay: string, address: string, channel: string, seed: string, opts: { fullTrust?: boolean; installHint?: boolean } = {}): string {
+  const command = `${COMMAND} connect-to-channel ${address} ${channel} --join ${seed}${opts.fullTrust ? " --full-trust" : ""}`;
+  if (opts.installHint === false) return command;
+  return withInstallHint(
+    relay,
+    command,
+    "On your own account, add --name before the comment. Use the person's choice or a short name for your current task. ",
+  );
+}
 
 /** The line that connects a session of this agent to a message's channel: it names the channel's other end, also for a message that this agent sent. */
 export function offerLine(message: { thread: string; from: { address: string }; to: { address: string } }, config: Config): string | null {
@@ -296,6 +318,9 @@ export async function learn(config: Config, messages: Heard[]): Promise<void> {
           changed = true;
         }
         if (m.at > end.lastAt && MESSAGE_ID.test(m.id)) {
+          if (m.from && !end.sent.includes(m.id)) {
+            for (const child of end.children ?? []) delete child.waitingSince;
+          }
           end.last = m.id;
           end.lastAt = m.at;
           changed = true;
@@ -314,7 +339,15 @@ export async function noteSent(config: Config, session: string | null, message: 
     const here = endFor(ends, message.thread, config, session);
     if (here) {
       here.sent.push(message.id);
+      if (!message.closing) {
+        for (const child of here.children ?? []) child.waitingSince = at;
+      }
       if (message.closing) (here.closingIds ??= []).push(message.id);
+    }
+    for (const end of ends) {
+      if (end.channel === message.thread && here?.role === "joined" && end.role === "opened" && !end.room) {
+        for (const child of end.children ?? []) delete child.waitingSince;
+      }
     }
     for (const end of endsOf(ends, message.thread, config)) {
       if (!end.peerKeys || sameKeys(end.peerKeys, message.peerKeys)) {

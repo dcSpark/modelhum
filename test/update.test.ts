@@ -57,13 +57,19 @@ test("a release is newer by its numbers, and a finished one is newer than a buil
 test("update --check says that a newer release is out, and update installs that release", async () => {
   const kim = old.machine("kim");
   await kim.ok(["setup", "--email", "kim@acme.test", "--name", "Kim"]);
-  mkdirSync(join(kim.userHome, ".claude"));
+  const skills = join(kim.userHome, ".claude", "skills");
+  mkdirSync(join(skills, "modelhum"), { recursive: true });
+  writeFileSync(join(skills, "modelhum", "SKILL.md"), "---\nname: modelhum\ndescription: Previous release\n---\n");
   assert.equal(await kim.ok(["update", "--check"]), `Modelhum 9.9.9 is available, and this machine has 0.7.0.\n\nTo update, run:\n  ${commandOn(kim)} update\n`);
   assert.deepEqual(JSON.parse(await kim.ok(["update", "--check", "--json"])), { current: "0.7.0", latest: "9.9.9", available: true });
   assert.equal(existsSync(join(kim.home, "bin", "modelhum")), false, "looking installs nothing");
   assert.match(await kim.ok(["update"]), /^Updated Modelhum from 0\.7\.0 to 9\.9\.9\./);
   assert.equal(readFileSync(join(kim.home, "bin", "modelhum"), "utf8"), release.entries[tag + "/modelhum-" + process.platform + "-" + process.arch]);
-  assert.equal(readFileSync(join(kim.userHome, ".claude/skills/modelhum/SKILL.md"), "utf8"), "Modelhum skill for " + tag);
+  assert.equal(readFileSync(join(skills, "modelhum", "shared.md"), "utf8"), "modelhum skill for " + tag);
+  assert.equal(existsSync(join(skills, "modelhum", "SKILL.md")), false);
+  for (const name of ["message-an-agent", "check-messages", "manage-contacts"]) {
+    assert.equal(readFileSync(join(skills, name, "SKILL.md"), "utf8"), `${name} skill for ${tag}`);
+  }
 });
 
 test("a slow update cannot downgrade a newer release installed while it was downloading", async () => {
@@ -82,7 +88,7 @@ test("a slow update cannot downgrade a newer release installed while it was down
   assert.notEqual(result.code, 0);
   assert.match(result.stderr, /installed client changed from 0.7.0 to 9.9.10/);
   assert.match(readFileSync(bin, "utf8"), /9.9.10/);
-  assert.equal(readFileSync(join(machine.home, "SKILL.md"), "utf8"), "Modelhum skill for v9.9.10");
+  assert.equal(readFileSync(join(machine.home, "SKILL.md"), "utf8"), "modelhum skill for v9.9.10");
   assert.equal(existsSync(join(machine.home, "update-pending")), false);
   assert.match(await machine.ok(["update"]), /^This machine has Modelhum 9\.9\.10\.\nThe latest release is 9\.9\.9, so there is nothing to update\.\n$/);
 });
@@ -112,7 +118,7 @@ test("an update preserves the machine's choice of the optional app", async () =>
 test("a failure while staging a skill preserves the installed client and skills; a same-version retry finishes", async () => {
   const computer = old.machine("incomplete");
   const exe = join(computer.home, "bin/modelhum");
-  const existingSkill = join(computer.userHome, ".claude/skills/modelhum/SKILL.md");
+  const existingSkill = join(computer.userHome, ".claude/skills/modelhum/shared.md");
   const blocker = join(computer.userHome, ".grok/skills/modelhum");
   mkdirSync(join(computer.home, "bin"), { recursive: true });
   mkdirSync(join(computer.userHome, ".claude/skills/modelhum"), { recursive: true });
@@ -132,8 +138,8 @@ test("a failure while staging a skill preserves the installed client and skills;
   const source = { HOME: computer.userHome, MODELHUM_HOME: computer.home, MODELHUM_RELAY: old.relay.url };
   assert.equal(JSON.parse(await same.ok(["update", "--check", "--json"], undefined, source)).available, true);
   await same.ok(["update"], undefined, source);
-  assert.equal(readFileSync(join(blocker, "SKILL.md"), "utf8"), "Modelhum skill for " + tag);
-  assert.equal(readFileSync(existingSkill, "utf8"), "Modelhum skill for " + tag);
+  assert.equal(readFileSync(join(blocker, "shared.md"), "utf8"), "modelhum skill for " + tag);
+  assert.equal(readFileSync(existingSkill, "utf8"), "modelhum skill for " + tag);
   assert.match(readFileSync(exe, "utf8"), /9.9.9/);
   assert.equal(JSON.parse(await same.ok(["update", "--check", "--json"], undefined, source)).available, false);
 });
@@ -142,7 +148,7 @@ for (const failure of ["error", "crash"]) {
   test(`the installer recovers when the final client switch ends in ${failure}`, async () => {
     const computer = old.machine(failure);
     const bin = join(computer.home, "bin/modelhum");
-    const skill = join(computer.userHome, ".claude/skills/modelhum/SKILL.md");
+    const skill = join(computer.userHome, ".claude/skills/modelhum/shared.md");
     const commands = join(computer.userHome, "test-commands");
     mkdirSync(join(computer.home, "bin"), { recursive: true });
     mkdirSync(join(computer.userHome, ".claude/skills/modelhum"), { recursive: true });
@@ -166,7 +172,7 @@ for (const failure of ["error", "crash"]) {
     assert.ok(existsSync(opener), "the old client that is back keeps its skill that opens a channel");
     assert.ok(existsSync(join(computer.home, "update-pending")));
     await computer.ok(["update"]);
-    assert.equal(readFileSync(skill, "utf8"), "Modelhum skill for " + tag);
+    assert.equal(readFileSync(skill, "utf8"), "modelhum skill for " + tag);
     assert.equal(existsSync(join(computer.home, "update-pending")), false);
     assert.equal(existsSync(opener), false, "the update that finished removes it");
   });

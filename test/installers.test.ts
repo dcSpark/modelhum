@@ -96,6 +96,10 @@ test("each flavor installs under its own names, and the two sit side by side in 
   const production = flavorNamed("production");
   writeFileSync(join(home, "Library", "LaunchAgents", `${production.watchLabel}.plist`), "");
 
+  const previous = join(home, ".claude", "skills", "modelhum");
+  mkdirSync(previous, { recursive: true });
+  writeFileSync(join(previous, "SKILL.md"), "---\nname: modelhum\n---\n");
+  writeFileSync(join(previous, "notes.md"), "Keep this file.");
   const said: Record<string, string> = {};
   for (const name of [...FLAVOR_NAMES, "production"]) {
     const done = install(INSTALLER, home, release, { MODELHUM_FLAVOR: name });
@@ -114,13 +118,15 @@ test("each flavor installs under its own names, and the two sit side by side in 
       const released = readFileSync(join(release, skillReleaseFile(flavor, file)), "utf8");
       assert.match(released, new RegExp(`^name: ${skillFolder(flavor, skill)}$`, "m"));
       assert.equal(readFileSync(join(home, flavor.home, file), "utf8"), released, "the flavor's folder keeps the skill under production's name");
-      for (const programs of [".claude", ".grok", ".hermes"]) assert.equal(readFileSync(join(home, programs, "skills", skillFolder(flavor, skill), "SKILL.md"), "utf8"), released);
+      for (const programs of [".claude", ".grok", ".hermes"]) assert.equal(readFileSync(join(home, programs, "skills", skillFolder(flavor, skill), skill === "modelhum" ? "shared.md" : "SKILL.md"), "utf8"), released);
     }
     assert.match(said[name]!, new RegExp(`^Installed ${flavor.command} 1\\.0\\.0-${name} at ${escape(client)}\\.$`, "m"));
-    assert.match(said[name]!, new RegExp(`^Installed the skills ${SKILLS.map(({ name: skill }) => skillFolder(flavor, skill)).join(" ")} in: ~/\\.claude/skills ~/\\.grok/skills ~/\\.hermes/skills$`, "m"));
+    assert.match(said[name]!, new RegExp(`^Installed the skills ${SKILLS.filter(({ name }) => name !== "modelhum").map(({ name: skill }) => skillFolder(flavor, skill)).join(" ")} in: ~/\\.claude/skills ~/\\.grok/skills ~/\\.hermes/skills$`, "m"));
     assert.match(said[name]!, new RegExp(`^Installed the ${flavor.app} app at .*/${escape(installedApp)}\\.$`, "m"));
     assert.match(said[name]!, new RegExp(`^ {2}${escape(client)} setup --email <your email>$`, "m"));
   }
+  assert.equal(existsSync(join(previous, "SKILL.md")), false);
+  assert.equal(readFileSync(join(previous, "notes.md"), "utf8"), "Keep this file.");
   assert.doesNotMatch(said.production!, /background watcher/, "no account is set up");
   assert.doesNotMatch(said.dev!, /background watcher/, "production's watcher is not dev's");
   assert.doesNotMatch(said.production!, /xperimental/);

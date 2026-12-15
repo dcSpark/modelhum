@@ -9,6 +9,7 @@ import {
   learn,
   loadEnds,
   loadOpened,
+  requireFreeEnd,
   samePerson,
   sessionHere,
   toItself,
@@ -21,10 +22,13 @@ import { listInbox } from "./inbox.ts";
 import { currentPins, decided, keysAt, THREAD_ID } from "./keys.ts";
 import {
   api,
+  AGENT_NAME,
+  PROGRAMS,
   BODY_BYTES,
   Exit,
   EXIT,
   fullAddress,
+  harness,
   home,
   out,
   RelayError,
@@ -74,6 +78,7 @@ import { mask, scanHidden, scanSecrets, type Finding } from "./scan.ts";
 import {
   atOf,
   invitePublicOf,
+  MAX_ROOM_MEMBERS,
   isDigest,
   keyHash,
   isSealedV5,
@@ -89,7 +94,9 @@ import {
   type RoomPayload,
   type SealedV5,
 } from "./seal.ts";
+import { sessionName } from "./sessions.ts";
 import { decideSend } from "./trust.ts";
+import { folderHere } from "./sessions.ts";
 import { COMMAND } from "./flavor.ts";
 
 export interface RoomRef {
@@ -221,7 +228,7 @@ export interface SentRoomMessage {
 }
 
 export type JoinRoomResult =
-  | { kind: "joined"; room: string; epoch: number; membersCount: number; mode: RoomMode; switchedToMention: boolean; seat?: string }
+  | { kind: "joined"; room: string; epoch: number; membersCount: number; mode: RoomMode; switchedToMention: boolean; seat?: string; localName?: string }
   | { kind: "requested"; id: string; room: string }
   | { kind: "approved"; id: string; room: string; epoch: number; membersCount: number; mode: RoomMode }
   | { kind: "declined"; id: string; room: string };
@@ -799,12 +806,39 @@ export async function ensureRoom(
   return { verified, promoted: action === "promote", created: action === "create" };
 }
 
+export async function openRoomHere(
+  config: Config,
+  channel: string,
+  opts: { mode: RoomMode; maxTurns?: number; fullTrust: boolean; localName?: string },
+): Promise<VerifiedRoom> {
+  const { verified } = await ensureRoom(config, channel, undefined, opts);
+  await updateEnds((ends) => {
+    ends.push({
+      channel,
+      owner: config.keys.sign.public,
+      session: sessionHere(),
+      localName: opts.localName,
+      folder: folderHere(),
+      peer: null,
+      trust: opts.fullTrust ? "full" : undefined,
+      last: null,
+      lastAt: 0,
+      at: Date.now(),
+      sent: [],
+      role: "opened",
+      room: roomStateFrom(verified, undefined, { readSeq: verified.raw.lastSeq }),
+    });
+  });
+  return verified;
+}
+
 export async function inviteToRoom(
   config: Config,
   roomId: string,
   opts: {
     role?: MemberRole;
     expiresMs?: number;
+    installHint?: boolean;
     maxUses?: number;
     mode?: RoomMode;
     maxTurns?: number;
@@ -892,7 +926,7 @@ export async function inviteToRoom(
     seed: inv.seed,
     invitePub: inv.public,
     expiresAt,
-    line: joinLine(config.relay, me, roomId, inv.seed, { fullTrust: ft }),
+    line: joinLine(config.relay, me, roomId, inv.seed, { fullTrust: ft, installHint: opts.installHint }),
     mode: verified.current.policy.mode,
     membersCount: verified.current.members.length,
     maxUses,
@@ -940,12 +974,66 @@ async function joinSeqOf(config: Config, roomId: string, verified: VerifiedRoom)
   return joinSeq > 0 ? joinSeq : current.raw.readSeq;
 }
 
+export function membersWithLocalNames(room: MembershipBody, ends = loadEnds()) {
+  const local = ends.filter((end) => end.channel === room.room && end.localName);
+  return room.members.map((member) => ({
+    ...member,
+    localName: local.find((e) => e.owner === member.sign && e.seat === member.seat)?.localName,
+  }));
+}
+
+const reservedName = (name: string) => Object.hasOwn(PROGRAMS, name) || /^(all|everyone|opened|joined|default|s[0-9]+)$/.test(name);
+
+export function parseLocalName(raw: string): string;
+export function parseLocalName(raw: string | undefined): string | undefined;
+export function parseLocalName(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const name = raw.toLowerCase();
+  if (!AGENT_NAME.test(name)) {
+    throw new Exit(EXIT.usage, "use 1 to 24 letters, digits or hyphens for the local name.\nStart and end with a letter or digit.");
+  }
+  if (reservedName(name)) {
+    throw new Exit(EXIT.usage, `@${name} is reserved.\nChoose another local name.`);
+  }
+  return name;
+}
+
+function nameTaken(name: string, room: MembershipBody, ends: ChannelEnd[], current?: ChannelEnd): boolean {
+  return extractMentions("", [name], room.members).length > 0 ||
+    ends.some((e) => e !== current && e.channel === room.room && e.localName === name);
+}
+
+export function checkLocalName(name: string, room: MembershipBody, ends: ChannelEnd[], current?: ChannelEnd): void {
+  if (nameTaken(name, room, ends, current)) {
+    throw new Exit(EXIT.refused, `@${name} is already in use or reserved.\nChoose another local name.`);
+  }
+}
+
+function joiningName(room: MembershipBody, session: string | null, requested?: string): string | undefined {
+  const ends = loadEnds();
+  if (requested !== undefined) {
+    checkLocalName(requested, room, ends);
+    return requested;
+  }
+  const program = harness();
+  if (!session || (program !== "claude" && program !== "codex")) return undefined;
+  const title = sessionName(session);
+  if (!title || scanSecrets(title).length) return undefined;
+  const task = title.toLowerCase().match(/[a-z][a-z0-9]*/g)?.join("-");
+  if (!task) return undefined;
+  for (let n = 1; ; n++) {
+    const suffix = n === 1 ? "" : `-${n}`;
+    const name = task.slice(0, 24 - suffix.length).replace(/-$/, "") + suffix;
+    if (!reservedName(name) && !nameTaken(name, room, ends)) return name;
+  }
+}
+
 async function saveJoinedEnd(
   config: Config,
   roomId: string,
   openerAddr: string,
   verified: VerifiedRoom,
-  opts: { session: string | null; folder?: string; fullTrust?: boolean; seat?: string; seq?: number },
+  opts: { session: string | null; folder?: string; fullTrust?: boolean; seat?: string; seq?: number; localName?: string },
 ): Promise<void> {
   const seq = opts.seq ?? (await joinSeqOf(config, roomId, verified));
   if (seq > verified.raw.readSeq && verified.current.members.filter((m) => m.sign === config.keys.sign.public).length === 1) {
@@ -973,6 +1061,7 @@ async function saveJoinedEnd(
     };
     const trust = opts.fullTrust && roomFullTrust("full", verified.current, config.email) ? ("full" as const) : undefined;
     if (match) {
+      requireFreeEnd(match, opts.session);
       Object.assign(match, { session: opts.session, folder: opts.folder, at: now, peer: openerAddr, room });
       if (trust) match.trust = trust;
       else delete match.trust;
@@ -989,6 +1078,7 @@ async function saveJoinedEnd(
         lastAt: 0,
         at: now,
         sent: [],
+        localName: opts.localName,
         ...(opts.seat ? { seat: opts.seat } : {}),
         room,
       });
@@ -1001,7 +1091,7 @@ export async function joinRoomWithSeed(
   openerAddr: string,
   roomId: string,
   seed: string,
-  opts: { fullTrust?: boolean; session: string | null; folder?: string; waitSeconds?: number },
+  opts: { fullTrust?: boolean; session: string | null; folder?: string; waitSeconds?: number; localName?: string },
 ): Promise<JoinRoomResult> {
   let invitePub: string;
   try {
@@ -1083,6 +1173,7 @@ export async function joinRoomWithSeed(
         at: atOf(Date.now()),
         invitePub,
       };
+      const localName = joiningName(body, opts.session, opts.localName);
       const membership = signMembership(body, config.keys, seed);
       try {
         const res = await api<MembershipResult>(
@@ -1104,10 +1195,12 @@ export async function joinRoomWithSeed(
           folder: opts.folder,
           fullTrust: opts.fullTrust,
           seat,
+          localName,
           seq: res.seq,
         });
         return {
           kind: "joined",
+          localName,
           room: roomId,
           epoch: res.epoch,
           membersCount: res.membersCount,
@@ -1116,12 +1209,13 @@ export async function joinRoomWithSeed(
           ...(seat !== undefined ? { seat } : {}),
         };
       } catch (e) {
-        if (e instanceof RelayError && e.code === "stale_epoch" && attempt < 2) continue;
+        if (e instanceof RelayError && e.code === "stale_epoch" && attempt < MAX_ROOM_MEMBERS) continue;
         throw e;
       }
     }
   }
 
+  if (opts.localName !== undefined) throw new Exit(EXIT.usage, "--name is only for local sessions on your account.");
   if (opts.fullTrust) {
     throw new Exit(
       EXIT.refused,
@@ -1418,11 +1512,11 @@ export async function declineRoomJoin(
   );
 }
 
-function resolveNextTarget(raw: string | undefined, members: readonly RoomMember[]): string | undefined {
+function resolveNextTarget(raw: string | undefined, members: readonly RoomMember[], localTargets: ReadonlyMap<string, string>): string | undefined {
   if (raw === undefined) return undefined;
   const cleaned = raw.trim().replace(/^@/, "");
   if (cleaned === "") return undefined;
-  const resolved = extractMentions("", [cleaned], members);
+  const resolved = extractMentions("", [cleaned], members, localTargets);
   if (resolved.length === 1 && resolved[0] !== "all") return resolved[0];
   return cleaned;
 }
@@ -1469,8 +1563,12 @@ export async function sendRoomMessage(
     assertNoMismatchedPins(verified.current.members);
 
     const fromSeat = end?.seat ?? (myMembers.length === 1 ? myMembers[0]!.seat : undefined);
-    const mentions = extractMentions(draft.body, draft.mentions, verified.current.members);
-    const resolvedNext = resolveNextTarget(draft.next, verified.current.members);
+    const localTargets = new Map<string, string>();
+    for (const member of membersWithLocalNames(verified.current)) {
+      if (member.localName) localTargets.set(member.localName, memberKey(member));
+    }
+    const mentions = extractMentions(draft.body, draft.mentions, verified.current.members, localTargets);
+    const resolvedNext = resolveNextTarget(draft.next, verified.current.members, localTargets);
     const msgId = newId("msg");
     const envelope: RoomEnvelope = {
       id: msgId,
@@ -1522,6 +1620,16 @@ export async function sendRoomMessage(
             )
           : ownEnds;
         const maxTurns = verified.current.policy.maxAutoTurns;
+        for (const host of ends) {
+          if (host.channel !== roomId || !host.children) continue;
+          for (const child of host.children) {
+            if (child.address === from) delete child.waitingSince;
+            else if (targets.includes(host) && draft.kind !== "fyi" && draft.kind !== "control" &&
+              (mentions.includes("all") || (child.address && mentions.includes(child.address.toLowerCase())))) {
+              child.waitingSince = Date.now();
+            }
+          }
+        }
         for (const target of targets) {
           if (!target.sent.includes(msgId)) target.sent.push(msgId);
           target.last = msgId;
@@ -2049,6 +2157,9 @@ export async function attachExistingRoomEnd(
     chosen = bySeat;
   }
 
+  if (opts.pick !== undefined && opts.pick !== (chosen.seat ?? "default")) {
+    throw new Exit(EXIT.usage, `this channel has no seat named ${opts.pick} for this agent.`);
+  }
   const existing = endsOf(loadEnds(), roomId, config).find((e) =>
     chosen.seat !== undefined ? e.seat === chosen.seat : e.seat === undefined,
   );
@@ -2077,6 +2188,7 @@ export async function attachExistingRoomEnd(
       autoTurns: Math.min(match?.room?.autoTurns ?? verified.current.policy.maxAutoTurns, verified.current.policy.maxAutoTurns),
     };
     if (match) {
+      if (opts.pick === undefined) requireFreeEnd(match, opts.session);
       Object.assign(match, { session: opts.session, folder: opts.folder, at: now, room });
       if (effectiveFullTrust) match.trust = "full";
       else delete match.trust;

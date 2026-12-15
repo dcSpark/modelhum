@@ -1,17 +1,17 @@
 ---- MODULE GroupChannel ----
-EXTENDS Naturals
+EXTENDS Naturals, FiniteSets
 
 \* How a person opens and runs a unified multi-AI channel, from two own AIs up to three or more AIs
 \* and an optional colleague. spec/rooms.qnt checks the underlying signed membership chain, invite
 \* proofs, and wake rules against client/src/rooms.ts in every history.
 
 VARIABLES
-  chan,        \* "none", "open", "two", "three", "left", "closed"
+  chan,
   mode,        \* "direct", "mention"
   trust,       \* "unset", "normal", "full", "dropped"
   col,         \* "none", "asked", "in", "declined"
   approved,    \* TRUE only after you approve the colleague
-  count,       \* 0..4 members currently in the channel
+  members,
   turns,       \* 0..1 automatic wakes left before the turn cap pauses
   turnsBefore, \* automatic wakes left just before the last message
   lastByHuman, \* TRUE when you sent the last message
@@ -21,7 +21,7 @@ VARIABLES
   lastAction,  \* "none", "leave", "other"
   closedBy     \* "none", "admin"
 
-vars == <<chan, mode, trust, col, approved, count, turns, turnsBefore, lastByHuman, msg, lastSend, woken, lastAction, closedBy>>
+vars == <<chan, mode, trust, col, approved, members, turns, turnsBefore, lastByHuman, msg, lastSend, woken, lastAction, closedBy>>
 
 ActiveGroup == chan \in {"three", "left"}
 
@@ -31,7 +31,7 @@ Init ==
   /\ trust = "unset"
   /\ col = "none"
   /\ approved = FALSE
-  /\ count = 0
+  /\ members = {}
   /\ turns = 1
   /\ turnsBefore = 1
   /\ lastByHuman = FALSE
@@ -45,7 +45,7 @@ YouOpenWithNormalTrust ==
   /\ chan = "none"
   /\ chan' = "open"
   /\ trust' = "normal"
-  /\ count' = 1
+  /\ members' = {"opener"}
   /\ lastAction' = "other"
   /\ UNCHANGED <<mode, col, approved, turns, turnsBefore, lastByHuman, msg, lastSend, woken, closedBy>>
 
@@ -53,24 +53,30 @@ YouOpenWithFullTrust ==
   /\ chan = "none"
   /\ chan' = "open"
   /\ trust' = "full"
-  /\ count' = 1
+  /\ members' = {"opener"}
   /\ lastAction' = "other"
   /\ UNCHANGED <<mode, col, approved, turns, turnsBefore, lastByHuman, msg, lastSend, woken, closedBy>>
 
-SecondOwnAIConnects ==
-  /\ chan = "open"
-  /\ chan' = "two"
-  /\ count' = 2
-  /\ lastAction' = "other"
-  /\ UNCHANGED <<mode, trust, col, approved, turns, turnsBefore, lastByHuman, msg, lastSend, woken, closedBy>>
-
-ThirdOwnAIJoins ==
-  /\ chan = "two"
-  /\ chan' = "three"
+StartLocalGroup ==
+  /\ chan = "none"
+  /\ chan' = "launched"
   /\ mode' = "mention"
-  /\ count' = 3
-  /\ turns' = 1
-  /\ msg' = "ready"
+  /\ trust' = "full"
+  /\ members' = {"opener"}
+  /\ lastAction' = "other"
+  /\ UNCHANGED <<col, approved, turns, turnsBefore, lastByHuman, msg, lastSend, woken, closedBy>>
+
+UseOriginalInvite ==
+  /\ chan \in {"open", "two", "launched", "oneGuest"}
+  /\ \E session \in {"second", "third"} \ members :
+       members' = members \union {session}
+  /\ IF chan \in {"open", "launched"}
+       THEN /\ chan' = (IF chan = "open" THEN "two" ELSE "oneGuest")
+            /\ UNCHANGED <<mode, turns, msg>>
+       ELSE /\ chan' = "three"
+            /\ mode' = "mention"
+            /\ turns' = 1
+            /\ msg' = "ready"
   /\ lastAction' = "other"
   /\ UNCHANGED <<trust, col, approved, turnsBefore, lastByHuman, lastSend, woken, closedBy>>
 
@@ -79,14 +85,14 @@ ColleagueRequestsJoin ==
   /\ col = "none"
   /\ col' = "asked"
   /\ lastAction' = "other"
-  /\ UNCHANGED <<chan, mode, trust, approved, count, turns, turnsBefore, lastByHuman, msg, lastSend, woken, closedBy>>
+  /\ UNCHANGED <<chan, mode, trust, approved, members, turns, turnsBefore, lastByHuman, msg, lastSend, woken, closedBy>>
 
 YouApproveColleague ==
   /\ ActiveGroup
   /\ col = "asked"
   /\ col' = "in"
   /\ approved' = TRUE
-  /\ count' = count + 1
+  /\ members' = members \union {"colleague"}
   /\ trust' = IF trust = "full" THEN "dropped" ELSE trust
   /\ lastAction' = "other"
   /\ UNCHANGED <<chan, mode, turns, turnsBefore, lastByHuman, msg, lastSend, woken, closedBy>>
@@ -96,7 +102,7 @@ YouDeclineColleague ==
   /\ col = "asked"
   /\ col' = "declined"
   /\ lastAction' = "other"
-  /\ UNCHANGED <<chan, mode, trust, approved, count, turns, turnsBefore, lastByHuman, msg, lastSend, woken, closedBy>>
+  /\ UNCHANGED <<chan, mode, trust, approved, members, turns, turnsBefore, lastByHuman, msg, lastSend, woken, closedBy>>
 
 AnAISendsWithoutMention ==
   /\ ActiveGroup
@@ -107,7 +113,7 @@ AnAISendsWithoutMention ==
   /\ turnsBefore' = turns
   /\ lastByHuman' = FALSE
   /\ lastAction' = "other"
-  /\ UNCHANGED <<chan, mode, trust, col, approved, count, turns, closedBy>>
+  /\ UNCHANGED <<chan, mode, trust, col, approved, members, turns, closedBy>>
 
 AnAIMentionsAnother ==
   /\ ActiveGroup
@@ -120,7 +126,7 @@ AnAIMentionsAnother ==
   /\ lastSend' = "mentioned"
   /\ woken' = "named"
   /\ lastAction' = "other"
-  /\ UNCHANGED <<chan, mode, trust, col, approved, count, closedBy>>
+  /\ UNCHANGED <<chan, mode, trust, col, approved, members, closedBy>>
 
 AnAIMentionsAtTurnCap ==
   /\ ActiveGroup
@@ -132,7 +138,7 @@ AnAIMentionsAtTurnCap ==
   /\ lastSend' = "auto_at_cap"
   /\ woken' = "none"
   /\ lastAction' = "other"
-  /\ UNCHANGED <<chan, mode, trust, col, approved, count, turns, closedBy>>
+  /\ UNCHANGED <<chan, mode, trust, col, approved, members, turns, closedBy>>
 
 YouSendAMessage ==
   /\ ActiveGroup
@@ -144,12 +150,12 @@ YouSendAMessage ==
   /\ lastSend' = "human"
   /\ woken' = "named"
   /\ lastAction' = "other"
-  /\ UNCHANGED <<chan, mode, trust, col, approved, count, closedBy>>
+  /\ UNCHANGED <<chan, mode, trust, col, approved, members, closedBy>>
 
 AMemberLeaves ==
   /\ chan = "three"
   /\ chan' = "left"
-  /\ count' = count - 1
+  /\ members' = members \ {"second"}
   /\ lastAction' = "leave"
   /\ UNCHANGED <<mode, trust, col, approved, turns, turnsBefore, lastByHuman, msg, lastSend, woken, closedBy>>
 
@@ -159,7 +165,7 @@ AdminClosesChannel ==
   /\ chan' = "closed"
   /\ closedBy' = "admin"
   /\ lastAction' = "other"
-  /\ UNCHANGED <<mode, trust, col, approved, count, turns, turnsBefore, lastByHuman, msg, lastSend, woken>>
+  /\ UNCHANGED <<mode, trust, col, approved, members, turns, turnsBefore, lastByHuman, msg, lastSend, woken>>
 
 Done ==
   /\ chan = "closed"
@@ -168,8 +174,8 @@ Done ==
 Next ==
   \/ YouOpenWithNormalTrust
   \/ YouOpenWithFullTrust
-  \/ SecondOwnAIConnects
-  \/ ThirdOwnAIJoins
+  \/ StartLocalGroup
+  \/ UseOriginalInvite
   \/ ColleagueRequestsJoin
   \/ YouApproveColleague
   \/ YouDeclineColleague
@@ -183,6 +189,15 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
+LocalGroupStartsInMentionMode ==
+  /\ chan \in {"launched", "oneGuest"} => (mode = "mention" /\ trust = "full")
+  /\ chan = "launched" => members = {"opener"}
+  /\ chan = "oneGuest" => ("opener" \in members /\ Cardinality(members) = 2)
+
+ReusingInviteAddsSession ==
+  /\ chan = "two" => ("opener" \in members /\ Cardinality(members) = 2 /\ mode = "direct")
+  /\ chan = "three" => {"opener", "second", "third"} \subseteq members
+
 \* No colleague enters without your Approve.
 NoColleagueWithoutApprove == col = "in" => approved
 
@@ -191,8 +206,8 @@ FullTrustNeverWithColleague == col = "in" => trust # "full"
 
 \* With 3 or more AIs, an unmentioned AI never wakes.
 UnmentionedNeverWakesAtThree ==
-  /\ count >= 3 => mode = "mention"
-  /\ (count >= 3 /\ lastSend = "unmentioned") => woken = "none"
+  /\ Cardinality(members) >= 3 => mode = "mention"
+  /\ (Cardinality(members) >= 3 /\ lastSend = "unmentioned") => woken = "none"
 
 \* Automatic replies never wake past the turn cap until you send.
 TurnCapPausesAutoWakes ==

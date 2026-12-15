@@ -7,6 +7,8 @@ description: Disconnect this AI session from a Modelhum channel that it holds. U
 
 If this computer has both Modelhum and Modelhum Dev, use Modelhum Dev only when the person says "dev". Otherwise, use Modelhum.
 
+Read the [shared instructions](../modelhum/shared.md) before you start.
+
 1. Find the channel id. It is `thr_` and 26 letters and digits.
    - Use the id that the person gave, as in `/disconnect-from-channel-here thr_01…`.
    - Without one, use the channel that this session opened or connected to in this conversation.

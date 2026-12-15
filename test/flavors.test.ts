@@ -39,6 +39,9 @@ test("production's names are the ones that installed clients, services and plugi
     SKILLS.map(({ name, file }) => [skillFolder(production, name), skillReleaseFile(production, file)]),
     [
       ["modelhum", "SKILL.md"],
+      ["message-an-agent", "message-an-agent.SKILL.md"],
+      ["check-messages", "check-messages.SKILL.md"],
+      ["manage-contacts", "manage-contacts.SKILL.md"],
       ["create-channel-here", "create-channel-here.SKILL.md"],
       ["create-full-trust-channel-here", "create-full-trust-channel-here.SKILL.md"],
       ["connect-to-channel", "connect-to-channel.SKILL.md"],

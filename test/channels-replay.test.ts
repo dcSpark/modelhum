@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { messageId, relayAndMachines } from "./harness.ts";
+import { messageId, relayAndMachines, wrapped } from "./harness.ts";
 import { readItfStates } from "./itf.ts";
+import { type Asked, lyingRelay } from "./lying-relay.ts";
 
 const QUINT = (process.env.QUINT ?? "quint").split(" ");
 const HISTORIES = Number(process.env.MODELHUM_MODEL_HISTORIES ?? 12);
@@ -15,7 +16,7 @@ const AT_ONCE = 4;
 const quint = (args: string[]) => spawnSync(QUINT[0]!, [...QUINT.slice(1), ...args], { encoding: "utf8" });
 const skip = process.env.QUINT || quint(["--version"]).status === 0 ? false : "needs quint: set QUINT to the command that runs it";
 
-const { machine } = relayAndMachines();
+const { machine, relay } = relayAndMachines();
 type Machine = ReturnType<typeof machine>;
 
 const SESSIONS: Record<string, "claude" | "codex"> = { c1: "claude", c2: "claude", c3: "claude", x1: "codex", x2: "codex" };
@@ -32,6 +33,7 @@ interface State {
   "mbt::nondetPicks": { s?: string; x?: string; y?: string; i?: number; pick?: string; m?: Msg };
 }
 
+const INVITATIONS = join(import.meta.dirname, "../spec/invitations.qnt");
 const SPEC = join(import.meta.dirname, "../spec/channels.qnt");
 const ANSWERS = ["created", "connected", "moved", "choose", "already", "no_channel", "wrong_line", "taken", "sent", "waiting", "usage", "read", "mine", "hidden", "offered", "other_agent", "both_here"];
 
@@ -49,16 +51,16 @@ function histories(): State[][] {
   }
 }
 
-function endingIn(answer: string): State[] {
+function endingIn<T>(spec: string, answer: string): T[] {
   const dir = mkdtempSync(join(tmpdir(), "modelhum-model-"));
   try {
     const run = quint([
       // Some answers, such as choose, need three steps that few random histories take. The search stops at the first one.
-      "run", SPEC, "--mbt", "--step=anyLength", `--max-steps=${STEPS}`, "--max-samples=1000000",
+      "run", spec, "--mbt", ...(spec === SPEC ? ["--step=anyLength"] : []), `--max-steps=${STEPS}`, "--max-samples=1000000",
       `--invariant=answer != "${answer}"`, `--seed=${SEED}`, `--out-itf=${join(dir, "h.itf.json")}`,
     ]);
     assert.equal(run.status, 1, `the model gave no history that ends in ${answer} (seed ${SEED})\n${run.stdout}${run.stderr}`);
-    return readItfStates(join(dir, "h.itf.json")) as State[];
+    return readItfStates(join(dir, "h.itf.json")) as T[];
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -89,7 +91,7 @@ function answerOf(command: string, code: number, out: string): string {
     [/^Opened the channel /, "created"],
     [/^Connected to the channel /, "connected"],
     [/^Moved (this agent's end|the end of the channel) /, "moved"],
-    [/this session holds neither end/, "choose"],
+    [/this session holds neither end|another session holds this end/i, "choose"],
     [/holds an end of the channel .* already/, "already"],
     [/this machine has no channel /, "no_channel"],
     [/, but this line names /, "wrong_line"],
@@ -136,7 +138,7 @@ async function replay(history: State[], n: number): Promise<void> {
     const where = `history ${n} (seed ${SEED}), step ${k}: ${action} ${JSON.stringify(picks)}`;
     let args: string[];
     let stdin: string | undefined;
-    if (action === "create") args = ["create-channel-here"];
+    if (action === "create") args = ["create-channel-here", "--pair"];
     else if (action === "start") [args, stdin] = [["send", "--to", address(picks.x!), "--new-agent"], `step ${k}`];
     else if (action === "post") [args, stdin] = [["--as", picks.x!, "send", "--to", address(picks.y!), "--new-agent"], `step ${k}`];
     else if (action === "arrive") [args, stdin] = [["--as", "main", "send", "--to", address(picks.x!), "--new-agent"], `step ${k}`];
@@ -170,8 +172,133 @@ async function replay(history: State[], n: number): Promise<void> {
 test("A-21: each step of random histories of the channel model comes out the same in the client", { skip, timeout: 30 * 60 * 1000 }, async () => {
   const random = histories();
   assert.equal(random.length, HISTORIES);
-  const all = [...random, ...ANSWERS.map(endingIn)];
+  const all = [...random, ...ANSWERS.map((answer) => endingIn<State>(SPEC, answer))];
   for (let i = 0; i < all.length; i += AT_ONCE) {
     await Promise.all(all.slice(i, i + AT_ONCE).map((history, j) => replay(history, i + j)));
   }
 });
+
+interface Invitation {
+  pair: boolean;
+  holders: string[];
+  answer: string;
+  "mbt::nondetPicks": { s: string };
+}
+
+for (const outcome of ["third", "choose", "recoveredRequest", "recoveredReceipt"]) {
+  test(`A-21: pasting the same line leaves the holders that Quint predicts (${outcome})`, { skip }, async (t) => {
+    const [initial, ...steps] = endingIn<Invitation>(INVITATIONS, outcome);
+    const proxy = lyingRelay();
+    await proxy.start(relay.url);
+    t.after(() => proxy.stop());
+    const name = outcome.toLowerCase();
+    const m = machine(name);
+    await m.ok(["setup", "--email", `${name}@acme.test`, "--name", name, "--relay", proxy.url], undefined, env("c1"));
+    assert.ok(initial);
+    const opened = await m.ok(["create-channel-here", "--full-trust", ...(initial.pair ? ["--pair"] : [])], undefined, env("c1"));
+    const line = /modelhum (connect-to-channel .*? --full-trust)/.exec(opened)![1]!.split(" ");
+    const channel = line[2]!;
+    for (const state of steps) {
+      const session = state["mbt::nondetPicks"].s;
+      const lost = state.answer === "lostRequest" || state.answer === "lostReceipt";
+      if (lost) {
+        const drop = ({ method, path }: Asked, reply?: unknown) => method === "POST" && path === "/v1/messages" ? {} : reply;
+        proxy.lie(state.answer === "lostRequest" ? { pre: drop } : { post: drop });
+      }
+      const result = await m.run(line, undefined, env(session));
+      proxy.honest();
+      const refused = state.answer === "already" || state.answer === "choose";
+      assert.equal(result.code, lost ? 2 : refused ? 3 : 0, result.stdout + result.stderr);
+      for (const s of ["c1", "c2", "c3"]) {
+        const status = await m.ok(["status"], undefined, env(s));
+        assert.equal(status.includes(`This session holds the channel ${channel}`), state.holders.includes(s), `${state.answer} in ${session}, status of ${s}:\n${status}`);
+      }
+    }
+  });
+}
+
+const HANDOFF = join(import.meta.dirname, "../spec/handoff.qnt");
+interface Handoff {
+  answer: string;
+  s: {
+    phase: string; intact: boolean; gemini: boolean; registered: boolean; program: string;
+    request: string; task: string; first: string; second: string;
+    members: string[]; connected: boolean; wake: string[];
+  };
+}
+
+for (const outcome of ["noAgent", "geminiJoined", "override", "duplicate", "mentioned", "read", "retryRead"]) {
+  test(`A-21: invitation handoff agrees with Quint (${outcome})`, { skip }, async () => {
+    const history = endingIn<Handoff>(HANDOFF, outcome);
+    const state = history.at(-1)!.s;
+    const guest = history.find(({ answer }) => answer === "pending" || answer === "noAgent" || answer === "needInvitation")!.s;
+    const host = env("c1");
+    const first = guest.gemini ? { ...env("x1"), GEMINI_CLI: "1" } : env("x1");
+    const second = env("x2");
+    const name = `flow-${outcome.toLowerCase()}`;
+    const m = machine(name);
+    await m.ok(["setup", "--email", `${name}@acme.test`, "--name", name], undefined, host);
+    await m.ok(["agents", "add"], undefined, env("x1"));
+    if (guest.gemini && guest.registered) await m.ok(["agents", "add"], undefined, first);
+    const opened = await m.ok(["create-channel-here"], undefined, host);
+    const line = /modelhum (connect-to-channel \S+ thr_\w+ --join [\w-]{43})  #/.exec(opened)![1]!.split(" ");
+    const channel = line[2]!;
+    const members = async () => (JSON.parse(await m.ok(["channel", "members", channel, "--json"], undefined, host)) as {
+      members: { address: string; seat?: string; localName?: string }[];
+    }).members;
+    const initial = await members();
+    assert.equal(initial.length, 1);
+    assert.equal(initial[0]!.localName, undefined);
+
+    const index = join(m.userHome, ".codex");
+    mkdirSync(index, { recursive: true });
+    writeFileSync(join(index, "session_index.jsonl"), [
+      JSON.stringify({ id: "x1", thread_name: guest.task }),
+      JSON.stringify({ id: "x2", thread_name: "billing" }),
+    ].join("\n") + "\n");
+    const command = guest.intact ? [...line] : line.slice(0, 3);
+    if (guest.request) command.push("--name", guest.request);
+    const result = await m.run(command, undefined, first);
+    const saved = history.find(({ s }) => ["ready", "done", "rejected"].includes(s.phase))!.s;
+    assert.equal(result.code, saved.connected ? 0 : 3, result.stdout + result.stderr);
+    const roster = await members();
+    assert.equal(roster.length, saved.members.length);
+    if (!guest.registered) {
+      assert.match(result.stderr, /Gemini CLI has no agent/);
+      return;
+    }
+    if (guest.intact) {
+      const member = roster.find((m) => m.address.endsWith("/" + guest.program));
+      assert.ok(member);
+      assert.equal(member.localName ?? "", saved.first);
+    } else {
+      assert.match(result.stderr, /--join/);
+      assert.deepEqual(roster, initial);
+      await m.ok(line, undefined, first);
+      const joined = await members();
+      assert.equal(joined.length, state.members.length);
+      assert.ok(joined.some((m) => m.address.endsWith("/codex")));
+    }
+
+    if (outcome === "duplicate" || outcome === "mentioned") {
+      const next = await m.run(outcome === "duplicate" ? [...line, "--name", "billing"] : line, undefined, second);
+      assert.equal(next.code, outcome === "duplicate" ? 3 : 0, next.stderr);
+      const after = await members();
+      assert.equal(after.length, state.members.length);
+      assert.equal(after.find((m) => m.seat === "s2")?.localName ?? "", state.second);
+      if (outcome === "mentioned") {
+        const id = messageId(await m.ok(["send", "--channel", channel], "@billing-2 check this", host));
+        for (const [key, session] of [["guest", first], ["second", second]] as const) {
+          const inbox = await m.ok(["inbox", "--channel", channel], undefined, session);
+          assert.equal(inbox.includes(id), state.wake.includes(key));
+        }
+      }
+    }
+    if (outcome === "read" || outcome === "retryRead") {
+      const id = messageId(await m.ok(["send", "--channel", channel], "First message", host));
+      const read = await m.run(["read", id], undefined, first);
+      assert.equal(read.code, 0, read.stderr);
+      assert.equal(wrapped(read.stdout), "First message");
+    }
+  });
+}

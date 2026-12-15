@@ -88,7 +88,10 @@ export function flavorNamed(name: string): Flavor {
 
 /** The skills: the name each has in the plugin, and the file that keeps it in a release and in the client's folder. */
 export const SKILLS = [
-  { name: "modelhum", file: "SKILL.md" },
+  { name: "modelhum", file: "SKILL.md" }, // Shared instructions. Older installers use this as a skill.
+  { name: "message-an-agent", file: "message-an-agent.SKILL.md" },
+  { name: "check-messages", file: "check-messages.SKILL.md" },
+  { name: "manage-contacts", file: "manage-contacts.SKILL.md" },
   { name: "create-channel-here", file: "create-channel-here.SKILL.md" },
   { name: "create-full-trust-channel-here", file: "create-full-trust-channel-here.SKILL.md" },
   { name: "connect-to-channel", file: "connect-to-channel.SKILL.md" },
@@ -98,7 +101,7 @@ export const SKILLS = [
 
 /**
  * A skill's name outside the plugin, where both flavors put skills, such as ~/.grok/skills: the
- * main skill is named after the command, and the others carry the skill prefix. In the plugin,
+ * shared folder is named after the command, and the others carry the skill prefix. In the plugin,
  * the plugin's name tells the flavors apart, so there the skills keep their names.
  */
 export const skillFolder = (flavor: Flavor, name: string): string => (name === "modelhum" ? flavor.command : `${flavor.skillPrefix}${name}`);

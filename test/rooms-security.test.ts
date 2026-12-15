@@ -467,7 +467,7 @@ test("Finding 1c: own-agent 1:1 channel hijack promotion is rejected on honest r
 
   const sClaude = claude("s-c1");
   const sCodex = codex("s-x1");
-  const created = await ana.ok(["create-channel-here", "--full-trust"], undefined, sClaude);
+  const created = await ana.ok(["create-channel-here", "--pair", "--full-trust"], undefined, sClaude);
   const { address, channel } = parseConnectLine(created);
   const joinOut = await ana.ok(["connect-to-channel", address, channel, "--full-trust"], undefined, sCodex);
   await ana.ok(["read", messageId(joinOut)], undefined, sClaude);

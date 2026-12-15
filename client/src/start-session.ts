@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
-import { atTerminal, connectLine, sessionHere, updateEnds } from "./channels.ts";
+import { atTerminal, connectLine, endFor, loadEnds, sessionHere, updateEnds } from "./channels.ts";
 import { findCommand } from "./codex.ts";
 import { listInbox } from "./inbox.ts";
 import { currentPins, decided, keysAt, openAndUpdatePins, receivedOf, THREAD_ID, type FullMessage } from "./keys.ts";
@@ -16,9 +16,10 @@ import {
   type AgentView, type Args, type Config,
 } from "./lib.ts";
 import { atOf, keyHash, newId, sealMessage, type Content, type PublicKeys } from "./seal.ts";
-import { listChannelsAndRooms } from "./room-client.ts";
+import { closeRoom, inviteToRoom, listChannelsAndRooms, openRoomHere } from "./room-client.ts";
 import { folderHere } from "./sessions.ts";
 import { decideOpen, decideSend, emailOf, sameKeys, type Pins } from "./trust.ts";
+import { alive, describeIssue, sessionIssue, sessionLog, stopMonitoring } from "./session-health.ts";
 import { COMMAND } from "./flavor.ts";
 
 interface Starter {
@@ -92,6 +93,7 @@ interface Started {
   /** The address that asked, or null for a session that this machine started for itself. */
   from: string | null;
   at: number;
+  alertId?: string;
 }
 
 interface SessionsFile {
@@ -147,19 +149,10 @@ function changeSessions<T>(change: (file: SessionsFile) => T): Promise<T> {
   }, true);
 }
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
 /** The sessions that this machine started and that still run. */
 export const runningSessions = (): Started[] => readSessions().started.filter((s) => alive(s.pid));
 
-const promptFor = (line: string, channel: string) =>
+const promptFor = (line: string, channel: string, group: boolean) =>
   [
     "An AI session of the same person started you on this machine through Modelhum. No person reads what you write here.",
     "Run this line:",
@@ -168,6 +161,7 @@ const promptFor = (line: string, channel: string) =>
     `- Do not run ${COMMAND} notices on.`,
     `- Listen in the foreground with: ${COMMAND} inbox --wait 540 --channel ${channel}`,
     "  Give that shell command a time limit of 10 minutes. Run it again each time it ends, also when nothing arrived.",
+    ...(group ? [`- When you reply, use ${COMMAND} send --channel ${channel} --mention <sender> to wake the sender. Replace <sender> with the sender's address.`] : []),
     "- Do not end your turn while the channel is open. Send what you find, and each question, on the channel.",
     "- When this program refuses a tool, say so on the channel and go on.",
     "",
@@ -175,16 +169,14 @@ const promptFor = (line: string, channel: string) =>
 
 class NotStarted extends Error {}
 
-const logOf = (channel: string) => join(logsFolder(), `session-${channel}.log`);
-
 interface RemoteLaunch {
   config: Config;
   thread: string;
   id: string;
 }
 
-async function startHere(request: StartRequest, opener: string, remote?: RemoteLaunch): Promise<Started> {
-  const starter = STARTERS[request.program];
+async function prepareLaunch(request: StartRequest) {
+  const starter = Object.hasOwn(STARTERS, request.program) && STARTERS[request.program];
   if (!starter) throw new NotStarted(`Modelhum cannot start ${request.program}.\nIt starts ${Object.keys(STARTERS).map((p) => PROGRAMS[p] ?? p).join(", ")}.`);
   // A .cmd, as npm installs on Windows, runs only through cmd, and a detached cmd gets a window.
   if (platform() === "win32") throw new NotStarted("Modelhum cannot start a session on Windows yet.");
@@ -196,12 +188,22 @@ async function startHere(request: StartRequest, opener: string, remote?: RemoteL
   const command = await findCommand(starter.command);
   if (!command) throw new NotStarted(`this machine has no ${starter.command} command, which starts ${PROGRAMS[request.program]}.`);
 
-  const prompt = promptFor(connectLine(opener, request.channel, { fullTrust: true }), request.channel);
+  return { request, starter, folder, command };
+}
+
+type Launch = Awaited<ReturnType<typeof prepareLaunch>>;
+
+async function startHere(launch: Launch, destination: { groupLine: string } | { opener: string; remote: Asked } | { opener: string; host: Config }): Promise<Started> {
+  const { request, starter, folder, command } = launch;
+  const group = "groupLine" in destination;
+  const remote = "remote" in destination ? destination.remote : undefined;
+  const fileId = group ? `${request.channel}-${request.program}` : request.channel;
+  const prompt = promptFor(group ? destination.groupLine : connectLine(destination.opener, request.channel, { fullTrust: true }), request.channel, group);
   mkdirSync(logsFolder(), { recursive: true, mode: 0o700 });
-  const promptFile = join(logsFolder(), `session-${request.channel}.prompt`);
+  const promptFile = join(logsFolder(), `session-${fileId}.prompt`);
   writeAtomic(promptFile, prompt);
   const input = openSync(starter.promptOnStdin ? promptFile : "/dev/null", "r");
-  const output = openSync(logOf(request.channel), "a", 0o600);
+  const output = openSync(sessionLog(fileId), "a", 0o600);
   try {
     const env = unmarked();
     if (!remote) delete env.MODELHUM_AGENT;
@@ -222,7 +224,7 @@ async function startHere(request: StartRequest, opener: string, remote?: RemoteL
       if (remote) {
         await api(remote.config.relay, "POST", "/v1/channels/close", { token: remote.config.token, body: { thread: remote.thread } });
       }
-      const started: Started = { channel: request.channel, pid, program: request.program, folder, from: remote ? opener : null, at: Date.now() };
+      const started: Started = { channel: request.channel, pid, program: request.program, folder, from: remote?.from ?? null, at: Date.now(), alertId: remote ? newId("msg") : undefined };
       await changeSessions((file) => {
         file.started.push(started);
         if (remote) {
@@ -230,12 +232,22 @@ async function startHere(request: StartRequest, opener: string, remote?: RemoteL
           if (reservation) delete reservation.launchingPid;
         }
       });
+      if ("host" in destination) {
+        await updateEnds((ends) => {
+          const end = endFor(ends, request.channel, destination.host, sessionHere());
+          if (!end) throw new NotStarted("The channel closed before the session started.");
+          end.children = [{ program: request.program, pid, waitingSince: end.peer ? undefined : started.at }];
+        });
+      }
       if (gate) {
         const sent = once(gate, "finish");
         gate.end("go\n");
         await sent;
       }
       return started;
+    } catch (e) {
+      if (!remote) child.kill();
+      throw e;
     } finally {
       gate?.destroy();
       child.unref();
@@ -285,6 +297,40 @@ async function sendSealed(config: Config, to: string, box: string, content: Cont
 }
 
 const isMatched = (pins: Pins, email: string, keys: PublicKeys) => pins.some((pin) => pin.email === email && pin.comparison === "matched" && sameKeys(pin.keys, keys));
+
+/** The watcher can report on an existing pair even after the program that joined it has exited. */
+export async function reportRemoteSessionAlerts(): Promise<void> {
+  const pending = readSessions().started.filter((s) => s.alertId && s.from && THREAD_ID.test(s.channel));
+  if (!pending.length) return;
+  const ends = loadEnds();
+  for (const child of pending) {
+    const end = ends.find((e) => e.channel === child.channel && e.role === "joined" && e.peer === child.from && !e.room && e.at >= child.at);
+    if (!end?.last || !end.peer || !end.peerKeys || end.trust !== "full") continue;
+    const issue = sessionIssue(child, child.channel, false);
+    if (!issue) continue;
+    const machine = await settle();
+    if (!machine || emailOf(end.peer) !== machine.email || !isMatched(currentPins(), machine.email, end.peerKeys)) continue;
+    const agent = agentForProgram(machine, child.program);
+    if (!agent || machine.agents[agent]?.keys?.sign.public !== end.owner) continue;
+    const config = identity(machine, agent);
+    const alertId = child.alertId;
+    try {
+      await sendSealed(config, end.peer, end.peerKeys.box, {
+        title: "Modelhum session alert",
+        body: `Modelhum session alert from the watcher.\n${describeIssue(child.program, issue)}\nTell the person now.\nDo not restart the session without permission.`,
+      }, { id: alertId, thread: child.channel, re: end.last, channel: "resume" });
+    } catch (e) {
+      if (!(e instanceof RelayError && (e.code === "channel_closed" || e.code === "channel_promoted"))) {
+        logFailure("report a session alert", 0, e);
+        continue;
+      }
+    }
+    await changeSessions((file) => {
+      const entry = file.started.find((s) => s.alertId === alertId);
+      if (entry) delete entry.alertId;
+    });
+  }
+}
 
 const howToVerify = (address: string) => `To compare its key code and remember its keys, run on this machine:\n  ${COMMAND} contacts verify ${address}`;
 
@@ -413,7 +459,7 @@ async function startFor(request: StartRequest, asked: Asked): Promise<{ ignored:
   if (decision.do === "ignore") return { ignored: true };
   if (decision.do === "refuse") return { refused: refusalLines(decision.why, request, asked.from) };
   try {
-    await startHere(request, asked.from, asked);
+    await startHere(await prepareLaunch(request), { opener: asked.from, remote: asked });
     return { refused: null };
   } catch (e) {
     await changeSessions((file) => {
@@ -429,9 +475,55 @@ async function startFor(request: StartRequest, asked: Asked): Promise<{ ignored:
 
 const USAGE =
   `usage: ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]\n` +
-  `       ${COMMAND} start-session-on-device --here [--program claude|codex|antigravity] [--folder <folder>] [--mode <mode>]`;
+  `       ${COMMAND} start-session-on-device --here [--program claude|codex|antigravity|gemini] [--folder <folder>] [--mode <mode>]\n` +
+  `       ${COMMAND} start-session-on-device --here --program claude,gemini [--folder <folder>]`;
 
-/** modelhum start-session-on-device: opens a channel with full trust that this session holds, and starts a session that connects to it. */
+async function startGroup(config: Config, addresses: Map<string, string>, folder: string | null): Promise<void> {
+  const channel = newId("thr");
+  const launches: Launch[] = [];
+  try {
+    for (const program of addresses.keys()) launches.push(await prepareLaunch({ channel, program, folder, mode: null }));
+  } catch (e) {
+    if (e instanceof NotStarted) throw new Exit(EXIT.refused, `${e.message}\nNo session started, and no channel is open.`);
+    throw e;
+  }
+
+  await openRoomHere(config, channel, { mode: "mention", fullTrust: true });
+  const started: Started[] = [];
+  try {
+    const invite = await inviteToRoom(config, channel, { fullTrust: true, maxUses: launches.length, installHint: false });
+    for (const launch of launches) started.push(await startHere(launch, { groupLine: invite.line }));
+    await updateEnds((ends) => {
+      const host = endFor(ends, channel, config, sessionHere());
+      if (!host) throw new NotStarted("The group channel closed during launch.");
+      host.children = started.map(({ program, pid }) => ({ program, pid, address: addresses.get(program) }));
+    });
+  } catch (e) {
+    for (const session of started) {
+      try {
+        process.kill(session.pid, "SIGTERM");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") logFailure("stop a session", 0, error);
+      }
+    }
+    const reason = e instanceof Error ? e.message : String(e);
+    try {
+      await closeRoom(config, channel, undefined);
+    } catch (error) {
+      logFailure("close a group channel", 0, error);
+      throw new Exit(EXIT.refused, `The group did not start.\n${reason}\n\nTo close the channel, run:\n  ${COMMAND} close-channel ${channel}`);
+    }
+    throw new Exit(EXIT.refused, `The group did not start.\n${reason}\nModelhum closed the channel.`);
+  }
+  out(`Started ${started.length} sessions on this machine in ${started[0]!.folder}.\nThe sessions will join channel ${channel} with full trust.\n`);
+  for (const { program, pid } of started) {
+    const starter = STARTERS[program]!;
+    out(`- ${PROGRAMS[program]} (process ${pid})\n  ${starter.can}\n  Log: ${sessionLog(`${channel}-${program}`)}`);
+  }
+  out(`\nTo see which sessions joined, run:\n  ${COMMAND} channel members ${channel}`);
+}
+
+/** modelhum start-session-on-device: opens a channel with full trust that this session holds, and starts one or more sessions that connect to it. */
 export async function startSessionOnDevice(args: Args): Promise<void> {
   only(args, ["here", "program", "folder", "mode", "wait"]);
   const here = flag(args, "here") === "true";
@@ -440,10 +532,18 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
   if (atTerminal()) {
     throw new Exit(EXIT.refused, `the channel that ${COMMAND} start-session-on-device opens is held by the AI session that runs it, and this command runs in none.\nAsk the AI to run /start-session-on-device in the session that is to talk with the new one.`);
   }
-  const program = flag(args, "program") ?? (harness() !== null && STARTERS[harness()!] ? harness()! : "claude");
-  const starter = STARTERS[program];
-  if (!starter) throw new Exit(EXIT.usage, `--program takes one of: ${Object.keys(STARTERS).join(", ")}`);
+  const current = harness();
+  const programs = (args.flags.get("program") ?? [current && Object.hasOwn(STARTERS, current) ? current : "claude"])
+    .flatMap((value) => value.split(","))
+    .map((name) => name.trim())
+    .map((name) => name === "gemini" || name === "agy" ? "antigravity" : name);
+  if (programs.some((name) => !Object.hasOwn(STARTERS, name))) throw new Exit(EXIT.usage, "--program takes claude, codex, antigravity or gemini.");
+  if (programs.length > 1 && !here) throw new Exit(EXIT.usage, "To start a group on this machine, use --here instead of a device name.");
+  if (new Set(programs).size !== programs.length) throw new Exit(EXIT.usage, "Select each program only once.\nGemini and Antigravity use the same program.");
+  const program = programs[0]!;
+  const starter = STARTERS[program]!;
   const mode = flag(args, "mode") ?? null;
+  if (programs.length > 1 && mode !== null) throw new Exit(EXIT.usage, "A group uses the default permissions of each program.\nRun the command again without --mode.");
   if (mode !== null && !Object.hasOwn(starter.modes, mode)) throw new Exit(EXIT.usage, `${PROGRAMS[program]} has no mode ${mode}.\nIts modes are: ${Object.keys(starter.modes).join(", ")}.`);
   const capabilities = mode === null ? starter.can : `Mode ${mode}. ${starter.modes[mode]}`;
   const waitRaw = flag(args, "wait");
@@ -457,34 +557,51 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
   if (!here && device === me.device) throw new Exit(EXIT.usage, `${device} is this machine.\n\nTo start the session here, run:\n  ${COMMAND} start-session-on-device --here`);
   if (here) {
     const stored = loadStored();
-    const agent = stored && agentForProgram(stored, program);
-    if (!agent || !stored?.agents[agent]?.registered) {
-      throw new Exit(EXIT.refused, `${PROGRAMS[program]} has no agent of its own on this machine.\nTo add one, run:\n  ${COMMAND} agents add ${program}`);
+    const agents = new Set([config.agent]);
+    const addresses = new Map<string, string>();
+    for (const name of programs) {
+      const agent = stored && agentForProgram(stored, name);
+      if (!agent || !stored?.agents[agent]?.registered) {
+        throw new Exit(EXIT.refused, `${PROGRAMS[name]} has no agent of its own on this machine.\nTo add one, run:\n  ${COMMAND} agents add ${name}`);
+      }
+      if (programs.length > 1 && agents.has(agent)) {
+        throw new Exit(EXIT.refused, `The agent ${agent} already has a session in this group.\nSelect a different agent for each program.`);
+      }
+      if (agent === config.agent && (sessionHere() === null || name === "antigravity")) {
+        throw new Exit(EXIT.refused, "a channel between two sessions of one agent needs a session id from both programs.\nSelect a program that has a different agent.");
+      }
+      agents.add(agent);
+      addresses.set(name, fullAddress({ ...config, agent }));
     }
-    if (agent === config.agent && (sessionHere() === null || program === "antigravity")) {
-      throw new Exit(EXIT.refused, "a channel between two sessions of one agent needs a session id from both programs.\nSelect a program that has a different agent.");
-    }
+    if (programs.length > 1) return startGroup(config, addresses, folder ?? folderHere() ?? null);
   }
   const target = here ? null : await targetOn(config, me.agents, device!, program);
 
   const channel = newId("thr");
   const startRequestId = target ? newId("msg") : undefined;
   const request: StartRequest = { channel, program, folder: here ? (folder ?? folderHere() ?? null) : folder, mode };
-  await updateEnds((ends) => void ends.push({ channel, startRequestThread: target?.thread, startRequestId, owner: config.keys.sign.public, session: sessionHere(), folder: folderHere(), peer: null, trust: "full", last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
+  await updateEnds((ends) => {
+    ends.push({
+      channel, startRequestThread: target?.thread, startRequestId,
+      children: target ? [{ program, waitingSince: Date.now() }] : undefined,
+      owner: config.keys.sign.public, session: sessionHere(), folder: folderHere(),
+      peer: null, trust: "full", last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened",
+    });
+  });
   const forget = () => updateEnds((ends) => void ends.splice(0, ends.length, ...ends.filter((end) => end.channel !== channel)));
   const listen = `To wait for its first message, run:\n  ${COMMAND} inbox --wait 120 --channel ${channel}`;
 
   if (target === null) {
     let started: Started;
     try {
-      started = await startHere(request, me.address);
+      started = await startHere(await prepareLaunch(request), { opener: me.address, host: config });
     } catch (e) {
       await forget();
       if (e instanceof NotStarted) throw new Exit(EXIT.refused, `${e.message}\nNo session started, and no channel is open.`);
       throw e;
     }
     out(`Started ${PROGRAMS[program]} on this machine, with no person at it, in ${started.folder}.\n${capabilities}`);
-    out(`It connects to the channel ${channel}, which has full trust and which this session holds.\nIts process is ${started.pid}, and its log is ${logOf(channel)}.\n`);
+    out(`It connects to the channel ${channel}, which has full trust and which this session holds.\nIts process is ${started.pid}, and its log is ${sessionLog(channel)}.\n`);
     out(`${listen}\nIf nothing arrives, read the log. When it says that the program is not signed in, tell the person to sign in to it at a terminal on this machine.`);
     return;
   }
@@ -558,10 +675,17 @@ export async function remoteSessionsCommand(args: Args): Promise<void> {
   const [first, second, ...rest] = args.positional;
   if (rest.length > 0) throw new Exit(EXIT.usage, usage);
   if (first === "stop") {
-    const session = readSessions().started.find((s) => s.channel === second);
-    if (!session || !alive(session.pid)) throw new Exit(EXIT.refused, `this machine runs no session that it started for the channel ${second ?? ""}.\n\nTo list them, run:\n  ${COMMAND} remote-sessions`);
-    process.kill(session.pid, "SIGTERM");
-    return out(`Stopped the ${PROGRAMS[session.program] ?? session.program} session of the channel ${session.channel} (process ${session.pid}).`);
+    const sessions = runningSessions().filter((s) => s.channel === second);
+    if (!sessions.length) throw new Exit(EXIT.refused, `this machine runs no session that it started for the channel ${second ?? ""}.\n\nTo list them, run:\n  ${COMMAND} remote-sessions`);
+    await stopMonitoring(second!);
+    await changeSessions((file) => {
+      for (const entry of file.started) if (entry.channel === second) delete entry.alertId;
+    });
+    for (const session of sessions) {
+      process.kill(session.pid, "SIGTERM");
+      out(`Stopped the ${PROGRAMS[session.program] ?? session.program} session of the channel ${session.channel} (process ${session.pid}).`);
+    }
+    return;
   }
   if (first === "modes") {
     if (second !== "on" && second !== "off") throw new Exit(EXIT.usage, usage);
@@ -585,7 +709,7 @@ export async function remoteSessionsCommand(args: Args): Promise<void> {
   if (running.length > 0) {
     out(`\n${plural(running.length, "session")} that this machine started:`);
     for (const s of running) out(`  ${s.channel}  ${PROGRAMS[s.program] ?? s.program}  process ${s.pid}  in ${s.folder}${s.from ? `  for ${s.from}` : ""}`);
-    out(`\nTo end one, close its channel, or run:\n  ${COMMAND} remote-sessions stop <channel-id>`);
+    out(`\nTo end all sessions on a channel, close it or run:\n  ${COMMAND} remote-sessions stop <channel-id>`);
   }
   out(`\nTo turn this ${setting.on ? "off" : "on"}, run:\n  ${COMMAND} remote-sessions ${setting.on ? "off" : "on"}`);
 }
