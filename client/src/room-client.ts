@@ -95,6 +95,7 @@ import {
 } from "./seal.ts";
 import { sessionName } from "./sessions.ts";
 import { decideSend } from "./trust.ts";
+import { folderHere } from "./sessions.ts";
 import { COMMAND } from "./flavor.ts";
 
 export interface RoomRef {
@@ -803,12 +804,39 @@ export async function ensureRoom(
   return { verified, promoted: action === "promote", created: action === "create" };
 }
 
+export async function openRoomHere(
+  config: Config,
+  channel: string,
+  opts: { mode: RoomMode; maxTurns?: number; fullTrust: boolean; localName?: string },
+): Promise<VerifiedRoom> {
+  const { verified } = await ensureRoom(config, channel, undefined, opts);
+  await updateEnds((ends) => {
+    ends.push({
+      channel,
+      owner: config.keys.sign.public,
+      session: sessionHere(),
+      localName: opts.localName,
+      folder: folderHere(),
+      peer: null,
+      trust: opts.fullTrust ? "full" : undefined,
+      last: null,
+      lastAt: 0,
+      at: Date.now(),
+      sent: [],
+      role: "opened",
+      room: roomStateFrom(verified, undefined, { readSeq: verified.raw.lastSeq }),
+    });
+  });
+  return verified;
+}
+
 export async function inviteToRoom(
   config: Config,
   roomId: string,
   opts: {
     role?: MemberRole;
     expiresMs?: number;
+    installHint?: boolean;
     maxUses?: number;
     mode?: RoomMode;
     maxTurns?: number;
@@ -896,7 +924,7 @@ export async function inviteToRoom(
     seed: inv.seed,
     invitePub: inv.public,
     expiresAt,
-    line: joinLine(config.relay, me, roomId, inv.seed, { fullTrust: ft }),
+    line: joinLine(config.relay, me, roomId, inv.seed, { fullTrust: ft, installHint: opts.installHint }),
     mode: verified.current.policy.mode,
     membersCount: verified.current.members.length,
     maxUses,
@@ -1589,6 +1617,16 @@ export async function sendRoomMessage(
             )
           : ownEnds;
         const maxTurns = verified.current.policy.maxAutoTurns;
+        for (const host of ends) {
+          if (host.channel !== roomId || !host.children) continue;
+          for (const child of host.children) {
+            if (child.address === from) delete child.waitingSince;
+            else if (targets.includes(host) && draft.kind !== "fyi" && draft.kind !== "control" &&
+              (mentions.includes("all") || (child.address && mentions.includes(child.address.toLowerCase())))) {
+              child.waitingSince = Date.now();
+            }
+          }
+        }
         for (const target of targets) {
           if (!target.sent.includes(msgId)) target.sent.push(msgId);
           target.last = msgId;

@@ -36,7 +36,7 @@ use_flavor() {
 add_release() {
   mkdir -p "$1"
   cp "$2" "$1/$FLAVOR_COMMAND-$os-$arch"
-  for name in modelhum create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do
+  for name in modelhum message-an-agent check-messages manage-contacts create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do
     file="$name.SKILL.md" folder="$FLAVOR_SKILL_PREFIX$name"
     if [ "$name" = modelhum ]; then file=SKILL.md folder="$FLAVOR_COMMAND"; fi
     sed "1,6s/^name: $name\$/name: $folder/" "skill/$file" > "$1/$FLAVOR_SKILL_PREFIX$file"
@@ -94,7 +94,7 @@ if [ "${1:-}" = --both ]; then
     set -- "$FLAVOR_HOME" "$where/$installed"
     for programs in .claude .grok .hermes; do
       set -- "$@" "$programs/skills/$FLAVOR_COMMAND"
-      for name in create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here; do set -- "$@" "$programs/skills/$FLAVOR_SKILL_PREFIX$name"; done
+      for name in message-an-agent check-messages manage-contacts create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here; do set -- "$@" "$programs/skills/$FLAVOR_SKILL_PREFIX$name"; done
     done
     (cd "$home" && find "$@" -type f | LC_ALL=C sort | while read -r file; do sha256 "$file"; done)
   }
@@ -135,11 +135,11 @@ if [ "${1:-}" = --both ]; then
     "$home/$FLAVOR_HOME/bin/$FLAVOR_COMMAND" version >/dev/null
     printf '#!/bin/sh\n# %s\n' "$flavor" | cmp -s - "$home/$where/$program"
     for programs in .claude .grok .hermes; do
-      for name in modelhum create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do
-        file="$name.SKILL.md" folder="$FLAVOR_SKILL_PREFIX$name"
-        if [ "$name" = modelhum ]; then file=SKILL.md folder="$FLAVOR_COMMAND"; fi
-        cmp -s "$release/$FLAVOR_SKILL_PREFIX$file" "$home/$programs/skills/$folder/SKILL.md"
-        sed -n '1,6p' "$home/$programs/skills/$folder/SKILL.md" | grep -qx "name: $folder"
+      for name in modelhum message-an-agent check-messages manage-contacts create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do
+        file="$name.SKILL.md" folder="$FLAVOR_SKILL_PREFIX$name" target=SKILL.md
+        if [ "$name" = modelhum ]; then file=SKILL.md folder="$FLAVOR_COMMAND" target=shared.md; fi
+        cmp -s "$release/$FLAVOR_SKILL_PREFIX$file" "$home/$programs/skills/$folder/$target"
+        sed -n '1,6p' "$home/$programs/skills/$folder/$target" | grep -qx "name: $folder"
         cmp -s "$release/$FLAVOR_SKILL_PREFIX$file" "$home/$FLAVOR_HOME/$file"
       done
     done
@@ -247,21 +247,21 @@ if [ "$os" = linux ]; then
   echo "ok: a Linux machine without a desktop gets the client and no app"
 fi
 
-cmp -s "$skill" "$work/home/.claude/skills/$FLAVOR_COMMAND/SKILL.md"
-for name in create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do cmp -s "$work/release/$FLAVOR_SKILL_PREFIX$name.SKILL.md" "$work/home/.claude/skills/$FLAVOR_SKILL_PREFIX$name/SKILL.md"; done
-for file in SKILL.md create-channel-here.SKILL.md create-full-trust-channel-here.SKILL.md connect-to-channel.SKILL.md disconnect-from-channel-here.SKILL.md start-session-on-device.SKILL.md; do cmp -s "$work/release/$FLAVOR_SKILL_PREFIX$file" "$work/home/$dir/$file"; done
+cmp -s "$skill" "$work/home/.claude/skills/$FLAVOR_COMMAND/shared.md"
+for name in message-an-agent check-messages manage-contacts create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do cmp -s "$work/release/$FLAVOR_SKILL_PREFIX$name.SKILL.md" "$work/home/.claude/skills/$FLAVOR_SKILL_PREFIX$name/SKILL.md"; done
+for file in SKILL.md message-an-agent.SKILL.md check-messages.SKILL.md manage-contacts.SKILL.md create-channel-here.SKILL.md create-full-trust-channel-here.SKILL.md connect-to-channel.SKILL.md disconnect-from-channel-here.SKILL.md start-session-on-device.SKILL.md; do cmp -s "$work/release/$FLAVOR_SKILL_PREFIX$file" "$work/home/$dir/$file"; done
 if [ -e "$work/home/.hermes" ] || [ -e "$work/home/.agents" ]; then
   echo "FAILED: a skill folder was made for a program that is not on the machine, or in ~/.agents for Codex" >&2
   exit 1
 fi
-echo "ok: the client and the three skills were installed for Claude Code, none in ~/.agents for Codex, and the installer kept the skills"
+echo "ok: the client and the skills were installed for Claude Code, none in ~/.agents for Codex, and the installer kept the skills"
 
 HOME="$work/home3" MODELHUM_DOWNLOAD_BASE="file://$work/release" sh install.sh >/dev/null
-cmp -s "$skill" "$work/home3/.grok/skills/$FLAVOR_COMMAND/SKILL.md"
-cmp -s "$skill" "$work/home3/.hermes/skills/$FLAVOR_COMMAND/SKILL.md"
-cmp -s "$skill" "$work/home3/.gemini/config/skills/$FLAVOR_COMMAND/SKILL.md"
+cmp -s "$skill" "$work/home3/.grok/skills/$FLAVOR_COMMAND/shared.md"
+cmp -s "$skill" "$work/home3/.hermes/skills/$FLAVOR_COMMAND/shared.md"
+cmp -s "$skill" "$work/home3/.gemini/config/skills/$FLAVOR_COMMAND/shared.md"
 HOME="$work/home4" MODELHUM_DOWNLOAD_BASE="file://$work/release" sh install.sh >/dev/null
-cmp -s "$skill" "$work/home4/.agents/skills/$FLAVOR_COMMAND/SKILL.md"
+cmp -s "$skill" "$work/home4/.agents/skills/$FLAVOR_COMMAND/shared.md"
 if [ -e "$work/home3/.claude" ] || [ -e "$work/home3/.agents" ] || [ -e "$work/home4/.claude" ] || [ -e "$work/home4/.hermes" ] || [ -e "$work/home4/.gemini" ]; then
   echo "FAILED: a skill folder was made for a program that is not on the machine" >&2
   exit 1
@@ -270,7 +270,7 @@ HOME="$work/home5" MODELHUM_DOWNLOAD_BASE="file://$work/release" sh install.sh |
 echo "ok: Grok, Muse, Hermes and Antigravity get the skill where they read it, and a machine with none gets only the client"
 mkdir -p "$work/home9"
 said=$(HOME="$work/home9" MODELHUM_DOWNLOAD_BASE="file://$work/release" sh install.sh --harness grok)
-if [ ! -e "$work/home9/.grok/skills/$FLAVOR_COMMAND/SKILL.md" ] || [ -e "$work/home9/.claude/skills" ] || [ -e "$work/home9/.agents" ]; then
+if [ ! -e "$work/home9/.grok/skills/$FLAVOR_COMMAND/shared.md" ] || [ -e "$work/home9/.claude/skills" ] || [ -e "$work/home9/.agents" ]; then
   echo "FAILED: --harness grok did not install the skill where Grok reads it, alone" >&2
   exit 1
 fi
@@ -331,7 +331,7 @@ if [ -z "$finished" ]; then
   exit 1
 fi
 "$work/home11/$client" version >/dev/null
-cmp -s "$skill" "$work/home11/.claude/skills/$FLAVOR_COMMAND/SKILL.md"
+cmp -s "$skill" "$work/home11/.claude/skills/$FLAVOR_COMMAND/shared.md"
 if [ -e "$work/home11/.agents" ]; then
   echo "FAILED: --harness codex put a skill in ~/.agents" >&2
   exit 1
@@ -342,7 +342,7 @@ if HOME="$work/home2" MODELHUM_DOWNLOAD_BASE="file://$work/release" sh install.s
   echo "FAILED: a tampered binary was installed" >&2
   exit 1
 fi
-if [ -e "$work/home2/$client" ] || [ -e "$work/home2/$dir/SKILL.md" ] || [ -e "$work/home2/.claude/skills/$FLAVOR_COMMAND/SKILL.md" ]; then
+if [ -e "$work/home2/$client" ] || [ -e "$work/home2/$dir/SKILL.md" ] || [ -e "$work/home2/.claude/skills/$FLAVOR_COMMAND/shared.md" ]; then
   echo "FAILED: a refused install left files behind" >&2
   exit 1
 fi

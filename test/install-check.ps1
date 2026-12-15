@@ -22,7 +22,7 @@ function Fail([string]$why) { throw "FAILED: $why" }
 function New-Release([string]$name, [string]$client, [string]$app) {
   $release = New-Folder (Join-Path $work $name)
   Copy-Item -LiteralPath $client -Destination (Join-Path $release $asset)
-  foreach ($skill in @("SKILL.md", "create-channel-here.SKILL.md", "create-full-trust-channel-here.SKILL.md", "connect-to-channel.SKILL.md", "disconnect-from-channel-here.SKILL.md", "start-session-on-device.SKILL.md")) { Copy-Item -LiteralPath (Join-Path $root "skill\$skill") -Destination $release }
+  foreach ($skill in @("SKILL.md", "message-an-agent.SKILL.md", "check-messages.SKILL.md", "manage-contacts.SKILL.md", "create-channel-here.SKILL.md", "create-full-trust-channel-here.SKILL.md", "connect-to-channel.SKILL.md", "disconnect-from-channel-here.SKILL.md", "start-session-on-device.SKILL.md")) { Copy-Item -LiteralPath (Join-Path $root "skill\$skill") -Destination $release }
   if ($app) { Compress-Archive -Path $app -DestinationPath (Join-Path $release $packed) }
   $lines = Get-ChildItem -LiteralPath $release -File | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
   Set-Content -LiteralPath (Join-Path $release "checksums.txt") -Value $lines -Encoding ascii
@@ -50,7 +50,7 @@ try {
   $appFile = if ($App) { (Resolve-Path -LiteralPath $App).Path } else { "" }
   $release = New-Release "release" $client $appFile
 
-  # A machine with Claude Code and Codex gets the client and the three skills for both.
+  # A machine with Claude Code and Codex gets the client and the skills for both.
   $home1 = New-Folder (Join-Path $work "home")
   New-Folder (Join-Path $home1 ".claude") | Out-Null
   New-Folder (Join-Path $home1 ".codex") | Out-Null
@@ -60,12 +60,12 @@ try {
   $installed = Join-Path $home1 ".modelhum\bin\modelhum.exe"
   & $installed version | Out-Null
   if ($LASTEXITCODE -ne 0) { Fail "the installed client does not run" }
-  foreach ($skill in @("modelhum", "create-channel-here", "create-full-trust-channel-here", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device")) {
+  foreach ($skill in @("message-an-agent", "check-messages", "manage-contacts", "create-channel-here", "create-full-trust-channel-here", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device")) {
     if (-not (Test-Path -LiteralPath (Join-Path $home1 ".claude\skills\$skill\SKILL.md"))) { Fail "the skill $skill is missing in .claude\skills" }
   }
   if ((Test-Path -LiteralPath (Join-Path $home1 ".hermes")) -or (Test-Path -LiteralPath (Join-Path $home1 ".agents"))) { Fail "a skill folder was made for a program that is not on the machine, or in .agents for Codex" }
   if ($first.said -notmatch "To set up this machine, run:\r?\n  .*modelhum\.exe setup --email <your email>") { Fail "the installer did not end with the next step" }
-  Write-Output "ok: the client and the three skills were installed for Claude Code, and none in .agents for Codex"
+  Write-Output "ok: the client and the skills were installed for Claude Code, and none in .agents for Codex"
 
   if ($appFile) {
     $there = Join-Path $home1 ".modelhum\Modelhum.exe"
@@ -104,14 +104,14 @@ try {
   # folder is not there yet, as on a computer that an AI such as Grok runs on.
   $home9 = New-Folder (Join-Path $work "home9")
   $grok = Install $home9 $release @{} @("-Harness", "grok")
-  if (-not $grok.ok -or -not (Test-Path -LiteralPath (Join-Path $home9 ".grok\skills\modelhum\SKILL.md")) -or (Test-Path -LiteralPath (Join-Path $home9 ".claude\skills"))) { Fail "-Harness grok did not install the skill where Grok reads it, alone" }
+  if (-not $grok.ok -or -not (Test-Path -LiteralPath (Join-Path $home9 ".grok\skills\modelhum\shared.md")) -or (Test-Path -LiteralPath (Join-Path $home9 ".claude\skills"))) { Fail "-Harness grok did not install the skill where Grok reads it, alone" }
   Write-Output "ok: -Harness installs the skill of the program that runs the installer"
 
   # Antigravity is there when the folder of its app, its IDE or its CLI is. All three read one skills folder.
   $home11 = New-Folder (Join-Path $work "home11")
   New-Folder (Join-Path $home11 ".gemini\antigravity-cli") | Out-Null
   $antigravity = Install $home11 $release
-  if (-not $antigravity.ok -or -not (Test-Path -LiteralPath (Join-Path $home11 ".gemini\config\skills\modelhum\SKILL.md")) -or (Test-Path -LiteralPath (Join-Path $home11 ".claude\skills"))) { Fail "Antigravity did not get the skill where it reads it, alone" }
+  if (-not $antigravity.ok -or -not (Test-Path -LiteralPath (Join-Path $home11 ".gemini\config\skills\modelhum\shared.md")) -or (Test-Path -LiteralPath (Join-Path $home11 ".claude\skills"))) { Fail "Antigravity did not get the skill where it reads it, alone" }
   Write-Output "ok: Antigravity gets the skill in ~\.gemini\config\skills"
 
   # An invite that is not one (an old code too), a program or a name that is not one, and a name
@@ -129,7 +129,7 @@ try {
   New-Folder (Join-Path $home3 ".claude") | Out-Null
   $refused = Install $home3 $release
   if ($refused.ok) { Fail "a tampered client was installed" }
-  if ((Test-Path -LiteralPath (Join-Path $home3 ".modelhum\bin\modelhum.exe")) -or (Test-Path -LiteralPath (Join-Path $home3 ".claude\skills\modelhum\SKILL.md"))) { Fail "a refused install left files behind" }
+  if ((Test-Path -LiteralPath (Join-Path $home3 ".modelhum\bin\modelhum.exe")) -or (Test-Path -LiteralPath (Join-Path $home3 ".claude\skills\modelhum\shared.md"))) { Fail "a refused install left files behind" }
   Write-Output "ok: a tampered client was refused and nothing was installed"
 } finally {
   Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

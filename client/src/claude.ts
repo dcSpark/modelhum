@@ -67,10 +67,11 @@ export const claudePluginOn = (): string | null => {
 // open-channel is a skill of earlier versions, which a loose copy may still have.
 const SKILL_NAMES = [...SKILLS.map(({ name }) => name), "open-channel"].map((name) => skillFolder(FLAVOR, name));
 
-/** The Modelhum skills that are files in Claude Code's skills folder, each a SKILL.md whose front matter has a Modelhum skill's name. */
+/** Installed skills, the shared instructions and the former combined skill. */
 export function claudeSkillFiles(): string[] {
-  return SKILL_NAMES.flatMap((name) => {
-    const file = join(claudeSkills(), name, "SKILL.md");
+  const files = SKILL_NAMES.map((name) => ({ name, file: join(claudeSkills(), name, "SKILL.md") }));
+  files.push({ name: FLAVOR.command, file: join(claudeSkills(), FLAVOR.command, "shared.md") });
+  return files.flatMap(({ name, file }) => {
     let text: string;
     try {
       text = readFileSync(file, "utf8");
