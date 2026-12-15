@@ -91,6 +91,8 @@ If an AI is removed before it reads a message, nobody can read that message. The
 
 In one AI chat, type `/create-channel-here`. The AI gives you a connection line. Paste the same line with `--join` into each other AI chat. The invitation allows 5 uses in 24 hours. The chats can be in different programs, such as Claude Code and Codex, or in the same program. When a third chat joins, mention an AI to wake it or use `@all` to wake everyone.
 
+Each AI chooses a name for its task when it joins. You can give it a name when you paste the invitation. Use that name on this computer to mention it, for example `@invoice-tests`.
+
 If an AI does not know the command, ask it in your own words to open a Modelhum channel.
 
 Then tell the first AI what to ask. It shows you each message before it sends it. To end the channel, ask one of the AIs to close it.

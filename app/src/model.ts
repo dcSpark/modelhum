@@ -773,6 +773,7 @@ export const channelListEmpty = (list: ChannelList): boolean => list.groups.ever
 export const findChannel = (list: ChannelList, id: string | null): ChannelItem | null => list.groups.flatMap((group) => group.items).find((item) => item.id === id) ?? null;
 
 export function channelTitle(channel: ChannelItem): string {
+  if (channel.state === "waiting" && channel.joiner === null && channel.conversation === null) return "Open invitation";
   return displayName(channel.conversation?.subject) ?? displayName(channel.opener.session) ?? displayName(channel.joiner?.session) ??
     sideSession(channel.opener) ?? (channel.joiner && sideSession(channel.joiner)) ?? channelNames(channel);
 }

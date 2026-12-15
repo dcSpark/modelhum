@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { messageId, relayAndMachines, wrapped } from "./harness.ts";
 import { lyingRelay } from "./lying-relay.ts";
@@ -58,4 +60,45 @@ test("two local sessions cannot claim the same name with simultaneous joins", as
   assert.deepEqual(results.map((r) => r.code).sort(), [0, 3]);
   const members = await m.ok(["channel", "members", line[2]!], undefined, codex("opener"));
   assert.match(members, /2 members/);
+});
+
+test("a reusable invitation leaves task names to the joining sessions and respects an explicit name", async () => {
+  const m = machine("tasknames");
+  const opener = codex("opener");
+  await m.ok(["setup", "--email", "tasks@acme.test", "--name", "tasknames"], undefined, opener);
+  const index = join(m.userHome, ".codex");
+  mkdirSync(index, { recursive: true });
+  const sessions = ["review", "another", "override"].map((id) => ({ id, thread_name: "Review API changes" }));
+  writeFileSync(join(index, "session_index.jsonl"), [...sessions, { id: "opener", thread_name: "Fix the app" }].map((s) => JSON.stringify(s)).join("\n") + "\n");
+  const created = await m.ok(["create-channel-here"], undefined, opener);
+  const line = /modelhum (connect-to-channel .+?)  #/.exec(created)![1]!.split(" ");
+  const members = ["channel", "members", line[2]!];
+  assert.ok(!line.includes("--name"));
+  assert.doesNotMatch(await m.ok(members, undefined, opener), /admin  @|review-api/);
+  assert.match(await m.ok(line, undefined, codex("review")), /@review-api-changes\./);
+  assert.match(await m.ok(line, undefined, codex("another")), /@review-api-changes-2\./);
+  assert.match(await m.ok([...line, "--name", "audit"], undefined, codex("override")), /@audit\./);
+  const list = await m.ok(members, undefined, opener);
+  assert.match(list, /codex#s2  member  @review-api-changes\n/);
+  assert.match(list, /codex#s3  member  @review-api-changes-2\n/);
+  assert.match(list, /codex#s4  member  @audit\n/);
+  const sent = messageId(await m.ok(["send", "--channel", line[2]!], "@review-api-changes Check the endpoint", opener));
+  assert.match(await m.ok(["inbox"], undefined, codex("review")), new RegExp(sent));
+  assert.doesNotMatch(await m.ok(["inbox"], undefined, codex("another")), new RegExp(sent));
+});
+
+test("a Claude join uses the task title only at join time and keeps its local name", async () => {
+  const m = machine("claudetask");
+  const claude = (id: string) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: id });
+  const opener = claude("opener");
+  await m.ok(["setup", "--email", "claudetask@acme.test", "--name", "claudetask"], undefined, opener);
+  const created = await m.ok(["create-channel-here", "--full-trust"], undefined, opener);
+  const line = /modelhum (connect-to-channel .+?)  #/.exec(created)![1]!.split(" ");
+  const project = join(m.userHome, ".claude", "projects", "billing");
+  mkdirSync(project, { recursive: true });
+  const title = (customTitle: string) => writeFileSync(join(project, "worker.jsonl"), JSON.stringify({ type: "custom-title", customTitle }) + "\n");
+  title("Invoice tests");
+  assert.match(await m.ok(line, undefined, claude("worker")), /@invoice-tests\./);
+  title("Another task");
+  assert.match(await m.ok(["channel", "members", line[2]!], undefined, opener), /@invoice-tests/);
 });

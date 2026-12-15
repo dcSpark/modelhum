@@ -165,8 +165,9 @@ function StartGuide({ close }: { close: () => void }) {
   return <Sheet close={close} buttons={<button className="button" onClick={close}>Done</button>}>
     <h2 className="display">New channel</h2>
     <h3>Connect existing chats</h3>
-    <p>Paste this command into the first AI chat. Paste the same line with --join into each chat you want to add.</p>
+    <p>Paste this command into the first AI chat. Copy the full invitation into each chat you want to add.</p>
     <CopyBox text="/create-channel-here" />
+    <p>Each AI on this computer chooses a name for its task when it joins. To choose the name yourself, tell the AI when you paste the invitation.</p>
     <h3>Start a session on another device</h3>
     {device ? <>
       <label className="row">Device

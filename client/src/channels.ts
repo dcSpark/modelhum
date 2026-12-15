@@ -276,11 +276,15 @@ export const fullTrustLine = (end: ChannelEnd, config: Config): string | null =>
     ? null
     : connectLine(end.peer, end.channel, { end: toItself(end, config) ? (end.role ?? "opened") : undefined, fullTrust: true });
 
-export const withInstallHint = (relay: string, line: string): string =>
-  `${line}  # If ${COMMAND} is not installed here, run curl -fsSL ${relay}/install.sh | sh and follow what it prints. Then run this line with ~/${FLAVOR.home}/bin/${COMMAND} in place of ${COMMAND}.`;
+export const withInstallHint = (relay: string, line: string, hint = ""): string =>
+  `${line}  # ${hint}If ${COMMAND} is not installed here, run curl -fsSL ${relay}/install.sh | sh and follow what it prints. Then run this line with ~/${FLAVOR.home}/bin/${COMMAND} in place of ${COMMAND}.`;
 
 export const joinLine = (relay: string, address: string, channel: string, seed: string, opts: { fullTrust?: boolean } = {}): string =>
-  withInstallHint(relay, `${COMMAND} connect-to-channel ${address} ${channel} --join ${seed}${opts.fullTrust ? " --full-trust" : ""}`);
+  withInstallHint(
+    relay,
+    `${COMMAND} connect-to-channel ${address} ${channel} --join ${seed}${opts.fullTrust ? " --full-trust" : ""}`,
+    "On your own account, add --name before the comment. Use the person's choice or a short name for your current task. ",
+  );
 
 /** The line that connects a session of this agent to a message's channel: it names the channel's other end, also for a message that this agent sent. */
 export function offerLine(message: { thread: string; from: { address: string }; to: { address: string } }, config: Config): string | null {

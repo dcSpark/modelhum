@@ -1343,7 +1343,8 @@ async function connectToChannel(args: Args): Promise<void> {
     if (res.kind === "joined") {
       out(`Joined channel ${res.room} (${plural(res.membersCount, "member")}, mode: ${res.mode}).`);
       out(`${holding(config.agent, session)}${full ? "\nThis end has full trust." : ""}`);
-      if (localName) out(`Your name on this computer for this channel is @${localName}.`);
+      if (res.localName) out(`Your local name in this channel is @${res.localName}.`);
+      else if (!atTerminal()) out(`\nChoose a short name for your current task and run:\n  ${COMMAND} channel name ${channel} <name>`);
       if (res.switchedToMention) out("Switched the channel mode from direct to mention.\nMention an agent to wake it, or use @all to wake everyone.");
       out(`\nTo listen for messages, run:\n  ${channelWait(res.room)}`);
       return;
