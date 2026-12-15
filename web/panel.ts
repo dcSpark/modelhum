@@ -194,6 +194,7 @@ async function start(launch: unknown) {
         }))));
     }
     if (!Array.isArray(data.offers) || !Array.isArray(data.messages) || !Array.isArray(data.closed)) throw new WebError("bad_inbox");
+    if (data.unchecked) panel.append(el("p", "Cannot verify a changed address. Check the sender’s key code before you reply."));
     if (!data.offers.length && !data.messages.length) panel.append(el("article", el("p", "No unread messages in this chat.")));
     for (const { thread, from, count } of data.offers) {
       panel.append(el("article", el("strong", from), el("p", count + " unread. " + (data.closed.includes(thread) ? "This channel is closed. You can read the messages here." : "Connecting here moves the channel from any other chat.")),

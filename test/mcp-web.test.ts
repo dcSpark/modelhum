@@ -397,6 +397,50 @@ test("renaming the web device and agent preserves keys, unread mail and replies"
   assert.ok(statementHolds(current.statement, latest, keys));
 });
 
+test("a saved channel follows a renamed peer only after checking its signed address and keys", async (t) => {
+  const { pair, api, session, exchange } = setup(t);
+  const { action, peer, state, laptop, token } = await pair();
+  const confirmedCode = String((await action({ action: "recipient", to: peer })).code);
+  const send = { action: "send", to: peer, title: "", body: "Hello", approved: true, confirmedCode } as const;
+  const sent = await action(send);
+  const thread = String(sent.thread);
+  const envelope = {
+    id: newId("msg"), thread, from: peer, to: state.address!, toBox: keyHash(state.keys.box.public), re: String(sent.id), at: atOf(Date.now()),
+  };
+  const content = { title: "Before", body: "Still here." };
+  await api("/v1/messages", { envelope, sealed: sealMessage(content, envelope, laptop, state.keys.box.public, "test") }, token);
+  await api("/v1/devices/rename", { device: "laptop", to: "work" }, session());
+  const moved = email + "/work/desktop";
+  const pending = await action({ action: "inbox" });
+  assert.equal(pending.unchecked, 1);
+  assert.deepEqual(pending.messages, [{ thread, id: envelope.id, from: peer }]);
+  const read = { action: "read", thread, id: envelope.id } as const;
+  assert.deepEqual((await action(read)).untrustedMessage, content);
+  const connect = { action: "connect", thread, from: moved, approved: true } as const;
+  const other = newAgentKeys();
+  await assert.rejects(action(connect, "other", async (name, args) => name === "keys"
+    ? { requestId: args.requestId, address: moved, ...registration(other, moved) } : exchange(name, args)), /not the writer/);
+  assert.equal(state.ends[thread]!.peer, peer);
+  assert.equal(state.ends[thread]!.chat, "web1");
+  await api("/v1/agents/keys", registration(laptop, moved), token);
+  const inbox = await action({ action: "inbox" });
+  assert.equal(inbox.unchecked, 0);
+  assert.deepEqual(inbox.messages, [{ thread, id: envelope.id, from: moved }]);
+  assert.equal(state.ends[thread]!.peer, moved);
+  assert.deepEqual((await action(read)).untrustedMessage, content);
+  const reply = await action({ ...send, thread, to: moved });
+  const stored = await api("/v1/messages/" + reply.id, undefined, token);
+  assert.equal(stored.envelope.to, moved);
+  assert.equal(stored.envelope.re, envelope.id);
+  await api("/v1/agents/rename", { device: "work", agent: "desktop", to: "notebook" }, session());
+  const renamed = email + "/work/notebook";
+  await api("/v1/agents/keys", registration(laptop, renamed), token);
+  await action({ ...connect, from: renamed }, "other");
+  assert.deepEqual((await action({ action: "inbox" })).offers, [{ thread, from: renamed, count: 1 }]);
+  assert.deepEqual((await action(read, "other")).untrustedMessage, content);
+  assert.equal((await action({ action: "ack", thread, id: envelope.id, approved: true }, "other")).state, "read");
+});
+
 test("the web client and a standard client exchange sealed mail through the signed MCP tools", async (t) => {
   const { pair, api, wire, sql, exchange } = setup(t);
   const { action, state, laptop, peer, token } = await pair();

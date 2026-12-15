@@ -92,8 +92,10 @@ Approval follows [A-18](addresses.md). The existing link hash binds the account,
 Activation checks the approval, signed address and public keys in one transaction.
 The existing agent token hash holds a verifier. It cannot authorize a call on its own.
 The relay adds no tables or fields and keeps no OAuth grants.
-If someone renames a device or agent, the panel looks up its current address by agent ID.
+If someone renames the web device or agent, the panel looks up its current address by agent ID.
 It checks the public keys and signs the new address. The relay accepts this statement only for that agent’s current address and keys.
+If the other agent changes its address, the panel checks the signed address and both saved public keys before it updates the channel.
+Until then, the panel can read earlier messages with a valid signature under the saved address.
 
 The browser signs each setup and mail request with ML-DSA-65.
 The signature covers the operation, resource, account, agent, request ID, expiry and ordered input.

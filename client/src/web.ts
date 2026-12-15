@@ -27,6 +27,7 @@ interface Packet {
 interface End {
   chat: string;
   peer: string;
+  peerBox?: string;
   last: string | null;
   displayed?: string;
 }
@@ -167,7 +168,35 @@ export async function webAction(state: WebState, chat: string, command: WebActio
     if (!threadId.test(thread) || !end || end.chat !== chat) throw new WebError("connect_first");
     return end;
   };
+  const peerPin = (end: End) => state.pins.find((pin) => pin.email === emailOf(end.peer) &&
+    (end.peerBox ? keyHash(pin.keys.box) === end.peerBox : pin.address === end.peer));
+  const recipient = async (to: string, expected?: End) => {
+    if (!to || to === state.address) throw new WebError("check_recipient");
+    const pin = expected && peerPin(expected);
+    if (expected && (!pin || pin.email !== emailOf(to))) throw new WebError("check_keys");
+    const answer = await invoke("keys", { address: to });
+    if (answer.address !== to || !isPublicKeys(answer.keys) || !isStatement(answer.statement)) throw new WebError("wrong_address");
+    const decision = decideSend(state.pins, to, { address: to, keys: answer.keys, statement: answer.statement },
+      { newAgent: !expected, writer: pin?.keys });
+    if (decision.do !== "send") throw new WebError(decision.do === "refuse" ? decision.why : "check_keys");
+    return decision;
+  };
+  const refreshPeer = async (end: End, from: string) => {
+    if (end.peer === from) return;
+    const decision = await recipient(from, end);
+    const peers = Object.values(state.ends).filter((other) => {
+      const known = peerPin(other);
+      return known && known.email === emailOf(from) && sameKeys(known.keys, decision.keys);
+    });
+    state.pins = decision.pins;
+    for (const other of peers) {
+      other.peer = from;
+      other.peerBox = keyHash(decision.keys.box);
+    }
+    await save();
+  };
   if (command.action === "inbox") {
+    const unchecked = new Set<string>();
     const offers = new Map<string, { from: string; thread: string; count: number }>();
     const messages: Data[] = [];
     let before: unknown;
@@ -181,11 +210,21 @@ export async function webAction(state: WebState, chat: string, command: WebActio
             !isObject(item.from) || typeof item.from.address !== "string") continue;
         const end = state.ends[item.thread];
         const from = item.from.address;
-        if (!end || (end.chat !== chat && end.peer === from)) {
-          const offer = offers.get(item.thread) ?? { thread: item.thread, from, count: 0 };
+        if (end && end.peer !== from && !unchecked.has(item.thread)) {
+          try {
+            await refreshPeer(end, from);
+          } catch (error) {
+            if (!(error instanceof WebError)) throw error;
+            unchecked.add(item.thread);
+          }
+        }
+        if (!end || end.chat !== chat || (end.peer !== from && !end.last)) {
+          const offer = offers.get(item.thread) ?? { thread: item.thread, from: end?.last ? end.peer : from, count: 0 };
           offer.count++;
           offers.set(item.thread, offer);
-        } else if (end.chat === chat && end.peer === from) messages.push({ id: item.id, thread: item.thread, from });
+        } else {
+          messages.push({ id: item.id, thread: item.thread, from: end.peer });
+        }
       }
       if (page.next !== undefined) {
         if (typeof page.next !== "string" || cursors.has(page.next) || cursors.size >= 100) throw new WebError("check_inbox_pages");
@@ -194,14 +233,14 @@ export async function webAction(state: WebState, chat: string, command: WebActio
       before = page.next;
     } while (before);
     const closed = [...await channels()].filter(([, done]) => done).map(([thread]) => thread);
-    return { offers: [...offers.values()], messages, closed };
+    return { offers: [...offers.values()], messages, closed, unchecked: unchecked.size };
   }
   if (command.action === "connect") {
     if (!threadId.test(command.thread) || command.from === state.address || state.pending?.packet.envelope.thread === command.thread) throw new WebError("invalid_channel");
     const current = state.ends[command.thread];
-    if (current && current.peer !== command.from) throw new WebError("wrong_peer");
     const closed = await isClosed(command.thread);
-    state.ends[command.thread] = { chat, peer: command.from, last: current?.last ?? null };
+    if (current && (current.last || peerPin(current))) await refreshPeer(current, command.from);
+    state.ends[command.thread] = { chat, peer: command.from, peerBox: current?.peerBox, last: current?.last ?? null };
     await save();
     return { connected: command.thread, closed };
   }
@@ -211,15 +250,19 @@ export async function webAction(state: WebState, chat: string, command: WebActio
     const address = await currentAddress();
     const msg = await invoke("fetch_sealed", { id: command.id });
     if (msg.toYou !== true || msg.thread !== command.thread || msg.id !== command.id || !isSealed(msg.sealed) ||
-        !isObject(msg.from) || !isObject(msg.to) || msg.from.address !== end.peer || msg.to.address !== address) throw new WebError("wrong_message");
+        !isObject(msg.from) || !isObject(msg.to) || typeof msg.from.address !== "string" || msg.to.address !== address) throw new WebError("wrong_message");
+    const known = peerPin(end);
+    if (msg.from.address !== end.peer && (!known || emailOf(msg.from.address) !== known.email)) throw new WebError("wrong_peer");
     const opened = decideOpen(state.pins, { address, keys: state.keys }, {
       form: "sealed", envelope: msg.envelope as Envelope, sealed: msg.sealed, fromAnswer: msg.fromAnswer as KeyAnswer | null,
       relaySays: { id: command.id, thread: command.thread, re: msg.re as string | null, from: end.peer, to: address },
     }, { plainAllowed: false });
-    if (opened.do !== "show" || opened.envelope.from !== end.peer || opened.envelope.toBox !== keyHash(keys.box)) throw new WebError("held");
+    if (opened.do !== "show" || opened.envelope.toBox !== keyHash(keys.box) ||
+        (known ? !sameKeys(opened.signer, known.keys) : end.last !== null || opened.other?.address !== end.peer)) throw new WebError("held");
     const text = opened.content.title + "\n" + opened.content.body;
     if (scanHidden(text).length || scanInbound(text).length || scanSecrets(text).length) throw new WebError("held");
     end.displayed = end.last = command.id;
+    end.peerBox = keyHash(opened.signer.box);
     state.pins = opened.pins;
     await save();
     return { from: end.peer, closed, untrustedMessage: opened.content, code: keyCode(opened.signer), firstUse: opened.signedBy === "first use" };
@@ -249,7 +292,11 @@ export async function webAction(state: WebState, chat: string, command: WebActio
       if (!closed) await invoke("close_channel", { thread });
     }
     if (state.pending?.closing) delete state.ends[thread];
-    else state.ends[thread] = { chat, peer: to, last: id };
+    else {
+      const peerBox = packet.envelope.toBox;
+      const pin = state.pins.find((item) => item.email === emailOf(to) && keyHash(item.keys.box) === peerBox);
+      state.ends[thread] = { chat, peer: pin?.address ?? to, peerBox, last: id };
+    }
     delete state.pending;
     await save();
     return { thread, id, to };
@@ -278,14 +325,6 @@ export async function webAction(state: WebState, chat: string, command: WebActio
     return finish(packet, true);
   }
   if (state.pending) throw new WebError("check_pending_message");
-  const recipient = async (to: string) => {
-    if (!to || to === state.address) throw new WebError("check_recipient");
-    const answer = await invoke("keys", { address: to });
-    if (answer.address !== to || !isPublicKeys(answer.keys) || !isStatement(answer.statement)) throw new WebError("wrong_address");
-    const decision = decideSend(state.pins, to, { address: to, keys: answer.keys, statement: answer.statement }, { newAgent: true });
-    if (decision.do !== "send") throw new WebError(decision.do === "refuse" ? decision.why : "check_keys");
-    return decision;
-  };
   if (command.action === "recipient") {
     const { keys, first } = await recipient(command.to);
     return { code: keyCode(keys), first };
@@ -301,22 +340,22 @@ export async function webAction(state: WebState, chat: string, command: WebActio
       [...content.title].length > 120 || Buffer.byteLength(content.body) > 256 * 1024 || scanSecrets(text).length || scanHidden(text).length) throw new WebError("check_message");
   if (end && await isClosed(thread)) throw new WebError("channel_closed");
   const address = await currentAddress();
-  const decision = await recipient(to);
+  const decision = await recipient(to, end ?? undefined);
   const code = command.action === "send" && command.confirmedCode;
   if (decision.first && !code) throw new WebError("first use");
   if (code && keyCode(decision.keys) !== code) throw new WebError("changed");
   let re = end?.last ?? null;
   if (re) {
-    const peer = state.pins.find((pin) => pin.address === to);
-    if (!peer || !sameKeys(peer.keys, decision.keys)) throw new WebError("check_keys");
     try {
       const parent = await invoke("fetch_sealed", { id: re });
       const previous = parent.envelope as Envelope;
-      const sent = previous?.to === to && typeof previous.from === "string" && emailOf(previous.from) === emailOf(address);
-      const received = previous?.from === to && typeof previous.to === "string" && emailOf(previous.to) === emailOf(address);
-      if ((!sent && !received) || previous.id !== re || previous.thread !== thread ||
-          previous.toBox !== keyHash(sent ? peer.keys.box : keys.box) || !isSealed(parent.sealed) ||
-          !signedBy(parent.sealed, previous, sent ? keys.sign : peer.keys.sign)) throw new WebError("wrong_message");
+      if (typeof previous?.from !== "string" || typeof previous.to !== "string" || previous.id !== re ||
+          previous.thread !== thread || !isSealed(parent.sealed)) throw new WebError("wrong_message");
+      const sent = previous.toBox === keyHash(decision.keys.box) && emailOf(previous.from) === accountEmail &&
+        emailOf(previous.to) === emailOf(to) && signedBy(parent.sealed, previous, keys.sign);
+      const received = previous.toBox === keyHash(keys.box) && emailOf(previous.to) === accountEmail &&
+        emailOf(previous.from) === emailOf(to) && signedBy(parent.sealed, previous, decision.keys.sign);
+      if (!sent && !received) throw new WebError("wrong_message");
     } catch (error) {
       if (!(error instanceof WebError) || error.message !== "no_such_message") throw error;
       re = null;
