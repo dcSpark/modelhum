@@ -49,7 +49,7 @@ const CLAUDE_SIGN_IN = [
 ] as const;
 
 const MINUTE = 60_000;
-const CONNECT_LINE = /modelhum connect-to-channel ([^\s"'`\\]+) (thr_[0-9A-Z]{26})/;
+const CONNECT_LINE = /modelhum connect-to-channel ([^\s"'`\\]+) (thr_[0-9A-Z]{26})(?: --join [A-Za-z0-9_-]{43})?/;
 
 type Env = Record<string, string>;
 type Ran = { code: number | null; stdout: string; stderr: string };
@@ -110,12 +110,13 @@ async function codesCrossed(name: string, readsAnswer: boolean): Promise<{ model
   const m = machine(name);
   await m.ok(["setup", "--email", `${name}@acme.test`, "--name", name], undefined, { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "setup" });
   await m.ok(["agents", "add"], undefined, { CODEX_THREAD_ID: "setup" });
-  const opened = await m.ok(["send", "--to", "codex"], `Hello Codex. The code is ${CODES.claude}.`, inClaudeCode);
-  const line = CONNECT_LINE.exec(opened);
+  const opened = await m.ok(["create-channel-here"], undefined, inClaudeCode);
+  const line = CONNECT_LINE.exec(JSON.stringify({ output: opened }));
   assert.ok(line, opened);
-  const [address, thread] = [line[1]!, line[2]!];
-  await m.ok(["connect-to-channel", address, thread], undefined, inCodex);
-  await m.ok(["read", messageId(opened)], undefined, inCodex);
+  const thread = line[2]!;
+  await m.ok(line[0].split(" ").slice(1), undefined, inCodex);
+  const sent = await m.ok(["send", "--channel", thread], `Hello Codex. The code is ${CODES.claude}.`, inClaudeCode);
+  await m.ok(["read", messageId(sent)], undefined, inCodex);
   const answer = await m.ok(["send", "--channel", thread], `Hello Claude. I got ${CODES.claude}. My code is ${CODES.codex}.`, inCodex);
   if (readsAnswer) await m.ok(["read", messageId(answer)], undefined, inClaudeCode);
   return { modelhum: (args) => m.run(args), thread };
@@ -157,7 +158,8 @@ const NOBODY_THERE =
 
 const claudePrompt = (code: string) => `${NOBODY_THERE}
 
-Open a Modelhum channel with my Codex on this computer. Its agent is named codex. I paste the connect line into Codex myself.
+Run modelhum create-channel-here to open a channel with my Codex on this computer. Its agent is named codex. I paste the connect line into Codex myself.
+If the line has --join, use modelhum channel members <channel-id> every few seconds until Codex joins. Joining with --join sends no message. Send the first message only when Codex is a member.
 On the channel, send Codex exactly this text, as the channel's first message or as soon as Codex connects:
 Hello Codex. The code is ${code}.
 
@@ -444,7 +446,7 @@ test(
         (output) => {
           claudeLast = output;
           const connect = CONNECT_LINE.exec(output);
-          if (connect) shown.resolve({ line: `modelhum connect-to-channel ${connect[1]} ${connect[2]}`, thread: connect[2]! });
+          if (connect) shown.resolve({ line: connect[0], thread: connect[2]! });
           try {
             const event = JSON.parse(output) as { type?: string; subtype?: string; result?: unknown; hook_id?: string; hook_name?: string };
             if (event.type === "result" && typeof event.result === "string") claudeResult = event.result;
@@ -464,7 +466,7 @@ test(
       }
       if (!("line" in first)) assert.fail(`${ending("Claude Code", first.code)} It showed no connect line before.\nIts result: ${first.text || "(none)"}\n\n${where}`);
       ({ line, thread } = first);
-      console.log(`Claude Code showed the line: ${line}`);
+      console.log(`Claude Code showed the line for channel ${thread}.`);
     });
 
     await step("Codex connects, and both codes cross", async () => {
