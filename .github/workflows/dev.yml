@@ -79,7 +79,7 @@ jobs:
 
   pack:
     name: Pack the build
-    needs: build
+    needs: [version, build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -94,12 +94,15 @@ jobs:
           path: ${{ runner.temp }}/files
           pattern: modelhum-dev-*
           merge-multiple: true
-      - name: Add the skills, the plugin, the installers, and checksums
+      - name: Add the skills, plugins, installers and checksums
         env:
+          MODELHUM_FLAVOR: dev
+          VERSION: ${{ needs.version.outputs.version }}
           FILES: ${{ runner.temp }}/files
         run: |
           cp install.sh install.ps1 "$FILES/"
-          MODELHUM_FLAVOR=dev sh build-plugin.sh --release "$FILES"
+          sh build-plugin.sh --release "$FILES"
+          sh client/build-web-plugin.sh --release "$FILES" "$VERSION"
           cd "$FILES"
           sha256sum -- * > checksums.txt
           cat checksums.txt

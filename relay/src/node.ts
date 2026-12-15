@@ -105,7 +105,7 @@ export function serve(options: RelayOptions, files?: FileStore): { server: Serve
       if (req.method === "POST" && req.url === FILE_PATH) {
         request = requestOf(req, { body: uploadBody(req), duplex: "half", signal: gone.signal });
       } else {
-        const maxBytes = (req.url ?? "").startsWith("/v1/rooms") ? LIMITS.roomRequestBytes : LIMITS.requestBytes;
+        const maxBytes = req.url === "/mcp" ? LIMITS.mcpBytes : (req.url ?? "").startsWith("/v1/rooms") ? LIMITS.roomRequestBytes : LIMITS.requestBytes;
         const chunks: Buffer[] = [];
         let size = 0;
         for await (const chunk of req) {

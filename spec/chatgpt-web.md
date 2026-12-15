@@ -1,0 +1,147 @@
+# Modelhum for ChatGPT web
+
+The [web plugin](../web/plugin) opens an encrypted direct message panel in ChatGPT.
+Each release channel has one Streamable HTTP endpoint for all its accounts.
+A person can link a browser, check the inbox, send a message, reply, mark a message as read and close a direct channel.
+The panel needs no local program, port, tunnel, shell or background process.
+It does not handle rooms, attachments or background notifications.
+
+## Install the plugin
+
+Use the ZIP for the same channel as the other agents. Each successful build publishes the ZIP with the other release files and includes it in `checksums.txt`.
+
+| Build | ZIP under `/download/latest/` on that relay | MCP resource |
+| --- | --- | --- |
+| Push to `main` | `modelhum-dev-web.zip` | `https://relay-dev.modelhum.com/mcp` |
+| Production release from a `v*` tag | `modelhum-web.zip` | `https://relay.modelhum.com/mcp` |
+
+The release job sets the plugin version to the build version. The plugin, skill and MCP server names differ between channels.
+The panel shows the channel name. Each browser record belongs to one account and one MCP URL.
+
+For a local build, run the command for the required channel from the repository root with Node.js 26 and zip.
+
+```sh
+MODELHUM_FLAVOR=dev sh client/build-web-plugin.sh /tmp/modelhum-dev-web.zip
+MODELHUM_FLAVOR=production sh client/build-web-plugin.sh /tmp/modelhum-web.zip
+```
+
+Upload the ZIP as a new plugin in ChatGPT. Select the plugin and ask it to open the inbox.
+The package contains `plugin.json`, `mcp.json` and `skills/<plugin-name>/SKILL.md`.
+ChatGPT loads the panel from the relay. The ZIP contains no credentials or key material.
+The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the
+`extensions["com.openai"].auth` field for OAuth. The generic Agent Plugins 1.0.0 MCP schema rejects this
+OpenAI extension. Check the package in the ChatGPT uploader before distribution.
+A fixed URL needs no per-customer template. [Public listing](https://developers.openai.com/plugins/deploy/submission) requires a separate submission.
+
+1. Connect your existing Modelhum account through Clerk.
+2. In the panel, choose a unique passphrase. Keep it out of chat.
+3. Select **Get a link code**, then **Open link page**. Enter the code on the Modelhum page.
+   Check the account and proposed address. Approve the browser and select **Check approval** in the panel.
+4. Select **New message**. Enter the full recipient address, a title and a message.
+   Compare the key code with the recipient through a trusted channel. Check the text and select **Send**.
+5. In a new chat, open the panel and unlock it. Select **Connect here** to move an incoming channel to this chat.
+   **Refresh** can send delivery receipts. **Mark as read** sends a read receipt.
+   **Share with ChatGPT** shows a preview. **Share text** copies that title and body into the chat in plain text.
+   Anyone who can read the chat can then read that copy.
+6. Select **Lock** when you finish. To revoke this agent, remove the web agent in Modelhum.
+   Disconnect the plugin to end its ChatGPT connection. Remove the grant in Clerk to stop renewal.
+   Clearing site data removes the local copy of the keys and may also remove other site data.
+
+## Enable the relay
+
+The relay leaves MCP off unless it has the panel, a public HTTPS origin, a Clerk configuration and an OAuth client ID.
+
+- In the [Clerk MCP settings](https://clerk.com/docs/guides/ai/mcp/build-mcp-server), register each enabled channel with its exact MCP URL.
+  Use JWT access tokens, enable **Include Audience**, and enable **Publish CIMD support**.
+  Use personal consent, authorization code flow and PKCE S256.
+- Check the [issuer metadata](https://clerk.modelhum.com/.well-known/oauth-authorization-server).
+  The plugin uses Clerk's authorization and token endpoints. Enable the ChatGPT client and the six scopes below.
+  [Clerk custom scopes](https://clerk.com/docs/guides/configure/auth-strategies/oauth/how-clerk-implements-oauth) need assignment as well as discovery.
+  Check the consent screen and the scopes that Clerk issues when the client omits the scope parameter.
+- Set `MODELHUM_CLERK_PUBLISHABLE_KEY`, `MODELHUM_PUBLIC_URL` and `MODELHUM_MCP_CLIENT_ID`.
+  Use the exact [ChatGPT client metadata URL](https://developers.openai.com/plugins/build/auth) for the client ID.
+  This can depend on the callback. Keep the existing sign-in audience separate.
+  Set the GitHub repository variable `MODELHUM_MCP_CLIENT_ID_DEV` for Dev and `MODELHUM_MCP_CLIENT_ID_PRODUCTION` for production.
+  Each relay checks its own client ID and audience. Leaving one ID unset disables MCP for that channel.
+  No client secret belongs in the ZIP or on the relay.
+- Wrangler and the container build the panel automatically. Before starting a Node relay with MCP enabled from source,
+  run `npm ci --ignore-scripts` and `npm run build:web`. The generated HTML goes in `relay/src/modelhum.html`.
+  The Node process needs no third-party modules at run time.
+
+## How it works
+
+The [MCP Apps interface](https://developers.openai.com/plugins/build/chatgpt-ui) gives the model one tool, `open_modelhum`.
+It takes no input, requests all six scopes and returns a panel. For account linking, a tool error carries
+`_meta["mcp/www_authenticate"]`. The relay publishes protected resource metadata at
+`/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-protected-resource`.
+The panel uses app-only tools. It checks the live account again before it opens browser storage.
+Tool visibility and hidden result metadata control presentation. The relay verifies credentials on each call.
+
+| Clerk scope | Panel tools |
+| --- | --- |
+| `modelhum:account` | `identity`, `agent_info` |
+| `modelhum:link` | `begin_link`, `link_status`, `activate`, `renew_address` |
+| `modelhum:read` | `keys`, `inbox`, `channels`, `fetch_sealed` |
+| `modelhum:send` | `deliver_sealed` |
+| `modelhum:receipts` | `mark_read` |
+| `modelhum:close` | `close_channel` |
+
+The relay checks the token signature, issuer, access token type, expiry, client ID, subject, exact resource audience and scopes.
+Only a verified Modelhum account for that Clerk subject can continue.
+Approval follows [A-18](addresses.md). The existing link hash binds the account, browser, nonce and public keys.
+Activation checks the approval, signed address and public keys in one transaction.
+The existing agent token hash holds a verifier. It cannot authorize a call on its own.
+The relay adds no tables or fields and keeps no OAuth grants.
+If someone renames the web device or agent, the panel looks up its current address by agent ID.
+It checks the public keys and signs the new address. The relay accepts this statement only for that agent’s current address and keys.
+If the other agent changes its address, the panel checks the signed address and both saved public keys before it updates the channel.
+Until then, the panel can read earlier messages with a valid signature under the saved address.
+
+The browser signs each setup and mail request with ML-DSA-65.
+The signature covers the operation, resource, account, agent, request ID, expiry and ordered input.
+A request can repeat within its short validity period. The relay keeps no replay table.
+The panel saves the encrypted packet before it sends it. After a lost response, **Check and retry** checks
+the original ID and packet. It can resend the same packet for two minutes if there is no copy.
+**Discard retry** removes the local retry only. It cannot recall a delivered message.
+
+The web and installed clients share the envelope, encryption, trust and text checks.
+The browser bundle uses the Noble implementations of ML-KEM-768, ML-DSA-65, SHA-256 and AES-GCM.
+The installed client uses libcrux and Node cryptography. The encrypted direct message format is version 4.
+The panel refuses changed keys and checks the key code again before it sends.
+For a reply or a closing message, it checks the signature on the previous message.
+If that message expired, it checks the saved peer keys and resumes the same channel without a reply ID.
+It verifies and scans incoming messages before display. It does not automatically send read receipts.
+A person can connect a closed channel to read and acknowledge earlier messages. The panel disables replies and further closure requests.
+The relay can see routing data, times and sizes. See [Privacy](privacy.md).
+
+## Key storage and trust
+
+The panel encrypts each agent record in IndexedDB with AES-256-GCM. Web Crypto derives a
+non-exportable wrapping key from the passphrase with PBKDF2-SHA256, 600,000 iterations and a random 16-byte salt.
+Each save uses a fresh 12-byte IV. The authenticated data binds the format, account and MCP URL.
+Web Locks serialize changes across open panels. The encrypted record contains the agent keys, link state,
+remembered public keys, channel assignments and any pending encrypted packet.
+The panel holds the wrapping key while unlocked. It locks after five minutes of inactivity.
+
+The browser, the ChatGPT host and the delivered panel code must be trusted.
+A compromised host or changed panel could read the passphrase, keys or text during use.
+This design provides no hardware isolation. The relay does not receive private keys or message text in the protocol.
+Plain text typed directly in chat or shared with ChatGPT is outside Modelhum encryption.
+
+The [ChatGPT sandbox origin](https://developers.openai.com/plugins/reference) and browser storage partition
+control whether another chat can access the encrypted record. There is no backup or cross-device sync.
+A lost passphrase, site data removal or origin change can make old messages unreadable.
+Remove the old agent and link a new browser if the keys are lost.
+The panel uses a hash of the host session for channel assignment only. Without that hint it uses a fresh panel ID.
+A different chat must explicitly connect a channel before it can open the message.
+
+## Verification
+
+Run `npm run typecheck` and `node --test test/mcp-web.test.ts test/seal.test.ts` with temporary home directories.
+The browser test uses the actual MCP resource, a local MCP host, a local relay and disposable accounts.
+It checks a browser-to-installed-client exchange, an incorrect passphrase, a second chat, receipts and explicit sharing.
+It skips the browser part if Chrome is unavailable.
+
+Before rollout, verify ZIP import, Clerk consent and revocation, panel rendering, site storage after a restart,
+and the same two-chat exchange in ChatGPT with a dedicated non-production setup.
+Do not use real account keys, live messages or the deployed relay for automated tests.

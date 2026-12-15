@@ -16,8 +16,8 @@ export const clerkAt = (issuer: string): ClerkOptions => ({ ...clerk, issuer, fe
 
 export const b64 = (data: Buffer | string) => Buffer.from(data).toString("base64url");
 
-export function signedToken(claims: Record<string, unknown>, how: { key?: KeyObject; kid?: string; alg?: string } = {}): string {
-  const header = b64(JSON.stringify({ alg: how.alg ?? "RS256", kid: how.kid ?? "key-1", typ: "JWT" }));
+export function signedToken(claims: Record<string, unknown>, how: { key?: KeyObject; kid?: string; alg?: string; typ?: string } = {}): string {
+  const header = b64(JSON.stringify({ alg: how.alg ?? "RS256", kid: how.kid ?? "key-1", typ: how.typ ?? "JWT" }));
   const payload = b64(JSON.stringify(claims));
   const signature = createSign("RSA-SHA256").update(`${header}.${payload}`).sign(how.key ?? clerkKey.privateKey);
   return `${header}.${payload}.${b64(signature)}`;

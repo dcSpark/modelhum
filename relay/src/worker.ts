@@ -1,6 +1,7 @@
 import { DurableObject, type DurableObjectNamespace, type DurableObjectState, type HibernatableWebSocket, type R2Bucket } from "cloudflare:workers";
 import installScript from "../../install.sh";
 import windowsInstallScript from "../../install.ps1";
+import mcpUi from "./modelhum.html";
 import privacy from "../../legal/privacy-policy.md";
 import terms from "../../legal/terms-of-service.md";
 import { clerkFromPublishableKey } from "./clerk.ts";
@@ -50,6 +51,7 @@ interface Env extends SentryEnv {
   MODELHUM_INSTALL_COMMAND?: string;
   MODELHUM_CLERK_PUBLISHABLE_KEY?: string;
   MODELHUM_CLERK_AUDIENCE?: string;
+  MODELHUM_MCP_CLIENT_ID?: string;
   MODELHUM_CLERK_WEBHOOK_SECRET?: string;
   /** "on" for the relay that Shinkai Foundation runs, whose Terms of Service and Privacy Policy the documents in legal/ are. */
   MODELHUM_TERMS?: string;
@@ -148,6 +150,8 @@ class RelayObjectBase extends DurableObject<Env> implements DirectoryCalls {
           legal: env.MODELHUM_TERMS === "on" ? { terms, privacy } : undefined,
           version: set(env.MODELHUM_RELAY_VERSION),
           clerk: set(env.MODELHUM_CLERK_PUBLISHABLE_KEY) ? clerkFromPublishableKey(env.MODELHUM_CLERK_PUBLISHABLE_KEY!, set(env.MODELHUM_CLERK_AUDIENCE)) : undefined,
+          mcpUi,
+          mcpClientId: set(env.MODELHUM_MCP_CLIENT_ID),
           clerkWebhookSecret: set(env.MODELHUM_CLERK_WEBHOOK_SECRET),
         },
         mailboxObjects(env),

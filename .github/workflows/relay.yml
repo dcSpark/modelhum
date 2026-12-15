@@ -9,6 +9,11 @@ on:
   pull_request:
     paths:
       - relay/**
+      - web/**
+      - client/src/**
+      - test/mcp-web.test.ts
+      - package.json
+      - package-lock.json
       - test/client.test.ts
       - test/files.test.ts
       - test/harness.ts
@@ -23,6 +28,7 @@ on:
     paths:
       - relay/**
       - client/**
+      - web/**
       - test/**
       - install.sh
       - install.ps1

@@ -4,17 +4,13 @@
 //     ML-KEM-768, HKDF-SHA256, and AES-256-GCM (draft-ietf-hpke-pq). The draft has test values
 //     for this KEM with AES-128-GCM only, and the tests check the same code against those.
 //   - The signature is ML-DSA-65 (FIPS 204).
-//
-// ML-KEM and ML-DSA are for an attacker that can do what a quantum computer can do. They are
-// from libcrux, in pq.ts.
 
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
-import { kemDecapsulate, kemEncapsulate, kemPublic, newKemSeed, newSigSeed, PQ_BYTES, PqError, sigPublic, sigSign, sigVerify } from "./pq.ts";
+import {
+  b64, encrypt, hash, hmac, openCipher, randomBytes, raw,
+  kemDecapsulate, kemEncapsulate, kemPublic, newKemSeed, newSigSeed, PQ_BYTES, PqError, sigPublic, sigSign, sigVerify,
+} from "./primitives.ts";
 
 export class SealError extends Error {}
-
-const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
-const raw = (text: string) => Buffer.from(text, "base64url");
 
 /** One key pair in base64url: the public key, and the seed that the private key is made from. */
 export interface KeyPair {
@@ -61,7 +57,7 @@ export const isDigest = (value: unknown): value is string => isBytes(value, 32);
  */
 export type KeyHash = string;
 
-export const keyHash = (key: string): KeyHash => b64(createHash("sha256").update(raw(key)).digest());
+export const keyHash = (key: string): KeyHash => b64(hash(raw(key)));
 
 export const isPublicKeys = (value: unknown): value is PublicKeys => {
   const keys = value as Partial<PublicKeys> | null;
@@ -75,7 +71,7 @@ export const isPublicKeys = (value: unknown): value is PublicKeys => {
 const KEY_CODE_GROUPS = 10;
 
 export function keyCode(keys: PublicKeys): string {
-  const digest = createHash("sha256").update("modelhum key code v2\n").update(raw(keys.sign)).update(raw(keys.box)).digest();
+  const digest = hash(Buffer.concat([Buffer.from("modelhum key code v2\n"), raw(keys.sign), raw(keys.box)]));
   const groups: string[] = [];
   for (let i = 0; i < KEY_CODE_GROUPS; i++) groups.push(String(digest.readUInt16BE(i * 2) % 10000).padStart(4, "0"));
   return groups.join(" ");
@@ -99,8 +95,6 @@ const suiteOf = (aead: HpkeAead) => Buffer.concat([Buffer.from("HPKE"), u16(0x00
 const VERSION = Buffer.from("HPKE-v1");
 const NONE = Buffer.alloc(0);
 
-const hmac = (key: Uint8Array, data: Uint8Array) => createHmac("sha256", key).update(data).digest();
-
 const labeledExtract = (suite: Buffer, salt: Uint8Array, label: string, ikm: Uint8Array) =>
   hmac(salt.length === 0 ? Buffer.alloc(32) : salt, Buffer.concat([VERSION, suite, Buffer.from(label), ikm]));
 
@@ -122,19 +116,10 @@ function keySchedule(shared: Uint8Array, info: Uint8Array, aead: HpkeAead): { ke
   return { key: labeledExpand(suite, secret, "key", context, aead.keyBytes), nonce: labeledExpand(suite, secret, "base_nonce", context, 12) };
 }
 
-function encrypt(algorithm: "aes-128-gcm" | "aes-256-gcm", key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, plain: Uint8Array): Buffer {
-  const cipher = createCipheriv(algorithm, key, nonce);
-  cipher.setAAD(aad);
-  return Buffer.concat([cipher.update(plain), cipher.final(), cipher.getAuthTag()]);
-}
-
 function decrypt(algorithm: "aes-128-gcm" | "aes-256-gcm", key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, sealed: Uint8Array): Buffer {
   if (sealed.length < 16) throw new SealError("it is too short to be encrypted text");
-  const decipher = createDecipheriv(algorithm, key, nonce);
-  decipher.setAAD(aad);
-  decipher.setAuthTag(sealed.subarray(sealed.length - 16));
   try {
-    return Buffer.concat([decipher.update(sealed.subarray(0, sealed.length - 16)), decipher.final()]);
+    return openCipher(algorithm, key, nonce, aad, sealed);
   } catch {
     throw new SealError("it does not open with this key");
   }
@@ -272,7 +257,7 @@ function attachmentsOf(value: unknown): Attachment[] {
 }
 
 const FILE_INFO = Buffer.from("modelhum file v1");
-const fileDigest = (bytes: Buffer) => b64(createHash("sha256").update(bytes).digest());
+const fileDigest = (bytes: Buffer) => b64(hash(bytes));
 
 export function sealFile(bytes: Buffer) {
   const key = randomBytes(32);
