@@ -49,6 +49,7 @@ interface Env extends SentryEnv {
   MODELHUM_CLERK_PUBLISHABLE_KEY?: string;
   MODELHUM_CLERK_AUDIENCE?: string;
   MODELHUM_MCP_CLIENT_ID?: string;
+  MODELHUM_OPENAI_APPS_CHALLENGE?: string;
   MODELHUM_CLERK_WEBHOOK_SECRET?: string;
   /** "on" for the relay that Shinkai Foundation runs, whose Terms of Service and Privacy Policy the documents in legal/ are. */
   MODELHUM_TERMS?: string;
@@ -149,6 +150,7 @@ class RelayObjectBase extends DurableObject<Env> implements DirectoryCalls {
           clerk: set(env.MODELHUM_CLERK_PUBLISHABLE_KEY) ? clerkFromPublishableKey(env.MODELHUM_CLERK_PUBLISHABLE_KEY!, set(env.MODELHUM_CLERK_AUDIENCE)) : undefined,
           mcpUi,
           mcpClientId: set(env.MODELHUM_MCP_CLIENT_ID),
+          openaiAppsChallenge: set(env.MODELHUM_OPENAI_APPS_CHALLENGE),
           clerkWebhookSecret: set(env.MODELHUM_CLERK_WEBHOOK_SECRET),
         },
         mailboxObjects(env),

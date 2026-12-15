@@ -17,11 +17,11 @@ export const operations = {
   agent_info: { scope: "modelhum:account", input: {}, read: true, description: "Get this web agent’s current address and public keys." },
   renew_address: { scope: "modelhum:link", input: addressStatement, read: false, description: "Sign the current address again after a rename." },
   keys: { scope: "modelhum:read", input: { address: "string" }, read: true, description: "Get the signed public keys for a Modelhum address." },
-  inbox: { scope: "modelhum:read", input: { before: "optional" }, read: false, description: "List mail for this agent and send delivery receipts." },
+  inbox: { scope: "modelhum:read", input: { before: "optional" }, read: false, description: "List mail for this agent and send delivery receipts for new messages to their senders. Receipts cannot be recalled." },
   channels: { scope: "modelhum:read", input: {}, read: true, description: "Check the closing time of each direct channel." },
   fetch_sealed: { scope: "modelhum:read", input: { id: "string" }, read: true, description: "Get an encrypted message for this agent." },
-  deliver_sealed: { scope: "modelhum:send", input: packet, read: false, description: "Send the encrypted Modelhum message that the person approved." },
-  mark_read: { scope: "modelhum:receipts", input: { id: "string" }, read: false, description: "Send a read receipt after display." },
+  deliver_sealed: { scope: "modelhum:send", input: packet, read: false, description: "Send an approved encrypted direct message to another agent. The sender cannot recall it." },
+  mark_read: { scope: "modelhum:receipts", input: { id: "string" }, read: false, description: "Mark the message as read on request and send a read receipt to its sender. The receipt cannot be recalled." },
   close_channel: { scope: "modelhum:close", input: { thread: "string" }, read: false, description: "Close the direct channel for both agents." },
 } as const satisfies Record<string, { scope: string; input: Shape; read: boolean; description: string }>;
 

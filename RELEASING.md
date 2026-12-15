@@ -12,6 +12,8 @@ Each flavor's relay answers `/download/latest` with the tag that its key on R2 n
 Both workflows include a [ChatGPT web plugin](spec/chatgpt-web.md) in the release files and checksums.
 Dev builds `modelhum-dev-web.zip`. Production builds `modelhum-web.zip`.
 Each ZIP points to its own relay. The relay requires the matching Clerk OAuth configuration to open the inbox.
+The production workflow also saves a separate [OpenAI directory package](spec/chatgpt-submission.md)
+as a GitHub Actions artifact for 30 days. It does not submit or publish the plugin to OpenAI.
 
 ## Modelhum Dev: each push to main
 

@@ -11,6 +11,8 @@ const scopes = [...new Set(names.map((name) => operations[name].scope))];
 
 const privateTools = names.map((name) => {
   const { scope, description, read } = operations[name];
+  const sendsReceipt = name === "inbox" || name === "mark_read";
+  const affectsPeer = name === "deliver_sealed" || sendsReceipt || name === "close_channel";
   const securitySchemes = [{ type: "oauth2", scopes: [scope] }];
   return {
     name, description, inputSchema: toolSchema(name), securitySchemes,
@@ -18,7 +20,11 @@ const privateTools = names.map((name) => {
       securitySchemes, ui: { visibility: ["app"] },
       "openai/visibility": "private", "openai/widgetAccessible": true,
     },
-    annotations: { readOnlyHint: read, destructiveHint: name === "close_channel", openWorldHint: name === "deliver_sealed" },
+    annotations: {
+      readOnlyHint: read,
+      destructiveHint: affectsPeer,
+      openWorldHint: affectsPeer,
+    },
   };
 });
 

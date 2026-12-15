@@ -1891,6 +1891,12 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const { method } = request;
     const path = pathOf(url);
     if (method === "GET" && path === "/") return landing(request, url);
+    if (url.pathname === "/.well-known/openai-apps-challenge" && opts.openaiAppsChallenge &&
+        opts.flavor !== "dev" && (method === "GET" || method === "HEAD")) {
+      return new Response(method === "HEAD" ? null : opts.openaiAppsChallenge, {
+        headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+      });
+    }
     if (method === "GET" && path === "/healthz") return json(200, { ok: true, version });
     if (method === "GET" && path === "/install.sh") return installer(url, false);
     if (method === "GET" && path === "/install.ps1") return installer(url, true);

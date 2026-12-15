@@ -125,6 +125,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
+  directory-package:
+    name: Prepare the OpenAI directory ZIP
+    needs: release
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Build the production submission separately from the downloads
+        env:
+          MODELHUM_FLAVOR: production
+          MODELHUM_REVIEW_VIDEO_URL: ${{ vars.MODELHUM_REVIEW_VIDEO_URL }}
+        run: sh client/build-web-plugin.sh --submission submission "${TAG#v}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openai-directory-${{ env.TAG }}
+          path: submission/*-submission.zip
+          if-no-files-found: error
+          retention-days: 30
+
   # Before the release goes to R2, where installs and updates get it, the end-to-end tests run on
   # it: see e2e.yml.
   e2e:

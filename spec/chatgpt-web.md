@@ -6,7 +6,7 @@ A person can link a browser, check the inbox, send a message, reply, mark a mess
 The panel needs no local program, port, tunnel, shell or background process.
 It does not handle rooms, attachments or background notifications.
 
-## Install the plugin
+## Web packages and connections
 
 Use the ZIP for the same channel as the other agents. Each successful build publishes the ZIP with the other release files and includes it in `checksums.txt`.
 
@@ -25,13 +25,20 @@ MODELHUM_FLAVOR=dev sh client/build-web-plugin.sh /tmp/modelhum-dev-web.zip
 MODELHUM_FLAVOR=production sh client/build-web-plugin.sh /tmp/modelhum-web.zip
 ```
 
-Upload the ZIP as a new plugin in ChatGPT. Select the plugin and ask it to open the inbox.
 The package contains `plugin.json`, `mcp.json` and `skills/<plugin-name>/SKILL.md`.
 ChatGPT loads the panel from the relay. The ZIP contains no credentials or key material.
 The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the
 `extensions["com.openai"].auth` field for OAuth. The generic Agent Plugins 1.0.0 MCP schema rejects this
 OpenAI extension. Check the package in the ChatGPT uploader before distribution.
-A fixed URL needs no per-customer template. [Public listing](https://developers.openai.com/plugins/deploy/submission) requires a separate submission.
+A fixed URL needs no per-customer template. For the public directory, use the [submission package](chatgpt-submission.md).
+
+A [personal ZIP import](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt) copies the plugin.
+It does not give the recipient access to a private app. In a test on a second account, ChatGPT imported
+the skill but could not load the connector. A package marked **Desktop only** cannot open the web panel.
+For development, use an eligible account with a [custom MCP connection](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
+to the URL for that channel. After public release, select Modelhum in the directory.
+
+## Open the inbox
 
 1. Connect your existing Modelhum account through Clerk.
 2. In the panel, choose a unique passphrase. Keep it out of chat.

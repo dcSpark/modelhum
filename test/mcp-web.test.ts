@@ -139,6 +139,30 @@ test("Dev and production ship separate web archives and open their own inbox", {
   }
 });
 
+test("only the configured production relay serves the public OpenAI domain challenge", async (t) => {
+  const path = "/.well-known/openai-apps-challenge";
+  function service(flavor: "production" | "dev", openaiAppsChallenge?: string) {
+    const sql = sqliteSql(":memory:");
+    t.after(() => sql.close());
+    const relay = localRelay({ sql, flavor, openaiAppsChallenge });
+    return (method: string, suffix = "") => relay.handle(new Request(origin + path + suffix, { method }));
+  }
+  const proof = "sample-verification-value";
+  assert.equal((await service("production")("GET")).status, 404);
+  assert.equal((await service("dev", proof)("GET")).status, 404);
+  const request = service("production", proof);
+  const response = await request("GET");
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type")!, /^text\/plain/);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(await response.text(), proof);
+  const head = await request("HEAD");
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+  assert.equal((await request("GET", "/other")).status, 404);
+  assert.notEqual(await (await request("POST")).text(), proof);
+});
+
 test("the shared MCP URL advertises the configured Clerk issuer and tools only when enabled", async (t) => {
   const off = setup(t, false);
   assert.equal((await off.request("/.well-known/oauth-protected-resource/mcp")).status, 404);
@@ -167,6 +191,12 @@ test("the shared MCP URL advertises the configured Clerk issuer and tools only w
   for (const tool of list.result.tools) {
     assert.equal(tool.securitySchemes[0].type, "oauth2");
     assert.equal(tool.inputSchema.additionalProperties, false);
+    const changesPeer = ["deliver_sealed", "close_channel", "mark_read", "inbox"].includes(tool.name);
+    assert.deepEqual(tool.annotations, {
+      readOnlyHint: !changesPeer && !["begin_link", "activate", "renew_address"].includes(tool.name),
+      destructiveHint: changesPeer,
+      openWorldHint: changesPeer,
+    }, tool.name);
   }
 });
 
@@ -441,6 +471,40 @@ test("a saved channel follows a renamed peer only after checking its signed addr
   assert.equal((await action({ action: "ack", thread, id: envelope.id, approved: true }, "other")).state, "read");
 });
 
+test("a reviewer can exchange samples between two browser agents on one disposable account", async (t) => {
+  const { client, approve, wire } = setup(t);
+  async function link() {
+    const { action, code } = await client();
+    await approve(code);
+    const { address } = await action({ action: "activate", approved: true });
+    assert.equal(typeof address, "string");
+    return { action, address: String(address) };
+  }
+  const first = await link();
+  const second = await link();
+  assert.notEqual(first.address, second.address);
+  const confirmedCode = String((await first.action({ action: "recipient", to: second.address })).code);
+  assert.equal(confirmedCode, (await second.action({ action: "status" })).code);
+  const send = { action: "send", approved: true } as const;
+  const start = { title: "Checkpoint", body: "Ready for review" };
+  const sent = await first.action({ ...send, ...start, to: second.address, confirmedCode });
+  const thread = String(sent.thread);
+  const connect = { action: "connect", approved: true, thread } as const;
+  await second.action({ ...connect, from: first.address });
+  const read = { action: "read", thread } as const;
+  assert.deepEqual((await second.action({ ...read, id: String(sent.id) })).untrustedMessage, start);
+  const status = { title: "Status", body: "Review complete" };
+  const response = await second.action({ ...send, ...status, thread, to: first.address });
+  assert.deepEqual((await first.action({ action: "inbox" }, "other")).offers, [{ thread, from: second.address, count: 1 }]);
+  await first.action({ ...connect, from: second.address }, "other");
+  assert.deepEqual((await first.action({ ...read, id: String(response.id) }, "other")).untrustedMessage, status);
+  const reply = { title: "Result", body: "Confirmed" };
+  const result = await first.action({ ...send, ...reply, thread, to: second.address }, "other");
+  assert.equal(result.thread, thread);
+  assert.deepEqual((await second.action({ ...read, id: String(result.id) })).untrustedMessage, reply);
+  for (const sample of [start, status, reply]) assert.ok(!wire.join("").includes(sample.body));
+});
+
 test("the web client and a standard client exchange sealed mail through the signed MCP tools", async (t) => {
   const { pair, api, wire, sql, exchange } = setup(t);
   const { action, state, laptop, peer, token } = await pair();
@@ -620,6 +684,12 @@ test("the MCP app links, sends to an installed agent and opens its reply in anot
   await waitFor("Channel closed");
   assert.equal(await page.run(`Array.from(${doc}.querySelectorAll("button")).some(b => b.innerText === "Reply")`), false);
   await page.picture("web-read");
+  await press("Share with ChatGPT");
+  await waitFor("Share text");
+  await press("Inbox");
+  await press("Read message");
+  await waitFor(reply.body);
+  assert.deepEqual(await page.run("window.shares"), []);
   await press("Mark as read");
   await waitFor("Read receipt sent.");
   await press("Share with ChatGPT");
