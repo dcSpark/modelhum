@@ -15,6 +15,7 @@ on:
       - package.json
       - package-lock.json
       - test/client.test.ts
+      - test/files.test.ts
       - test/harness.ts
       - test/lying-relay.ts
       - install.sh

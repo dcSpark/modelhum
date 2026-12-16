@@ -579,7 +579,7 @@ test("limits: size and shape, and no daily cap on messages", async () => {
   const { call, pair } = start();
   const { ana } = await pair();
   const send = (message: Partial<Message>) => sendSealed(call, ana, { to: "bob@acme.test", body: "x", ...message });
-  for (const body of ["x".repeat(LIMITS.bodyBytes), "\n".repeat(LIMITS.bodyBytes), '"'.repeat(LIMITS.bodyBytes)]) {
+  for (const body of ["x".repeat(LIMITS.bodyBytes), "x" + "\n".repeat(LIMITS.bodyBytes - 1), '"'.repeat(LIMITS.bodyBytes)]) {
     assert.equal((await send({ title: "\u{1F600}".repeat(120), body })).status, 201);
   }
   const large = await send({ body: "x".repeat(LIMITS.sealedBytes) });

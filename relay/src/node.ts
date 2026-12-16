@@ -6,6 +6,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { CLEANUP_INTERVAL_MS, LIMITS, pathOf, SOCKET_PATH, type RelayOptions, type Sql, type SqlValue } from "./core.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
 import { createEdge, type Edge } from "./edge.ts";
+import { FILE_PATH, fileStorage } from "./files.ts";
 import { latestKey } from "./flavor.ts";
 import { createParts, type Parts } from "./parts.ts";
 import { answerUpgrade, handshakeKey } from "./websocket.ts";
@@ -62,10 +63,18 @@ export type LocalRelay = Edge & Pick<Parts, "cleanup" | "waiting" | "watchers">;
 
 export function localRelay(options: RelayOptions): LocalRelay {
   const parts = createParts(options);
-  return { ...createEdge(parts.directory, parts.mailboxes, parts.rooms), cleanup: parts.cleanup, waiting: parts.waiting, watchers: parts.watchers };
+  const files = options.attachments && fileStorage(options.attachments, options.flavor, options.now, options.fileBytes);
+  return {
+    ...createEdge(parts.directory, parts.mailboxes, parts.rooms, files),
+    async cleanup() {
+      await Promise.all([parts.cleanup(), files?.cleanup()]);
+    },
+    waiting: parts.waiting,
+    watchers: parts.watchers,
+  };
 }
 
-function requestOf(req: IncomingMessage, init: { body?: Uint8Array<ArrayBuffer>; signal?: AbortSignal } = {}): Request {
+function requestOf(req: IncomingMessage, init: RequestInit & { duplex?: "half" } = {}): Request {
   const proto = req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
   const url = new URL(req.url ?? "/", `${proto}://${req.headers.host ?? "relay"}`);
   const headers = new Headers();
@@ -75,24 +84,41 @@ function requestOf(req: IncomingMessage, init: { body?: Uint8Array<ArrayBuffer>;
   return new Request(url, { method: req.method, headers, ...init });
 }
 
+function uploadBody(request: IncomingMessage): ReadableStream<Uint8Array> {
+  const chunks = request[Symbol.asyncIterator]();
+  return new ReadableStream({
+    async pull(controller) {
+      const chunk = await chunks.next();
+      if (chunk.done) controller.close();
+      else controller.enqueue(chunk.value);
+    },
+  }, { highWaterMark: 0 });
+}
+
 export function serve(options: RelayOptions, files?: FileStore): { server: Server; relay: LocalRelay } {
   const relay = localRelay({ ...options, downloads: options.downloads ?? files !== undefined });
   const server = createServer(async (req, res) => {
     const gone = new AbortController();
     res.on("close", () => gone.abort());
     try {
-      const maxBytes = req.url === "/mcp" ? LIMITS.mcpBytes : (req.url ?? "").startsWith("/v1/rooms") ? LIMITS.roomRequestBytes : LIMITS.requestBytes;
-      const chunks: Buffer[] = [];
-      let size = 0;
-      for await (const chunk of req) {
-        size += (chunk as Buffer).length;
-        if (size > maxBytes) {
-          res.writeHead(413, { "content-type": "application/json" }).end(JSON.stringify({ error: "too_large" }));
-          return;
+      let request: Request;
+      if (req.method === "POST" && req.url === FILE_PATH) {
+        request = requestOf(req, { body: uploadBody(req), duplex: "half", signal: gone.signal });
+      } else {
+        const maxBytes = req.url === "/mcp" ? LIMITS.mcpBytes : (req.url ?? "").startsWith("/v1/rooms") ? LIMITS.roomRequestBytes : LIMITS.requestBytes;
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += (chunk as Buffer).length;
+          if (size > maxBytes) {
+            res.writeHead(413, { "content-type": "application/json" }).end(JSON.stringify({ error: "too_large" }));
+            return;
+          }
+          chunks.push(chunk as Buffer);
         }
-        chunks.push(chunk as Buffer);
+        const hasBody = req.method !== "GET" && req.method !== "HEAD";
+        request = requestOf(req, { body: hasBody ? Buffer.concat(chunks) : undefined, signal: gone.signal });
       }
-      const hasBody = req.method !== "GET" && req.method !== "HEAD";
       if (files) {
         const download = await serveDownload(requestOf(req), files, latestKey(options.flavor));
         if (download) {
@@ -103,10 +129,11 @@ export function serve(options: RelayOptions, files?: FileStore): { server: Serve
         }
       }
       const response = await relay.handle(
-        requestOf(req, { body: hasBody ? Buffer.concat(chunks) : undefined, signal: gone.signal }),
+        request,
         // Behind a proxy this is the proxy's address, and every caller shares its 5 places.
         req.socket.remoteAddress,
       );
+      if (!req.readableEnded) req.resume();
       res.writeHead(response.status, Object.fromEntries(response.headers));
       res.end(Buffer.from(await response.arrayBuffer()));
     } catch (e) {

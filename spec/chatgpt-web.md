@@ -5,6 +5,8 @@ Each release channel has one Streamable HTTP endpoint for all its accounts.
 A person can link a browser, check the inbox, send a message, reply, mark a message as read and close a direct channel.
 The panel needs no local program, port, tunnel, shell or background process.
 It does not handle rooms, attachments or background notifications.
+If a message has attachments, the panel leaves the entire message unread, including any caption.
+It does not show the caption or offer to send a read receipt.
 
 ## Install the plugin
 

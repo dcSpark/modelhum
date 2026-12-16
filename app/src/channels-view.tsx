@@ -664,7 +664,7 @@ function delivery(message: Message): string {
 
 function MessageEntry({ message, channel, grouped, title }: { message: Message; channel: ChannelItem; grouped: boolean; title: string }) {
   const [expanded, setExpanded] = useState(false);
-  const content = message.sessionNotice && "text" in message.content ? { title: "", text: message.sessionNotice } : message.content;
+  const content = message.sessionNotice && "text" in message.content ? { ...message.content, title: "", text: message.sessionNotice } : message.content;
   const sender = messageSender(message, channel);
   const side = channel.members.find(({ side }) => side.address === message.from.address)?.side;
   const preview = "text" in content ? messagePreview(content.text) : "";
@@ -709,6 +709,11 @@ function MessageEntry({ message, channel, grouped, title }: { message: Message; 
         {content.title && content.title !== title && <strong className="select">{content.title}</strong>}
         <div className="select as-written">{long && !expanded ? preview + "…" : content.text}</div>
         {long && <button className="link" onClick={() => setExpanded(!expanded)}>{expanded ? "Show less" : "Show more"}</button>}
+        {content.attachments?.map((file, index) => (
+          <div className="select small" key={index}>
+            Attachment {index + 1} · <bdi>{file.name}</bdi> · {file.bytes.toLocaleString()} bytes · Expires {new Date(file.expires).toLocaleString()}
+          </div>
+        ))}
       </>}
     </div>
   </article>;

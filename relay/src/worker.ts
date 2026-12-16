@@ -13,6 +13,7 @@ import {
 import { createDirectory, prepareDirectory } from "./directory.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
 import { createEdge, type Edge } from "./edge.ts";
+import { fileStorage, type AttachmentBucket } from "./files.ts";
 import { latestKey, parseFlavor } from "./flavor.ts";
 import { createMailboxes, type MailboxStore } from "./mailbox.ts";
 import { eachMovedOnce, moveMailbox, movedFirst, moveSome, storedMailboxes, type MoveCursor, type StoredMailboxes, type StoredRows } from "./move.ts";
@@ -41,6 +42,8 @@ interface Env extends SentryEnv {
   MAILBOX: DurableObjectNamespace<MailboxCalls>;
   ROOM: DurableObjectNamespace<RoomCalls>;
   DOWNLOADS?: R2Bucket;
+  ATTACHMENTS?: AttachmentBucket;
+  MODELHUM_FILE_BYTES?: string;
   MODELHUM_JOIN_CODE?: string;
   MODELHUM_PUBLIC_URL?: string;
   /** The address of the web site, such as https://modelhum.com. See siteUrl in RelayOptions, and browserToSite. */
@@ -412,11 +415,15 @@ function bucketStore(bucket: R2Bucket): FileStore {
   };
 }
 
+const privateFiles = (env: Env) => env.ATTACHMENTS && fileStorage(
+  env.ATTACHMENTS, parseFlavor(set(env.MODELHUM_FLAVOR)), Date.now, Number(set(env.MODELHUM_FILE_BYTES) ?? LIMITS.fileBytes),
+);
+
 let edge: Edge | undefined;
 const edgeOf = (env: Env): Edge => {
   if (!edge) {
     const directory: Directory = { whose: (tokenHash) => directoryOf(env).whose(tokenHash), handle: (request) => directoryOf(env).fetch(request) };
-    edge = createEdge(directory, mailboxObjects(env), roomObjects(env));
+    edge = createEdge(directory, mailboxObjects(env), roomObjects(env), privateFiles(env));
   }
   return edge;
 };
@@ -431,7 +438,7 @@ async function refusedSocket(response: Response): Promise<Response> {
 
 export default withSentry({
   async scheduled(_event: unknown, env: Env): Promise<void> {
-    await directoryOf(env).cleanup();
+    await Promise.all([directoryOf(env).cleanup(), privateFiles(env)?.cleanup()]);
   },
   async fetch(request: Request, env: Env): Promise<Response> {
     const toSite = browserToSite(request, set(env.MODELHUM_SITE_URL));

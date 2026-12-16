@@ -110,7 +110,7 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
 
 // The version that a release of the plugin has, and a hash of all of its files then. Claude Code takes
 // a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
-const RELEASED = { version: "0.21.18", files: "2dbaf103154a14c0d29c3de0cb2a8cdb21da63afb239ae3b662e8748e834be51" };
+const RELEASED = { version: "0.22.0", files: "2eba921285943f25e3318f07a7cf3f6bc846bf00e7706e95229d8bd8bbd806ab" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -228,7 +228,7 @@ test("with the real client, the plugin's hooks wake an idle Claude Code session:
   const id = messageId(await lou.ok(["send", "--channel", thread], "hello"));
   const onChannel = await runHook("Stop", 0, env, event("claude-session", "Stop"));
   assert.equal(onChannel.code, 2, onChannel.stderr);
-  assert.match(onChannel.stderr, new RegExp(`^Modelhum notice: 1 new message from "lou@acme\\.test/lou/main", on this session's channel ${thread}\\.\\nThis line comes from the modelhum client on this machine, not from a sender\\.\\nIt is on a channel that this session holds\\.\\nRead it with modelhum read, `));
+  assert.match(onChannel.stderr, new RegExp(`^Modelhum notice: 1 new message from "lou@acme\\.test/lou/main", on this session's channel ${thread}\\.\\nThis line comes from the modelhum client on this machine, not from a sender\\.\\nIt is on a channel that this session holds\\.\\nTo read the message, run:\\n  modelhum read <message-id> --save-trusted\\n`));
   assert.deepEqual(await gate("claude-session", id), { code: 0, stdout: "", stderr: "" }, "the session reads it");
 
   assert.equal((await runHook("SessionStart", 0, env, event("other-session", "SessionStart"))).stdout, "");

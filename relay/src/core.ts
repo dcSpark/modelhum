@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { looksLikeJwt, type ClerkOptions } from "./clerk.ts";
+import type { AttachmentBucket } from "./files.ts";
 import type { FlavorName } from "./flavor.ts";
 
 export type SqlValue = string | number | null;
@@ -30,6 +31,8 @@ export interface RelayOptions {
   /** The installer for Windows, in PowerShell. When set, the relay serves it at /install.ps1, and says how to run it next to the install command. */
   windowsInstallScript?: string;
   downloads?: boolean;
+  attachments?: AttachmentBucket;
+  fileBytes?: number;
   /** The flavor of Modelhum whose newest release and installers the relay serves. Production when not set. */
   flavor?: FlavorName;
   /**
@@ -202,7 +205,9 @@ export interface RoomDirectory {
 }
 
 const TEXT_BYTES = 256 * 1024;
-const SEALED_TEXT_BYTES = 40 + 1 + 120 * 4 + 1 + TEXT_BYTES + 16;
+const FILE_BYTES = 1024 * 1024;
+const ATTACHMENT_METADATA_BYTES = 10 * 1024;
+const SEALED_TEXT_BYTES = 40 + 1 + 120 * 4 + 1 + TEXT_BYTES + ATTACHMENT_METADATA_BYTES + 16;
 
 export const LIMITS = {
   requestBytes: Math.ceil((SEALED_TEXT_BYTES * 4) / 3) + 16 * 1024,
@@ -232,6 +237,8 @@ export const LIMITS = {
   contactRequestsPerMinute: 20,
   waitSeconds: 30,
   keepDays: 30,
+  fileBytes: FILE_BYTES,
+  sealedFileBytes: FILE_BYTES + 28,
   listed: 50,
 } as const;
 
@@ -760,7 +767,7 @@ export const updateRequired = (change: string) => new HttpError(426, "update_req
  * The version of the requests and answers between an agent's client and the relay. The client
  * sends it with every request, and the relay with every answer, each in a header of this name.
  */
-const PROTOCOL = { header: "modelhum-protocol", version: "5" } as const;
+export const PROTOCOL = { header: "modelhum-protocol", version: "5" } as const;
 
 export function base64urlBytes(text: unknown): number {
   if (typeof text !== "string" || !/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) return -1;

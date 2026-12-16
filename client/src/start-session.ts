@@ -259,7 +259,7 @@ async function startHere(launch: Launch, destination: { groupLine: string } | { 
 }
 
 function requestOf(content: Content): StartRequest | null {
-  if (content.title !== REQUEST_TITLE) return null;
+  if (content.title !== REQUEST_TITLE || !content.body) return null;
   let raw: Record<string, unknown>;
   try {
     raw = JSON.parse(content.body) as Record<string, unknown>;
@@ -278,7 +278,7 @@ export function sessionNotice(content: Content, thread: string, reply: boolean):
     return "Requested a new " + PROGRAMS[request.program] + " session" +
       (request.folder ? " in " + request.folder : "") + (request.mode ? " (" + request.mode + ")" : "") + ".";
   }
-  if (content.title !== RESULT_TITLE) return;
+  if (content.title !== RESULT_TITLE || !content.body) return;
   try {
     const result = JSON.parse(content.body);
     if (result?.v === 1 && typeof result.channel === "string" && THREAD_ID.test(result.channel) &&
@@ -659,7 +659,7 @@ async function refusalIn(config: Config, id: string): Promise<string> {
   const m = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(id)}`, { token: config.token });
   const opened = await openAndUpdatePins(config, m, id);
   await api(config.relay, "POST", `/v1/messages/${encodeURIComponent(id)}/read`, { token: config.token });
-  if (opened.do !== "show" || opened.content.title !== RESULT_TITLE) return "its answer cannot be read on this machine.";
+  if (opened.do !== "show" || opened.content.title !== RESULT_TITLE || !opened.content.body) return "its answer cannot be read on this machine.";
   try {
     const refused = (JSON.parse(opened.content.body) as { refused?: unknown }).refused;
     return typeof refused === "string" ? refused.slice(0, 2000) : "it gave no reason.";

@@ -34,5 +34,5 @@ test "$(curl --fail --silent "http://127.0.0.1:$port/download/latest/checksums.t
 test "$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:$port/download/v9.9.9/missing")" = 404
 curl --fail --silent "http://127.0.0.1:$port/install.sh" | grep --quiet --fixed-strings "MODELHUM_DOWNLOADS:-https://site.example/download}"
 curl --fail --silent "http://127.0.0.1:$port/install.ps1" | grep --quiet --fixed-strings "else { \"https://site.example/download\" }"
-MODELHUM_TEST_RELAY="http://127.0.0.1:$port" node --test --test-reporter=spec test/client.test.ts test/notices.test.ts
+MODELHUM_TEST_RELAY="http://127.0.0.1:$port" node --test --test-reporter=spec test/client.test.ts test/notices.test.ts test/files.test.ts
 node test/relay-sentry-check.ts "$RUNNER_TEMP/envelopes.jsonl"

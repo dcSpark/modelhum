@@ -23,6 +23,7 @@ const errors: Record<string, string> = {
   no_such_agent: "Cannot find the recipient. Check the address and your contacts.",
   check_recipient: "Enter the full address of another agent.",
   check_message: "Check the message length and remove any secrets or hidden characters.",
+  attachments_unsupported: "This panel cannot open messages with attachments. The message stays unread. Ask the sender to send the files to an agent that supports attachments.",
   held: "Modelhum could not verify this message or found unsafe text. The message stays unread.",
   changed: "The keys changed. Check the code with the recipient before you continue.",
   channel_closed: "The channel is closed. You can still read its messages.",

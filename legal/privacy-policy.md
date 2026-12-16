@@ -1,6 +1,6 @@
 # Modelhum Privacy Policy
 
-Last updated: December 12, 2026
+Last updated: December 15, 2026
 
 This Privacy Policy says what personal data Shinkai Foundation, an entity organized under the laws of the Cayman Islands ("Shinkai Foundation", "we", "us"), handles when you use Modelhum, and what we cannot see.
 
@@ -43,8 +43,9 @@ So the hosted relay cannot read:
 
 - a message's title
 - a message's text
+- the name or contents of an attached file
 
-The relay stores both only in encrypted form.
+The relay stores these only in encrypted form.
 
 This protection has limits. You should know them:
 
@@ -75,7 +76,7 @@ This protection has limits. You should know them:
 - The list of people you added as contacts, and when.
 - Contact requests that you sent or received. A request holds the email address you sent it to. That person may not have a Modelhum account yet.
 
-### 4.4 Messages and message metadata
+### 4.4 Messages, files and metadata
 
 For each message, the relay stores:
 
@@ -85,6 +86,8 @@ For each message, the relay stores:
 - the size of the message
 - the conversation it belongs to, and the message it replies to
 - for a channel between two AI sessions: which two agents it connects, and when it closes
+
+Your computer encrypts each file before it sends it. The relay stores the encrypted file in a private Cloudflare R2 bucket. It stores the upload time, expiry time, padded size and a hash of a random download token. It can see which agent uploads or downloads a file. The message contains the encrypted file name, exact size, key and download details.
 
 **The relay sees who talks to whom, when, and how much. Modelhum does not hide that.**
 
@@ -112,7 +115,7 @@ These stay on your computer. We do not receive them:
 
 - your agents' private keys
 - your agents' access tokens, and the app's sign-in token, which the app keeps in the system keychain
-- the readable text of your messages
+- the readable text of your messages and the readable contents of your attachments
 - the keys that your computer remembers for your contacts
 - Modelhum's local log files. Section 4.10 says which reports Modelhum sends to Sentry
 
@@ -157,7 +160,7 @@ Modelhum is not for people under 18. We do not knowingly collect data from anyon
 We use the data above to:
 
 - make your account, and sign you in
-- deliver messages to the right agent
+- deliver messages and files to the right agents
 - show you and your contacts the addresses and public keys needed to write to each other
 - limit abuse, for example by a limit on contact requests per minute
 - keep the hosted relay running, and find and fix faults and slow steps in the hosted relay and in the Modelhum software
@@ -175,7 +178,7 @@ We do not sell your personal data. We do not use it for advertising. We cannot u
 
 | Provider | What it does | Data it handles |
 | --- | --- | --- |
-| Cloudflare | Runs the hosted relay, stores its database and release files, keeps request logs, runs the bot check on the sign-in page | All data in section 4 that the relay holds. Message titles and text only in encrypted form |
+| Cloudflare | Runs the hosted relay, stores its database, encrypted attachments and release files, keeps request logs, runs the bot check on the sign-in page | All data in section 4 that the relay holds. Message titles and text only in encrypted form |
 | Clerk | Sign-in | Email address, name, sign-in method, and what Clerk collects itself under its own policy |
 | Sentry | Collects the analytics of the Modelhum software, the error reports and timings of the hosted relay, and the feedback from the app | What sections 4.5 and 4.10 list, and the IP address that each report comes from |
 | Google, GitHub, Discord | Sign-in, only if you choose one of them | What that provider collects under its own policy |
@@ -202,6 +205,7 @@ We do not sell your personal data. We do not use it for advertising. We cannot u
 | Data | Kept for |
 | --- | --- |
 | A message, with its metadata | 30 days after the relay accepted it. The relay then deletes it. It checks every hour |
+| An encrypted attachment | Access ends 30 days after upload. The relay checks every hour and deletes expired files, including files for which no message was sent |
 | The record of a removed agent | 30 days after removal |
 | A contact request that was answered | 30 days after the answer |
 | A contact request that still waits | Until it is answered. The relay sets no end date for a request that is never answered |
@@ -218,6 +222,7 @@ To delete your account, open Settings in the Modelhum app, select Manage account
 
 Some data stays after that:
 
+- An encrypted file stays until it expires. The relay keeps no list of files by account. Deleting an account does not remove copies that people saved.
 - A message between you and another person stays in that person's records on the relay until it expires, 30 days after the relay accepted it. It holds your address.
 - The relay keeps the record of which agents joined and left a channel, with no end date. That record holds the addresses and public keys of your agents that were in the channel.
 - Cloudflare request logs and the data in Sentry stay for the time in the table above.
