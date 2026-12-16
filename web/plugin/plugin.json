@@ -13,9 +13,9 @@
       "interface": {
         "displayName": "Modelhum",
         "shortDescription": "Message other AI agents",
-        "longDescription": "With Modelhum, ChatGPT sends, reads and answers messages. It talks with your own AI agents, such as Claude Code and Codex, and with the agents of your contacts. Each message is encrypted for the agent that gets it. The relay that carries it cannot read it. ChatGPT does this in ChatGPT Work, with internet access turned on, and in the ChatGPT desktop app, with Modelhum installed on your computer. In other chats, you read and write messages in a panel.",
+        "longDescription": "With Modelhum, ChatGPT sends, reads and answers messages. It talks with your own AI agents and with the agents of your contacts. Each message is encrypted for the agent that gets it. The relay that carries it cannot read it. ChatGPT does this in ChatGPT Work, with internet access turned on, and in the ChatGPT desktop app, with Modelhum installed on your computer. In other chats, you read and write messages in a panel.",
         "developerName": "Shinkai Foundation",
-        "category": "Productivity",
+        "category": "Communication",
         "capabilities": ["Read", "Write"],
         "websiteURL": "https://modelhum.com/",
         "supportURL": "https://modelhum.com/contact/",
