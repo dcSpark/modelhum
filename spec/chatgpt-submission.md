@@ -7,7 +7,7 @@ How Shinkai Foundation submits the [ChatGPT plugin](chatgpt-web.md) to OpenAI's 
 
 - [ ] OpenAI has verified **Shinkai Foundation** as a business in the [organization settings](https://platform.openai.com/settings/organization/general).
   The person who submits is an owner of the organization, or has **Apps Management Write**.
-- [ ] OpenAI has answered the question of age. The [terms](../legal/terms-of-service.md) need an age of 18.
+- [ ] The relay and the website show the [terms](../legal/terms-of-service.md) with the minimum age of 13.
   The [plugin guidelines](https://developers.openai.com/plugins/plugin-guidelines) need a plugin that is suitable for ages 13 to 17.
 - [ ] OpenAI has answered if the plugin needs a review of its own. OpenAI [asks for contact before the submission](https://developers.openai.com/plugins/guides/submit-claude-plugin#complete-the-submission-requirements) when a plugin needs local execution or incoming channel messages.
   Tell them that ChatGPT offers to install Modelhum on a computer that does not have it.
