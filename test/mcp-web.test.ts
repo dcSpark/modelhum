@@ -114,7 +114,7 @@ test("Dev and production ship separate web archives and open their own inbox", {
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const script = fileURLToPath(new URL("../client/build-web-plugin.sh", import.meta.url));
   for (const flavor of ["dev", "production"] as const) {
-    const { app, command, relay } = flavorNamed(flavor);
+    const { app, command, icons } = flavorNamed(flavor);
     const version = flavor === "dev" ? "1.2.0-dev.99" : "1.2.0";
     execFileSync("sh", [script, "--release", folder, version], { env: { ...process.env, MODELHUM_FLAVOR: flavor } });
     const name = command + "-web";
@@ -124,12 +124,19 @@ test("Dev and production ship separate web archives and open their own inbox", {
     assert.equal(manifest.name, name);
     assert.equal(manifest.version, version);
     assert.ok(manifest.description.includes(app));
-    const { mcpServers } = JSON.parse(read("mcp.json"));
-    assert.deepEqual(Object.keys(mcpServers), [command]);
-    assert.equal(mcpServers[command].url, relay + "/mcp");
-    assert.equal(mcpServers[command].extensions["com.openai"].auth.type, "oauth");
+    const listing = manifest.extensions["com.openai"].interface;
+    assert.equal(listing.displayName, app);
+    const image = (path: string) => execFileSync("unzip", ["-p", archive, path.replace("./", "")]);
+    assert.ok(image(listing.logo).equals(readFileSync(new URL(`../app/src-tauri/${icons}/128x128@2x.png`, import.meta.url))));
+    assert.ok(image(listing.composerIcon).equals(readFileSync(new URL(`../app/src-tauri/${icons}/64x64.png`, import.meta.url))));
+    const files = execFileSync("unzip", ["-Z1", archive], { encoding: "utf8" });
+    assert.doesNotMatch(files, /mcp\.json/, "ChatGPT marks an imported plugin with an MCP server as Desktop only");
     const skill = read("skills/" + name + "/SKILL.md");
     assert.ok(skill.includes("name: " + name + "\n") && skill.includes(app));
+    const starter = read("skills/" + name + "/scripts/modelhum.sh");
+    const { home, installFrom } = flavorNamed(flavor);
+    for (const line of ["MODELHUM_HOME=/workspace/" + home + " ", installFrom + "/install.sh ", "/bin/" + command + '"', "Installed " + app + "."]) assert.ok(starter.includes(line), line);
+    assert.ok(skill.includes("`/workspace/" + home + "/SKILL.md`") && skill.includes("`" + command + " status`"));
     const { api, session, call, access, rpc } = setup(t, true, flavor);
     await api("/v1/person", {}, session());
     const [open] = (await (await rpc("tools/list", {})).json()).result.tools;

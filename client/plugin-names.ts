@@ -29,7 +29,7 @@ const NAMES: [find: string, name: string][] = [
 ];
 const pattern = new RegExp(NAMES.map(([find], at) => `(?<n${at}>${find})`).join("|"), "gm");
 
-const renamed = (text: string) =>
+export const renamed = (text: string) =>
   text.replace(pattern, (...match) => {
     const groups = match.at(-1) as Record<string, string | undefined>;
     return NAMES[NAMES.findIndex((_, at) => groups[`n${at}`] !== undefined)]![1];
@@ -62,10 +62,12 @@ function skills(folder: string): void {
   }
 }
 
-const [first, second, ...extra] = process.argv.slice(2);
-if (first === "--skills" && second !== undefined && extra.length === 0) skills(second);
-else if (first !== undefined && !first.startsWith("-") && second === undefined) plugin(first);
-else {
-  process.stderr.write("usage: node client/plugin-names.ts <folder> | --skills <folder>\n");
-  process.exit(1);
+if (import.meta.main) {
+  const [first, second, ...extra] = process.argv.slice(2);
+  if (first === "--skills" && second !== undefined && extra.length === 0) skills(second);
+  else if (first !== undefined && !first.startsWith("-") && second === undefined) plugin(first);
+  else {
+    process.stderr.write("usage: node client/plugin-names.ts <folder> | --skills <folder>\n");
+    process.exit(1);
+  }
 }

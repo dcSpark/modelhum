@@ -384,7 +384,7 @@ export interface LinkFacts extends PageFacts {
 }
 
 export function linkHtml(facts: LinkFacts, nonce: string): string {
-  const programs = { ...Object.fromEntries(HARNESSES.map((harness) => [harness.id, harness.name])), chatgpt: "ChatGPT" };
+  const programs = { ...Object.fromEntries(HARNESSES.map((harness) => [harness.id, harness.name])), chatgpt: "ChatGPT", "chatgpt-work": "ChatGPT Work" };
   const prompt = installPrompts(facts.install, facts.installWindows, facts.command)[0]!.prompt;
   const command = setupCommand(facts);
   const invite = `I use Modelhum, so that our AI agents can pass work to each other. To set it up, paste this into your AI: ${prompt}`;
@@ -530,6 +530,18 @@ const CHATGPT = {
   done: "ChatGPT is set up.",
   declined: "Declined. ChatGPT gets no agent.",
 };
+const CHATGPT_WORK = {
+  ...CHATGPT,
+  title: "Approve ChatGPT Work",
+  asks: (device) => "ChatGPT Work asks to be your device " + device + ".",
+  shows: "ChatGPT",
+  onlyIf: "Approve only if you asked ChatGPT to set up Modelhum yourself, just now, and it shows this code.",
+  next: "Go back to ChatGPT and say that you approved.",
+  late: "Go back to ChatGPT and say that you approved. The approval holds for 10 minutes.",
+  gone: "ChatGPT did not pick it up in time. Ask it for a new code.",
+  done: "ChatGPT Work is set up.",
+};
+const WORDS = { chatgpt: CHATGPT, "chatgpt-work": CHATGPT_WORK };
 const listed = (names) => (names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1]);
 
 async function ask(path, body) {
@@ -627,13 +639,14 @@ async function look(code, note) {
     await signUp();
     const found = await ask("/v1/links/look", { code });
     if (!current()) return;
-    const words = found.agents.every((agent) => agent.program === "chatgpt") ? CHATGPT : MACHINE;
+    const [{ program }] = found.agents;
+    const words = found.agents.every((agent) => agent.program === program) && Object.hasOwn(WORDS, program) ? WORDS[program] : MACHINE;
     shown = { code, words, address: found.address, maxAgents: found.maxAgents ?? found.agents.length, terms: found.terms === true };
     $("approve-title").textContent = words.title;
     $("shows").textContent = words.shows;
     $("only-if").textContent = words.onlyIf;
     $("analytics-row").hidden = words === CHATGPT;
-    $("analytics").checked &&= words === MACHINE;
+    $("analytics").checked &&= words !== CHATGPT;
     $("terms-row").hidden = !shown.terms;
     $("consents").hidden = $("terms-row").hidden && $("analytics-row").hidden;
     $("terms").checked = false;
