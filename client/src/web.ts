@@ -5,7 +5,7 @@ import {
   type AgentKeys, type Envelope, type Sealed,
 } from "./seal.ts";
 import { decideOpen, decideSend, emailOf, sameKeys, type KeyAnswer, type Pins } from "./trust.ts";
-import { scanHidden, scanInbound, scanSecrets } from "./scan.ts";
+import { INVISIBLE, scanHidden, scanInbound, scanSecrets } from "./scan.ts";
 
 type Data = Record<string, unknown>;
 export type Exchange = (name: Operation, args: Data) => Promise<Data>;
@@ -51,6 +51,17 @@ export function newWebState(account: string, resource: string): WebState {
 
 export class WebError extends Error {}
 
+/** A message with a valid signature that matches scan rules. Only the person can have it shown. */
+export class HeldError extends WebError {
+  readonly from: string;
+  readonly rules: string[];
+  constructor(from: string, rules: string[]) {
+    super("held");
+    this.from = from;
+    this.rules = rules;
+  }
+}
+
 export function signedRequest(state: WebState, name: SignedOperation, input: Data, now = Date.now()) {
   const agent = isSetup(name) ? state.machine : state.agent;
   if (!agent) throw new WebError("setup_required");
@@ -65,7 +76,7 @@ export type WebAction =
   | { action: "recipient"; to: string }
   | { action: "discard"; id: string; approved: true }
   | { action: "connect"; thread: string; from: string; approved: true }
-  | { action: "read"; thread: string; id: string }
+  | { action: "read"; thread: string; id: string; release?: true }
   | { action: "ack"; thread: string; id: string; approved: true }
   | { action: "send"; thread?: string; to: string; title: string; body: string; approved: true; confirmedCode?: string }
   | { action: "close"; thread: string; approved: true };
@@ -76,7 +87,7 @@ export function isWebAction(value: unknown): value is WebAction {
   const message = thread && typeof value.id === "string" && messageId.test(value.id);
   if (value.action === "inbox" || value.action === "status") return true;
   if (value.action === "recipient") return typeof value.to === "string";
-  if (value.action === "read") return message;
+  if (value.action === "read") return message && (value.release === undefined || value.release === true);
   if (value.approved !== true) return false;
   switch (value.action) {
     case "begin":
@@ -261,12 +272,17 @@ export async function webAction(state: WebState, chat: string, command: WebActio
         (known ? !sameKeys(opened.signer, known.keys) : end.last !== null || opened.other?.address !== end.peer)) throw new WebError("held");
     if (opened.content.attachments) throw new WebError("attachments_unsupported");
     const text = opened.content.title + "\n" + opened.content.body;
-    if (scanHidden(text).length || scanInbound(text).length || scanSecrets(text).length) throw new WebError("held");
+    const rules = [...new Set([...scanInbound(text), ...scanSecrets(text)].map((finding) => finding.rule))];
+    if (rules.length && !command.release) throw new HeldError(end.peer, rules);
+    const visible = (part: string) => part.replace(INVISIBLE, "");
     end.displayed = end.last = command.id;
     end.peerBox = keyHash(opened.signer.box);
     state.pins = opened.pins;
     await save();
-    return { from: end.peer, closed, untrustedMessage: opened.content, code: keyCode(opened.signer), firstUse: opened.signedBy === "first use" };
+    return {
+      from: end.peer, closed, rules, code: keyCode(opened.signer), firstUse: opened.signedBy === "first use",
+      untrustedMessage: { title: visible(opened.content.title), body: visible(opened.content.body ?? "") },
+    };
   }
   if (command.action === "ack") {
     const end = held(command.thread);

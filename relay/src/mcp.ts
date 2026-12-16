@@ -24,7 +24,7 @@ const privateTools = names.map((name) => {
 
 export const isMcpPath = (path: string) => path === "/mcp" || path === discovery || path === discovery + "/mcp";
 export type SignedCall = Proof & { signature: string };
-export type McpCall = { sub: string; resource: string; from: string | null } & (
+export type McpCall = { sub: string; resource: string } & (
   | { name: "identity" }
   | { name: SignedOperation; args: SignedCall }
 );
@@ -66,7 +66,7 @@ export function createMcp(opts: RelayOptions, execute: (call: McpCall) => Promis
   const verify = createOAuthVerifier(opts.clerk, opts.now ?? Date.now, resource, opts.mcpClientId);
   const metadata = { resource, authorization_servers: [issuer], scopes_supported: scopes, bearer_methods_supported: ["header"] };
 
-  return async (request: Request, from: string | null): Promise<Response> => {
+  return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     if (url.search) return json(400, { error: "invalid_request" });
     if (url.pathname !== "/mcp") return request.method === "GET" ? json(200, metadata) : methodNotAllowed("GET");
@@ -111,8 +111,11 @@ export function createMcp(opts: RelayOptions, execute: (call: McpCall) => Promis
     const required = opening ? scopes : [operations[name].scope];
     const scope = required.join(" ");
     function challenge(error?: "invalid_token" | "insufficient_scope") {
-      const auth = `Bearer resource_metadata="${origin}${discovery}/mcp", scope="${scope}"` + (error ? `, error="${error}"` : "");
-      // ChatGPT uses the tool result for account linking. https://developers.openai.com/plugins/build/auth
+      // ChatGPT uses the tool result for account linking, and needs both error fields there, also without a token:
+      // https://developers.openai.com/plugins/build/auth
+      const reason = error ?? (opening ? "invalid_token" : undefined);
+      const auth = `Bearer resource_metadata="${origin}${discovery}/mcp", scope="${scope}"` +
+        (reason ? `, error="${reason}", error_description="Connect your ${app} account to continue"` : "");
       if (opening) return ok({
         isError: true, _meta: { "mcp/www_authenticate": [auth] },
         content: [{ type: "text", text: "Connect your Modelhum account to open the inbox." }],
@@ -128,7 +131,7 @@ export function createMcp(opts: RelayOptions, execute: (call: McpCall) => Promis
     if (!required.every((s) => person.scopes.has(s))) return challenge("insufficient_scope");
     const args = params.arguments ?? {};
     if (!validArguments(name, args)) return bad(-32602, "Invalid tool arguments.");
-    const context = { sub: person.sub, resource, from };
+    const context = { sub: person.sub, resource };
     try {
       const result = await execute(name === "identity" ? { ...context, name } : { ...context, name, args: args as SignedCall });
       if (opening) {
@@ -140,8 +143,14 @@ export function createMcp(opts: RelayOptions, execute: (call: McpCall) => Promis
       return ok({ content: [{ type: "text", text }], _meta: { modelhum: result } });
     } catch (error) {
       const code = error instanceof HttpError ? error.code : "unavailable";
-      const text = opening && code === "modelhum_sign_in_required" ? "Sign in to Modelhum first. Then open the panel again." : code;
-      return ok({ isError: true, content: [{ type: "text", text }] });
+      if (opening && code === "modelhum_sign_in_required") {
+        const page = origin + "/link";
+        return ok({
+          isError: true, content: [{ type: "text", text: `Sign in to ${app} at ${page} first. Then open the panel again.` }],
+          _meta: { modelhum: { app, error: code, page } },
+        });
+      }
+      return ok({ isError: true, content: [{ type: "text", text: code }] });
     }
   };
 }

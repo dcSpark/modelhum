@@ -379,10 +379,12 @@ input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 export interface LinkFacts extends PageFacts {
   publishableKey: string;
   clerkAt: string;
+  /** Whether this relay gives codes to the panel in ChatGPT. */
+  chatgpt: boolean;
 }
 
 export function linkHtml(facts: LinkFacts, nonce: string): string {
-  const programs = Object.fromEntries(HARNESSES.map((harness) => [harness.id, harness.name]));
+  const programs = { ...Object.fromEntries(HARNESSES.map((harness) => [harness.id, harness.name])), chatgpt: "ChatGPT" };
   const prompt = installPrompts(facts.install, facts.installWindows, facts.command)[0]!.prompt;
   const command = setupCommand(facts);
   const invite = `I use Modelhum, so that our AI agents can pass work to each other. To set it up, paste this into your AI: ${prompt}`;
@@ -418,23 +420,23 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
       </div>
     </li>
     <li class="step" id="step-machine" data-state="later">
-      <h2>${number(2)}Approve this machine</h2>
+      <h2>${number(2)}<span id="approve-title">Approve this machine</span></h2>
       <div class="body" id="machine-slot">
         <ul class="done-list" id="approved" hidden></ul>
         <div id="machine">
           <form id="code-form">
-            <div class="label"><label for="code" id="code-label">The code that ${escape(facts.command)} setup shows</label></div>
+            <div class="label"><label for="code" id="code-label">The code that ${escape(facts.command)} setup${facts.chatgpt ? " or ChatGPT" : ""} shows</label></div>
             <div class="row"><input class="code" id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="BCDF-GHJK" required><button class="button primary" type="submit">Continue</button></div>
           </form>
           <div id="confirm" hidden>
             <p id="asks"></p>
-            <p>Check that the machine shows the code <strong class="mono" id="shown-code"></strong>.</p>
+            <p>Check that <span id="shows">the machine</span> shows the code <strong class="mono" id="shown-code"></strong>.</p>
             <div class="choices" id="choices" role="group" aria-label="The AI programs that get an agent"></div>
-            <div class="consents" role="group" aria-label="What you accept">
+            <div class="consents" id="consents" role="group" aria-label="What you accept">
               <label class="consent" id="terms-row" hidden><input type="checkbox" id="terms"><span>I accept the <a href="./terms" target="_blank" rel="noopener">Terms of Service</a> and the <a href="./privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>
-              <label class="consent"><input type="checkbox" id="analytics"><span>Optional: send error reports, timings and log lines from that machine to the makers of Modelhum. They hold no message text.</span></label>
+              <label class="consent" id="analytics-row"><input type="checkbox" id="analytics"><span>Optional: send error reports, timings and log lines from that machine to the makers of Modelhum. They hold no message text.</span></label>
             </div>
-            <p class="warn">Approve only if you ran ${escape(facts.command)} setup on that machine yourself, just now, and it shows this code. Each agent sends and receives messages in your name.</p>
+            <p class="warn"><span id="only-if"></span> Each agent sends and receives messages in your name.</p>
             <div class="actions"><button class="button primary" id="approve" type="button">Approve</button><button class="button" id="decline" type="button">Decline</button></div>
           </div>
           <p id="message" role="status" aria-live="polite"></p>
@@ -506,6 +508,28 @@ function only(part) {
 }
 const say = (text) => { $("message").textContent = text; };
 const programOf = (id) => (id ? (Object.hasOwn(PROGRAMS, id) ? PROGRAMS[id] : id) : null);
+const MACHINE = {
+  title: "Approve this machine",
+  asks: (device) => "A machine asks to be your device " + device + ", with an agent for each AI that you tick.",
+  shows: "the machine",
+  onlyIf: ${JSON.stringify(`Approve only if you ran ${facts.command} setup on that machine yourself, just now, and it shows this code.`)},
+  next: "Waiting for that machine to pick it up.",
+  late: "That machine has not picked it up yet. If an AI there said that it stopped waiting, tell it that you approved, and it finishes. A computer with the Modelhum app open finishes by itself. The approval holds for 10 minutes.",
+  gone: "That machine did not pick it up in time. Run setup on it again for a new code.",
+  done: "That machine is set up.",
+  declined: "Declined. That machine gets no agent.",
+};
+const CHATGPT = {
+  title: "Approve ChatGPT",
+  asks: (device) => "ChatGPT in a browser asks to be your device " + device + ".",
+  shows: "the Modelhum panel in ChatGPT",
+  onlyIf: "Approve only if you asked for this code in ChatGPT yourself, just now, and the panel shows it.",
+  next: "Go back to ChatGPT and select Check approval.",
+  late: "Go back to ChatGPT and select Check approval. The approval holds for 10 minutes.",
+  gone: "ChatGPT did not pick it up in time. Get a new code in ChatGPT.",
+  done: "ChatGPT is set up.",
+  declined: "Declined. ChatGPT gets no agent.",
+};
 const listed = (names) => (names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1]);
 
 async function ask(path, body) {
@@ -603,12 +627,19 @@ async function look(code, note) {
     await signUp();
     const found = await ask("/v1/links/look", { code });
     if (!current()) return;
-    shown = { code, address: found.address, maxAgents: found.maxAgents ?? found.agents.length, terms: found.terms === true };
+    const words = found.agents.every((agent) => agent.program === "chatgpt") ? CHATGPT : MACHINE;
+    shown = { code, words, address: found.address, maxAgents: found.maxAgents ?? found.agents.length, terms: found.terms === true };
+    $("approve-title").textContent = words.title;
+    $("shows").textContent = words.shows;
+    $("only-if").textContent = words.onlyIf;
+    $("analytics-row").hidden = words === CHATGPT;
+    $("analytics").checked &&= words === MACHINE;
     $("terms-row").hidden = !shown.terms;
+    $("consents").hidden = $("terms-row").hidden && $("analytics-row").hidden;
     $("terms").checked = false;
     const renamed = found.device === found.asked ? "" : " It asked to be " + found.asked + ", which is another machine of yours, so it becomes " + found.device + ".";
     const limit = found.maxAgents ? " You have room for " + found.maxAgents + " more. Choose which to approve." : "";
-    $("asks").textContent = "A machine asks to be your device " + found.address + ", with an agent for each AI that you tick." + renamed + limit;
+    $("asks").textContent = words.asks(found.address) + renamed + limit;
     $("shown-code").textContent = code.trim().toUpperCase();
     const choices = found.agents.map((agent, index) => {
       const label = document.createElement("label");
@@ -663,7 +694,7 @@ function answeredWith(text) {
   return line;
 }
 
-async function follow(line, code, approved) {
+async function follow(line, code, approved, words) {
   const started = Date.now();
   let told = false;
   for (;;) {
@@ -673,30 +704,31 @@ async function follow(line, code, approved) {
       state = (await ask("/v1/links/answered", { code })).state;
     } catch (e) {
       if (e.code === "no_such_code") {
-        line.textContent = approved + " That machine did not pick it up in time. Run setup on it again for a new code.";
+        line.textContent = approved + " " + words.gone;
         return;
       }
       continue;
     }
     if (state === "collected") {
-      line.textContent = approved + " That machine is set up.";
+      line.textContent = approved + " " + words.done;
       return;
     }
     if (!told && Date.now() - started > 8000) {
       told = true;
-      line.textContent = approved + " That machine has not picked it up yet. If an AI there said that it stopped waiting, tell it that you approved, and it finishes. A computer with the Modelhum app open finishes by itself. The approval holds for 10 minutes.";
+      line.textContent = approved + " " + words.late;
     }
   }
 }
 
 async function answer(approve) {
   const code = shown ? shown.code : entered;
+  const words = shown ? shown.words : MACHINE;
   const agents = [...document.querySelectorAll("#choices input:checked")].map((box) => box.value);
   try {
     const done = await ask("/v1/links/answer", { code, approve, ...(approve ? { address: shown.address, agents, analytics: $("analytics").checked, ...(shown.terms ? { terms: true } : {}) } : {}) });
-    if (done.state !== "approved") return void answeredWith("Declined. That machine gets no agent.");
+    if (done.state !== "approved") return void answeredWith(words.declined);
     const approved = "Approved " + listed(done.agents) + ".";
-    follow(answeredWith(approved + " Waiting for that machine to pick it up."), code, approved);
+    follow(answeredWith(approved + " " + words.next), code, approved, words);
   } catch (e) {
     if (e.code === "address_changed") return look(code, "This changed since you looked at it. Check the address again.");
     say(e.message);
