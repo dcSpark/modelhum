@@ -24,6 +24,8 @@ interface Peer {
   wake: Wake | null;
   /** The address that answered this machine's challenge. No event goes to another one. */
   verified?: string;
+  /** Whether a call showed that this wake does not work. Each message of the member carries it again, so it stays off until it changes. */
+  gone?: boolean;
 }
 
 interface Stored {
@@ -45,6 +47,7 @@ const change = (work: (stored: Stored) => void): Promise<void> =>
     writeAtomic(file(), `${JSON.stringify(stored, null, 2)}\n`);
   });
 
+const same = (a: Wake | null | undefined, b: Wake | null) => JSON.stringify(a) === JSON.stringify(b);
 const ownerOf = (config: Config) => keyHash(config.keys.sign.public);
 const mineIn = (stored: Stored, config: Config, channel: string) => stored.mine.find((m) => m.owner === ownerOf(config) && m.channel === channel);
 const peerIn = (stored: Stored, channel: string, sign: KeyHash) => stored.peers.find((p) => p.channel === channel && p.sign === sign);
@@ -75,11 +78,11 @@ export async function collectWakes(config: Config): Promise<void> {
 }
 
 export async function toldWake(config: Config, channel: string, wake: Wake | null): Promise<void> {
-  const same = (m: Mine | undefined) => m !== undefined && !m.told && JSON.stringify(m.wake) === JSON.stringify(wake);
-  if (!same(mineIn(load(), config, channel))) return;
+  const untold = (m: Mine | undefined) => m !== undefined && !m.told && same(m.wake, wake);
+  if (!untold(mineIn(load(), config, channel))) return;
   await change((stored) => {
     const mine = mineIn(stored, config, channel);
-    if (same(mine)) mine!.told = true;
+    if (untold(mine)) mine!.told = true;
   });
 }
 
@@ -92,7 +95,7 @@ export async function learnWakes(config: Config, channel: string, opened: readon
   await change((stored) => {
     for (const { sign, seq, wake } of newer(stored)) {
       const known = peerIn(stored, channel, sign);
-      stored.peers = [...stored.peers.filter((p) => p !== known), { channel, sign, seq, wake, verified: known?.verified }];
+      stored.peers = [...stored.peers.filter((p) => p !== known), { channel, sign, seq, wake, verified: known?.verified, gone: known?.gone && same(known.wake, wake) }];
     }
   });
 }
@@ -157,10 +160,9 @@ async function start({ channel, wake, verified }: Peer & { wake: Wake }, post: P
   return { failure: accepted(status) ? null : failed(status), verified: true, gone: status === GONE };
 }
 
-export function hasWake(channel: string, sign: string): boolean {
-  const wake = peerIn(load(), channel, keyHash(sign))?.wake;
-  return wake !== undefined && wake !== null && wake.until > Date.now();
-}
+const works = (peer: Peer | undefined): peer is Peer & { wake: Wake } => !!peer?.wake && !peer.gone && peer.wake.until > Date.now();
+
+export const hasWake = (channel: string, sign: string): boolean => works(peerIn(load(), channel, keyHash(sign)));
 
 /** Starts the members that gave a wake on this channel. `signs` are the sign keys of the members that the message is to wake. */
 export async function wakeMembers(channel: string, signs: readonly string[], post: Post = process.env.MODELHUM_WAKE_LOG ? loggedPost : postPublic): Promise<{ sign: string; failure: string | null }[]> {
@@ -168,8 +170,8 @@ export async function wakeMembers(channel: string, signs: readonly string[], pos
   const called = await Promise.all(
     [...new Set(signs)].map(async (sign) => {
       const peer = peerIn(stored, channel, keyHash(sign));
-      if (!peer?.wake || peer.wake.until <= Date.now()) return null;
-      return { sign, wake: peer.wake, known: peer.verified, ...(await start({ ...peer, wake: peer.wake }, post)) };
+      if (!works(peer)) return null;
+      return { sign, wake: peer.wake, known: peer.verified, ...(await start(peer, post)) };
     }),
   );
   const made = called.filter((c) => c !== null);
@@ -179,8 +181,8 @@ export async function wakeMembers(channel: string, signs: readonly string[], pos
       for (const { sign, wake, gone } of news) {
         const peer = peerIn(now, channel, keyHash(sign));
         // Another process can learn a newer subscription, with the same address, while a call runs.
-        if (!peer || JSON.stringify(peer.wake) !== JSON.stringify(wake)) continue;
-        if (gone) peer.wake = null;
+        if (!peer || !same(peer.wake, wake)) continue;
+        if (gone) peer.gone = true;
         else peer.verified = wake.url;
       }
     });

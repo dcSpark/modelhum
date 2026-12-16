@@ -131,6 +131,8 @@ test("a message starts ChatGPT by a call from the sender's machine, and the rela
     const gone = await mac.run(["send", "--channel", channel], "once more", { ...claude, MODELHUM_WAKE_ANSWER: "410" });
     assert.equal(gone.code, 0, "a call that fails does not fail the send");
     assert.match(gone.stdout, /\nThe call that starts the AI at ana@acme\.test\/cloud\/chatgpt failed with status 410\.\nThat AI reads the message when it runs again\. Do not send the message again\.\n/);
+    await cloud.ok(["send", "--channel", channel], "the same subscription again", work);
+    await mac.ok(["inbox", "--channel", channel], undefined, claude);
     await mac.ok(["send", "--channel", channel], "after it is gone", claude);
     assert.equal(calls().length, 3, "no call goes to an address that is gone");
 
@@ -257,7 +259,8 @@ test("no event goes to an address that does not answer this machine's challenge"
   const mine = { keys: newAgentKeys() } as Parameters<typeof learnWakes>[0];
   const carry = (at: number, wake: Fields | null, id = newId("msg")) =>
     learnWakes(mine, channel, [{ seq: at, envelope: { id, fromSign: keyHash(sign) }, payload: { wake } } as Parameters<typeof learnWakes>[2][number]]);
-  const learn = (url = CALLBACK, until = Date.now() + DAY) => carry(++seq, { id: `sub_${"a".repeat(43)}`, url, secret: SECRET, until });
+  let given: Fields;
+  const learn = (url = CALLBACK, until = Date.now() + DAY + seq) => carry(++seq, (given = { id: `sub_${"a".repeat(43)}`, url, secret: SECRET, until }));
   const attempt = async (answer: (body: Fields) => { status: number; text: string }) => {
     const kinds: string[] = [];
     const post: Post = async (_url, _headers, body) => {
@@ -272,7 +275,9 @@ test("no event goes to an address that does not answer this machine's challenge"
 
   await learn();
   assert.deepEqual(await attempt(() => ({ status: 200, text: JSON.stringify({ challenge: "another" }) })), ["got a wrong answer", "verification"]);
-  assert.deepEqual(await attempt(echo), [undefined], "the machine forgets that address");
+  assert.deepEqual(await attempt(echo), [undefined], "the machine does not call that address again");
+  await carry(++seq, given!);
+  assert.deepEqual(await attempt(echo), [undefined], "a later message with the same subscription does not turn it on");
   await learn();
   assert.deepEqual(await attempt(() => ({ status: 200, text: "null" })), ["got a wrong answer", "verification"]);
   await learn();

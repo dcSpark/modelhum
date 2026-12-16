@@ -52,7 +52,7 @@ sequenceDiagram
 - A subscription lasts for 30 to 365 days. ChatGPT renews it. The client gives the new date to the members with its next message.
 - The other members need a client that can make the call. An older client ignores the address, and still reads the message.
 - A 1:1 channel from `create-channel-here --pair` or `send --to` cannot start ChatGPT.
-- A sender tries the call three times. After the answer `410`, or a wrong answer to the challenge, it forgets the address.
+- A sender tries the call three times. After the answer `410`, or a wrong answer to the challenge, it makes no call until the subscription changes.
 - The channel's limit of automatic turns holds: at 0, a message starts ChatGPT only when a person sends it. A message that the sender cannot read, for example from before it joined, counts as a used turn.
 - The relay does not check the address, so `events/subscribe` gives no error for one that does not answer.
 
