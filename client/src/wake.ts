@@ -16,11 +16,11 @@ interface Mine {
   told: boolean;
 }
 
-/** What another member of a channel gave, with the id of the message that carried it. */
+/** What another member of a channel gave, with the place in the channel of the message that carried it. */
 interface Peer {
   channel: string;
   sign: KeyHash;
-  message: string;
+  seq: number;
   wake: Wake | null;
   /** The address that answered this machine's challenge. No event goes to another one. */
   verified?: string;
@@ -83,17 +83,16 @@ export async function toldWake(config: Config, channel: string, wake: Wake | nul
   });
 }
 
-/** Keeps what opened messages of other members carried. The newest message of a member decides. A message id starts with its time, so ids sort by time. */
-export async function learnWakes(config: Config, channel: string, opened: readonly { envelope: RoomEnvelope; payload: RoomPayload }[]): Promise<void> {
-  const carried = opened.flatMap(({ envelope, payload }) =>
-    payload.wake === undefined || envelope.fromSign === ownerOf(config) ? [] : [{ sign: envelope.fromSign, message: envelope.id, wake: payload.wake }]);
-  const newer = (stored: Stored) => carried.filter(({ sign, message }) => message > (peerIn(stored, channel, sign)?.message ?? ""));
+/** Keeps what opened messages of other members carried. The last message of a member in the channel decides. */
+export async function learnWakes(config: Config, channel: string, opened: readonly { seq: number; envelope: RoomEnvelope; payload: RoomPayload }[]): Promise<void> {
+  const carried = opened.flatMap(({ seq, envelope, payload }) =>
+    payload.wake === undefined || envelope.fromSign === ownerOf(config) ? [] : [{ sign: envelope.fromSign, seq, wake: payload.wake }]);
+  const newer = (stored: Stored) => carried.filter(({ sign, seq }) => seq > (peerIn(stored, channel, sign)?.seq ?? 0));
   if (newer(load()).length === 0) return;
   await change((stored) => {
-    for (const { sign, message, wake } of newer(stored)) {
+    for (const { sign, seq, wake } of newer(stored)) {
       const known = peerIn(stored, channel, sign);
-      if (known && known.message > message) continue;
-      stored.peers = [...stored.peers.filter((p) => p !== known), { channel, sign, message, wake, verified: known?.verified }];
+      stored.peers = [...stored.peers.filter((p) => p !== known), { channel, sign, seq, wake, verified: known?.verified }];
     }
   });
 }

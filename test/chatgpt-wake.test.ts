@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { isPublicAddress, publicLookup, type Post } from "../client/src/public-post.ts";
 import { keyHash, newAgentKeys, newId, openWake, registration } from "../client/src/seal.ts";
-import { learnWakes, wakeMembers } from "../client/src/wake.ts";
+import { hasWake, learnWakes, wakeMembers } from "../client/src/wake.ts";
 import { callbackKey, callbackUrl } from "../relay/src/callback.ts";
 import { DAY, type Sql } from "../relay/src/core.ts";
 import { localRelay, sqliteSql } from "../relay/src/node.ts";
@@ -142,17 +142,43 @@ test("a message starts ChatGPT by a call from the sender's machine, and the rela
 
     assert.match(await mac.ok(["send", "--channel", channel], "the sixth turn", claude), /starts now to read it/);
     const paused = await mac.ok(["send", "--channel", channel], "the seventh turn", claude);
-    assert.match(paused, /\nThe call that starts the AI at ana@acme\.test\/cloud\/chatgpt was not made, because no automatic turns are left until a person sends a message\.\n/);
+    assert.match(paused, /\nThe call that starts the AI at ana@acme\.test\/cloud\/chatgpt was not made, because the limit of automatic turns holds until a person sends a message\.\n/);
+    assert.equal(calls().length, 5);
+    sql.run("CREATE TABLE kept AS SELECT * FROM room_events");
+    sql.run("DELETE FROM room_events WHERE kind = 'message'");
+    assert.match(await mac.ok(["send", "--channel", channel], "the relay deleted the old messages", claude), /was not made, because the limit of automatic turns holds/);
+    sql.run("INSERT OR IGNORE INTO room_events SELECT * FROM kept");
+    sql.run("DROP TABLE kept");
     assert.equal(calls().length, 5);
     assert.match(await mac.ok(["send", "--channel", channel], "a person writes", { MODELHUM_WAKE_LOG: log }), /starts now to read it/);
     assert.match(await mac.ok(["send", "--channel", channel], "automatic again", claude), /starts now to read it/);
     assert.equal(calls().length, 7);
 
+    for (let turn = 2; turn <= 6; turn++) await mac.ok(["send", "--channel", channel], `turn ${turn} of 6`, claude);
+    assert.equal(calls().length, 12);
+    const invited = await cloud.ok(["channel", "invite", channel], undefined, work);
+    const late = machine("late");
+    const lateLog = join(relay.root, "late-wake.log");
+    const newcomer = { CLAUDECODE: "1", MODELHUM_WAKE_LOG: lateLog };
+    await join1(late, "claude", newcomer);
+    await late.ok(["connect-to-channel", chat, channel, "--join", /--join (\S+)/.exec(invited)![1]!, "--name", "late"], undefined, newcomer);
+    await cloud.ok(["send", "--channel", channel, "--fyi"], "this carries the subscription", work);
+    await late.ok(["inbox", "--all", "--channel", channel], undefined, newcomer);
+    const lateSend = (text: string, env: Record<string, string> = newcomer) => late.ok(["send", "--channel", channel, "--mention", chat], text, env);
+    assert.match(await lateSend("from the new member"), /was not made, because the limit of automatic turns holds/, "messages from before it joined can have used the turns");
+    assert.equal(existsSync(lateLog), false);
+    assert.match(await lateSend("a person writes here", { MODELHUM_WAKE_LOG: lateLog }), /starts now to read it/);
+    assert.match(await lateSend("automatic from the new member"), /starts now to read it/);
+    sql.run("DELETE FROM room_events WHERE kind = 'message'");
+    for (const text of ["nobody can count", "nor after one more message"]) {
+      assert.match(await mac.ok(["send", "--channel", channel, "--mention", chat], text, claude), /was not made, because the limit of automatic turns holds/, "deleted messages can have used the turns");
+    }
+
     assert.deepEqual((await rpc("events/unsubscribe", { name: "channel.message", arguments: { channel, agent: chat }, delivery: { mode: "webhook", url: CALLBACK } })).result, {});
     assert.match(await cloud.ok(["wake", channel], undefined, work), /^ChatGPT does not start by itself/);
     await mac.ok(["inbox", "--channel", channel], undefined, claude);
     await mac.ok(["send", "--channel", channel], "off again", claude);
-    assert.equal(calls().length, 7, "no call after ChatGPT stopped the subscription");
+    assert.equal(calls().length, 12, "no call after ChatGPT stopped the subscription");
     holdsNothingReadable(everything(sql));
   } finally {
     sql.close();
@@ -227,13 +253,11 @@ test("no event goes to an address that does not answer this machine's challenge"
     rmSync(folder, { recursive: true, force: true });
   });
   const sign = newAgentKeys().sign.public;
-  let message = 0;
+  let seq = 0;
   const mine = { keys: newAgentKeys() } as Parameters<typeof learnWakes>[0];
-  const learn = (url = CALLBACK, until = Date.now() + DAY) =>
-    learnWakes(mine, channel, [{
-      envelope: { id: `msg_${++message}`, fromSign: keyHash(sign) },
-      payload: { wake: { id: `sub_${"a".repeat(43)}`, url, secret: SECRET, until } },
-    } as Parameters<typeof learnWakes>[2][number]]);
+  const carry = (at: number, wake: Fields | null, id = newId("msg")) =>
+    learnWakes(mine, channel, [{ seq: at, envelope: { id, fromSign: keyHash(sign) }, payload: { wake } } as Parameters<typeof learnWakes>[2][number]]);
+  const learn = (url = CALLBACK, until = Date.now() + DAY) => carry(++seq, { id: `sub_${"a".repeat(43)}`, url, secret: SECRET, until });
   const attempt = async (answer: (body: Fields) => { status: number; text: string }) => {
     const kinds: string[] = [];
     const post: Post = async (_url, _headers, body) => {
@@ -270,6 +294,11 @@ test("no event goes to an address that does not answer this machine's challenge"
   assert.equal((await attempt(echo))[0], null, "an answer to an older subscription does not end the renewed one");
   await learn("https://10.0.0.1/x");
   assert.deepEqual(await attempt(echo), ["has no valid address"]);
+  await learn();
+  await carry(seq - 1, null);
+  assert.equal(hasWake(channel, sign), true, "an earlier message does not end the subscription");
+  await carry(++seq, null, `msg_${"0".repeat(26)}`);
+  assert.equal(hasWake(channel, sign), false, "the order in the channel decides, also when the other clock went back");
   await learn(CALLBACK, Date.now() - 1);
   assert.deepEqual(await attempt(echo), [undefined], "an old subscription gets no call");
 });

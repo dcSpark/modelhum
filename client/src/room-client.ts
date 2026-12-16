@@ -626,24 +626,38 @@ export function replayTurns(
   events: readonly RoomEventWire[],
   viewer: { address: string; seat?: string },
   start: number,
-): { turns: number; opened: { envelope: RoomEnvelope; payload: RoomPayload }[] } {
+): { turns: number; opened: { seq: number; envelope: RoomEnvelope; payload: RoomPayload }[] } {
+  const viewerAddress = viewer.address.toLowerCase();
+  const another = viewerAddress !== fullAddress(config).toLowerCase();
   let turns = start;
-  const opened: { envelope: RoomEnvelope; payload: RoomPayload }[] = [];
+  let present = true;
+  let last = events[0]?.seq ?? 0;
+  const opened: { seq: number; envelope: RoomEnvelope; payload: RoomPayload }[] = [];
+  /** A message that this agent cannot read can have used a turn of another member. */
+  const unread = (count: number) => {
+    if (another) turns = Math.max(0, turns - count);
+  };
   for (const event of events) {
     const epoch = verified.byEpoch.get(event.epoch)?.body;
     if (!epoch) continue;
-    if (!epoch.members.some((m) => m.address.toLowerCase() === viewer.address.toLowerCase())) {
-      turns = epoch.policy.maxAutoTurns;
-      continue;
-    }
+    const gone = Math.max(0, event.seq - last - 1);
+    last = event.seq;
+    const wasPresent = present;
+    present = epoch.members.some((m) => m.address.toLowerCase() === viewerAddress);
+    if (!present) continue;
+    if (wasPresent) unread(gone);
+    else turns = epoch.policy.maxAutoTurns;
     turns = Math.min(turns, epoch.policy.maxAutoTurns);
     if (event.kind === "membership") continue;
     const { envelope, sealed } = event;
     const sender = epoch.members.find((m) => keyHash(m.sign) === envelope.fromSign);
-    if (!sender || envelope.room !== verified.raw.room || envelope.epoch !== event.epoch || !isSealedV5(sealed) || !sealed.keys.some((k) => k.box === keyHash(config.keys.box.public))) continue;
+    if (!sender || envelope.room !== verified.raw.room || envelope.epoch !== event.epoch || !isSealedV5(sealed) || !sealed.keys.some((k) => k.box === keyHash(config.keys.box.public))) {
+      if (viewer.seat !== undefined || envelope.from.toLowerCase() !== viewerAddress) unread(1);
+      continue;
+    }
     try {
       const payload = openRoomMessage(sealed, envelope, sender.sign, config.keys.box);
-      opened.push({ envelope, payload });
+      opened.push({ seq: event.seq, envelope, payload });
       turns = shouldWake({
         policy: epoch.policy,
         members: epoch.members,
@@ -658,6 +672,7 @@ export function replayTurns(
         autoTurnsRemaining: turns,
       }).nextAutoTurns;
     } catch {
+      unread(1);
     }
   }
   return { turns, opened };
@@ -1592,7 +1607,10 @@ async function startMembers(
   const { policy, members } = verified.current;
   const able = members.filter((m) => m.sign !== config.keys.sign.public && hasWake(room, m.sign));
   if (able.length === 0) return [];
-  const earlier = (await fetchAllRoomEvents(config, room, 0).catch(() => ({ events: [] }))).events.filter((e) => e.seq < seq);
+  const history = await fetchAllRoomEvents(config, room, 0).catch(() => null);
+  const earlier = history?.events.filter((e) => e.seq < seq) ?? [];
+  const gone = seq - 1 - (earlier.at(-1)?.seq ?? 0);
+  const first = verified.byEpoch.get(1)?.body.policy.maxAutoTurns ?? policy.maxAutoTurns;
   const decided = able.map((m) => ({
     ...m,
     ...shouldWake({
@@ -1601,13 +1619,13 @@ async function startMembers(
       members,
       viewerAddress: m.address,
       viewerSeat: m.seat,
-      autoTurnsRemaining: replayTurns(config, verified, earlier, m, verified.byEpoch.get(1)?.body.policy.maxAutoTurns ?? policy.maxAutoTurns).turns,
+      autoTurnsRemaining: history ? replayTurns(config, verified, earlier, m, first).turns - gone : 0,
     }),
   }));
   const called = await wakeMembers(room, decided.filter((m) => m.wake).map((m) => m.sign));
   return [
     ...called.map(({ sign, failure }) => ({ address: able.find((m) => m.sign === sign)!.address, failure })),
-    ...decided.filter((m) => m.reason === "turn_limit").map(({ address }) => ({ address, failure: "was not made, because no automatic turns are left until a person sends a message" })),
+    ...decided.filter((m) => m.reason === "turn_limit").map(({ address }) => ({ address, failure: "was not made, because the limit of automatic turns holds until a person sends a message" })),
   ];
 }
 
