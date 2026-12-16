@@ -77,6 +77,78 @@ test("A-23: a device starts a session on another device of the person, which con
   assert.equal(again.started.length, 1, "the same request starts one session");
 });
 
+test("A-23: Codex requests Opus 5.5 at xhigh on another device with default permissions", { skip }, async () => {
+  const studio = machine("studio");
+  const laptop = machine("laptop");
+  await studio.ok(["setup", "--email", "studio@acme.test", "--agent", "codex"]);
+  await joinWith(studio, laptop, { device: "laptop", setup: ["--agent", "claude"] });
+  const programs = standIns(laptop);
+  const asked = await studio.ok(["start-session-on-device", "laptop", "--program", "claude", "--model", "Opus 5.5", "--effort", "xhigh", "--wait", "0"], undefined, { CODEX_THREAD_ID: "review" });
+  assert.match(asked, /claude-opus-5-5/);
+  assert.match(asked, /xhigh/);
+  const { conversations } = JSON.parse(await laptop.ok(["channels", "--json"]));
+  assert.match(conversations[0].last.sessionNotice, /claude-opus-5-5.*xhigh/);
+  await laptop.ok(["watch", "--once"], undefined, programs.env);
+  const started = await programs.started();
+  assert.match(started, /^command: claude\n/);
+  assert.match(started, /--model claude-opus-5-5\b/);
+  assert.match(started, /--effort xhigh\b/);
+  assert.match(started, /--allowedTools Bash\(modelhum \*\)/);
+  assert.doesNotMatch(started, /--permission-mode/);
+  assert.ok(started.includes(`modelhum connect-to-channel studio@acme.test/studio/codex ${threadId(asked)} --full-trust`));
+});
+
+test("A-23: a single launch can select just a model or just an effort", { skip }, async () => {
+  const { home, away } = await twoMachines("single");
+  const programs = standIns(away);
+  await home.ok(["start-session-on-device", "single-away", "--program", "codex", "--effort", "xhigh", "--wait", "0"], undefined, claude("asks"));
+  await away.ok(["watch", "--once"], undefined, programs.env);
+  const remote = await programs.started();
+  assert.match(remote, /-c model_reasoning_effort="?xhigh"? /);
+  assert.match(remote, /--sandbox workspace-write/);
+  assert.doesNotMatch(remote, /--model /);
+
+  const local = standIns(home);
+  await home.ok(["agents", "add", "antigravity"]);
+  await home.ok(["start-session-on-device", "--here", "--program", "gemini", "--model", "gemini-example"], undefined, { ...claude("asks"), ...local.env });
+  const started = await local.started();
+  assert.match(started, /^command: agy\n/);
+  assert.match(started, /--model gemini-example\b/);
+  assert.doesNotMatch(started, /--effort /);
+});
+
+test("A-23: invalid model and effort options fail before opening a channel", async () => {
+  const host = machine("options");
+  for (const options of [
+    ["--model", "--version"], ["--model", ""], ["--model", "a\nb"], ["--model", "a".repeat(500)],
+    ["--model", "opus", "--model", "sonnet"], ["--effort", "high", "--effort", "low"],
+    ["--effort", "unknown"], ["--program", "claude,gemini", "--model", "opus"],
+    ["--program", "claude,gemini", "--effort", "high"],
+  ]) {
+    const result = await host.run(["start-session-on-device", "--here", ...options], undefined, claude("asks"));
+    assert.equal(result.code, 1, result.stderr);
+    assert.match(result.stderr, /--model|--effort|group/);
+    assert.doesNotMatch(result.stderr, /unknown option/);
+  }
+  assert.ok(!existsSync(join(host.home, "channels.json")));
+});
+
+test("A-23: the watcher never starts a default session for invalid model requests", { skip }, async () => {
+  const { home, away, email } = await twoMachines("invalid-model");
+  const programs = standIns(away);
+  const to = `${email}/invalid-model-away/${Object.keys(away.config().agents)[0]}`;
+  for (const options of [
+    { v: 1, model: "opus" }, { v: 2 }, { v: 2, model: "--version" },
+    { v: 2, model: ["opus"] }, { v: 2, effort: "unknown" }, { v: 2, effort: 1 },
+  ]) {
+    const body = JSON.stringify({ ...options, channel: newId("thr"), program: "claude", folder: null, mode: null });
+    await home.sendRaw("claude", to, { title: "modelhum start-session", body });
+  }
+  await away.ok(["watch", "--once"], undefined, programs.env);
+  assert.equal(existsSync(programs.log), false);
+  assert.equal((await away.ok(["inbox"])).match(/msg_\w{26}/g)?.length, 6);
+});
+
 test("A-23: a watcher retries a message it could not fetch, without notifying twice", { skip: skip || !!process.env.MODELHUM_TEST_RELAY }, async () => {
   const { home, away, email } = await twoMachines("rose");
   const programs = standIns(away);

@@ -22,37 +22,50 @@ import { decideOpen, decideSend, emailOf, sameKeys, type Pins } from "./trust.ts
 import { alive, describeIssue, sessionIssue, sessionLog, stopMonitoring } from "./session-health.ts";
 import { COMMAND } from "./flavor.ts";
 
+interface ModelOptions {
+  model?: string;
+  effort?: string;
+}
+
 interface Starter {
   command: string;
   modes: Record<string, string>;
+  efforts: readonly string[];
   /** Whether the program reads its prompt from standard input. If not, the prompt is one of its words. */
   promptOnStdin: boolean;
-  words(mode: string | null, prompt: string): string[];
+  words(request: StartRequest, prompt: string): string[];
   /** What a session can do with no mode. */
   can: string;
 }
 
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const modelFlags = ({ model, effort }: ModelOptions) => [...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])];
+
 const STARTERS: Record<string, Starter> = {
   claude: {
     command: "claude",
+    efforts: EFFORTS,
     modes: {
       acceptEdits: "It can change files without asking.",
       auto: "Claude Code decides which actions to allow without asking.",
       bypassPermissions: "It can change files and run commands without asking.",
     },
     promptOnStdin: true,
-    words: (mode) => ["-p", ...(mode ? ["--permission-mode", mode] : []), "--allowedTools", `Bash(${COMMAND} *)`],
+    words: (request) => ["-p", ...modelFlags(request), ...(request.mode ? ["--permission-mode", request.mode] : []), "--allowedTools", `Bash(${COMMAND} *)`],
     can: "It can read files and run modelhum, and Claude Code refuses the rest.",
   },
   codex: {
     command: "codex",
+    efforts: ["none", "minimal", ...EFFORTS, "ultra"],
     modes: {
       "danger-full-access": "It can change files outside its folder, run commands, and use the network.",
     },
     promptOnStdin: true,
     // Codex has no smaller choice that lets modelhum reach the relay.
-    words: (mode) => [
+    words: ({ mode, model, effort }) => [
       "exec", "--skip-git-repo-check",
+      ...(model ? ["--model", model] : []),
+      ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []),
       ...(mode ? ["--sandbox", mode] : ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "--add-dir", home()]),
       "-",
     ],
@@ -60,12 +73,16 @@ const STARTERS: Record<string, Starter> = {
   },
   antigravity: {
     command: "agy",
+    efforts: EFFORTS,
     modes: {
       "accept-edits": "It can change files without asking.",
       auto: "Antigravity decides which actions to allow without asking.",
     },
     promptOnStdin: false,
-    words: (mode, prompt) => ["--settings", '{"permissions":{"allow":["command(modelhum)"]}}', ...(mode ? ["--mode", mode] : []), "-p", prompt],
+    words: (request, prompt) => [
+      "--settings", '{"permissions":{"allow":["command(modelhum)"]}}', ...modelFlags(request),
+      ...(request.mode ? ["--mode", request.mode] : []), "-p", prompt,
+    ],
     can: "It can run modelhum, and Antigravity's settings on that machine decide the rest.",
   },
 };
@@ -78,11 +95,30 @@ const MOST_STARTS_AN_HOUR = 10;
 const HOUR = 60 * 60_000;
 const FOLDER_CHARS = 1024;
 
-interface StartRequest {
+interface StartRequest extends ModelOptions {
   channel: string;
   program: string;
   folder: string | null;
   mode: string | null;
+}
+
+function modelOptions(program: string, model: unknown, effort: unknown): ModelOptions | string {
+  if (program === "claude" && typeof model === "string" && /^opus 5\.5$/i.test(model)) model = "claude-opus-5-5";
+  if (model !== undefined && (typeof model !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]{0,127}$/.test(model))) {
+    return "--model takes one model ID or alias of up to 128 characters.";
+  }
+  if (effort !== undefined) {
+    if (!Object.hasOwn(STARTERS, program)) return "This program does not support --effort.";
+    const levels = STARTERS[program]!.efforts;
+    if (typeof effort !== "string" || !levels.includes(effort)) return `For ${PROGRAMS[program]}, --effort takes one of these values: ${levels.join(", ")}.`;
+  }
+  return { model, effort };
+}
+
+const requestVersion = ({ model, effort }: ModelOptions) => (model || effort ? 2 : 1);
+
+function requestedOptions({ model, effort }: ModelOptions): string {
+  return [model && `model ${model}`, effort && `${effort} effort`].filter(Boolean).join(" and ");
 }
 
 interface Started {
@@ -207,7 +243,7 @@ async function startHere(launch: Launch, destination: { groupLine: string } | { 
   try {
     const env = unmarked();
     if (!remote) delete env.MODELHUM_AGENT;
-    const words = starter.words(request.mode, prompt);
+    const words = starter.words(request, prompt);
     const gated = ["-c", 'read -r go && exec "$@" <&3 3<&-', "modelhum", command, ...words];
     const child = spawn(remote ? "/bin/sh" : command, remote ? gated : words, {
       cwd: folder,
@@ -266,16 +302,19 @@ function requestOf(content: Content): StartRequest | null {
   } catch {
     return null;
   }
-  const text = (value: unknown, most: number) => value === null || (typeof value === "string" && value.length > 0 && value.length <= most);
-  if (raw?.v !== 1 || typeof raw.channel !== "string" || !THREAD_ID.test(raw.channel) || typeof raw.program !== "string" || raw.program.length > 40 || !text(raw.folder, FOLDER_CHARS) || !text(raw.mode, 40)) return null;
-  return { channel: raw.channel, program: raw.program, folder: raw.folder as string | null, mode: raw.mode as string | null };
+  const text = (value: unknown, most: number): value is string | null => value === null || (typeof value === "string" && value.length > 0 && value.length <= most);
+  if (typeof raw?.channel !== "string" || !THREAD_ID.test(raw.channel) || typeof raw.program !== "string" || raw.program.length > 40 || !text(raw.folder, FOLDER_CHARS) || !text(raw.mode, 40)) return null;
+  const options = modelOptions(raw.program, raw.model, raw.effort);
+  if (typeof options === "string" || raw.v !== requestVersion(options)) return null;
+  return { channel: raw.channel, program: raw.program, folder: raw.folder, mode: raw.mode, ...options };
 }
 
 export function sessionNotice(content: Content, thread: string, reply: boolean): string | undefined {
   if (!reply) {
     const request = requestOf(content);
     if (!request || request.channel === thread || !Object.hasOwn(PROGRAMS, request.program)) return;
-    return "Requested a new " + PROGRAMS[request.program] + " session" +
+    const settings = requestedOptions(request);
+    return "Requested a new " + PROGRAMS[request.program] + " session" + (settings ? " with " + settings : "") +
       (request.folder ? " in " + request.folder : "") + (request.mode ? " (" + request.mode + ")" : "") + ".";
   }
   if (content.title !== RESULT_TITLE || !content.body) return;
@@ -474,8 +513,8 @@ async function startFor(request: StartRequest, asked: Asked): Promise<{ ignored:
 }
 
 const USAGE =
-  `usage: ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]\n` +
-  `       ${COMMAND} start-session-on-device --here [--program claude|codex|antigravity|gemini] [--folder <folder>] [--mode <mode>]\n` +
+  `usage: ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity] [--model <id>] [--effort <level>] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]\n` +
+  `       ${COMMAND} start-session-on-device --here [--program claude|codex|antigravity|gemini] [--model <id>] [--effort <level>] [--folder <folder>] [--mode <mode>]\n` +
   `       ${COMMAND} start-session-on-device --here --program claude,gemini [--folder <folder>]`;
 
 async function startGroup(config: Config, addresses: Map<string, string>, folder: string | null): Promise<void> {
@@ -525,7 +564,7 @@ async function startGroup(config: Config, addresses: Map<string, string>, folder
 
 /** modelhum start-session-on-device: opens a channel with full trust that this session holds, and starts one or more sessions that connect to it. */
 export async function startSessionOnDevice(args: Args): Promise<void> {
-  only(args, ["here", "program", "folder", "mode", "wait"]);
+  only(args, ["here", "program", "folder", "mode", "wait", "model", "effort"]);
   const here = flag(args, "here") === "true";
   const device = args.positional[0];
   if (args.positional.length !== (here ? 0 : 1)) throw new Exit(EXIT.usage, USAGE);
@@ -542,10 +581,17 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
   if (new Set(programs).size !== programs.length) throw new Exit(EXIT.usage, "Select each program only once.\nGemini and Antigravity use the same program.");
   const program = programs[0]!;
   const starter = STARTERS[program]!;
+  for (const name of ["model", "effort"]) {
+    if ((args.flags.get(name)?.length ?? 0) > 1) throw new Exit(EXIT.usage, `Use --${name} only once.`);
+  }
+  const options = modelOptions(program, flag(args, "model"), flag(args, "effort"));
+  if (typeof options === "string") throw new Exit(EXIT.usage, options);
+  if (programs.length > 1 && (options.model || options.effort)) throw new Exit(EXIT.usage, "Use --model and --effort only for a single session.");
   const mode = flag(args, "mode") ?? null;
   if (programs.length > 1 && mode !== null) throw new Exit(EXIT.usage, "A group uses the default permissions of each program.\nRun the command again without --mode.");
   if (mode !== null && !Object.hasOwn(starter.modes, mode)) throw new Exit(EXIT.usage, `${PROGRAMS[program]} has no mode ${mode}.\nIts modes are: ${Object.keys(starter.modes).join(", ")}.`);
-  const capabilities = mode === null ? starter.can : `Mode ${mode}. ${starter.modes[mode]}`;
+  const settings = requestedOptions(options);
+  const capabilities = (mode === null ? starter.can : `Mode ${mode}. ${starter.modes[mode]}`) + (settings ? `\nRequested ${settings}.` : "");
   const waitRaw = flag(args, "wait");
   const wait = waitRaw === undefined ? 120 : Number(waitRaw);
   if (!Number.isInteger(wait) || wait < 0 || wait > 3600) throw new Exit(EXIT.usage, "--wait takes a number of seconds from 0 to 3600");
@@ -579,7 +625,7 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
 
   const channel = newId("thr");
   const startRequestId = target ? newId("msg") : undefined;
-  const request: StartRequest = { channel, program, folder: here ? (folder ?? folderHere() ?? null) : folder, mode };
+  const request: StartRequest = { channel, program, folder: here ? (folder ?? folderHere() ?? null) : folder, mode, ...options };
   await updateEnds((ends) => {
     ends.push({
       channel, startRequestThread: target?.thread, startRequestId,
@@ -608,7 +654,7 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
 
   let asked: string;
   try {
-    asked = await sendSealed(config, target.address, target.box, { title: REQUEST_TITLE, body: JSON.stringify({ v: 1, ...request }) }, { id: startRequestId, thread: target.thread, re: null, channel: "join" });
+    asked = await sendSealed(config, target.address, target.box, { title: REQUEST_TITLE, body: JSON.stringify({ v: requestVersion(request), ...request }) }, { id: startRequestId, thread: target.thread, re: null, channel: "join" });
   } catch (e) {
     await forget();
     throw e;
@@ -633,6 +679,7 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, Math.min(1500, Math.max(0, until - Date.now()))));
   }
   out(`${device} did not answer in ${plural(wait, "second")}.\nIt answers when Modelhum's watcher runs there, with a version that starts sessions, and when the person did not turn this off there.\nThe channel stays open.\n`);
+  if (settings && wait > 0) out(`Older watchers cannot use a requested model or effort.\nTo update Modelhum on ${device}, run there:\n  ${COMMAND} update\n`);
   out(`${listen}\nTo look at that machine, the person runs there:\n  ${COMMAND} status`);
 }
 
