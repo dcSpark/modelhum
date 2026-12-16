@@ -54,7 +54,7 @@ const FLUSH_MS = 500;
 const EXIT_MS = 800;
 const SEND_MS = 5_000;
 const KEPT_REQUESTS = 100;
-const ROUTE_WORDS = new Set(["accept", "accounts", "agents", "approve", "cancel", "channels", "close", "config", "contacts", "decline", "default", "devices", "inbox", "invites", "joins", "keys", "links", "me", "messages", "move", "poll", "read", "remove", "rename", "sent"]);
+const ROUTE_WORDS = new Set(["accept", "accounts", "agents", "approve", "cancel", "channels", "close", "collected", "config", "contacts", "decline", "default", "devices", "inbox", "invites", "joins", "keys", "links", "me", "messages", "move", "poll", "read", "remove", "rename", "sent", "wakes"]);
 
 export interface Started {
   command: string;

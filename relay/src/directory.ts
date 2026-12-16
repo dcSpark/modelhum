@@ -11,6 +11,7 @@ import { isSetup } from "./mcp-wire.ts";
 import { DOWNLOAD_PREFIX } from "./downloads.ts";
 import { clientOf } from "./flavor.ts";
 import { giveRecordsOwners } from "./mailbox.ts";
+import { createWakes, WAKES_TABLE, type Subscriber } from "./wakes.ts";
 import { installPrompts, landingHtml, landingText, linkHtml, PROCESSOR_HINTS, visitorOf, type PageFacts } from "./page.ts";
 
 const AGENT_TABLES = [
@@ -62,6 +63,7 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS contact_requests_from ON contact_requests (from_account, state)`,
   `CREATE TABLE IF NOT EXISTS contacts (
      owner TEXT NOT NULL, peer TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (owner, peer))`,
+  WAKES_TABLE,
 ];
 
 /** Each column of the directory that names an account, with its table. An account's deletion takes each row that names it. */
@@ -74,6 +76,7 @@ const ACCOUNT_COLUMNS = [
   ["join_requests", "account"],
   ["link_requests", "account"],
   ["link_misses", "account"],
+  ["wakes", "account"],
   ["contact_requests", "from_account"],
   ["contacts", "owner"],
   ["contacts", "peer"],
@@ -355,6 +358,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   const version = opts.version ?? "dev";
   /** Who asked for each web link code. Calls from ChatGPT share its servers' addresses, so the limit counts by person. The relay never stores this. */
   const webLinks = new Map<string, { owner: AccountId; machine: string; expires: number }>();
+  const wakes = createWakes(sql, now);
   let lastCleanup = -Infinity;
   function cleanup(force = false): void {
     const t = now();
@@ -365,6 +369,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     sql.run("DELETE FROM link_requests WHERE expires_at < ?", t);
     sql.run("DELETE FROM link_misses WHERE at < ?", t - LIMITS.linkMissMinutes * 60 * 1000);
     sql.run("DELETE FROM former_agents WHERE removed_at < ?", t - LIMITS.keepDays * DAY);
+    wakes.cleanup();
     lastCleanup = t;
   }
 
@@ -551,6 +556,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     sql.run("DELETE FROM agents WHERE id = ?", agent.id);
     dropInvites("maker = ?", agent.id);
     sql.run("DELETE FROM join_requests WHERE made = ?", agent.id);
+    sql.run("DELETE FROM wakes WHERE agent = ?", agent.id);
   }
 
   /** Removes the invites that a condition on agent_invites picks, with the requests to join with them that wait or were declined. */
@@ -1391,6 +1397,30 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     return { requestId, agent, address, keys };
   }
 
+  function subscriberOf(sub: string, resource: string): Subscriber {
+    const account = accountForMcp(sub);
+    return {
+      principal: JSON.stringify([resource, sub]),
+      agentAt(address) {
+        const agent = agentsOf(account.id).find((a) => fullAddress(account.email, a) === address.toLowerCase());
+        const keys = agent && keysOf(agent);
+        return keys ? { id: agent.id, account: account.id, address, box: keys.box } : null;
+      },
+    };
+  }
+
+  function listWakes(call: Call): Response {
+    return json(200, { wakes: wakes.waiting(authenticate(call).agent.id) });
+  }
+
+  function collectedWakes(call: Call): Response {
+    const me = authenticate(call);
+    const { sealed } = bodyOf(call);
+    if (!Array.isArray(sealed) || !sealed.every((text) => typeof text === "string")) throw new HttpError(400, "bad_wakes", "sealed is the list of texts that the agent collected");
+    wakes.collected(me.agent.id, sealed);
+    return json(200, { state: "collected" });
+  }
+
   function setKeys(call: Call): Response {
     const me = authenticate(call);
     const body = bodyOf(call);
@@ -1782,6 +1812,9 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //                              when that agent's machine has yet to update.
   //                              ?key=<sign key> -> ANSWER for the agent that holds that key, or
   //                              404 no_such_agent, among the agents the caller may write to.
+  //   GET  /v1/wakes             agent   -> { wakes: { id, sealed }[] }   what ChatGPT asked of the MCP events for the calling
+  //                              agent, encrypted for its box key (rule P-26). id is the subscription's.
+  //   POST /v1/wakes/collected   agent   { sealed: string[] } -> { state: "collected" }   the relay forgets these texts
   //   POST /v1/devices/default   either  { device, agent } -> { state: "default", ...AGENT }   email/device now reaches it
   //   POST /v1/devices/rename    either  { device, to } -> { state: "renamed", device, agents: AGENT[] }
   //   POST /v1/devices/remove    either  { device } -> { state: "removed" }
@@ -1937,6 +1970,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (method === "POST" && path === "/v1/links/answer") return answerLink(call);
     if (method === "POST" && path === "/v1/links/answered") return answeredLink(call);
     if (method === "POST" && path === "/v1/agents/keys") return setKeys(call);
+    if (method === "GET" && path === "/v1/wakes") return listWakes(call);
+    if (method === "POST" && path === "/v1/wakes/collected") return collectedWakes(call);
     if (method === "POST" && path === "/v1/devices/default") return setDefault(call, "device");
     if (method === "POST" && path === "/v1/devices/rename") return renameDevice(call);
     if (method === "POST" && path === "/v1/devices/remove") return removeDevice(call);
@@ -1996,7 +2031,10 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     return refusal(call.undo === null ? changeWaits() : call.undo());
   }
 
-  const mcp = createMcp(opts, executeMcp);
+  const mcp = createMcp(opts, executeMcp, {
+    subscribe: (sub, resource, params) => wakes.subscribe(subscriberOf(sub, resource), params),
+    unsubscribe: (sub, resource, params) => wakes.unsubscribe(subscriberOf(sub, resource), params),
+  });
   return {
     whose,
     accountOfEmail,

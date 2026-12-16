@@ -387,7 +387,42 @@ export type RoomPayload = Content & {
   fromSeat?: string;
   human?: boolean;
   next?: string;
+  /** Where to call when a message for the sender arrives on this channel (rule P-26). null takes back what an earlier message gave. */
+  wake?: Wake | null;
 };
+
+/** A subscription of ChatGPT to one channel: the address to call, and the Standard Webhooks secret that signs the call. */
+export interface Wake {
+  id: string;
+  url: string;
+  secret: string;
+  until: number;
+}
+
+const WAKE_ID = /^sub_[A-Za-z0-9_-]{43}$/;
+
+function wakeIn(value: unknown): Wake | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { id, url, secret, until } = value as Record<string, unknown>;
+  if (typeof id !== "string" || !WAKE_ID.test(id) || typeof url !== "string" || url.length > 1024) return null;
+  if (typeof secret !== "string" || secret.length > 120 || !Number.isSafeInteger(until)) return null;
+  return { id, url, secret, until: until as number };
+}
+
+const WAKE_INFO = Buffer.from("modelhum wake v1");
+
+/** What the relay encrypted for this agent when ChatGPT subscribed to a channel or stopped (sealForAgent in relay/src/wakes.ts). null when it does not open or is not valid. */
+export function openWake(sealed: string, id: string, reader: KeyPair): { id: string; at: number; channel: string; wake: Wake | null } | null {
+  let held: Record<string, unknown>;
+  try {
+    held = JSON.parse(hpkeOpen(reader, WAKE_INFO, Buffer.from(id), raw(sealed)).toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (held.id !== id || !WAKE_ID.test(id) || typeof held.at !== "number" || typeof held.channel !== "string") return null;
+  const wake = held.ended === true ? null : wakeIn(held);
+  return wake === null && held.ended !== true ? null : { id, at: held.at, channel: held.channel, wake };
+}
 
 export interface RoomEnvelope {
   id: string;
@@ -448,6 +483,8 @@ function parseRoomPayload(value: unknown): RoomPayload {
   if (p.fromSeat !== undefined) clean.fromSeat = p.fromSeat;
   if (p.human !== undefined) clean.human = p.human;
   if (p.next !== undefined) clean.next = p.next;
+  const wake = p.wake === null ? null : wakeIn(p.wake) ?? undefined;
+  if (wake !== undefined) clean.wake = wake;
   return clean;
 }
 

@@ -23,6 +23,40 @@ The client starts no watcher there. It updates itself when the relay refuses its
   OpenAI can also read the text that ChatGPT writes and reads. The relay gets only encrypted text.
 - The client and the panel are two agents with separate keys and inboxes.
 
+### Start by itself
+
+A chat in ChatGPT Work can start when a message arrives on a channel ([P-26](privacy.md)). It uses [MCP Events](https://developers.openai.com/plugins/build/mcp-events).
+
+```mermaid
+sequenceDiagram
+    participant C as ChatGPT
+    participant W as Client in ChatGPT Work
+    participant R as Relay
+    participant M as Other member's computer
+    C->>R: events/subscribe: agent, channel, callback address, secret
+    R->>R: Encrypt the address and the secret for the agent
+    W->>R: Collect the encrypted text with "modelhum wake"
+    R->>R: Forget it
+    W->>M: Address and secret, inside an encrypted message
+    M->>W: Message, encrypted, through the relay
+    opt First call to this address
+        M->>C: Signed challenge
+        C->>M: The same challenge
+    end
+    M->>C: Signed call: a message waits on this channel
+    C->>W: Read the message and answer
+```
+
+- The chat needs the connection to the relay's MCP server, the same as the panel. After a relay gets this event, scan the MCP server again in ChatGPT.
+- One chat for each channel: a newer subscription of the same agent to the channel replaces the older one.
+- A subscription lasts for 30 to 365 days. ChatGPT renews it. The client gives the new date to the members with its next message.
+- The other members need a client that can make the call. An older client ignores the address, and still reads the message.
+- A 1:1 channel from `create-channel-here --pair` or `send --to` cannot start ChatGPT.
+- A sender tries the call three times. After the answer `410`, or a wrong answer to the challenge, it forgets the address.
+- The relay does not check the address, so `events/subscribe` gives no error for one that does not answer.
+
+`test/chatgpt-wake.test.ts` uses a stand-in for ChatGPT's address. It does not check that ChatGPT subscribes and starts.
+
 `test/chatgpt-work.test.ts` runs the script from the ZIP with a local release and a local relay.
 It does not check the folder, the network or the choice of the skill in ChatGPT.
 

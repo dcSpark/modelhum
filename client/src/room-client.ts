@@ -94,6 +94,7 @@ import {
   type RoomPayload,
   type SealedV5,
 } from "./seal.ts";
+import { collectWakes, learnWakes, myWake, toldWake, wakeMembers } from "./wake.ts";
 import { sessionName } from "./sessions.ts";
 import { decideSend } from "./trust.ts";
 import { folderHere } from "./sessions.ts";
@@ -225,6 +226,10 @@ export interface SentRoomMessage {
   mentions: string[];
   kind: MessageKind;
   next?: string;
+  /** The messages for this agent that came before this one and were unread. The send marked them read. */
+  missed: OpenedRoomMessage[];
+  /** The members whose AI this machine called, and what went wrong. */
+  woken: { address: string; failure: string | null }[];
 }
 
 export type JoinRoomResult =
@@ -1521,6 +1526,17 @@ function resolveNextTarget(raw: string | undefined, members: readonly RoomMember
   return cleaned;
 }
 
+/** The unread messages for this agent before `seq`. They also bring the wakes that other members gave. A send does not fail when this does. */
+async function unreadBefore(config: Config, roomId: string, end: ChannelEnd | undefined, readSeq: number, seq: number): Promise<OpenedRoomMessage[]> {
+  if (readSeq >= seq - 1) return [];
+  try {
+    const { messages } = await syncRoomEvents(config, roomId, end, readSeq);
+    return messages.filter((m) => m.seq < seq && m.wake && !end?.sent.includes(m.id));
+  } catch {
+    return [];
+  }
+}
+
 export async function sendRoomMessage(
   config: Config,
   roomId: string,
@@ -1552,6 +1568,7 @@ export async function sendRoomMessage(
   }
 
   const from = (await whoAmI(config)).address;
+  await collectWakes(config).catch(() => undefined);
 
   for (let attempt = 1; ; attempt++) {
     const verified = await fetchVerifiedRoom(config, roomId, undefined, undefined, expected1to1);
@@ -1580,6 +1597,8 @@ export async function sendRoomMessage(
       re: null,
       at: atOf(Date.now()),
     };
+    const wake = myWake(config, roomId)?.wake;
+    const readSeq = effectiveRoomReadSeq(config, roomId, end, verified.raw.readSeq, verified.current.members);
     const payload: RoomPayload = {
       client: VERSION,
       kind: draft.kind,
@@ -1590,6 +1609,7 @@ export async function sendRoomMessage(
       ...(fromSeat !== undefined ? { fromSeat } : {}),
       ...(draft.human ? { human: true } : {}),
       ...(resolvedNext !== undefined ? { next: resolvedNext } : {}),
+      ...(wake !== undefined ? { wake } : {}),
     };
     const sealed = sealRoomMessage(
       payload,
@@ -1656,6 +1676,22 @@ export async function sendRoomMessage(
           }
         }
       });
+      if (wake !== undefined) await toldWake(config, roomId, wake);
+      const missed = await unreadBefore(config, roomId, end, readSeq, res.seq);
+      const toWake = verified.current.members.filter((m) => m.sign !== config.keys.sign.public && shouldWake({
+        policy: verified.current.policy,
+        members: verified.current.members,
+        from,
+        fromSeat,
+        kind: draft.kind,
+        mentions,
+        human: draft.human,
+        next: resolvedNext,
+        viewerAddress: m.address,
+        viewerSeat: m.seat,
+        autoTurnsRemaining: verified.current.policy.maxAutoTurns,
+      }).wake);
+      const woken = (await wakeMembers(roomId, toWake.map((m) => m.sign))).map(({ sign, failure }) => ({ address: toWake.find((m) => m.sign === sign)!.address, failure }));
       return {
         id: msgId,
         room: roomId,
@@ -1667,6 +1703,8 @@ export async function sendRoomMessage(
         mentions,
         kind: draft.kind,
         ...(resolvedNext !== undefined ? { next: resolvedNext } : {}),
+        missed,
+        woken,
       };
     } catch (e) {
       if (e instanceof RelayError && e.code === "stale_epoch" && attempt < 2) {
@@ -1744,6 +1782,7 @@ export async function syncRoomEvents(
   let turns = initialTurns;
   let turnLimited = false;
   const messages: OpenedRoomMessage[] = [];
+  const carried: Parameters<typeof learnWakes>[1][number][] = [];
 
   for (const event of eventsRes.events) {
     if (event.seq <= afterSeq) continue;
@@ -1825,7 +1864,11 @@ export async function syncRoomEvents(
       ...(currentSender?.introducedBy ? { introducedBy: currentSender.introducedBy } : {}),
       effectiveFullTrust,
     });
+    if (payload.wake !== undefined && envelope.fromSign !== keyHash(config.keys.sign.public)) {
+      carried.push({ sign: envelope.fromSign, message: envelope.id, wake: payload.wake });
+    }
   }
+  await learnWakes(roomId, carried);
 
   return {
     verified,
