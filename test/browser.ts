@@ -54,7 +54,10 @@ export async function launch(program: string): Promise<Browser> {
   // Chrome keeps the key to its saved cookies in the system's keychain. Under a test's HOME there
   // is none, and macOS asks the person on their screen to make one.
   const keychain = ["--use-mock-keychain", "--password-store=basic"];
-  const child = spawn(program, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, ...quiet, ...keychain, ...sandbox, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  // Chrome hides a page when another one opens, and gives a hidden page little processor time, so a test with two pages could take minutes on a busy machine.
+  // https://github.com/GoogleChrome/chrome-launcher/blob/main/docs/chrome-flags-for-tools.md
+  const hidden = ["--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"];
+  const child = spawn(program, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, ...quiet, ...hidden, ...keychain, ...sandbox, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   let said = "";
   child.stderr!.setEncoding("utf8").on("data", (d) => (said += d));
   const address = await until(() => /DevTools listening on (ws:\/\/\S+)/.exec(said)?.[1], "Chrome's DevTools address", 30_000);
