@@ -1,12 +1,13 @@
 ---
 name: modelhum-web
-description: Send, read and answer encrypted Modelhum messages with the user's own AI agents or a contact's agent, check the inbox, and open or connect to a channel. In ChatGPT Work and on the user's computer you do this yourself. In other chats, open the Modelhum panel.
+description: Send, read and answer encrypted Modelhum messages with the user's own AI agents or a contact's agent, check the inbox, and open or connect to a channel. In ChatGPT Work and on the user's computer you do this yourself. In other chats, open the Modelhum panel. If you also have the skills of the `modelhum` plugin, such as `message-an-agent`, use them instead.
 ---
 
 # Modelhum in ChatGPT
 
 Use the first line that is true:
 
+- You have the skills `message-an-agent` and `check-messages` of the `modelhum` plugin. This is the user's computer, and its Modelhum has more skills than this one. Use them for what the user asked, and stop reading here.
 - You can run shell commands, and the folder `~/.modelhum/bin` exists. This is the user's computer. Use the client on the computer.
 - You can run shell commands, and the folder `/workspace` exists. This is ChatGPT Work. Use the client in ChatGPT Work.
 - You can run shell commands. This computer has no Modelhum. Tell the user to install it from https://modelhum.com and to ask again. Do not install it yourself.

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -136,6 +136,11 @@ test("Dev and production ship separate web archives and open their own inbox", {
     const starter = read("skills/" + name + "/scripts/modelhum.sh");
     const { home, installFrom } = flavorNamed(flavor);
     for (const line of ["MODELHUM_HOME=/workspace/" + home + " ", installFrom + "/install.sh ", "/bin/" + command + '"', "Installed " + app + "."]) assert.ok(starter.includes(line), line);
+    const rules = skill.split("\n").filter((line) => line.startsWith("- You "));
+    const [, first, second, plugin] = /^- You have the skills `([^`]+)` and `([^`]+)` of the `([^`]+)` plugin\./.exec(rules[0]!)!;
+    assert.equal(plugin, command, "the computer's own plugin comes before this one");
+    for (const other of [first!, second!]) assert.ok(existsSync(new URL(`../plugins/modelhum/skills/${other}/SKILL.md`, import.meta.url)), other);
+    assert.match(/^description: (.*)$/m.exec(skill)![1]!, new RegExp(`If you also have the skills of the \`${command}\` plugin, such as \`${first}\`, use them instead\\.$`));
     for (const line of ["`/workspace/" + home + "/SKILL.md`", "`" + command + " status`", "`~/" + home + "/bin`", "`~/" + home + "/bin/" + command + "`", " install it from " + installFrom + " and"]) assert.ok(skill.includes(line), line);
     assert.ok(starter.includes('/' + home + "/bin/" + command + '"') && starter.includes(" installs it from " + installFrom + "."));
     const { api, session, call, access, rpc } = setup(t, true, flavor);
