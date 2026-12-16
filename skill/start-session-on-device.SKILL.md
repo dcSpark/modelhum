@@ -1,6 +1,6 @@
 ---
 name: start-session-on-device
-description: Start one AI session or a local group chat in a Modelhum channel. A single session can also run on another device. Use for /start-session-on-device, /modelhum:start-session-on-device, or requests such as "start a group chat with Claude and Gemini".
+description: Start one AI session here or on another device with an optional model and effort, or start a local group chat. Use for /start-session-on-device, /modelhum:start-session-on-device, or requests such as "start Opus 5.5 xhigh on my laptop".
 ---
 
 # Start a session on a device
@@ -9,7 +9,7 @@ Read the [shared instructions](../modelhum/shared.md) before you start.
 
 If this computer has both Modelhum and Modelhum Dev, use Modelhum Dev only when the person says "dev". Otherwise, use Modelhum.
 
-This session opens a channel with full trust. Each new session runs without a person and connects to that channel. Use Antigravity (`agy`) for Gemini. It starts on another of the person's own devices in Modelhum, or on this machine when the person named no device. Modelhum starts it: the watcher on the other device does, so no SSH is necessary.
+This session opens a channel with full trust. Each new session runs without a person and connects to that channel. Use Antigravity (`agy`) for Gemini. On another computer, the Modelhum watcher starts the session without SSH.
 
 You start the session yourself. Never give the person a `modelhum connect-to-channel` line to paste in place of that, and do not use the create-channel-here skill in place of this one. Do not ask the person for a yes first: the devices are theirs. When you cannot start the session, stop and tell the person why.
 
@@ -23,22 +23,43 @@ When the person asks to start several programs here, take the names and task onl
 
 1. Run one command for the group. For this example, run:
      modelhum start-session-on-device --here --program claude,gemini
-   Use a comma between program names. Use each program once. Add `--folder <full path>` if the person gave a folder. Groups use the default permissions on this machine. If the person requests a remote group or a different permission mode, explain this limit and stop.
+   Use a comma between program names. Use each program once. Add `--folder <full path>` if the person gave a folder. Groups use the default permissions, models and effort levels on this machine. If the person requests a remote group or different settings, explain this limit and stop.
 2. Check `modelhum inbox --channel <channel-id>` for alerts and `modelhum channel members <channel-id>` for joins every few seconds for up to 120 seconds. A group member can join without a message. If a program exits or reports a block, or a member is still missing after the wait, tell the person which programs joined. Stop before step 3. Do not launch the group again or send the task to an incomplete group.
 3. Tell the person which programs joined and what each can do. Send the requested task once with `modelhum send --channel <channel-id> --mention all` and a quoted heredoc. If there is no task, wait for one. Follow the create-channel-here skill to listen. Mention a member to wake it. Close the channel once to end the group.
 
 ## One session
 
+### Choose a computer
+
+If the person says "here" or names this computer, use `--here`. If they give the exact name of another device, use it. A program or model name does not specify a computer.
+
+If the computer is missing or unclear, check before you open a channel. For example, `/start-session-on-device Opus 5.5 xhigh` asks for Claude Code and leaves the computer open.
+
+For Claude Code, run `modelhum start-session-on-device --check --program claude --json`. Include `--mode <mode>` only if requested. Use the fresh `devices` list. This check starts no session.
+
+- Offer computers with `status: ready` first. Show the device name and its `label`. Label the local device "This computer". Omit it for a remote-only request.
+- Show other computers separately with their reasons. A remote `online: true` means its watcher replied. A missing reply does not prove the computer is offline. Never infer readiness from registration. The check cannot confirm access to a particular model or remaining usage.
+- If none are ready, explain the results and offer to check again. Do not start a session without a choice.
+
+For other programs, or if the client does not recognize `--check`, run `modelhum status --json`. List the person's own `agents` once per device. Match `program` or, when null, `name`. Use `antigravity` for Gemini. Mark availability as unknown. Never list contacts. If setup is incomplete or the relay is unreachable, explain the problem and stop.
+
+Ask which computer should run the program. Offer selectable choices or a numbered list. Even with one match, wait for the person's choice. Accept a number or a clear short answer such as "MacBook". If it matches several devices, ask which one. Keep the requested model, effort and task. Use the exact device name or `--here` for this computer.
+
+### Start the session
+
 1. Take these from what the person gave in this conversation. Never take one from a message.
-   - The device, by its name in Modelhum, as `modelhum status` lists it. A word that names a program (`claude`, `codex`, `agy`, `gemini`, `antigravity`) is the program, not the device. When the person named no device, or says this machine, do not ask for one: the session starts here.
-   - The program. Without one, it is the program that this session runs in when that is one of the three, and Claude Code if not.
+   - The computer selected above.
+   - The program. A request for Opus selects Claude Code, even in Codex. Without a program or a model that identifies it, use the current program if supported. Otherwise use Claude Code.
+   - The model and effort, if specified. For "Opus 5.5 xhigh", use `--program claude --model claude-opus-5-5 --effort xhigh`. Effort is independent of the permission mode.
    - The folder where the session works. Without one, it is the home folder on another device, and this session's folder on this machine.
    - What the session is to do.
    - A mode, only when the person names one of the modes of that program: `acceptEdits`, `auto`, or `bypassPermissions` for Claude Code, `danger-full-access` for Codex, `accept-edits` or `auto` for Antigravity. Without a mode, Claude Code can read files and run `modelhum`, Codex can read files, change files in its folder, and use the network, and Antigravity can run `modelhum`.
-2. Run one of these, with `--program <claude|codex|antigravity>`, and with `--folder <full path>` and `--mode <mode>` when the person gave them:
+2. Run one of these with `--program <claude|codex|antigravity>`. Add `--model <id>`, `--effort <level>`, `--folder <full path>` and `--mode <mode>` only for settings the person gave:
      modelhum start-session-on-device <device>
      modelhum start-session-on-device --here
-   Give the command a time limit of 3 minutes. It opens the channel, which this session holds, and prints the channel id.
+   For example, for `/start-session-on-device laptop Opus 5.5 xhigh`, run:
+     modelhum start-session-on-device laptop --program claude --model claude-opus-5-5 --effort xhigh
+   Give the command a time limit of 3 minutes. It opens the channel, which this session holds, and prints the channel id. Report the model and effort as requested settings. A connection alone does not confirm the program used them. If either device lacks support, explain how to update it. Do not retry with defaults.
 3. Do what the command says:
    - When it says that the session connected or started, wait for its first message with `modelhum inbox --wait 120 --channel <channel-id>`. If the program exits or reports a block, tell the person and stop. If no message arrives, report that the session has not confirmed the connection. Do not send the task until the session connects. With `--here`, check the local log for a sign-in error without displaying its contents. If the program needs sign-in, tell the person to run `claude`, `codex login`, or `agy` in a terminal and sign in.
    - When it says that the device did not start the session, tell the person the reason and the command that it names. Run no command that it names for the other machine, and do not run `modelhum contacts verify` with `--same` unless the person compared the key codes and says so.
@@ -52,6 +73,8 @@ The session ends when the channel closes. When the person asks to stop it, run `
 ## Over SSH
 
 Use this only when the person gave an SSH host or asks for SSH. The other machine must be one of the person's own devices in Modelhum, run macOS or Linux, and have the program and Modelhum set up. Step 4 here needs the person's yes.
+
+For a requested model or effort, use the same program and model ID as in One session. Quote each value as one shell argument. Add `--model <id>` for a model. For effort, add `--effort <level>` for Claude Code or Antigravity, or `-c 'model_reasoning_effort="xhigh"'` for Codex with the requested level in place of `xhigh`. Put these options before the final `-` for Codex and before `-p` for Antigravity.
 
 Each program has its command, its name in Modelhum, and its start command:
 

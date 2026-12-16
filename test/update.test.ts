@@ -60,7 +60,10 @@ test("update --check says that a newer release is out, and update installs that 
   const skills = join(kim.userHome, ".claude", "skills");
   mkdirSync(join(skills, "modelhum"), { recursive: true });
   writeFileSync(join(skills, "modelhum", "SKILL.md"), "---\nname: modelhum\ndescription: Previous release\n---\n");
-  assert.equal(await kim.ok(["update", "--check"]), `Modelhum 9.9.9 is available, and this machine has 0.7.0.\n\nTo update, run:\n  ${commandOn(kim)} update\n`);
+  const available = `Modelhum 9.9.9 is available, and this machine has 0.7.0.\n\nTo update, run:\n  ${commandOn(kim)} update\n`;
+  assert.equal(await kim.ok(["update", "--check"]), `${available}\nAutomatic updates are off.\nTo update Modelhum and its plugins automatically, run:\n  ${commandOn(kim)} update --auto on\n`);
+  await kim.ok(["update", "--auto", "on"]);
+  assert.equal(await kim.ok(["update", "--check"]), available);
   assert.deepEqual(JSON.parse(await kim.ok(["update", "--check", "--json"])), { current: "0.7.0", latest: "9.9.9", available: true });
   assert.equal(existsSync(join(kim.home, "bin", "modelhum")), false, "looking installs nothing");
   assert.match(await kim.ok(["update"]), /^Updated Modelhum from 0\.7\.0 to 9\.9\.9\./);

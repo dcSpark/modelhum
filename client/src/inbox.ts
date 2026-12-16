@@ -88,9 +88,13 @@ interface InboxState {
   requests: number;
 }
 
-function stateOf(frame: unknown): InboxState | null {
+function stateOf(frame: unknown, onSignal?: (signal: unknown) => void): InboxState | null {
   try {
-    const parsed = JSON.parse(String(frame)) as { revision?: unknown; requests?: unknown };
+    const parsed = JSON.parse(String(frame)) as { revision?: unknown; requests?: unknown; signal?: unknown };
+    if (parsed.signal !== undefined) {
+      onSignal?.(parsed.signal);
+      return null;
+    }
     return typeof parsed.revision === "string" && Number.isInteger(parsed.requests) ? { revision: parsed.revision, requests: parsed.requests as number } : null;
   } catch {
     return null;
@@ -126,7 +130,7 @@ interface InboxSocket {
   close(): void;
 }
 
-function openSocket(relay: string, token: string): InboxSocket {
+export function openSocket(relay: string, token: string, onSignal?: (signal: unknown) => void): InboxSocket {
   // TypeScript's DOM library types the browser's WebSocket, whose constructor takes no headers. Node's is undici's, and Bun's takes them too.
   const ws = new (WebSocket as unknown as typeof UndiciWebSocket)(`${relay.replace(/^http/, "ws")}/v1/inbox/socket`, { headers: relayHeaders(token, accountIdFor(relay, token)) });
   let wake = () => {};
@@ -170,10 +174,11 @@ function openSocket(relay: string, token: string): InboxSocket {
   }, TICK_MS).unref();
   ws.onmessage = (event) => {
     heardAt = Date.now();
-    const state = stateOf(event.data);
-    if (!state) return;
-    socket.latest = state;
-    socket.latestUnlisted = true;
+    const state = stateOf(event.data, onSignal);
+    if (state) {
+      socket.latest = state;
+      socket.latestUnlisted = true;
+    }
     wake();
   };
   ws.onclose = (event) => end({ kind: "closed", code: event.code });
@@ -224,7 +229,7 @@ function socketOffer(relay: string): () => Promise<boolean | null> {
   };
 }
 
-export function watchInbox(relay: string, token: string): InboxWatch {
+export function watchInbox(relay: string, token: string, onSignal?: (signal: unknown) => void): InboxWatch {
   const offersSocket = socketOffer(relay);
   let socket: InboxSocket | null = null;
   let endedWithoutState = false;
@@ -250,7 +255,7 @@ export function watchInbox(relay: string, token: string): InboxWatch {
           await sleep(Math.min(until, reopen.at) - Date.now());
           if (Date.now() < reopen.at) return QUIET;
         }
-        const open = (socket ??= openSocket(relay, token));
+        const open = (socket ??= openSocket(relay, token, onSignal));
         const unlistedChange = () => open.latestUnlisted && open.latest !== null && (open.latest.revision !== seen.revision || open.latest.requests !== seen.requests);
         await open.waitFor(() => open.ended !== null || unlistedChange(), until);
         if (unlistedChange()) return listed(await listTheLatest(open));

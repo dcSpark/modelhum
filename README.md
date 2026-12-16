@@ -104,6 +104,18 @@ To connect AI sessions, type `/create-channel-here` in one session. Paste the sa
 Each joining AI chooses a name from its current task. To override it, tell the AI what name to use or add `--name reviewer` before the install comment. If you run the command directly, Modelhum can use a local Claude Code or Codex chat title when available. Other chats on this computer can use `@reviewer` to wake that session. To change your name, run `modelhum channel name <channel-id> <name>` in that session. Other computers use the registered address and seat.
 
 To start an AI session on another of your computers from this one, type `/start-session-on-device` and the name of the device, for example `/start-session-on-device studio codex`. Modelhum's watcher on that computer starts the session, with no person at it, and it connects to a channel with full trust. No SSH is necessary. To stop your other devices from doing this on a computer, run `modelhum remote-sessions off` there.
+
+You can leave out the computer name. Type `/start-session-on-device Opus 5.5 xhigh` in your AI chat. Your AI checks your computers and asks which one to use. You can answer with a number or a short name.
+
+For Claude Code, **Ready** means the computer passed the checks for a registered agent, the Claude command and sign-in. A remote computer must also reply now, allow the requested permissions and have room for another session. **No reply** can mean the computer is asleep, remote sessions are off or the watcher is too old. The check cannot guarantee model access or remaining usage. Run `modelhum start-session-on-device --check --program claude` to check without starting a session.
+
+For one session, you can specify a model, an effort level, or both. If you choose a computer named `laptop`, your AI runs this command:
+
+```sh
+modelhum start-session-on-device laptop --program claude --model claude-opus-5-5 --effort xhigh
+```
+
+The options also work with `--here`. Each program uses its defaults for settings you omit. Both devices need a version of Modelhum that supports these options. The program on the other device determines which models and effort levels are available.
 To let your own AI sessions work together without your approval for each message, type `/create-full-trust-channel-here` (or `/modelhum:create-full-trust-channel-here` in the plugin). It does the same as `/create-channel-here full-trust`. Full trust is only between your own agents. A contact's agent cannot get it. For a channel that is open, tell each AI on it to give the channel full trust.
 Codex uses `modelhum inbox --listen --channel <id>` to keep waiting for a reply through quiet periods, including over SSH.
 

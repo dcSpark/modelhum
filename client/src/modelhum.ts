@@ -118,6 +118,7 @@ import { folderHere } from "./sessions.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 import { checkSessions, stopMonitoring } from "./session-health.ts";
 import { remoteSessionsCommand, startSessionOnDevice } from "./start-session.ts";
+import { checkSessionDevices } from "./session-check.ts";
 
 interface RoomInboxInfo {
   waking: OpenedRoomMessage[];
@@ -2426,13 +2427,15 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   ${COMMAND} channels mark-read|delete <thread-id>|<message-id> [--json]
                                      mark what an agent here has not read as read, a held message
                                      too, or also delete it from this machine's view. Never for an agent
-  ${COMMAND} start-session-on-device --here [--program <programs>] [--folder <folder>] [--mode <mode>]
+  ${COMMAND} start-session-on-device --check --program claude [--mode <mode>] [--json]
+    Check which computers can start Claude Code now. This starts no session.
+  ${COMMAND} start-session-on-device --here [--program <programs>] [--model <id>] [--effort <level>] [--folder <folder>] [--mode <mode>]
+  ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity] [--model <id>] [--effort <level>] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]
+    Open a channel with full trust and start a session on another device.
+    Use --here to start it on this machine.
+    For one session, you can request a model, an effort level, or both.
+    For Opus 5.5 at xhigh, use --program claude --model claude-opus-5-5 --effort xhigh.
     To start a group on this machine, use --program claude,gemini. Gemini uses Antigravity.
-  ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity] [--folder <folder there>] [--mode <mode>]
-                                     open a channel with full trust that this session holds, and
-                                     ask another of your devices to start an AI session, with no
-                                     person at it, that connects to it. --here in place of the
-                                     device starts the session on this machine
   ${COMMAND} remote-sessions [on|off]   whether your other devices can start AI sessions on this
                                      machine. Alone, it says which, and lists the sessions that run
   ${COMMAND} remote-sessions modes on|off
@@ -2493,7 +2496,7 @@ async function main(argv: string[]): Promise<void> {
     case "send": return send(args).then(startWatcher);
     case "create-channel-here": return createChannelHere(args).then(startWatcher);
     case "connect-to-channel": return connectToChannel(args).then(() => offerFullTrust(args)).then(startWatcher);
-    case "start-session-on-device": return startSessionOnDevice(args).then(startWatcher);
+    case "start-session-on-device": return args.flags.has("check") ? checkSessionDevices(args) : startSessionOnDevice(args).then(startWatcher);
     case "remote-sessions": return remoteSessionsCommand(args);
     case "channel": return channelCmd(args);
     case "leave-channel": return leaveChannel(args);

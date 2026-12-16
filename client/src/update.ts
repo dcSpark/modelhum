@@ -4,7 +4,7 @@ import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { alive, api, appProgram, BUILT_IN_RELAY, checkRelayUrl, clientCommand, Exit, EXIT, flag, home, installedClient, loadStored, logFailure, logsFolder, only, out, unmarked, VERSION, withLock, writeAtomic, type Args } from "./lib.ts";
 import { selfCommand, watcherState } from "./notices.ts";
-import { findPrograms, firstLine } from "./plugin.ts";
+import { findPrograms, firstLine, repairCodexPlugin } from "./plugin.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
 const TAG = /^v(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.]+)?$/;
@@ -121,11 +121,18 @@ export async function update(args: Args): Promise<void> {
   const { found, pending, start } = await lookNow(await installedVersion());
   const { current, latest, available } = found;
 
-  if (flag(args, "check") === "true" || !available) {
+  const check = flag(args, "check") === "true";
+  if (check || !available) {
     if (flag(args, "json") === "true") return out(JSON.stringify({ current, latest, available }));
     if (available && latest === current) return out(`The Modelhum ${latest} update did not finish.\n\nTo finish it, run:\n  ${clientCommand()} update`);
-    if (available) return out(`Modelhum ${latest} is available, and this machine has ${current}.\n\nTo update, run:\n  ${clientCommand()} update`);
-    return out(current === latest ? `This machine has Modelhum ${current}, which is the latest release.` : `This machine has Modelhum ${current}.\nThe latest release is ${latest}, so there is nothing to update.`);
+    if (available) {
+      out(`Modelhum ${latest} is available, and this machine has ${current}.\n\nTo update, run:\n  ${clientCommand()} update`);
+      if (!automaticUpdates()) out(`\nAutomatic updates are off.\nTo update Modelhum and its plugins automatically, run:\n  ${clientCommand()} update --auto on`);
+      return;
+    }
+    out(current === latest ? `This machine has Modelhum ${current}, which is the latest release.` : `This machine has Modelhum ${current}.\nThe latest release is ${latest}, so there is nothing to update.`);
+    if (!check && current === latest) await repairCodexPlugin();
+    return;
   }
   out(await install(found, pending, start));
 }
@@ -283,7 +290,11 @@ async function updateInBackground(): Promise<void> {
   out(`${new Date().toISOString()} Modelhum ${VERSION} looks for a new release.`);
   try {
     const { found, pending, start } = await lookNow(await installedVersion());
-    if (!found.available) return out(`This computer has Modelhum ${found.current}, and the latest release is ${found.latest}.`);
+    if (!found.available) {
+      out(`This computer has Modelhum ${found.current}, and the latest release is ${found.latest}.`);
+      if (found.current === found.latest && !autoOff() && readAuto().on) await repairCodexPlugin();
+      return;
+    }
     const told = async () => {
       await changeAuto((state) => {
         state.updated = { from: found.current, to: found.latest };

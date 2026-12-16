@@ -38,7 +38,7 @@ const sha256 = (data: string | Buffer) => createHash("sha256").update(data).dige
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.22.0", files: "07e3cf39ce33d5dd51cbd01d8139f6f9cb17d9b69576407437e36bee411f2025" };
+const RELEASED = { version: "0.22.1", files: "5dd938295d1fd6407c6a8a4e756eb916ac04c4829a6a446ac57936e7a3696fc3" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -684,6 +684,60 @@ test("the installer puts the release's plugin in ~/.modelhum/plugin, and has the
 });
 
 const updateRelease = testRelease("v9.9.9");
+const { machine: current } = relayAndMachines({}, updateRelease.store, updateRelease.client("9.9.9"));
+
+for (const background of [false, true]) {
+  test(`a current client repairs an old Codex plugin on a ${background ? "background" : "manual"} update`, { skip: onWindows }, async () => {
+    const studio = current(background ? "automatic" : "manual");
+    const codex = fakeCodex();
+    const env = { PATH: codex.path };
+    mkdirSync(join(studio.userHome, ".codex"));
+    placePlugin(studio, "0.21.9");
+    await studio.ok(["plugin", "update"], undefined, env);
+    placePlugin(studio);
+    const cache = join(studio.userHome, ".codex", "plugins", "cache", "modelhum", "modelhum");
+    await studio.ok(["update", "--check", "--json"], undefined, env);
+    await studio.ok(["update", "--check"], undefined, env);
+    assert.deepEqual(readdirSync(cache), ["0.21.9"]);
+
+    if (background) {
+      const backgroundEnv = { ...env, MODELHUM_AUTO_UPDATE: "" };
+      await studio.ok(["update", "--background"], undefined, backgroundEnv);
+      assert.deepEqual(readdirSync(cache), ["0.21.9"], "automatic updates are off");
+      await studio.ok(["update", "--auto", "on"], undefined, env);
+      await studio.ok(["notice", "hook", "--harness", "codex"], JSON.stringify({ session_id: "studio", hook_event_name: "SessionStart" }), backgroundEnv);
+      await until(() => existsSync(join(cache, VERSION)), "Codex to get the new plugin");
+    } else {
+      await studio.ok(["update"], undefined, env);
+    }
+    assert.deepEqual(readdirSync(cache), [VERSION]);
+    const calls = codex.calls(studio);
+    await studio.ok(["update"], undefined, env);
+    assert.deepEqual(codex.calls(studio), calls, "a current plugin needs no reinstall");
+  });
+}
+
+test("a current client leaves a newer, disabled, removed or separately managed Codex plugin alone", { skip: onWindows }, async () => {
+  const studio = current("other");
+  const codex = fakeCodex();
+  const env = { PATH: codex.path };
+  placePlugin(studio);
+  const source = join(studio.home, "plugin");
+  const cache = join(studio.userHome, ".codex", "plugins", "cache", "modelhum", "modelhum", "99.0.0");
+  mkdirSync(cache, { recursive: true });
+  const enabled = '[plugins."modelhum@modelhum"]\nenabled = true\n';
+  const local = `[marketplaces.modelhum]\nsource = "${source}"\n`;
+  write(config(studio), local + enabled);
+  await studio.ok(["update"], undefined, env);
+  rmSync(cache, { recursive: true });
+  for (const settings of [local, local + enabled.replace("true", "false"), local.replace(source, "/another") + enabled]) {
+    write(config(studio), settings);
+    await studio.ok(["update"], undefined, env);
+    assert.equal(readFileSync(config(studio), "utf8"), settings);
+  }
+  assert.deepEqual(codex.calls(studio), []);
+});
+
 const updateAsset = `v9.9.9/modelhum-${process.platform}-${process.arch}`;
 const updateFiles: Record<string, string | Uint8Array> = { ...updateRelease.entries };
 updateFiles[updateAsset] = '#!/bin/sh\nif [ "$1" = version ]; then echo 9.9.9; exit 0; fi\nprintf \'%s\\n\' "$*" >> "$MODELHUM_HOME/client-calls.log"\nif [ "$1" = plugin ]; then echo "The Modelhum plugin in Codex is now version 9.9.9."; echo "In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks."; fi\n';

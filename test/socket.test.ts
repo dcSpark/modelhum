@@ -129,6 +129,51 @@ test("S-12: a socket gets its agent's state at once, and again when a message ar
   other.socket.close();
 });
 
+test("S-12: a signal reaches only the other device's current agent sockets and leaves no mail or channel", async () => {
+  const studio = await account();
+  const add = async (agent: string) => {
+    const { token, address } = await call("POST", "/v1/agents", studio.token, { device: "laptop", agent, machine: "laptop-machine" }) as { token: string; address: string };
+    return withKeys(token, address);
+  };
+  const laptop = await add("claude");
+  const other = await add("codex");
+  const signal = () => messageBody(studio.address, laptop.address, laptop.box, b64(64)).json;
+  const path = "/v1/inbox/signal";
+  const initial = await revision(laptop);
+  assert.deepEqual(await call("POST", path, studio.token, signal()), {});
+  const sockets = [watch(laptop.token), watch(laptop.token), watch(other.token), watch(studio.token)];
+  try {
+    await Promise.all(sockets.map((s) => s.settled()));
+    const live = signal();
+    assert.deepEqual(await call("POST", path, studio.token, live), {});
+    await Promise.all(sockets.map((s) => s.settled()));
+    for (const target of sockets.slice(0, 2)) {
+      assert.deepEqual(target.states(), [{ revision: initial, requests: 0 }, { signal: JSON.parse(live) }]);
+    }
+    for (const untouched of sockets.slice(2)) assert.equal(untouched.states().length, 1);
+    assert.equal(await revision(laptop), initial);
+    assert.deepEqual((await call("GET", "/v1/inbox", laptop.token)).messages, []);
+    assert.deepEqual((await call("GET", "/v1/sent", studio.token)).messages, []);
+    assert.deepEqual((await call("GET", "/v1/channels", studio.token)).channels, []);
+
+    const contact = await account();
+    await contacts(studio, contact);
+    const refused = async (sender: Agent, body: string, status: number) => {
+      const result = await fetch(base + path, { method: "POST", headers: { ...PROTOCOL, authorization: `Bearer ${sender.token}` }, body });
+      assert.equal(result.status, status, await result.text());
+    };
+    await refused(other, live, 409);
+    await refused(other, messageBody(other.address, laptop.address, laptop.box, b64(64)).json, 403);
+    await refused(contact, messageBody(contact.address, laptop.address, laptop.box, b64(64)).json, 403);
+    await refused(studio, "{}", 400);
+    await refused(studio, live + " ".repeat(16 * 1024), 413);
+    await sockets[0]!.settled();
+    assert.equal(sockets[0]!.states().length, 2);
+  } finally {
+    for (const s of sockets) s.socket.close();
+  }
+});
+
 test("S-12: a socket gets a frame when its agent's unread message expires", async () => {
   const [ana, bob] = [await account(), await account()];
   await contacts(ana, bob);

@@ -13,6 +13,7 @@ import { cachedVersions, codexHome, codexMarketplace, codexPlugin, findCommand, 
 import { clientCommand, Exit, EXIT, flag, harness, home, only, out, PROGRAMS, putSkills, writeAtomic, type Args } from "./lib.ts";
 import { CODEX_HOOK_REVIEW, CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { dropHooksOf } from "./notices.ts";
+import { isNewer } from "./update.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
 export const pluginCopy = () => join(home(), "plugin");
@@ -107,6 +108,16 @@ const problemFor = (asked: boolean) => (text: string) => {
 const tryAgain = (program: Taker) => `\n\nTo try again, run:\n  ${COMMAND} plugin install --only ${program}`;
 
 const noCopy = (folder: string, name: string) => `this machine has no copy of the ${FLAVOR.app} plugin for ${name}.\nThe installer of a newer Modelhum puts one in ${folder}.\n\nTo get it, run:\n  ${clientCommand()} update`;
+
+export async function repairCodexPlugin(): Promise<void> {
+  const plugin = codexPlugin();
+  if (!plugin?.enabled || plugin.key !== PLUGIN_KEY) return;
+  const folder = pluginCopy();
+  const source = codexMarketplace();
+  if (!source || !samePath(source, folder)) return;
+  const version = versionOf(folder, "modelhum/.codex-plugin");
+  if (version && cachedVersions(plugin.key).every((cached) => isNewer(`v${version}`, cached))) await forCodex(false, folder);
+}
 
 async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   const problem = problemFor(asked);

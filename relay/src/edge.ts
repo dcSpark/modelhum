@@ -1,5 +1,5 @@
 import {
-  agentHashOf, bearerOf, checkProtocol, HttpError, json, LIMITS, noToken, notAWebSocket, pathOf, readJson, replyOf, ROOM_ROUTES,
+  agentHashOf, bearerOf, checkProtocol, HttpError, json, LIMITS, noToken, notAWebSocket, pathOf, readJson, readText, replyOf, ROOM_ROUTES,
   sendIn, signedRoomMembershipIn, SOCKET_PATH, THREAD_ID, unknownToken,
   type AccountId, type Directory, type Mailbox, type Outgoing, type Reply, type RoomCaller, type Rooms,
 } from "./core.ts";
@@ -17,7 +17,7 @@ export interface AgentMailboxes {
   of(account: AccountId): AgentMailbox;
 }
 
-const MAILBOX_ROUTES = /^(?:GET \/v1\/(?:me|agents|contacts|keys|inbox|sent|channels|messages\/[A-Za-z0-9_]+)|POST \/v1\/(?:messages|channels\/close|messages\/[A-Za-z0-9_]+\/read))$/;
+const MAILBOX_ROUTES = /^(?:GET \/v1\/(?:me|agents|contacts|keys|inbox|sent|channels|messages\/[A-Za-z0-9_]+)|POST \/v1\/(?:inbox\/signal|messages|channels\/close|messages\/[A-Za-z0-9_]+\/read))$/;
 
 const askedBy = (method: string, path: string): "agent" | "agent or person" | null =>
   !MAILBOX_ROUTES.test(`${method} ${path}`) ? null : method === "GET" && (path === "/v1/agents" || path === "/v1/contacts") ? "agent or person" : "agent";
@@ -162,6 +162,11 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes, room
         if (request.method === "POST" && path === "/v1/messages") {
           const reply = await send(request, tokenHash);
           return json(reply.status, reply.body);
+        }
+        if (request.method === "POST" && path === "/v1/inbox/signal") {
+          const body = await readText(request, LIMITS.signalBytes);
+          const forward = () => new Request(request.url, { method: "POST", headers: request.headers, body });
+          return inMailbox(tokenHash, namedAccount(request), (mailbox) => mailbox.handle(forward(), tokenHash), (response) => response.status === 401, unknownTokenResponse);
         }
         return toMailbox(request, tokenHash, (mailbox, asked) => mailbox.handle(asked, tokenHash));
       }),
