@@ -142,9 +142,13 @@ The relay leaves MCP off unless it has the panel, a public HTTPS origin, a Clerk
   Check the consent screen and the scopes that Clerk issues when the client omits the scope parameter.
 - Set `MODELHUM_CLERK_PUBLISHABLE_KEY`, `MODELHUM_PUBLIC_URL` and `MODELHUM_MCP_CLIENT_ID`.
   Use the exact [ChatGPT client metadata URL](https://developers.openai.com/plugins/build/auth) for the client ID.
-  This can depend on the callback. Keep the existing sign-in audience separate.
   Set the GitHub repository variable `MODELHUM_MCP_CLIENT_ID_DEV` for Dev and `MODELHUM_MCP_CLIENT_ID_PRODUCTION` for production.
-  Each relay checks its own client ID and audience. Leaving one ID unset disables MCP for that channel.
+  A relay without its primary client ID leaves MCP off.
+- The submission portal can use a [different client ID for its callback](https://developers.openai.com/plugins/build/auth#redirect-url).
+  If it does, keep the primary ID. Register the plugin's exact client metadata URL in Clerk with the same scopes.
+  Set `MODELHUM_MCP_PLUGIN_CLIENT_ID_PRODUCTION` to that URL. The deploy passes it to production only, as `MODELHUM_MCP_PLUGIN_CLIENT_ID`.
+  Both clients must use the same MCP resource as their audience. Keep the sign-in audience separate.
+  To stop accepting the second ID, remove the variable and deploy the relay again.
   No client secret belongs in the ZIP or on the relay.
 - Wrangler and the container build the panel automatically. Before starting a Node relay with MCP enabled from source,
   run `npm ci --ignore-scripts` and `npm run build:web`. The generated HTML goes in `relay/src/modelhum.html`.

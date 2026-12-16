@@ -16,6 +16,7 @@ export interface RelayOptions {
   joinCode?: string;
   clerk?: ClerkOptions;
   mcpClientId?: string;
+  mcpPluginClientId?: string;
   /** The text with which OpenAI checks that the publisher of a ChatGPT plugin controls this relay's domain. It is public. */
   openaiAppsChallenge?: string;
   mcpUi?: string;

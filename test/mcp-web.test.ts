@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { flavorNamed } from "../client/src/flavor.ts";
 import { createOAuthVerifier, createVerifier } from "../relay/src/clerk.ts";
+import type { RelayOptions } from "../relay/src/core.ts";
 import { createServer } from "node:http";
 import { text } from "node:stream/consumers";
 import { eventually, findChrome, launch, type Page } from "./browser.ts";
@@ -26,12 +27,12 @@ const clientId = "test-chatgpt";
 const email = "ana@example.test";
 const scopes = [...new Set(Object.values(operations).map((op) => op.scope))];
 
-function setup(t: TestContext, enabled = true, flavor: "dev" | "production" = "production") {
+function setup(t: TestContext, options: Pick<RelayOptions, "flavor" | "mcpClientId" | "mcpPluginClientId"> = {}) {
   const sql = sqliteSql(":memory:");
   t.after(() => sql.close());
   let clock = Date.now();
   const now = () => clock;
-  const relay = localRelay({ sql, clerk, now, mcpUi, flavor, publicUrl: origin, mcpClientId: enabled ? clientId : undefined });
+  const relay = localRelay({ sql, clerk, now, mcpUi, publicUrl: origin, mcpClientId: clientId, ...options });
   const request = (path: string, body?: Fields, token?: string, headers: Fields = {}, from?: string) =>
     relay.handle(new Request(origin + path, {
       method: body ? "POST" : "GET",
@@ -143,7 +144,7 @@ test("Dev and production ship separate web archives and open their own inbox", {
     assert.match(/^description: (.*)$/m.exec(skill)![1]!, new RegExp(`If you also have the skills of the \`${command}\` plugin, such as \`${first}\`, use them instead\\.$`));
     for (const line of ["`/workspace/" + home + "/SKILL.md`", "`" + command + " status`", "`~/" + home + "/bin`", "`~/" + home + "/bin/" + command + "`", "`curl -fsSL " + installFrom + "/install.sh | sh`", "`irm " + installFrom + "/install.ps1 | iex`"]) assert.ok(skill.includes(line), line);
     assert.ok(starter.includes('/' + home + "/bin/" + command + '"') && starter.includes(" installs it from " + installFrom + "."));
-    const { api, session, call, access, rpc } = setup(t, true, flavor);
+    const { api, session, call, access, rpc } = setup(t, { flavor });
     await api("/v1/person", {}, session());
     const [open] = (await (await rpc("tools/list", {})).json()).result.tools;
     assert.equal(open.title, "Open " + app);
@@ -199,7 +200,7 @@ test("the relay shows OpenAI's domain text only where it is set", async (t) => {
 });
 
 test("the shared MCP URL advertises the configured Clerk issuer and tools only when enabled", async (t) => {
-  const off = setup(t, false);
+  const off = setup(t, { mcpClientId: undefined });
   assert.equal((await off.request("/.well-known/oauth-protected-resource/mcp")).status, 404);
   const { request, rpc } = setup(t);
   for (const suffix of ["", "/mcp"]) {
@@ -232,6 +233,30 @@ test("the shared MCP URL advertises the configured Clerk issuer and tools only w
   assert.deepEqual(hinted("destructiveHint"), ["inbox", "deliver_sealed", "mark_read", "close_channel"]);
   assert.deepEqual(hinted("openWorldHint"), hinted("destructiveHint"));
   assert.deepEqual(hinted("readOnlyHint"), ["open_modelhum", "identity", "link_status", "agent_info", "keys", "channels", "fetch_sealed"]);
+});
+
+test("the existing ChatGPT client and the plugin can both open the same linked inbox", async (t) => {
+  const plugin = "https://chatgpt.com/oauth/example/client.json";
+  const { access, call, pair } = setup(t, { mcpPluginClientId: plugin });
+  const existing = access();
+  const { state } = await pair();
+  for (const token of [existing, access({ client_id: plugin }), existing]) {
+    const opened = await (await call("open_modelhum", {}, token)).json();
+    assert.equal(opened.result._meta.modelhum?.account, state.account, opened.result.content[0].text);
+    const inbox = await (await call("inbox", signedRequest(state, "inbox", {}), token)).json();
+    assert.deepEqual(inbox.result._meta.modelhum.messages, []);
+  }
+  const identity = (claims: Fields) => call("identity", {}, access({ client_id: plugin, ...claims }));
+  for (const client_id of [undefined, "", [plugin], plugin + "/", "https://chatgpt.com/oauth/other/client.json"]) {
+    assert.equal((await identity({ client_id })).status, 401);
+  }
+  assert.equal((await identity({ aud: origin })).status, 401);
+  assert.equal((await identity({ scope: "modelhum:read" })).status, 403);
+
+  const single = setup(t);
+  assert.equal((await single.call("identity", {}, single.access({ client_id: plugin }))).status, 401);
+  const off = setup(t, { mcpClientId: undefined, mcpPluginClientId: plugin });
+  assert.equal((await off.request("/.well-known/oauth-protected-resource/mcp")).status, 404);
 });
 
 test("Clerk OAuth is separate from sign-in and binds the exact client, resource, user and scope", async (t) => {
@@ -356,7 +381,7 @@ test("Clerk keeps valid keys available during a failed refresh without extending
       started.resolve();
       return refresh.promise;
     } };
-    const verify = kind === "session" ? createVerifier(options, now) : createOAuthVerifier(options, now, resource, clientId);
+    const verify = kind === "session" ? createVerifier(options, now) : createOAuthVerifier(options, now, resource, [clientId]);
     const token = (kid: string) => kind === "session" ? signedIn(now, email, {}, { kid }) :
       signedToken({ iss: ISSUER, sub: "user_ana", client_id: clientId, aud: resource, scope: scopes.join(" "),
         iat: clock / 1000, exp: clock / 1000 + 60 }, { typ: "at+jwt", kid });
