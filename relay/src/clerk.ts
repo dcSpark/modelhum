@@ -119,12 +119,14 @@ function claimsVerifier(options: ClerkOptions, now: () => number, kind: "oauth" 
   };
 }
 
-export function createOAuthVerifier(options: ClerkOptions, now: () => number, resource: string, clientId: string) {
+export function createOAuthVerifier(options: ClerkOptions, now: () => number, resource: string, clientIds: readonly string[]) {
   const verify = claimsVerifier({ ...options, audience: resource }, now, "oauth");
   return async (token: string) => {
     const { claims, sub, aud } = await verify(token);
     const seconds = now() / 1000;
-    if (aud.length !== 1 || claims.client_id !== clientId || claims.act !== undefined) throw new TokenError("wrong client");
+    if (aud.length !== 1 || claims.act !== undefined || typeof claims.client_id !== "string" || !clientIds.includes(claims.client_id)) {
+      throw new TokenError("wrong client");
+    }
     if (typeof claims.exp !== "number" || claims.exp <= seconds || !Number.isFinite(claims.exp) ||
         typeof claims.iat !== "number" || claims.iat > seconds + SKEW_MS / 1000 ||
         (claims.nbf !== undefined && (typeof claims.nbf !== "number" || claims.nbf > seconds))) throw new TokenError("invalid token time");

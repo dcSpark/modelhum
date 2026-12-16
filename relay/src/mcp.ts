@@ -69,7 +69,9 @@ export function createMcp(opts: RelayOptions, execute: (call: McpCall) => Promis
     },
   };
   const issuer = opts.clerk.issuer.replace(/\/+$/, "");
-  const verify = createOAuthVerifier(opts.clerk, opts.now ?? Date.now, resource, opts.mcpClientId);
+  const clientIds = [opts.mcpClientId];
+  if (opts.mcpPluginClientId) clientIds.push(opts.mcpPluginClientId);
+  const verify = createOAuthVerifier(opts.clerk, opts.now ?? Date.now, resource, clientIds);
   const metadata = { resource, authorization_servers: [issuer], scopes_supported: scopes, bearer_methods_supported: ["header"] };
 
   return async (request: Request): Promise<Response> => {

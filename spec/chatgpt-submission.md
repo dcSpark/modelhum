@@ -13,7 +13,9 @@ How Shinkai Foundation submits the [ChatGPT plugin](chatgpt-web.md) to OpenAI's 
   Tell them that ChatGPT offers to install Modelhum on a computer that does not have it.
 - [ ] The [texts for the website](chatgpt-website.md) are approved and online.
 - [ ] Production's relay has the plugin's connection. See [Enable the relay](chatgpt-web.md#enable-the-relay).
-  It needs the repository variable `MODELHUM_MCP_CLIENT_ID_PRODUCTION` and a production release.
+  Keep `MODELHUM_MCP_CLIENT_ID_PRODUCTION` for existing connections.
+  If the portal gives a different client ID, also set `MODELHUM_MCP_PLUGIN_CLIENT_ID_PRODUCTION` and deploy the relay.
+  Check that the reviewer can open the inbox in ChatGPT. The relay lists its tools before it checks the client ID.
 - [ ] The five positive and three negative cases in [`web/submission.json`](../web/submission.json) pass in real ChatGPT with the test account.
 - [ ] The panel opens and works in ChatGPT on a computer and on a phone.
 
