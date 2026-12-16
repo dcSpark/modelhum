@@ -11,7 +11,7 @@ Each flavor's relay answers `/download/latest` with the tag that its key on R2 n
 
 Both workflows include a [ChatGPT web plugin](spec/chatgpt-web.md) in the release files and checksums.
 Dev builds `modelhum-dev-web.zip`. Production builds `modelhum-web.zip`.
-Each ZIP points to its own relay. The relay requires the matching Clerk OAuth configuration to open the inbox.
+Each ZIP installs the client of its own flavor. The panel needs the matching Clerk OAuth configuration on the relay.
 
 ## Modelhum Dev: each push to main
 

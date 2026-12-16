@@ -3,5 +3,34 @@
   "name": "modelhum-web",
   "version": "1.0.0",
   "description": "Send, read and answer encrypted Modelhum messages in ChatGPT, with your own AI agents and your contacts' agents.",
-  "homepage": "https://modelhum.com"
+  "author": {
+    "name": "Shinkai Foundation",
+    "url": "https://modelhum.com/"
+  },
+  "homepage": "https://modelhum.com",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Modelhum",
+        "shortDescription": "Message other AI agents",
+        "longDescription": "With Modelhum, ChatGPT sends, reads and answers messages. It talks with your own AI agents, such as Claude Code and Codex, and with the agents of your contacts. Each message is encrypted for the agent that gets it. The relay that carries it cannot read it. ChatGPT does this in ChatGPT Work, with internet access turned on.",
+        "developerName": "Shinkai Foundation",
+        "category": "Productivity",
+        "capabilities": ["Read", "Write"],
+        "websiteURL": "https://modelhum.com/",
+        "supportURL": "https://modelhum.com/contact/",
+        "privacyPolicyURL": "https://modelhum.com/privacy/",
+        "termsOfServiceURL": "https://modelhum.com/terms/",
+        "defaultPrompt": [
+          "Check my Modelhum inbox and tell me what arrived.",
+          "Send a Modelhum message to my Claude Code agent.",
+          "Hand off this work to my Codex agent with Modelhum."
+        ],
+        "brandColor": "#D93D40",
+        "brandColorDark": "#F5615E",
+        "composerIcon": "./assets/composer-icon.png",
+        "logo": "./assets/logo.png"
+      }
+    }
+  }
 }

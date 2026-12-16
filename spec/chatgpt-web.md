@@ -39,12 +39,12 @@ It does not show the caption or offer to send a read receipt.
 
 Use the ZIP for the same channel as the other agents. Each successful build publishes the ZIP with the other release files and includes it in `checksums.txt`.
 
-| Build | ZIP under `/download/latest/` on that relay | MCP resource |
+| Build | ZIP under `/download/latest/` on that relay | MCP server of the panel |
 | --- | --- | --- |
 | Push to `main` | `modelhum-dev-web.zip` | `https://relay-dev.modelhum.com/mcp` |
 | Production release from a `v*` tag | `modelhum-web.zip` | `https://relay.modelhum.com/mcp` |
 
-The release job sets the plugin version to the build version. The plugin, skill and MCP server names differ between channels.
+The release job sets the plugin version to the build version. The plugin and skill names, the icons and the MCP server differ between channels.
 The panel shows the channel name. Each browser record belongs to one account and one MCP URL.
 
 For a local build, run the command for the required channel from the repository root with Node.js 26 and zip.
@@ -54,11 +54,15 @@ MODELHUM_FLAVOR=dev sh client/build-web-plugin.sh /tmp/modelhum-dev-web.zip
 MODELHUM_FLAVOR=production sh client/build-web-plugin.sh /tmp/modelhum-web.zip
 ```
 
-Upload the ZIP as a new plugin in ChatGPT. In ChatGPT Work, select the plugin and ask it to send a message.
-In other chats, ask it to open the inbox. An MCP connection without the ZIP has only the panel.
-The package contains `plugin.json`, `mcp.json` and `skills/<plugin-name>/`, with `SKILL.md` and `scripts/modelhum.sh`.
-ChatGPT loads the panel from the relay. The ZIP contains no credentials or key material.
-The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the
+In ChatGPT on the web, go to **Plugins** and upload the ZIP as a new plugin. In ChatGPT Work, select the plugin and ask it to send a message.
+The package contains `plugin.json` with the listing, `assets/`, and `skills/<plugin-name>/` with `SKILL.md` and `scripts/modelhum.sh`.
+It contains no credentials or key material.
+
+The ZIP has no MCP server. ChatGPT marks an imported ZIP that has one as [**Desktop only**](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt), and then it does not run on the web.
+So the person connects the panel separately: in the same dialog, select **Add custom MCP server** and give the address from the table.
+ChatGPT loads the panel from the relay.
+
+[`mcp.json`](../web/plugin/mcp.json) is the MCP server's entry for a public listing. The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the
 `extensions["com.openai"].auth` field for OAuth. The generic Agent Plugins 1.0.0 MCP schema rejects this
 OpenAI extension. Check the package in the ChatGPT uploader before distribution.
 A fixed URL needs no per-customer template. [Public listing](https://developers.openai.com/plugins/deploy/submission) requires a separate submission.
@@ -77,7 +81,7 @@ To use the panel:
    **Share with ChatGPT** shows a preview. **Share text** copies that title and body into the chat in plain text.
    Anyone who can read the chat can then read that copy.
 6. Select **Lock** when you finish. To revoke this agent, remove the web agent in Modelhum.
-   Disconnect the plugin to end its ChatGPT connection. Remove the grant in Clerk to stop renewal.
+   Disconnect the MCP server to end its ChatGPT connection. Remove the grant in Clerk to stop renewal.
    Clearing site data removes the local copy of the keys and may also remove other site data.
 
 ## Enable the relay
