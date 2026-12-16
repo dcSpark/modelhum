@@ -141,6 +141,25 @@ test("mention mode wakes only mentioned agents, --fyi wakes nobody, hooks stay q
   assert.equal(wrapped(await m.ok(["read", wake1Id], undefined, a1)), "Need your sign-off");
 });
 
+test("a send lists the messages that arrived before it and were not read, because the inbox does not list them again", async () => {
+  const m = await setupThreeOwnAgents("missed");
+  const a1 = claude("miss-claude");
+  const a2 = codex("miss-codex");
+  const { address, channel, seed } = parseJoinLine(await m.ok(["create-channel-here"], undefined, a1));
+  await m.ok(["connect-to-channel", address, channel, "--join", seed], undefined, a2);
+
+  const first = messageId(await m.ok(["send", "--channel", channel], "first", a1));
+  const second = messageId(await m.ok(["send", "--channel", channel], "second", a1));
+  const crossed = await m.ok(["send", "--channel", channel], "written before codex read them", a2);
+  assert.match(crossed, new RegExp(`\\n2 messages arrived before yours, and you did not read them\\.\\n.*\\n  modelhum read ${first} --channel ${channel}\\n  modelhum read ${second} --channel ${channel}\\n`));
+  assert.equal(wrapped(await m.ok(["read", first, "--channel", channel], undefined, a2)), "first");
+  assert.doesNotMatch(await m.ok(["send", "--channel", channel], "once more", a2), /arrived before yours/);
+
+  const third = messageId(await m.ok(["send", "--channel", channel, "--fyi"], "a note", a2));
+  await m.ok(["read", third, "--channel", channel], undefined, a1);
+  assert.doesNotMatch(await m.ok(["send", "--channel", channel], "an answer", a1), /arrived before yours/);
+});
+
 test("turn cap stops autonomous wakes at 0 and a human terminal send resets the budget", async () => {
   const m = await setupThreeOwnAgents("turns");
   const a1 = claude("t-claude");
@@ -178,6 +197,16 @@ test("turn cap stops autonomous wakes at 0 and a human terminal send resets the 
   const m4 = messageId(await m.ok(["send", "--channel", channel, "--mention", "codex"], "Autonomous turn after reset", a1));
   const w4 = await m.ok(["inbox", "--wait", "2", "--channel", channel], undefined, a2);
   assert.match(w4, new RegExp(m4));
+
+  await m.ok(["send", "--channel", channel, "--mention", "codex"], "The last turn", a1);
+  assert.match(await m.ok(["send", "--channel", channel, "--mention", "claude"], "An answer before the read", a2), /2 messages arrived before yours/);
+  await m.ok(["send", "--channel", channel, "--mention", "codex"], "One more than the limit", a1);
+  assert.match(await m.ok(["inbox", "--wait", "1", "--channel", channel], undefined, a2), /Nothing new after 1 seconds\.[\s\S]*Auto-turns reached 0/, "the messages that a send skipped used the turns");
+
+  await m.ok(["--as", "claude", "send", "--channel", channel, "--mention", "codex"], "A person again");
+  assert.match(await m.ok(["send", "--channel", channel, "--mention", "claude"], "Another answer before the read", a2), /arrived before yours/);
+  const m5 = messageId(await m.ok(["send", "--channel", channel, "--mention", "codex"], "Autonomous after the person", a1));
+  assert.match(await m.ok(["inbox", "--wait", "2", "--channel", channel], undefined, a2), new RegExp(m5), "a person's message that a send skipped resets the turns");
 });
 
 test("coordinator mode routes unmentioned messages to coordinator/admin, and pipeline mode routes via --next", async () => {

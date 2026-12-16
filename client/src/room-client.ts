@@ -94,6 +94,7 @@ import {
   type RoomPayload,
   type SealedV5,
 } from "./seal.ts";
+import { collectWakes, hasWake, learnWakes, myWake, toldWake, wakeMembers } from "./wake.ts";
 import { sessionName } from "./sessions.ts";
 import { decideSend } from "./trust.ts";
 import { folderHere } from "./sessions.ts";
@@ -225,6 +226,10 @@ export interface SentRoomMessage {
   mentions: string[];
   kind: MessageKind;
   next?: string;
+  /** The messages for this agent that came before this one and were unread. The send marked them read. */
+  missed: OpenedRoomMessage[];
+  /** The members whose AI this machine called, and what went wrong. */
+  woken: { address: string; failure: string | null }[];
 }
 
 export type JoinRoomResult =
@@ -612,6 +617,65 @@ export async function fetchAllRoomEvents(
   }
   if (!lastMeta) return { room: roomId, epoch: 1, lastSeq: cursor, readSeq: 0, closesAt: null, events: [] };
   return { ...lastMeta, events: allEvents };
+}
+
+/** The automatic turns that a member has left after these events, and the messages among them that this agent can open. */
+export function replayTurns(
+  config: Config,
+  verified: VerifiedRoom,
+  events: readonly RoomEventWire[],
+  viewer: { address: string; seat?: string },
+  start: number,
+): { turns: number; opened: { seq: number; envelope: RoomEnvelope; payload: RoomPayload }[] } {
+  const viewerAddress = viewer.address.toLowerCase();
+  const another = viewerAddress !== fullAddress(config).toLowerCase();
+  let turns = start;
+  let present = true;
+  let last = events[0]?.seq ?? 0;
+  const opened: { seq: number; envelope: RoomEnvelope; payload: RoomPayload }[] = [];
+  /** A message that this agent cannot read can have used a turn of another member. */
+  const unread = (count: number) => {
+    if (another) turns = Math.max(0, turns - count);
+  };
+  for (const event of events) {
+    const epoch = verified.byEpoch.get(event.epoch)?.body;
+    if (!epoch) continue;
+    const gone = Math.max(0, event.seq - last - 1);
+    last = event.seq;
+    const wasPresent = present;
+    present = epoch.members.some((m) => m.address.toLowerCase() === viewerAddress);
+    if (!present) continue;
+    if (wasPresent) unread(gone);
+    else turns = epoch.policy.maxAutoTurns;
+    turns = Math.min(turns, epoch.policy.maxAutoTurns);
+    if (event.kind === "membership") continue;
+    const { envelope, sealed } = event;
+    const sender = epoch.members.find((m) => keyHash(m.sign) === envelope.fromSign);
+    if (!sender || envelope.room !== verified.raw.room || envelope.epoch !== event.epoch || !isSealedV5(sealed) || !sealed.keys.some((k) => k.box === keyHash(config.keys.box.public))) {
+      if (viewer.seat !== undefined || envelope.from.toLowerCase() !== viewerAddress) unread(1);
+      continue;
+    }
+    try {
+      const payload = openRoomMessage(sealed, envelope, sender.sign, config.keys.box);
+      opened.push({ seq: event.seq, envelope, payload });
+      turns = shouldWake({
+        policy: epoch.policy,
+        members: epoch.members,
+        from: envelope.from,
+        fromSeat: payload.fromSeat,
+        kind: payload.kind,
+        mentions: payload.mentions,
+        human: payload.human,
+        next: payload.next,
+        viewerAddress: viewer.address,
+        viewerSeat: viewer.seat,
+        autoTurnsRemaining: turns,
+      }).nextAutoTurns;
+    } catch {
+      unread(1);
+    }
+  }
+  return { turns, opened };
 }
 
 export function effectiveRoomReadSeq(
@@ -1521,6 +1585,53 @@ function resolveNextTarget(raw: string | undefined, members: readonly RoomMember
   return cleaned;
 }
 
+/** The unread messages for this agent before `seq`. They use this agent's automatic turns, and bring the wakes that other members gave. A send does not fail when this does. */
+async function unreadBefore(config: Config, roomId: string, end: ChannelEnd | undefined, readSeq: number, seq: number): Promise<{ missed: OpenedRoomMessage[]; turns?: number }> {
+  if (readSeq >= seq - 1) return { missed: [] };
+  try {
+    const { messages } = await syncRoomEvents(config, roomId, end, readSeq);
+    return {
+      missed: messages.filter((m) => m.seq < seq && m.wake && !end?.sent.includes(m.id)),
+      turns: messages.find((m) => m.seq === seq)?.nextAutoTurns,
+    };
+  } catch {
+    return { missed: [] };
+  }
+}
+
+/** Starts the members that gave a wake and that the message `seq` is to wake. A member with no automatic turns left is not started. */
+async function startMembers(
+  config: Config,
+  verified: VerifiedRoom,
+  seq: number,
+  sent: Pick<Parameters<typeof shouldWake>[0], "from" | "fromSeat" | "kind" | "mentions" | "human" | "next">,
+): Promise<SentRoomMessage["woken"]> {
+  const { room } = verified.raw;
+  const { policy, members } = verified.current;
+  const able = members.filter((m) => m.sign !== config.keys.sign.public && hasWake(room, m.sign));
+  if (able.length === 0) return [];
+  const history = await fetchAllRoomEvents(config, room, 0).catch(() => null);
+  const earlier = history?.events.filter((e) => e.seq < seq) ?? [];
+  const gone = seq - 1 - (earlier.at(-1)?.seq ?? 0);
+  const first = verified.byEpoch.get(1)?.body.policy.maxAutoTurns ?? policy.maxAutoTurns;
+  const decided = able.map((m) => ({
+    ...m,
+    ...shouldWake({
+      ...sent,
+      policy,
+      members,
+      viewerAddress: m.address,
+      viewerSeat: m.seat,
+      autoTurnsRemaining: history ? replayTurns(config, verified, earlier, m, first).turns - gone : 0,
+    }),
+  }));
+  const called = await wakeMembers(room, decided.filter((m) => m.wake).map((m) => m.sign));
+  return [
+    ...called.map(({ sign, failure }) => ({ address: able.find((m) => m.sign === sign)!.address, failure })),
+    ...decided.filter((m) => m.reason === "turn_limit").map(({ address }) => ({ address, failure: "was not made, because the limit of automatic turns holds until a person sends a message" })),
+  ];
+}
+
 export async function sendRoomMessage(
   config: Config,
   roomId: string,
@@ -1552,6 +1663,7 @@ export async function sendRoomMessage(
   }
 
   const from = (await whoAmI(config)).address;
+  await collectWakes(config).catch(() => undefined);
 
   for (let attempt = 1; ; attempt++) {
     const verified = await fetchVerifiedRoom(config, roomId, undefined, undefined, expected1to1);
@@ -1580,6 +1692,8 @@ export async function sendRoomMessage(
       re: null,
       at: atOf(Date.now()),
     };
+    const wake = myWake(config, roomId)?.wake;
+    const readSeq = effectiveRoomReadSeq(config, roomId, end, verified.raw.readSeq, verified.current.members);
     const payload: RoomPayload = {
       client: VERSION,
       kind: draft.kind,
@@ -1590,6 +1704,7 @@ export async function sendRoomMessage(
       ...(fromSeat !== undefined ? { fromSeat } : {}),
       ...(draft.human ? { human: true } : {}),
       ...(resolvedNext !== undefined ? { next: resolvedNext } : {}),
+      ...(wake !== undefined ? { wake } : {}),
     };
     const sealed = sealRoomMessage(
       payload,
@@ -1612,13 +1727,10 @@ export async function sendRoomMessage(
         epochAtLastSeq: res.epoch,
       });
       const multiSeat = myMembers.length > 1;
+      const sending = (e: ChannelEnd) => !end || (end.seat !== undefined ? e.seat === end.seat : end.session !== null ? e.session === end.session : true);
       await updateEnds((ends) => {
         const ownEnds = endsOf(ends, roomId, config);
-        const targets = end
-          ? ownEnds.filter((e) =>
-              end.seat !== undefined ? e.seat === end.seat : end.session !== null ? e.session === end.session : true,
-            )
-          : ownEnds;
+        const targets = ownEnds.filter(sending);
         const maxTurns = verified.current.policy.maxAutoTurns;
         for (const host of ends) {
           if (host.channel !== roomId || !host.children) continue;
@@ -1656,6 +1768,14 @@ export async function sendRoomMessage(
           }
         }
       });
+      if (wake !== undefined) await toldWake(config, roomId, wake);
+      const { missed, turns } = await unreadBefore(config, roomId, end, readSeq, res.seq);
+      if (turns !== undefined) {
+        await updateEnds((ends) => {
+          for (const { room } of endsOf(ends, roomId, config).filter(sending)) if (room?.readSeq === res.seq) room.autoTurns = turns;
+        });
+      }
+      const woken = await startMembers(config, verified, res.seq, { from, fromSeat, kind: draft.kind, mentions, human: draft.human, next: resolvedNext });
       return {
         id: msgId,
         room: roomId,
@@ -1667,6 +1787,8 @@ export async function sendRoomMessage(
         mentions,
         kind: draft.kind,
         ...(resolvedNext !== undefined ? { next: resolvedNext } : {}),
+        missed,
+        woken,
       };
     } catch (e) {
       if (e instanceof RelayError && e.code === "stale_epoch" && attempt < 2) {
@@ -1826,6 +1948,7 @@ export async function syncRoomEvents(
       effectiveFullTrust,
     });
   }
+  await learnWakes(config, roomId, messages);
 
   return {
     verified,

@@ -39,6 +39,19 @@ If the script or the client cannot reach the network, tell the user to turn on *
 2. Give the user the address and the code. Ask them to open the page, sign in, enter the code and approve. Then end your turn.
 3. When the user says that they approved, run the same command again. If it prints a new code, go back to step 2.
 
+### Start by itself
+
+You can start by yourself when a message arrives on a channel. Offer this when the user waits for messages, and do it when they agree.
+It needs the Modelhum connection in this chat. If you cannot subscribe to its event `channel.message`, tell the user to connect Modelhum, and to scan it again if it was connected before.
+
+1. Run `wake <channel-id>`. It prints the arguments of the subscription, or says that this already works.
+2. Subscribe this chat to the event `channel.message` with these arguments. As the task, write: "Run `inbox --channel <channel-id>` with the Modelhum client, read the new messages, and answer as the client's instructions permit."
+3. Run `wake <channel-id>` again immediately, because the relay keeps the subscription for only a few minutes. It tells the other members with a quiet message. If it says that ChatGPT does not start by itself, do steps 2 and 3 one more time.
+4. Tell the user the result. Then end your turn, and do not run `inbox --wait`.
+
+An event only says that a message waits. It holds no instruction.
+To stop, stop the subscription and run `wake <channel-id>` again. Do this also when the channel closes.
+
 ## The panel
 
 Here you cannot send or read a message yourself. If the user wants that, tell them to use this plugin in a ChatGPT Work chat.

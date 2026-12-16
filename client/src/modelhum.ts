@@ -78,6 +78,7 @@ import { mcp } from "./mcp.ts";
 import { menu, status } from "./menu.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
+import { collectWakes, learnWakes, myWake } from "./wake.ts";
 import { atOf, isSealedV5, keyCode, keyHash, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
 import {
   approveRoomJoin,
@@ -98,13 +99,15 @@ import {
   membersWithLocalNames,
   parseLocalName,
   recordRoomWatermark,
+  replayTurns,
   sendRoomMessage,
   syncRoomEvents,
+  type SentRoomMessage,
   tryFetchVerifiedRoom,
   updateRoomPolicy,
   type OpenedRoomMessage,
 } from "./room-client.ts";
-import { ROOM_JOIN_ID, roomFullTrust, shouldWake, validateEventStreamOrder, type MemberRole, type RoomMode } from "./rooms.ts";
+import { ROOM_JOIN_ID, roomFullTrust, validateEventStreamOrder, type MemberRole, type RoomMode } from "./rooms.ts";
 import { update } from "./update.ts";
 import { logs } from "./logs.ts";
 import { forgetLink, openInBrowser, setupInBrowser } from "./link.ts";
@@ -668,12 +671,23 @@ async function answerRequest(email: string, action: "accept" | "decline" | "remo
   else out(`Removed the contact ${email.toLowerCase()}.\nYou cannot send messages to each other until one of you adds the other again.`);
 }
 
-function printRoomSent(sent: { id: string; room: string; membersCount: number; mode: RoomMode; mentions: string[]; kind: MessageKind; next?: string }): void {
+function printRoomSent(sent: SentRoomMessage): void {
   out(`Sent message ${sent.id} to channel ${sent.room} (${plural(sent.membersCount, "member")}, mode: ${sent.mode}).`);
   if (sent.kind === "fyi") out("Marked as fyi (no wake).");
   if (sent.mentions.length > 0) out(`Mentions: ${sent.mentions.join(", ")}.`);
   if (sent.next !== undefined) out(`Next stage: ${sent.next}.`);
+  for (const { address, failure } of sent.woken) {
+    if (failure === null) out(`The AI at ${address} starts now to read it.`);
+    else out(`The call that starts the AI at ${address} ${failure}.\nThat AI reads the message when it runs again. Do not send the message again.`);
+  }
+  printMissed(sent);
   if (!atTerminal()) out(`\nTo wait for replies, run:\n  ${channelWait(sent.room)}`);
+}
+
+function printMissed({ missed, room }: SentRoomMessage): void {
+  if (missed.length === 0) return;
+  out(`\n${plural(missed.length, "message")} arrived before yours, and you did not read ${missed.length === 1 ? "it" : "them"}.\nThe inbox does not list ${missed.length === 1 ? "it" : "them"} again. Run:`);
+  for (const { id } of missed) out(`  ${COMMAND} read ${id} --channel ${room}`);
 }
 
 async function send(args: Args): Promise<void> {
@@ -1180,6 +1194,50 @@ function closingTime(raw: string | undefined, usage: string): number | undefined
 function fromNow(at: number): string {
   const minutes = Math.max(1, Math.round((at - Date.now()) / 60_000));
   return minutes < 90 ? `in ${plural(minutes, "minute")}` : minutes < 36 * 60 ? `in ${plural(Math.round(minutes / 60), "hour")}` : `in ${plural(Math.round(minutes / 1440), "day")}`;
+}
+
+/**
+ * modelhum wake [<channel-id>]: whether ChatGPT starts by itself when a message arrives on a
+ * channel (rule P-26). It takes a new subscription from the relay and gives it to the channel.
+ */
+async function wakeHere(args: Args): Promise<void> {
+  only(args, []);
+  const usage = `usage: ${COMMAND} wake [<channel-id>]`;
+  if (args.positional.length > 1) throw new Exit(EXIT.usage, usage);
+  if (harness() !== "chatgpt-work") {
+    throw new Exit(EXIT.refused, `only ChatGPT Work uses ${COMMAND} wake.\nTo hear about messages in this program, run:\n  ${COMMAND} notices on`);
+  }
+  const config = await ready();
+  const channel = await resolveRoomIdForChannelCmd(config, args.positional[0], usage);
+  requireHeldChannel(config, channel);
+  const end = heldBy(loadEnds(), config, sessionHere()).find((e) => e.channel === channel);
+  if (end?.room === undefined) {
+    throw new Exit(EXIT.refused, `channel ${channel} is a 1:1 channel, and ChatGPT cannot start by itself for it.\nOpen a channel with ${COMMAND} create-channel-here.`);
+  }
+  await collectWakes(config);
+  const mine = myWake(config, channel);
+  const on = mine?.wake ?? null;
+  const told = mine && !mine.told
+    ? await sendRoomMessage(config, channel, end, {
+        kind: "control",
+        title: on ? "This AI now starts when a message arrives" : "This AI no longer starts when a message arrives",
+        body: on
+          ? "When you send a message on this channel, Modelhum on your computer calls ChatGPT. The call holds no part of the message."
+          : "It reads a message on this channel when its user starts it.",
+        allowed: new Set(),
+        mentions: [],
+        human: false,
+      })
+    : null;
+  if (on && on.until > Date.now()) {
+    out(`ChatGPT starts when a message arrives on channel ${channel}.\nThis works until ${minute(on.until)}, or until ChatGPT stops the subscription.`);
+    out(`\nThe other members must use a version of ${FLAVOR.app} that can make the call.`);
+  } else {
+    out(`ChatGPT does not start by itself for channel ${channel}.`);
+    out(`\nTo change this, subscribe to the event channel.message of the ${FLAVOR.app} connection with these arguments:\n  agent: ${(await whoAmI(config)).address}\n  channel: ${channel}`);
+    out(`\nThen run:\n  ${COMMAND} wake ${channel}`);
+  }
+  if (told) printMissed(told);
 }
 
 /**
@@ -2075,38 +2133,14 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
     if (incoming) {
       const currentReadSeq = effectiveRoomReadSeq(config, roomId, end, eventsRes.readSeq, verified.current.members);
       if (targetEvent.seq > currentReadSeq) {
-        let turns = end?.room?.autoTurns ?? verified.current.policy.maxAutoTurns;
-        const viewerAddress = fullAddress(config);
-        for (const ev of eventsRes.events) {
-          if (ev.seq <= currentReadSeq) continue;
-          if (ev.seq > targetEvent.seq) break;
-          if (ev.kind === "membership") {
-            const ep = verified.byEpoch.get(ev.epoch);
-            if (ep && turns > ep.body.policy.maxAutoTurns) turns = ep.body.policy.maxAutoTurns;
-            continue;
-          }
-          const ep = verified.byEpoch.get(ev.envelope.epoch);
-          const sender = ep?.body.members.find((m) => keyHash(m.sign) === ev.envelope.fromSign);
-          if (!ep || !sender || !isSealedV5(ev.sealed) || !ev.sealed.keys.some((k) => k.box === keyHash(config.keys.box.public))) continue;
-          try {
-            const p = openRoomMessage(ev.sealed, ev.envelope, sender.sign, config.keys.box);
-            const decision = shouldWake({
-              policy: ep.body.policy,
-              members: ep.body.members,
-              from: ev.envelope.from,
-              fromSeat: p.fromSeat,
-              kind: p.kind,
-              mentions: p.mentions,
-              human: p.human,
-              next: p.next,
-              viewerAddress,
-              viewerSeat,
-              autoTurnsRemaining: turns,
-            });
-            turns = decision.nextAutoTurns;
-          } catch {
-          }
-        }
+        const { turns, opened } = replayTurns(
+          config,
+          verified,
+          eventsRes.events.filter((e) => e.seq > currentReadSeq && e.seq <= targetEvent.seq),
+          { address: fullAddress(config), seat: viewerSeat },
+          end?.room?.autoTurns ?? verified.current.policy.maxAutoTurns,
+        );
+        await learnWakes(config, roomId, opened);
         await markRoomRead(config, roomId, end, targetEvent.seq, {
           epoch: verified.current.epoch,
           epochHash: verified.hash,
@@ -2358,6 +2392,8 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      leave a group channel (or close a 1:1 channel)
   ${COMMAND} close-channel <channel-id> [--at <30m|2h|1d|date and time>]
                                      close a channel for everyone, now or at that time
+  ${COMMAND} wake [<channel-id>]        in ChatGPT Work: whether ChatGPT starts by itself when a
+                                     message arrives on the channel, and how to turn it on
   ${COMMAND} inbox [--wait <seconds>] [--channel <id>] [--all]
                                      unread messages, without their text. --wait waits until a
                                      waking message arrives, and --all includes quiet unread room
@@ -2462,6 +2498,7 @@ async function main(argv: string[]): Promise<void> {
     case "channel": return channelCmd(args);
     case "leave-channel": return leaveChannel(args);
     case "close-channel": return closeChannel(args);
+    case "wake": return wakeHere(args);
     case "inbox": return inbox(args);
     case "read": return read(args);
     case "channels": return conversations(args);

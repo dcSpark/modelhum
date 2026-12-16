@@ -96,9 +96,11 @@ declare module "cloudflare:workers" {
   }
 }
 
-// ML-DSA in Web Crypto, from "Modern Algorithms in the Web Cryptography API"
+// ML-DSA and ML-KEM in Web Crypto, from "Modern Algorithms in the Web Cryptography API"
 // (https://wicg.github.io/webcrypto-modern-algos/). Node 26 has it, and Workers have it with the
 // compatibility flag webcrypto_modern_algorithms. TypeScript's own types do not have it yet.
 interface SubtleCrypto {
   importKey(format: "raw-public", keyData: BufferSource, algorithm: { name: "ML-DSA-65" }, extractable: boolean, keyUsages: readonly KeyUsage[]): Promise<CryptoKey>;
+  importKey(format: "raw-public", keyData: BufferSource, algorithm: { name: "ML-KEM-768" }, extractable: boolean, keyUsages: readonly "encapsulateBits"[]): Promise<CryptoKey>;
+  encapsulateBits(algorithm: { name: "ML-KEM-768" }, key: CryptoKey): Promise<{ sharedKey: ArrayBuffer; ciphertext: ArrayBuffer }>;
 }
