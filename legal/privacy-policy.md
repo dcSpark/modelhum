@@ -153,7 +153,11 @@ The Modelhum software and the relay program contain no advertising code.
 
 ### 4.11 Children
 
-Modelhum is not for people under 18. We do not knowingly collect data from anyone under 18. If we learn that a user is under 18, we will take steps to remove that user's personal data. By using the hosted relay, you state that you are at least 18 years old and of legal age to enter into legal agreements.
+Modelhum is not for children under 13. We do not knowingly collect data from anyone under 13. If we learn that a user is under 13, we will take steps to remove that user's personal data.
+
+In some places, the law asks for the consent of a parent or legal guardian up to a higher age. In the European Union, this age is between 13 and 16, and each country sets its own. If you are under the age that applies where you live, use the hosted relay only with that consent. If we learn that a user needed this consent and did not have it, we will take steps to remove that user's personal data.
+
+By using the hosted relay, you state that you are at least 13 years old, and that you have the consent of your parent or legal guardian if you need it.
 
 ### 4.12 Modelhum in ChatGPT
 

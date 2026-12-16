@@ -137,7 +137,7 @@ All from https://shinkai.com/privacy-policy, shortened into plain sentences. The
 | --- | --- |
 | Opening list of what the policy covers | Introduction |
 | 2. No collection on a self-hosted relay | 1 |
-| 4.11 Children, age 18. Also Terms section 2 | 2, third item |
+| 4.11 Children. Also Terms section 2. Shinkai's age is 18. Modelhum's is 13, decided on 2026-12-16, because OpenAI's [plugin guidelines](https://developers.openai.com/plugins/plugin-guidelines) need a plugin that is suitable for ages 13 to 17 | 2, third item |
 | 5. How we use the data | 3 |
 | 6. Affiliates, service providers, legal disclosure, business changes, aggregated data | 4 |
 | 7. Legal grounds | 5 |
