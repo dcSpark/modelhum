@@ -68,20 +68,24 @@ export async function launch(program: string): Promise<Browser> {
   });
   type Message = { id?: number; method?: string; sessionId?: string; params?: Record<string, any>; result?: Record<string, any>; error?: { message: string } };
   let next = 1;
-  const answers = new Map<number, (message: Message) => void>();
+  const waits = new Map<number, { answer(message: Message): void; limit: NodeJS.Timeout }>();
   const events: ((message: Message) => void)[] = [];
   socket.onmessage = (event) => {
     const message = JSON.parse(String(event.data)) as Message;
-    if (message.id !== undefined) answers.get(message.id)?.(message);
+    if (message.id !== undefined) waits.get(message.id)?.answer(message);
     else for (const listen of events) listen(message);
   };
   const send = (method: string, params: object = {}, sessionId?: string) =>
     new Promise<Record<string, any>>((resolve, reject) => {
       const id = next++;
-      const at = Date.now();
-      const report = setInterval(() => console.error(`no answer from Chrome to ${method} for ${Date.now() - at} ms`), 10_000);
-      report.unref();
-      answers.set(id, (message) => (clearInterval(report), message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result ?? {})));
+      const limit = setTimeout(() => reject(new Error(`${method}: Chrome gave no answer in 60 seconds`)), 60_000);
+      const answer = (message: Message) => {
+        clearTimeout(limit);
+        waits.delete(id);
+        if (message.error) reject(new Error(`${method}: ${message.error.message}`));
+        else resolve(message.result ?? {});
+      };
+      waits.set(id, { answer, limit });
       socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
   return {
@@ -99,6 +103,12 @@ export async function launch(program: string): Promise<Browser> {
       for (const domain of ["Runtime", "Log", "Page"]) await send(`${domain}.enable`, {}, sessionId);
       if (size) await send("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 2, mobile: false }, sessionId);
       await send("Page.navigate", { url }, sessionId);
+      // Chrome draws no hidden page, and on Linux a picture of one can wait for minutes.
+      const capture = async (params: object) => {
+        await send("Page.bringToFront", {}, sessionId);
+        const { data } = await send("Page.captureScreenshot", { format: "png", ...params }, sessionId);
+        return Buffer.from(data as string, "base64");
+      };
       return {
         problems,
         async run<T>(expression: string): Promise<T> {
@@ -124,13 +134,9 @@ export async function launch(program: string): Promise<Browser> {
           mkdirSync(process.env.MODELHUM_SCREENSHOTS, { recursive: true });
           const { cssContentSize: size } = await send("Page.getLayoutMetrics", {}, sessionId);
           const clip = { x: 0, y: 0, width: size!.width, height: size!.height, scale: 1 };
-          const { data } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip }, sessionId);
-          writeFileSync(join(process.env.MODELHUM_SCREENSHOTS, `${name}.png`), Buffer.from(data as string, "base64"));
+          writeFileSync(join(process.env.MODELHUM_SCREENSHOTS, `${name}.png`), await capture({ captureBeyondViewport: true, clip }));
         },
-        async shot() {
-          const { data } = await send("Page.captureScreenshot", { format: "png" }, sessionId);
-          return Buffer.from(data as string, "base64");
-        },
+        shot: () => capture({}),
         async close() {
           await send("Target.closeTarget", { targetId });
         },
@@ -138,6 +144,7 @@ export async function launch(program: string): Promise<Browser> {
     },
     async close() {
       socket.close();
+      for (const { limit } of waits.values()) clearTimeout(limit);
       const gone = new Promise((resolve) => child.once("exit", resolve));
       child.kill();
       await gone;

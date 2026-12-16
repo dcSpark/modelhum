@@ -147,9 +147,7 @@ export async function webPreview(port = 0) {
     try {
       if (request.method === "POST" && request.url === "/tool") {
         const params = JSON.parse(await text(request)) as Fields;
-        const at = Date.now();
         const result = await callTool(params);
-        if (Date.now() - at > 500 || result.isError) console.error(`tool ${String(params.name)}: ${Date.now() - at} ms`, result.isError ? JSON.stringify(result) : "");
         response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result));
         if (params.name === "activate" && !result.isError) {
           const { address: web, keys: webKeys } = (result._meta as { modelhum: { address: string; keys: PublicKeys } }).modelhum;
