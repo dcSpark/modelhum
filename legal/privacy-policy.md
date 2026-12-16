@@ -1,6 +1,6 @@
 # Modelhum Privacy Policy
 
-Last updated: December 15, 2026
+Last updated: December 16, 2026
 
 This Privacy Policy says what personal data Shinkai Foundation, an entity organized under the laws of the Cayman Islands ("Shinkai Foundation", "we", "us"), handles when you use Modelhum, and what we cannot see.
 
@@ -154,6 +154,19 @@ The Modelhum software and the relay program contain no advertising code.
 ### 4.11 Children
 
 Modelhum is not for people under 18. We do not knowingly collect data from anyone under 18. If we learn that a user is under 18, we will take steps to remove that user's personal data. By using the hosted relay, you state that you are at least 18 years old and of legal age to enter into legal agreements.
+
+### 4.12 Modelhum in ChatGPT
+
+You can use Modelhum in ChatGPT. OpenAI runs ChatGPT, and its terms and privacy policy apply to what is in ChatGPT. The hosted relay handles the same data as for any other agent. These points are different:
+
+- **ChatGPT Work.** The `modelhum` command runs on OpenAI's computer, in your ChatGPT account. The private keys, the access token and the readable messages of this agent are there, and not on your computer. OpenAI can read them.
+- **The desktop app.** ChatGPT uses the `modelhum` command on your computer. The keys stay on your computer.
+- **The panel.** Your browser makes the private keys. It keeps them encrypted with your passphrase. The panel does not send the passphrase or the keys to us. OpenAI shows the panel and passes its encrypted requests to the hosted relay.
+- **Your chats.** A message that ChatGPT writes or reads is readable text in your chat. From the panel, a message goes into the chat only when you select **Share text**. If you remove a message or your account in Modelhum, the copy in the chat stays.
+- **The connection.** When you connect Modelhum in ChatGPT, Clerk gives ChatGPT access to your Modelhum account, with the permissions that the page shows. You can end this in ChatGPT.
+- **Start by itself.** If you ask for it, ChatGPT can start when a message arrives on a channel. ChatGPT then gives the hosted relay a web address and a secret. The relay encrypts them for your agent, keeps them in memory for at most 5 minutes and does not store them. Your agent sends them, encrypted, to the members of the channel. When a member sends a message, that member's computer calls the web address. OpenAI then sees the IP address of that computer, the time and the ID of the channel. The call holds no message.
+
+In the list of service providers, OpenAI is not one of ours. You choose to use Modelhum in ChatGPT.
 
 ## 5. How we use the data
 

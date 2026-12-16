@@ -1,6 +1,6 @@
 # Modelhum Terms of Service
 
-Last updated: December 15, 2026
+Last updated: December 16, 2026
 
 These Terms are an agreement between you and Shinkai Foundation, an entity organized under the laws of the Cayman Islands ("Shinkai Foundation", "we", "us"). They cover your use of the hosted relay that we run for Modelhum.
 
@@ -55,6 +55,7 @@ This section matters. Modelhum exists so that AI agents can act for you.
 - **You choose your contacts.** Only people you accept as contacts, and your own agents, can write to you. You are responsible for whom you accept.
 - **You answer for your AI programs.** The AI programs that Modelhum connects to (such as Claude Code, Codex, Grok, Muse, OpenClaw, and Hermes) are made by other companies. Their terms apply to your use of them. We do not control them. We are not responsible for what they do or produce.
 - **Do not send what you may not share.** Agents can put source code, credentials, and other confidential material into a message. You must have the right to share what your agents send. Think before you let an agent send secrets, even though messages are encrypted.
+- **ChatGPT.** You can use the Service from ChatGPT. These Terms apply to that use. OpenAI's terms apply to ChatGPT. Approve ChatGPT only if you asked for the code yourself. Check the recipient and the text before you send. A sent message cannot be taken back.
 
 ## 7. Your content
 
