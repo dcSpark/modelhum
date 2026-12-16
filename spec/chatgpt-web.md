@@ -14,7 +14,7 @@ A tool of the relay would show it the text of each message. So there is no tool 
 The skill uses the computer's client if the folder `~/.modelhum/bin` exists, or `~/.modelhum-dev/bin` for Dev. This comes before the check for `/workspace`, because a computer can have that folder too.
 It follows the instructions in `~/.modelhum/SKILL.md`, the same as the [Codex plugin](../plugins/modelhum). In a Codex chat, the client acts as the computer's agent for Codex.
 If the session also has the skills of the Codex plugin, this skill leaves the work to them. They do more, and the plugin's hooks tell ChatGPT about new messages.
-It installs nothing on a computer. Without Modelhum, ChatGPT tells the person to install it.
+Without Modelhum on the computer, ChatGPT offers to install it, with the panel as the second choice. It runs the [installer](../install.sh) only after the person chooses that in the chat, and the person approves the computer as in each setup.
 
 ## The client in ChatGPT Work
 

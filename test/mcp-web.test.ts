@@ -141,7 +141,7 @@ test("Dev and production ship separate web archives and open their own inbox", {
     assert.equal(plugin, command, "the computer's own plugin comes before this one");
     for (const other of [first!, second!]) assert.ok(existsSync(new URL(`../plugins/modelhum/skills/${other}/SKILL.md`, import.meta.url)), other);
     assert.match(/^description: (.*)$/m.exec(skill)![1]!, new RegExp(`If you also have the skills of the \`${command}\` plugin, such as \`${first}\`, use them instead\\.$`));
-    for (const line of ["`/workspace/" + home + "/SKILL.md`", "`" + command + " status`", "`~/" + home + "/bin`", "`~/" + home + "/bin/" + command + "`", " install it from " + installFrom + " and"]) assert.ok(skill.includes(line), line);
+    for (const line of ["`/workspace/" + home + "/SKILL.md`", "`" + command + " status`", "`~/" + home + "/bin`", "`~/" + home + "/bin/" + command + "`", "`curl -fsSL " + installFrom + "/install.sh | sh`", "`irm " + installFrom + "/install.ps1 | iex`"]) assert.ok(skill.includes(line), line);
     assert.ok(starter.includes('/' + home + "/bin/" + command + '"') && starter.includes(" installs it from " + installFrom + "."));
     const { api, session, call, access, rpc } = setup(t, true, flavor);
     await api("/v1/person", {}, session());

@@ -20,11 +20,19 @@ after(() => rmSync(root, { recursive: true, force: true }));
 const { relay, machine } = relayAndMachines({ clerk });
 const CODE = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/;
 
-/** The script of the production ZIP, with `workspace` in place of /workspace and the installer of this repository. */
-function scriptFor(workspace: string, installer = `file://${join(REPO, "install.sh")}`): string {
+const INSTALLER = `file://${join(REPO, "install.sh")}`;
+
+/** A file of the skill in the production ZIP. */
+function packaged(folder: string, file: string): string {
+  const archive = join(folder, "web.zip");
+  if (!existsSync(archive)) execFileSync("sh", [join(REPO, "client", "build-web-plugin.sh"), archive], { env: { ...process.env, MODELHUM_FLAVOR: "production" } });
+  return execFileSync("unzip", ["-p", archive, "skills/modelhum-web/" + file], { encoding: "utf8" });
+}
+
+/** The skill's script, with `workspace` in place of /workspace and the installer of this repository. */
+function scriptFor(workspace: string, installer = INSTALLER): string {
   const folder = mkdtempSync(join(root, "plugin-"));
-  execFileSync("sh", [join(REPO, "client", "build-web-plugin.sh"), join(folder, "web.zip")], { env: { ...process.env, MODELHUM_FLAVOR: "production" } });
-  const text = execFileSync("unzip", ["-p", join(folder, "web.zip"), "skills/modelhum-web/scripts/modelhum.sh"], { encoding: "utf8" });
+  const text = packaged(folder, "scripts/modelhum.sh");
   assert.match(text, /=\/workspace\/\.modelhum /);
   assert.match(text, / https:\/\/modelhum\.com\/install\.sh /);
   const script = join(folder, "modelhum.sh");
@@ -125,6 +133,19 @@ test("on a computer that has Modelhum, the skill's script runs that client and i
   const ran = await run(["sh", scriptFor(workspace), "inbox", "--channel", "a b"], { PATH: process.env.PATH, HOME: home });
   assert.deepEqual(ran, { code: 7, stdout: "inbox\n--channel\na b\nharness=\nhome=\n", stderr: "" });
   assert.deepEqual(readdirSync(workspace), []);
+});
+
+test("the command that the skill offers on a computer without Modelhum installs the client that its script and its instructions then use", { skip }, async () => {
+  const home = mkdtempSync(join(root, "new-computer-"));
+  const { MODELHUM_HOME: _, MODELHUM_DEVICE: __, ...env } = machine("new").env({ HOME: home, MODELHUM_DOWNLOAD_BASE: `file://${release()}`, MODELHUM_OPEN_FILE: "", MODELHUM_NO_APP: "1" });
+  const command = /`(curl [^`]+)`/.exec(packaged(mkdtempSync(join(root, "plugin-")), "SKILL.md"))![1]!;
+  assert.equal(command, "curl -fsSL https://modelhum.com/install.sh | sh");
+  const installed = await run(["sh", "-c", command.replace("https://modelhum.com/install.sh", INSTALLER)], env);
+  assert.equal(installed.code, 0, installed.stderr);
+  assert.match(installed.stdout, /\nTo set up this machine, run:\n  \S*\/\.modelhum\/bin\/modelhum setup /);
+  assert.match(readFileSync(join(home, ".modelhum", "SKILL.md"), "utf8"), /\n## Setup\n/);
+  const ran = await run(["sh", scriptFor(join(root, "no-such-folder")), "status"], env);
+  assert.match(ran.stdout, /^Modelhum is not set up on this machine\./);
 });
 
 test("the skill's script changes nothing on a computer without Modelhum, and says what to turn on when it has no internet", { skip }, async () => {

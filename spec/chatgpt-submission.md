@@ -9,6 +9,8 @@ How Shinkai Foundation submits the [ChatGPT plugin](chatgpt-web.md) to OpenAI's 
   The person who submits is an owner of the organization, or has **Apps Management Write**.
 - [ ] OpenAI has answered the question of age. The [terms](../legal/terms-of-service.md) need an age of 18.
   The [plugin guidelines](https://developers.openai.com/plugins/plugin-guidelines) need a plugin that is suitable for ages 13 to 17.
+- [ ] OpenAI has answered if the plugin needs a review of its own. OpenAI [asks for contact before the submission](https://developers.openai.com/plugins/guides/submit-claude-plugin#complete-the-submission-requirements) when a plugin needs local execution or incoming channel messages.
+  Tell them that ChatGPT offers to install Modelhum on a computer that does not have it.
 - [ ] The [texts for the website](chatgpt-website.md) are approved and online.
 - [ ] Production's relay has the plugin's connection. See [Enable the relay](chatgpt-web.md#enable-the-relay).
   It needs the repository variable `MODELHUM_MCP_CLIENT_ID_PRODUCTION` and a production release.
@@ -51,7 +53,7 @@ OpenAI cannot add an MCP server to a plugin that was first submitted without one
    Set the repository variable `MODELHUM_OPENAI_APPS_CHALLENGE` to that text, and run the workflow **Relay deploy** for production with the tag of the release.
    The relay then gives the text at `https://relay.modelhum.com/.well-known/openai-apps-challenge`. Anyone can read it.
 3. Finish the check of the domain and sign in. Look at the results for the tools and under **Metadata & Skills**.
-   The check of the skill can stop on `scripts/modelhum.sh`, because it downloads the Modelhum installer.
+   The check of the skill can stop on `SKILL.md` and `scripts/modelhum.sh`, because both run the Modelhum installer.
 4. Enter the test account and the address of the video.
 5. Read the declarations, then select **Submit for review**. Only a person who can speak for Shinkai Foundation does this.
 6. After the approval, select **Publish plugin**.
