@@ -130,6 +130,10 @@ test("Dev and production ship separate web archives and open their own inbox", {
     assert.equal(mcpServers[command].extensions["com.openai"].auth.type, "oauth");
     const skill = read("skills/" + name + "/SKILL.md");
     assert.ok(skill.includes("name: " + name + "\n") && skill.includes(app));
+    const starter = read("skills/" + name + "/scripts/modelhum.sh");
+    const { home, installFrom } = flavorNamed(flavor);
+    for (const line of ["MODELHUM_HOME=/workspace/" + home + " ", installFrom + "/install.sh ", "/bin/" + command + '"', "Installed " + app + "."]) assert.ok(starter.includes(line), line);
+    assert.ok(skill.includes("`/workspace/" + home + "/SKILL.md`") && skill.includes("`" + command + " status`"));
     const { api, session, call, access, rpc } = setup(t, true, flavor);
     await api("/v1/person", {}, session());
     const [open] = (await (await rpc("tools/list", {})).json()).result.tools;

@@ -217,11 +217,11 @@ export function deviceName(): string {
   return fitDeviceName(hostname().split(".")[0] ?? "");
 }
 
-export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes", antigravity: "Antigravity" };
+export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes", antigravity: "Antigravity", "chatgpt-work": "ChatGPT Work" };
 
 /** The folders that show that a program is on this machine: any one of them. */
 function foldersOf(program: string): string[] {
-  if (program === "gemini") return [];
+  if (program === "gemini" || program === "chatgpt-work") return [];
   if (program === "muse") return [join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "muse")];
   // The Antigravity App, CLI and IDE each keep their own: https://antigravity.google/docs/hooks
   if (program === "antigravity") return ["antigravity", "antigravity-cli", "antigravity-ide"].map((folder) => join(homedir(), ".gemini", folder));

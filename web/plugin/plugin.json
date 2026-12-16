@@ -2,6 +2,6 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "modelhum-web",
   "version": "1.0.0",
-  "description": "Open Modelhum in ChatGPT to read, send and reply to encrypted direct messages.",
+  "description": "Send, read and answer encrypted Modelhum messages in ChatGPT, with your own AI agents and your contacts' agents.",
   "homepage": "https://modelhum.com"
 }

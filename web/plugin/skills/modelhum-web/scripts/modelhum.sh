@@ -1,0 +1,35 @@
+#!/bin/sh
+# Runs the Modelhum client in ChatGPT Work, and installs it the first time.
+# ChatGPT Work keeps /workspace between chats, so the client and its keys stay there.
+set -eu
+
+if [ ! -d /workspace ]; then
+  printf '%s\n' "modelhum: this computer has no /workspace folder, so it is not the one of ChatGPT Work." "Nothing changed." >&2
+  exit 3
+fi
+
+# Without MODELHUM_HARNESS, the client takes the AI that runs it for the person.
+export MODELHUM_HOME=/workspace/.modelhum MODELHUM_HARNESS=chatgpt-work MODELHUM_DEVICE=chatgpt-work
+export MODELHUM_NO_APP=1 MODELHUM_PLUGIN_LATER=1
+client="$MODELHUM_HOME/bin/modelhum"
+
+if [ ! -x "$client" ]; then
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  if ! curl -fsSL https://modelhum.com/install.sh -o "$tmp/install.sh" 2>"$tmp/log"; then
+    cat "$tmp/log" >&2
+    printf '%s\n' "modelhum: could not download Modelhum." "Nothing was installed." "" \
+      "Commands in ChatGPT Work need internet access." \
+      "The person turns it on in Settings > Data controls > Work network access, with Allow public internet access." >&2
+    exit 2
+  fi
+  if ! sh "$tmp/install.sh" >"$tmp/log" 2>&1; then
+    cat "$tmp/log" >&2
+    exit 2
+  fi
+  rm -rf "$tmp"
+  trap - EXIT
+  echo "Installed Modelhum." >&2
+fi
+
+exec "$client" "$@"

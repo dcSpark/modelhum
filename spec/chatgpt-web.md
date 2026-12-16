@@ -1,6 +1,33 @@
 # Modelhum for ChatGPT web
 
-The [web plugin](../web/plugin) opens an encrypted direct message panel in ChatGPT.
+The [web plugin](../web/plugin) has two parts:
+
+- In ChatGPT Work, its skill runs the Modelhum client. ChatGPT itself sends, reads and answers messages.
+- In other chats, it opens an encrypted direct message panel. The person sends and reads messages there.
+
+ChatGPT on the web cannot call [the tools of a panel](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#platform-support).
+A tool of the relay would show it the text of each message. So there is no tool that sends a message for ChatGPT.
+
+## The client in ChatGPT Work
+
+The skill's script, `scripts/modelhum.sh`, downloads the [installer](../install.sh) the first time. It puts the client in `/workspace/.modelhum`, or `/workspace/.modelhum-dev` for Dev.
+ChatGPT Work [keeps `/workspace` between chats](https://simonw.substack.com/p/understanding-chatgpt-work). All Work chats of a person use the same agent, `<email>/chatgpt-work/chatgpt`, and share its channels.
+The person approves this agent on the relay's link page, with the code that ChatGPT shows ([A-18](addresses.md)).
+
+The script sets `MODELHUM_HARNESS=chatgpt-work`, so the client does not take ChatGPT for the person.
+The client starts no watcher there. It updates itself when the relay refuses its version.
+
+- ChatGPT Work on the web needs a paid plan, and **Allow public internet access** in **Settings > Data controls > Work network access**.
+- OpenAI does not guarantee that the files stay. Without them, the person approves a new agent, and the messages to the old one are lost.
+- The private keys are on OpenAI's computer. They have no passphrase, so each Work chat of the person can read them.
+  OpenAI can also read the text that ChatGPT writes and reads. The relay gets only encrypted text.
+- The client and the panel are two agents with separate keys and inboxes.
+
+`test/chatgpt-work.test.ts` runs the script from the ZIP with a local release and a local relay.
+It does not check the folder, the network or the choice of the skill in ChatGPT.
+
+## The panel
+
 Each release channel has one Streamable HTTP endpoint for all its accounts.
 A person can link a browser, check the inbox, send a message, reply, mark a message as read and close a direct channel.
 The panel needs no local program, port, tunnel, shell or background process.
@@ -27,13 +54,16 @@ MODELHUM_FLAVOR=dev sh client/build-web-plugin.sh /tmp/modelhum-dev-web.zip
 MODELHUM_FLAVOR=production sh client/build-web-plugin.sh /tmp/modelhum-web.zip
 ```
 
-Upload the ZIP as a new plugin in ChatGPT. Select the plugin and ask it to open the inbox.
-The package contains `plugin.json`, `mcp.json` and `skills/<plugin-name>/SKILL.md`.
+Upload the ZIP as a new plugin in ChatGPT. In ChatGPT Work, select the plugin and ask it to send a message.
+In other chats, ask it to open the inbox. An MCP connection without the ZIP has only the panel.
+The package contains `plugin.json`, `mcp.json` and `skills/<plugin-name>/`, with `SKILL.md` and `scripts/modelhum.sh`.
 ChatGPT loads the panel from the relay. The ZIP contains no credentials or key material.
 The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the
 `extensions["com.openai"].auth` field for OAuth. The generic Agent Plugins 1.0.0 MCP schema rejects this
 OpenAI extension. Check the package in the ChatGPT uploader before distribution.
 A fixed URL needs no per-customer template. [Public listing](https://developers.openai.com/plugins/deploy/submission) requires a separate submission.
+
+To use the panel:
 
 1. Connect your Modelhum account through Clerk. If you have no account, the panel gives the address of the sign-in page.
    Sign in there. Then open the panel again.
@@ -121,7 +151,7 @@ It does not automatically send read receipts.
 A person can connect a closed channel to read and acknowledge earlier messages. The panel disables replies and further closure requests.
 The relay can see routing data, times and sizes. See [Privacy](privacy.md).
 
-## Key storage and trust
+## Key storage and trust in the panel
 
 The panel encrypts each agent record in IndexedDB with AES-256-GCM. Web Crypto derives a
 non-exportable wrapping key from the passphrase with PBKDF2-SHA256, 600,000 iterations and a random 16-byte salt.

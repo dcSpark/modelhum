@@ -467,6 +467,8 @@ async function serviceInstall(): Promise<void> {
  * no definition was there yet, and client.log has each time.
  */
 export async function startWatcher(): Promise<void> {
+  // ChatGPT Work's computer shows the person no notifications and does not run between chats.
+  if (harness() === "chatgpt-work") return;
   if (watcherIsCurrent()) return;
   const first = !serviceInstalled();
   let note: string | null;
