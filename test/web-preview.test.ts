@@ -5,8 +5,45 @@ import { webPreview } from "./web-preview.ts";
 
 const chrome = findChrome();
 const PASSPHRASE = "disposable local passphrase";
-/** On a machine that is busy with the other tests, one step of the panel took 39 seconds. */
-const eventually = <T>(check: () => Promise<T>, what: string) => within(check, what, 60_000);
+const eventually = async <T>(check: () => Promise<T>, what: string) => {
+  let checks = 0;
+  let longest = 0;
+  const started = Date.now();
+  const counted = async () => {
+    const at = Date.now();
+    checks++;
+    try { return await check(); } finally { longest = Math.max(longest, Date.now() - at); }
+  };
+  let timer: NodeJS.Timeout | undefined;
+  const stuck = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer in 35 s while waiting for ${what}, ${checks} checks`)), 35_000);
+  });
+  try {
+    return await Promise.race([within(counted, what, 30_000), stuck]);
+  } finally {
+    clearTimeout(timer);
+    const ms = Date.now() - started;
+    if (ms > 1500) console.error(`slow wait: ${ms} ms, ${checks} checks, longest ${longest} ms: ${what}`);
+  }
+};
+const PROBE = `(async () => {
+  const limit = (work) => { const t = performance.now(); return Promise.race([work().then(() => Math.round(performance.now() - t) + " ms", (e) => String(e)), new Promise((done) => setTimeout(() => done("over 4 s"), 4000))]); };
+  const frame = document.querySelector("iframe").contentWindow;
+  const id = JSON.stringify(["probe"]);
+  return JSON.stringify({
+    visible: document.visibilityState, focus: document.hasFocus(),
+    controlsOff: frame.document.querySelector("fieldset").disabled,
+    busy: frame.document.querySelector("#busy").textContent, error: frame.document.querySelector("#error").textContent,
+    panel: frame.document.querySelector("main").innerText,
+    locks: await frame.navigator.locks.query(),
+    timer: await limit(() => new Promise((done) => setTimeout(done, 10))),
+    frameTimer: await limit(() => new Promise((done) => frame.setTimeout(done, 10))),
+    fetch: await limit(async () => (await fetch("/tool", { method: "POST", body: JSON.stringify({ name: "identity", arguments: {} }) })).text()),
+    lock: await limit(() => frame.navigator.locks.request(id, async () => 1)),
+    database: await limit(() => new Promise((done) => { const open = frame.indexedDB.open("probe", 1); open.onsuccess = () => { open.result.close(); done(); }; })),
+    message: await limit(() => new Promise((done) => { const { port1, port2 } = new MessageChannel(); port1.onmessage = done; port2.postMessage(1); })),
+  }, null, 1);
+})()`;
 
 const panel = "document.querySelector('iframe').contentDocument";
 const says = (page: Page) => page.run<string>(`${panel}?.querySelector("fieldset")?.disabled === false ? ${panel}.body.innerText : ""`).catch(() => "");
@@ -25,11 +62,15 @@ async function press(page: Page, label: string) {
 
 test("the preview links the panel on the Modelhum page and exchanges messages with an agent that answers", { skip: chrome === null && "no Chrome on this machine", timeout: 300_000 }, async (t) => {
   const preview = await webPreview();
-  t.after(() => preview.close());
   const browser = await launch(chrome!);
-  t.after(() => browser.close());
   const size = { width: 800, height: 760 };
   const chat = await browser.open(preview.url, size);
+  t.after(async () => {
+    const limit = (work: Promise<unknown>) => Promise.race([work.catch(String), new Promise((done) => setTimeout(() => done("no answer in 40 s"), 40_000).unref())]);
+    console.error("the panel at the end:", await limit(chat.run(PROBE)), "problems:", chat.problems);
+    await browser.close();
+    await preview.close();
+  });
   await waitFor(chat, "Create keys");
   await fill(chat, [PASSPHRASE, PASSPHRASE]);
   await press(chat, "Create keys");

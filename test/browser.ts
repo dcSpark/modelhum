@@ -78,7 +78,10 @@ export async function launch(program: string): Promise<Browser> {
   const send = (method: string, params: object = {}, sessionId?: string) =>
     new Promise<Record<string, any>>((resolve, reject) => {
       const id = next++;
-      answers.set(id, (message) => (message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result ?? {})));
+      const at = Date.now();
+      const report = setInterval(() => console.error(`no answer from Chrome to ${method} for ${Date.now() - at} ms`), 10_000);
+      report.unref();
+      answers.set(id, (message) => (clearInterval(report), message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result ?? {})));
       socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
   return {
