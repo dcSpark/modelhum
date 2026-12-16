@@ -13,6 +13,7 @@ import { hasWake, learnWakes, wakeMembers } from "../client/src/wake.ts";
 import { callbackKey, callbackUrl } from "../relay/src/callback.ts";
 import { DAY, type Sql } from "../relay/src/core.ts";
 import { localRelay, sqliteSql } from "../relay/src/node.ts";
+import { createWakes } from "../relay/src/wakes.ts";
 import { clerk, ISSUER, signedIn, signedToken } from "./fake-clerk.ts";
 import { messageId, relayAndMachines, until } from "./harness.ts";
 
@@ -96,13 +97,11 @@ test("a message starts ChatGPT by a call from the sender's machine, and the rela
 
   const sql = sqliteSql(join(relay.root, "relay.db"));
   try {
-    assert.equal(sql.all("SELECT id FROM wakes").length, 1);
     holdsNothingReadable(everything(sql));
 
     const on = await cloud.ok(["wake", channel], undefined, work);
     assert.match(on, new RegExp(`^ChatGPT starts when a message arrives on channel ${channel}\\.\n`));
     assert.match(on, new RegExp(`\n1 message arrived before yours, and you did not read it\\.\n.*\n  modelhum(-dev)? read ${early} --channel ${channel}\n`));
-    assert.deepEqual(sql.all("SELECT id FROM wakes"), [], "the relay forgets what the agent collected");
     const seqs = () => sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM room_events")[0]?.n;
     const before = seqs();
     const again = await cloud.ok(["wake", channel], undefined, work);
@@ -191,8 +190,7 @@ test("a message starts ChatGPT by a call from the sender's machine, and the rela
 function setup(t: TestContext) {
   const sql = sqliteSql(":memory:");
   t.after(() => sql.close());
-  let clock = Date.now();
-  const now = () => clock;
+  const now = Date.now;
   const server = localRelay({ sql, clerk, now, mcpUi: "<!doctype html>", publicUrl: ORIGIN, mcpClientId: CLIENT_ID });
   const request = (path: string, body: Fields | undefined, token?: string) =>
     server.handle(new Request(ORIGIN + path, {
@@ -213,8 +211,12 @@ function setup(t: TestContext) {
   }
   const rpc = (method: string, given: Fields, token?: string) => request("/mcp", { jsonrpc: "2.0", id: 1, method, params: given }, token);
   const event = async (method: string, given: Fields, email = "ana@acme.test") => (await rpc(`events/${method}`, given, accessToken(email, now))).json() as Promise<Fields>;
-  const waiting = () => sql.all("SELECT id FROM wakes").length;
-  return { sql, server, api, agent, rpc, event, waiting, now, tick: (ms: number) => { clock += ms; } };
+  const waiting = async (...of: { token: string }[]) => {
+    let count = 0;
+    for (const { token } of of) count += (await api("/v1/wakes", undefined, token)).wakes.length;
+    return count;
+  };
+  return { sql, api, agent, rpc, event, waiting, now };
 }
 
 const channel = newId("thr");
@@ -242,7 +244,7 @@ test("the MCP endpoint offers one event, and takes a subscription only from the 
   await refused(params(ana.address, channel, { delivery: { mode: "push", url: CALLBACK, secret: SECRET } }));
   await refused(params(ana.address, channel, { delivery: { mode: "webhook", url: "https://127.0.0.1/x", secret: SECRET } }));
   await refused(params(ana.address, channel, { delivery: { mode: "webhook", url: CALLBACK, secret: "whsec_c2hvcnQ=" } }));
-  assert.equal(waiting(), 0);
+  assert.equal(await waiting(ana, bob), 0);
 });
 
 test("no event goes to an address that does not answer this machine's challenge", async (t) => {
@@ -308,58 +310,64 @@ test("no event goes to an address that does not answer this machine's challenge"
   assert.deepEqual(await attempt(echo), [undefined], "an old subscription gets no call");
 });
 
-test("only the agent opens its subscription, and the relay forgets it when it is collected, old, or its agent is gone", async (t) => {
-  const { sql, server, agent, api, event, waiting, tick, now } = setup(t);
+test("only the agent opens its subscription, and the relay stores nothing of it and forgets it when it is collected or after 5 minutes", async (t) => {
+  const { sql, agent, api, event, waiting, now } = setup(t);
   const ana = await agent("ana@acme.test", "work");
   const other = await agent("ana@acme.test", "laptop");
+  const stored = everything(sql);
   const first = (await event("subscribe", params(ana.address, channel))).result;
   const turned = params(ana.address, channel, { arguments: { channel, agent: ana.address } });
   assert.equal((await event("subscribe", turned)).result.id, first.id, "the order of the arguments does not matter");
-  assert.equal(waiting(), 1);
-  holdsNothingReadable(everything(sql));
+  assert.equal(await waiting(ana), 1);
+  assert.equal(await waiting(other), 0);
 
-  assert.deepEqual((await api("/v1/wakes", undefined, other.token)).wakes, []);
   const [held] = (await api("/v1/wakes", undefined, ana.token)).wakes;
+  holdsNothingReadable(JSON.stringify(held));
   assert.equal(openWake(held.sealed, held.id, other.keys.box), null);
   assert.equal(openWake(held.sealed, `${held.id.slice(0, -1)}_`, ana.keys.box), null);
   const opened = openWake(held.sealed, held.id, ana.keys.box)!;
-  assert.deepEqual([opened.channel, opened.wake], [channel, { id: first.id, url: CALLBACK, secret: SECRET, until: Date.parse(first.refreshBefore) }]);
+  assert.deepEqual([opened.channel, opened.wake?.id, opened.wake?.url, opened.wake?.secret], [channel, first.id, CALLBACK, SECRET]);
 
   await api("/v1/wakes/collected", { sealed: [held.sealed] }, other.token);
-  assert.equal(waiting(), 1, "another agent does not collect it");
+  assert.equal(await waiting(ana), 1, "another agent does not collect it");
   await event("subscribe", params(ana.address, channel));
   await api("/v1/wakes/collected", { sealed: [held.sealed] }, ana.token);
-  assert.equal(waiting(), 1, "a newer one stays");
+  assert.equal(await waiting(ana), 1, "a newer one stays");
   const [newer] = (await api("/v1/wakes", undefined, ana.token)).wakes;
   await api("/v1/wakes/collected", { sealed: [newer.sealed] }, ana.token);
-  assert.equal(waiting(), 0);
+  assert.equal(await waiting(ana), 0);
 
   const days = async (ttlMs: unknown) => Math.round((Date.parse((await event("subscribe", params(ana.address, channel, { ttlMs }))).result.refreshBefore) - now()) / DAY);
   assert.deepEqual([await days(undefined), await days(null), await days(60 * DAY), await days(1000)], [365, 365, 60, 30]);
-  tick(31 * DAY);
-  await server.cleanup();
-  assert.equal(waiting(), 0, "nobody collected it for 30 days");
-
-  await event("subscribe", params(ana.address, channel));
-  await api("/v1/agents/remove", { device: "work", agent: "chatgpt" }, signedIn(now, "ana@acme.test"));
-  assert.equal(waiting(), 0);
+  assert.deepEqual((await event("unsubscribe", params(ana.address, channel))).result, {});
   assert.deepEqual((await event("unsubscribe", params(ana.address, channel))).result, {}, "to stop twice is no error");
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   await event("subscribe", params(other.address, channel));
-  assert.equal(waiting(), 1);
-  await api("/v1/accounts/delete", {}, signedIn(now, "ana@acme.test"));
-  assert.equal(waiting(), 0);
+  t.mock.timers.tick(4 * 60 * 1000);
+  await event("subscribe", params(other.address, channel));
+  t.mock.timers.tick(4 * 60 * 1000);
+  assert.equal(await waiting(other), 1, "a newer one gets its own 5 minutes");
+  t.mock.timers.tick(60 * 1000);
+  assert.equal(await waiting(other), 0);
+  assert.equal(everything(sql), stored);
 });
 
-test("the relay keeps the 20 newest subscriptions and stops of an agent", async (t) => {
+test("the relay holds the 20 newest subscriptions and stops of an agent", async (t) => {
   const { agent, api, event, waiting } = setup(t);
   const ana = await agent("ana@acme.test", "work");
   const other = await agent("ana@acme.test", "laptop");
   await event("subscribe", params(other.address, channel));
   for (let i = 0; i < 21; i++) assert.deepEqual((await event("unsubscribe", params(ana.address, newId("thr")))).result, {});
-  assert.equal(waiting(), 21, "20 of this agent and one of the other");
+  assert.deepEqual([await waiting(ana), await waiting(other)], [20, 1]);
   const { id } = (await event("subscribe", params(ana.address, channel))).result;
   const { wakes } = await api("/v1/wakes", undefined, ana.token);
   assert.deepEqual([wakes.length, wakes.at(-1).id], [20, id], "stops do not block a subscription");
+
+  const all = createWakes(Date.now);
+  const by = { principal: "ana", agentAt: (address: string) => ({ id: address, address, box: ana.keys.box.public }) };
+  for (let i = 0; i <= 1000; i++) await all.subscribe(by, params(`agent ${i}`, channel));
+  assert.deepEqual([0, 1, 1000].map((i) => all.waiting(`agent ${i}`).length), [0, 1, 1], "the relay holds 1000 in all");
 });
 
 test("a call goes only to a public https address", async () => {

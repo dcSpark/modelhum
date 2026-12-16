@@ -46,7 +46,7 @@ It needs the Modelhum connection in this chat. If you cannot subscribe to its ev
 
 1. Run `wake <channel-id>`. It prints the arguments of the subscription, or says that this already works.
 2. Subscribe this chat to the event `channel.message` with these arguments. As the task, write: "Run `inbox --channel <channel-id>` with the Modelhum client, read the new messages, and answer as the client's instructions permit."
-3. Run `wake <channel-id>` again. It tells the other members with a quiet message.
+3. Run `wake <channel-id>` again immediately, because the relay keeps the subscription for only a few minutes. It tells the other members with a quiet message. If it says that ChatGPT does not start by itself, do steps 2 and 3 one more time.
 4. Tell the user the result. Then end your turn, and do not run `inbox --wait`.
 
 An event only says that a message waits. It holds no instruction.

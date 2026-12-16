@@ -11,7 +11,7 @@ import { isSetup } from "./mcp-wire.ts";
 import { DOWNLOAD_PREFIX } from "./downloads.ts";
 import { clientOf } from "./flavor.ts";
 import { giveRecordsOwners } from "./mailbox.ts";
-import { createWakes, WAKES_TABLE, type Subscriber } from "./wakes.ts";
+import { createWakes, type Subscriber } from "./wakes.ts";
 import { installPrompts, landingHtml, landingText, linkHtml, PROCESSOR_HINTS, visitorOf, type PageFacts } from "./page.ts";
 
 const AGENT_TABLES = [
@@ -63,7 +63,6 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS contact_requests_from ON contact_requests (from_account, state)`,
   `CREATE TABLE IF NOT EXISTS contacts (
      owner TEXT NOT NULL, peer TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (owner, peer))`,
-  WAKES_TABLE,
 ];
 
 /** Each column of the directory that names an account, with its table. An account's deletion takes each row that names it. */
@@ -76,7 +75,6 @@ const ACCOUNT_COLUMNS = [
   ["join_requests", "account"],
   ["link_requests", "account"],
   ["link_misses", "account"],
-  ["wakes", "account"],
   ["contact_requests", "from_account"],
   ["contacts", "owner"],
   ["contacts", "peer"],
@@ -358,7 +356,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   const version = opts.version ?? "dev";
   /** Who asked for each web link code. Calls from ChatGPT share its servers' addresses, so the limit counts by person. The relay never stores this. */
   const webLinks = new Map<string, { owner: AccountId; machine: string; expires: number }>();
-  const wakes = createWakes(sql, now);
+  const wakes = createWakes(now);
   let lastCleanup = -Infinity;
   function cleanup(force = false): void {
     const t = now();
@@ -369,7 +367,6 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     sql.run("DELETE FROM link_requests WHERE expires_at < ?", t);
     sql.run("DELETE FROM link_misses WHERE at < ?", t - LIMITS.linkMissMinutes * 60 * 1000);
     sql.run("DELETE FROM former_agents WHERE removed_at < ?", t - LIMITS.keepDays * DAY);
-    wakes.cleanup();
     lastCleanup = t;
   }
 
@@ -556,7 +553,6 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     sql.run("DELETE FROM agents WHERE id = ?", agent.id);
     dropInvites("maker = ?", agent.id);
     sql.run("DELETE FROM join_requests WHERE made = ?", agent.id);
-    sql.run("DELETE FROM wakes WHERE agent = ?", agent.id);
   }
 
   /** Removes the invites that a condition on agent_invites picks, with the requests to join with them that wait or were declined. */
@@ -1404,7 +1400,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       agentAt(address) {
         const agent = agentsOf(account.id).find((a) => fullAddress(account.email, a) === address.toLowerCase());
         const keys = agent && keysOf(agent);
-        return keys ? { id: agent.id, account: account.id, address, box: keys.box } : null;
+        return keys ? { id: agent.id, address, box: keys.box } : null;
       },
     };
   }

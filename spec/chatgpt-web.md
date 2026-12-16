@@ -34,7 +34,7 @@ sequenceDiagram
     participant R as Relay
     participant M as Other member's computer
     C->>R: events/subscribe: agent, channel, callback address, secret
-    R->>R: Encrypt the address and the secret for the agent
+    R->>R: Encrypt the address and the secret for the agent, in memory only
     W->>R: Collect the encrypted text with "modelhum wake"
     R->>R: Forget it
     W->>M: Address and secret, inside an encrypted message
@@ -49,7 +49,9 @@ sequenceDiagram
 
 - The chat needs the connection to the relay's MCP server, the same as the panel. After a relay gets this event, scan the MCP server again in ChatGPT.
 - One chat for each channel: a newer subscription of the same agent to the channel replaces the older one.
-- A subscription lasts for 30 to 365 days. ChatGPT renews it. The client gives the new date to the members with its next message.
+- The relay holds the encrypted text for at most 5 minutes, and a restart of the relay loses it. If the client did not collect it, subscribe again.
+- A subscription lasts for 30 to 365 days. ChatGPT renews it, but the client gets the new date only if it runs in the next 5 minutes. After the old date, ask ChatGPT to subscribe again.
+- If the client does not collect a stop, the members learn it from the answer `410` to their next call.
 - The other members need a client that can make the call. An older client ignores the address, and still reads the message.
 - A 1:1 channel from `create-channel-here --pair` or `send --to` cannot start ChatGPT.
 - A sender tries the call three times. After the answer `410`, or a wrong answer to the challenge, it makes no call until the subscription changes.

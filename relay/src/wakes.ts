@@ -1,21 +1,20 @@
 import { callbackKey, callbackUrl } from "./callback.ts";
-import { canonicalJson, DAY, fromBase64Url, LIMITS, sha256Base64Url, THREAD_ID, toBase64Url, type Sql } from "./core.ts";
+import { canonicalJson, DAY, fromBase64Url, sha256Base64Url, THREAD_ID, toBase64Url } from "./core.ts";
 import { isObject } from "./mcp-wire.ts";
 
 // MCP Events: https://developers.openai.com/plugins/build/mcp-events
 //
 // ChatGPT gives a callback address and a signing secret for one channel of one agent. The relay
-// encrypts them for that agent and keeps only the encrypted text, until the agent collects it. The
-// agent gives them to the channel's members inside its encrypted messages. The machine that sends
-// a message verifies the address and makes the call (rule P-26). The relay never calls it, because
-// a Worker's traces keep the address of each fetch:
+// encrypts them for that agent and holds only the encrypted text, in memory, until the agent
+// collects it. It stores nothing. The agent gives them to the channel's members inside its encrypted
+// messages. The machine that sends a message verifies the address and makes the call (rule P-26).
+// The relay never calls it, because a Worker's traces keep the address of each fetch:
 // https://developers.cloudflare.com/workers/observability/traces/
 
-export const WAKES_TABLE = `CREATE TABLE IF NOT EXISTS wakes (
-     agent TEXT NOT NULL, id TEXT NOT NULL, account TEXT NOT NULL, sealed TEXT NOT NULL, made_at INTEGER NOT NULL, PRIMARY KEY (agent, id))`;
-
 export const WAKE_EVENT = "channel.message";
-const KEPT_PER_AGENT = 20;
+const HELD_MS = 5 * 60 * 1000;
+const HELD_PER_AGENT = 20;
+const HELD_IN_ALL = 1000;
 const SHORTEST_MS = 30 * DAY;
 const LONGEST_MS = 365 * DAY;
 
@@ -83,7 +82,6 @@ export const WAKE_INFO = "modelhum wake v1";
 /** The agent that a subscription names, when it is one of the person's own. */
 export interface WakeAgent {
   id: string;
-  account: string;
   address: string;
   box: string;
 }
@@ -94,7 +92,18 @@ export interface Subscriber {
   agentAt(address: string): WakeAgent | null;
 }
 
-export function createWakes(sql: Sql, now: () => number) {
+interface Held {
+  agent: string;
+  id: string;
+  sealed: string;
+}
+
+export function createWakes(now: () => number) {
+  let held: Held[] = [];
+  const forget = (which: (one: Held) => boolean) => {
+    held = held.filter((one) => !which(one));
+  };
+
   async function read(by: Subscriber, params: unknown) {
     if (!isObject(params) || params.name !== WAKE_EVENT) throw invalid("Unknown event.");
     const { arguments: args, delivery } = params;
@@ -108,13 +117,18 @@ export function createWakes(sql: Sql, now: () => number) {
     return { id, agent: by.agentAt(args.agent), channel: args.channel, url, secret: delivery.secret };
   }
 
-  /** Only the newest ones stay, so that neither many subscriptions nor many stops fill the relay or block the next one. */
-  async function keep(id: string, agent: WakeAgent, held: Fields): Promise<void> {
-    const sealed = await sealForAgent(agent.box, WAKE_INFO, id, JSON.stringify({ id, at: now(), ...held }));
-    sql.tx(() => {
-      sql.run("INSERT OR REPLACE INTO wakes (agent, id, account, sealed, made_at) VALUES (?, ?, ?, ?, ?)", agent.id, id, agent.account, sealed, now());
-      sql.run("DELETE FROM wakes WHERE agent = ? AND id NOT IN (SELECT id FROM wakes WHERE agent = ? ORDER BY made_at DESC, rowid DESC LIMIT ?)", agent.id, agent.id, KEPT_PER_AGENT);
-    });
+  /** Only the newest ones stay, so that neither many subscriptions nor many stops fill the memory or block the next one. */
+  async function hold(id: string, agent: WakeAgent, asked: Fields): Promise<void> {
+    const one = { agent: agent.id, id, sealed: await sealForAgent(agent.box, WAKE_INFO, id, JSON.stringify({ id, at: now(), ...asked })) };
+    forget((other) => other.agent === one.agent && other.id === id);
+    held.push(one);
+    const own = held.filter((other) => other.agent === one.agent);
+    if (own.length > HELD_PER_AGENT) forget((other) => other === own[0]);
+    if (held.length > HELD_IN_ALL) held.shift();
+    // Cloudflare drops the memory of an idle object after 10 seconds, but not while a timer waits:
+    // https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/
+    const timer: { unref?(): void } | number = setTimeout(() => forget((other) => other === one), HELD_MS);
+    if (typeof timer === "object") timer.unref?.();
   }
 
   return {
@@ -125,20 +139,15 @@ export function createWakes(sql: Sql, now: () => number) {
       const ttl = (params as Fields).ttlMs;
       if (ttl !== undefined && ttl !== null && !(Number.isSafeInteger(ttl) && (ttl as number) > 0)) throw invalid("ttlMs is a number of milliseconds.");
       const until = now() + Math.min(LONGEST_MS, Math.max(SHORTEST_MS, typeof ttl === "number" ? ttl : LONGEST_MS));
-      await keep(id, agent, { channel, url: url.href, secret, until });
+      await hold(id, agent, { channel, url: url.href, secret, until });
       return { id, refreshBefore: new Date(until).toISOString(), cursor: null, truncated: false };
     },
     async unsubscribe(by: Subscriber, params: unknown): Promise<Fields> {
       const { id, agent, channel } = await read(by, params);
-      if (agent) await keep(id, agent, { channel, ended: true });
+      if (agent) await hold(id, agent, { channel, ended: true });
       return {};
     },
-    waiting: (agent: string) => sql.all<{ id: string; sealed: string }>("SELECT id, sealed FROM wakes WHERE agent = ? ORDER BY made_at, rowid", agent),
-    collected(agent: string, sealed: string[]): void {
-      sql.tx(() => {
-        for (const text of sealed) sql.run("DELETE FROM wakes WHERE agent = ? AND sealed = ?", agent, text);
-      });
-    },
-    cleanup: () => sql.run("DELETE FROM wakes WHERE made_at < ?", now() - LIMITS.keepDays * DAY),
+    waiting: (agent: string) => held.filter((one) => one.agent === agent).map(({ id, sealed }) => ({ id, sealed })),
+    collected: (agent: string, sealed: string[]) => forget((one) => one.agent === agent && sealed.includes(one.sealed)),
   };
 }
