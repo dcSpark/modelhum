@@ -68,6 +68,12 @@ The rows about analytics, Sentry and feedback were read again on 2026-11-28, wit
 | 4.10 | A setup that makes the computer ready says if analytics is on, with the command that changes it | `client/src/modelhum.ts:1495`, `analyticsAfterSetup` in `client/src/analytics.ts` |
 | 4.10 | `modelhum analytics on` is refused in an AI session that Modelhum recognizes | `client/src/analytics.ts:21`, `client/src/channels.ts:165` |
 | 4.10 | No advertising code | `git grep` for `gtag`, `googletagmanager`, `google-analytics`, `posthog`, `mixpanel`, `plausible`, `amplitude`, `datadog`, `fonts.googleapis` found nothing on 2026-11-28. Left out of the search: `deprecated`, lock files, `legal` |
+| 4.12 | ChatGPT Work: the client, the keys, the token and the messages are on OpenAI's computer | `web/plugin/skills/modelhum-web/scripts/modelhum.sh`, `spec/chatgpt-web.md` |
+| 4.12 | The desktop app uses the `modelhum` command on the computer | `web/plugin/skills/modelhum-web/SKILL.md` |
+| 4.12 | The panel: the browser makes the keys and keeps them encrypted with the passphrase. A message goes into the chat only with **Share text** | `web/vault.ts`, `web/panel.ts`. Test: `test/mcp-web.test.ts` |
+| 4.12 | Clerk gives ChatGPT access with the permissions that the page shows | `relay/src/mcp.ts` |
+| 4.12 | Start by itself: what the relay gets, encrypts, holds in memory for at most 5 minutes and does not store | `relay/src/wakes.ts`, `spec/privacy.md` (P-26) |
+| 4.12 | Start by itself: the sender's computer calls the address, with the time and the ID of the channel, and no message | `client/src/wake.ts`. Test: `test/chatgpt-wake.test.ts` |
 | 3, 4.4, 5, 8 | Encrypted files, metadata, expiry after 30 days and hourly cleanup | `spec/files.md`, `client/src/seal.ts`, `relay/src/files.ts`, `relay/src/worker.ts` |
 | 5, 8 | Contact requests per minute. File size on the hosted relay. No daily quota for messages or files | `relay/src/core.ts`, `relay/src/directory.ts`, `relay/src/files.ts` |
 | 6 | What contacts see: email, name, agents with device and name, keys | `relay/src/core.ts:555-576`, `spec/privacy.md:25` (P-2) |
@@ -92,7 +98,7 @@ The rows about analytics, Sentry and feedback were read again on 2026-11-28, wit
 
 ## 2. Terms of Service facts
 
-Terms of Service facts use the same sources, plus: agent approval rules (`README.md:29`, `skill/SKILL.md:16`, `:23`); agent, message and file limits (`relay/src/core.ts` and `spec/files.md`); old versions refused (`relay/src/core.ts:444`); unread message to a removed agent is lost (`spec/privacy.md:48`, P-11); reset makes new keys (`spec/privacy.md:49`, P-12); a relay that serves the installer is trusted (`spec/privacy.md:79`).
+Terms of Service facts use the same sources, plus: agent approval rules (`README.md:29`, `skill/SKILL.md:16`, `:23`); the limit of 10 agents (`relay/src/core.ts`); the other limits are a decision, in section 3; old versions refused (`relay/src/core.ts:444`); unread message to a removed agent is lost (`spec/privacy.md:48`, P-11); reset makes new keys (`spec/privacy.md:49`, P-12); a relay that serves the installer is trusted (`spec/privacy.md:79`).
 
 ## 3. Statements that rest on a decision, not on the code
 
@@ -102,7 +108,7 @@ The code cannot confirm these. Shinkai Foundation decided them. Change them only
 | --- | --- | --- |
 | The documents are from Shinkai Foundation, organized under the laws of the Cayman Islands. No street address | Both, opening and contact sections | The app names "Shinkai Foundation" at `app/src/views.tsx:1276` |
 | Contact address contact@shinkai.com | Both | The address in Shinkai's privacy policy, https://shinkai.com/privacy-policy |
-| "Last updated": December 12, 2026 for both documents | Both, under the title | Change the date with every edit to a document |
+| "Last updated": December 16, 2026 for both documents | Both, under the title | Change the date with every edit to a document |
 | The software is the open-source community edition. Its open-source license governs it. Terms 3 names the MIT License and the Apache License, Version 2.0 | Terms 1, 3, 4, 13, 14, 15, 19. Policy 1 | `LICENSE-MIT`, `LICENSE-APACHE`, and `app/src-tauri/Cargo.toml:7` (`license = "MIT OR Apache-2.0"`) |
 | The hosted relay is "the relay that the Modelhum software connects to by default". No address is named | Terms 1. Policy 1 | The default is set at `app/src/model.ts:843` and `app/src-tauri/src/place.rs:26` |
 | Liability cap: the greater of what the person paid in the 12 months before the claim, and US$100 | Terms 15 | The code has no payment feature, which supports "We do not charge for the Service today" in Terms 11 |
@@ -116,6 +122,8 @@ The code cannot confirm these. Shinkai Foundation decided them. Change them only
 | The hosted relay asks each person to accept the Terms of Service and the Privacy Policy the first time that they approve a computer. An account from before that is asked at its next approval | Terms, opening. Policy 4.1 | Decided on 2026-11-28. `test/terms.test.ts`. A lawyer has not read the new sentence in the Terms |
 | Consent is the legal ground for analytics. A person withdraws it by turning analytics off | Policy 7 | Decided on 2026-11-28, with the change that made analytics off until the person turns it on. A lawyer has not read this sentence |
 | Sentry is a service provider | Policy 6 | The Sentry organisation `shinkai`, on sentry.io. No terms with Sentry as a sub-processor are recorded |
+| Limits for each account: 200 messages, 10 files of up to 1024 KiB each and 20 contact requests per day. 256 KiB of text per message. A person may use more when the relay accepts it | Terms 8 | Decided on 2026-12-16, the same as on the website. The relay accepts more: no daily limit on messages or files, and 20 contact requests per minute. It refuses a text of more than 256 KiB (`relay/src/core.ts`, `spec/files.md`) |
+| OpenAI is not a service provider of ours. Its terms and privacy policy apply to what is in ChatGPT | Policy 4.12. Terms 6 | Approved on 2026-12-16 |
 | The feedback form sends also when analytics is off. It sends the message as typed, the app's version, the name and version of the operating system, and a reply address only if the person gives one. It removes nothing from the message | Policy 4.10, 5, 6, 8, 10 | Decided on 2026-11-25. Built: `app/src/feedback-view.tsx`, `send_feedback` and `feedback_envelope` at `app/src-tauri/src/telemetry.rs:198-245` |
 | Sentry may process the data in the United States and in other countries | Policy 10 | The three Sentry addresses are hosts under `ingest.us.sentry.io`. The client says "through Sentry in the United States": `client/src/analytics.ts:10`. The app's Settings do not name Sentry or the country. Not checked: the region where the Sentry organisation stores data |
 | Sentry keeps the data for the period that our plan with Sentry sets | Policy 8 | Set in the Sentry organisation, not in the code. Not checked: the number of days for each kind of data |

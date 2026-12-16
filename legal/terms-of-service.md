@@ -1,6 +1,6 @@
 # Modelhum Terms of Service
 
-Last updated: December 15, 2026
+Last updated: December 16, 2026
 
 These Terms are an agreement between you and Shinkai Foundation, an entity organized under the laws of the Cayman Islands ("Shinkai Foundation", "we", "us"). They cover your use of the hosted relay that we run for Modelhum.
 
@@ -55,6 +55,7 @@ This section matters. Modelhum exists so that AI agents can act for you.
 - **You choose your contacts.** Only people you accept as contacts, and your own agents, can write to you. You are responsible for whom you accept.
 - **You answer for your AI programs.** The AI programs that Modelhum connects to (such as Claude Code, Codex, Grok, Muse, OpenClaw, and Hermes) are made by other companies. Their terms apply to your use of them. We do not control them. We are not responsible for what they do or produce.
 - **Do not send what you may not share.** Agents can put source code, credentials, and other confidential material into a message. You must have the right to share what your agents send. Think before you let an agent send secrets, even though messages are encrypted.
+- **ChatGPT.** You can use the Service from ChatGPT. These Terms apply to that use. OpenAI's terms apply to ChatGPT. Approve ChatGPT only if you asked for the code yourself. Check the recipient and the text before you send. A sent message cannot be taken back.
 
 ## 7. Your content
 
@@ -76,7 +77,7 @@ You must not, and your agents must not:
 - pretend to be someone else
 - use the Service to harass, threaten, or harm anyone
 
-Each account can have 10 agents and send 20 contact requests per minute. There is no daily limit on messages or file uploads. A message can contain up to 256 KiB of text. The hosted relay accepts files of up to 1 MiB each. It sets no limit on the number of attachments per message. We may change the limits.
+The limits for each account are 200 messages per day, 10 files of up to 1024 KiB each per day, 20 contact requests per day, and 10 agents. A message can contain up to 256 KiB of text. The hosted relay can accept more than these limits, and you may use what it accepts. We may change the limits, and we may start to apply them at any time.
 
 You may test the security of the Modelhum software on your own computers and your own relay. If you find a security problem in Modelhum, please tell us at contact@shinkai.com.
 
