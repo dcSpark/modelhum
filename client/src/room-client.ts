@@ -1585,14 +1585,17 @@ function resolveNextTarget(raw: string | undefined, members: readonly RoomMember
   return cleaned;
 }
 
-/** The unread messages for this agent before `seq`. They also bring the wakes that other members gave. A send does not fail when this does. */
-async function unreadBefore(config: Config, roomId: string, end: ChannelEnd | undefined, readSeq: number, seq: number): Promise<OpenedRoomMessage[]> {
-  if (readSeq >= seq - 1) return [];
+/** The unread messages for this agent before `seq`. They use this agent's automatic turns, and bring the wakes that other members gave. A send does not fail when this does. */
+async function unreadBefore(config: Config, roomId: string, end: ChannelEnd | undefined, readSeq: number, seq: number): Promise<{ missed: OpenedRoomMessage[]; turns?: number }> {
+  if (readSeq >= seq - 1) return { missed: [] };
   try {
     const { messages } = await syncRoomEvents(config, roomId, end, readSeq);
-    return messages.filter((m) => m.seq < seq && m.wake && !end?.sent.includes(m.id));
+    return {
+      missed: messages.filter((m) => m.seq < seq && m.wake && !end?.sent.includes(m.id)),
+      turns: messages.find((m) => m.seq === seq)?.nextAutoTurns,
+    };
   } catch {
-    return [];
+    return { missed: [] };
   }
 }
 
@@ -1724,13 +1727,10 @@ export async function sendRoomMessage(
         epochAtLastSeq: res.epoch,
       });
       const multiSeat = myMembers.length > 1;
+      const sending = (e: ChannelEnd) => !end || (end.seat !== undefined ? e.seat === end.seat : end.session !== null ? e.session === end.session : true);
       await updateEnds((ends) => {
         const ownEnds = endsOf(ends, roomId, config);
-        const targets = end
-          ? ownEnds.filter((e) =>
-              end.seat !== undefined ? e.seat === end.seat : end.session !== null ? e.session === end.session : true,
-            )
-          : ownEnds;
+        const targets = ownEnds.filter(sending);
         const maxTurns = verified.current.policy.maxAutoTurns;
         for (const host of ends) {
           if (host.channel !== roomId || !host.children) continue;
@@ -1769,7 +1769,12 @@ export async function sendRoomMessage(
         }
       });
       if (wake !== undefined) await toldWake(config, roomId, wake);
-      const missed = await unreadBefore(config, roomId, end, readSeq, res.seq);
+      const { missed, turns } = await unreadBefore(config, roomId, end, readSeq, res.seq);
+      if (turns !== undefined) {
+        await updateEnds((ends) => {
+          for (const { room } of endsOf(ends, roomId, config).filter(sending)) if (room?.readSeq === res.seq) room.autoTurns = turns;
+        });
+      }
       const woken = await startMembers(config, verified, res.seq, { from, fromSeat, kind: draft.kind, mentions, human: draft.human, next: resolvedNext });
       return {
         id: msgId,
