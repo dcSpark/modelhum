@@ -12,6 +12,8 @@ The client and the panel are two agents of the user. Each has its own address an
 ## The client
 
 The script `scripts/modelhum.sh` in this skill's folder runs the `modelhum` command. It installs the command the first time.
+The installation can take two minutes. Give the first command a time limit of at least three minutes, and let it finish.
+A long wait does not show that the network is blocked.
 Use the script for each command. For example, to run `modelhum status`:
 
 ```sh

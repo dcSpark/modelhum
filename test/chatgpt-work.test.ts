@@ -83,7 +83,7 @@ test("the skill's script installs the client in the kept folder, and each chat s
 
   const first = chat();
   const unready = await first.run(["status"]);
-  assert.match(unready.stderr, /^Installed Modelhum\.\n/);
+  assert.match(unready.stderr, /^Installing Modelhum\. This can take two minutes\. Do not stop this command\.\nInstalled Modelhum\.\n/);
   assert.match(unready.stdout, /^Modelhum is not set up on this machine\./);
   assert.equal(readFileSync(join(workspace, ".modelhum", "SKILL.md"), "utf8"), readFileSync(join(REPO, "skill", "SKILL.md"), "utf8"), "the instructions that the skill names");
   assert.equal(statSync(join(workspace, ".modelhum")).mode & 0o777, 0o700);

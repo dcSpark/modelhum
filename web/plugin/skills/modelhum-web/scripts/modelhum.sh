@@ -14,6 +14,7 @@ export MODELHUM_NO_APP=1 MODELHUM_PLUGIN_LATER=1
 client="$MODELHUM_HOME/bin/modelhum"
 
 if [ ! -x "$client" ]; then
+  echo "Installing Modelhum. This can take two minutes. Do not stop this command." >&2
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   if ! curl -fsSL https://modelhum.com/install.sh -o "$tmp/install.sh" 2>"$tmp/log"; then
