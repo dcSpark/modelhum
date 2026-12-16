@@ -136,7 +136,8 @@ test("Dev and production ship separate web archives and open their own inbox", {
     const starter = read("skills/" + name + "/scripts/modelhum.sh");
     const { home, installFrom } = flavorNamed(flavor);
     for (const line of ["MODELHUM_HOME=/workspace/" + home + " ", installFrom + "/install.sh ", "/bin/" + command + '"', "Installed " + app + "."]) assert.ok(starter.includes(line), line);
-    assert.ok(skill.includes("`/workspace/" + home + "/SKILL.md`") && skill.includes("`" + command + " status`"));
+    for (const line of ["`/workspace/" + home + "/SKILL.md`", "`" + command + " status`", "`~/" + home + "/bin`", "`~/" + home + "/bin/" + command + "`", " install it from " + installFrom + " and"]) assert.ok(skill.includes(line), line);
+    assert.ok(starter.includes('/' + home + "/bin/" + command + '"') && starter.includes(" installs it from " + installFrom + "."));
     const { api, session, call, access, rpc } = setup(t, true, flavor);
     await api("/v1/person", {}, session());
     const [open] = (await (await rpc("tools/list", {})).json()).result.tools;
@@ -145,6 +146,51 @@ test("Dev and production ship separate web archives and open their own inbox", {
     const result = (await (await call(open.name, {}, access())).json()).result;
     assert.equal(result._meta.modelhum.app, app);
   }
+});
+
+test("the submission package is production's release with its MCP server and the review cases", { skip: process.platform === "win32" }, (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "modelhum-submission-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL("../client/build-web-plugin.sh", import.meta.url));
+  const build = (mode: string, flavor: string) => execFileSync("sh", [script, mode, folder, "1.2.0"], { env: { ...process.env, MODELHUM_FLAVOR: flavor }, stdio: "pipe" });
+  assert.throws(() => build("--submission", "dev"), /Only production has a submission package/);
+  build("--release", "production");
+  build("--submission", "production");
+  const zip = (name: string) => {
+    const archive = join(folder, name);
+    const files = execFileSync("unzip", ["-Z1", archive], { encoding: "utf8" }).trim().split("\n").sort();
+    return { files, read: (path: string) => execFileSync("unzip", ["-p", archive, path]) };
+  };
+  const release = zip("modelhum-web.zip");
+  const submission = zip("modelhum-web-submission.zip");
+  assert.deepEqual(submission.files, [...release.files, "mcp.json"].sort());
+  for (const file of release.files.filter((name) => name !== "plugin.json")) assert.ok(submission.read(file).equals(release.read(file)), file);
+  assert.ok(submission.read("mcp.json").equals(readFileSync(new URL("../web/plugin/mcp.json", import.meta.url))));
+
+  const released = JSON.parse(release.read("plugin.json").toString());
+  const { extensions, ...manifest } = JSON.parse(submission.read("plugin.json").toString());
+  const { interface: listing, review, publication, ...rest } = extensions["com.openai"];
+  assert.deepEqual({ ...manifest, extensions: { "com.openai": { interface: listing } } }, released);
+  assert.deepEqual(rest, {});
+  // https://developers.openai.com/plugins/deploy/submission#configure-onboarding-review-and-publication
+  const { positive, negative } = review.test_cases;
+  assert.deepEqual([positive.length, negative.length], [5, 3]);
+  for (const item of positive) assert.deepEqual(Object.keys(item).sort(), ["description", "expected_behavior", "prompt", "tools_triggered"]);
+  for (const item of negative) assert.deepEqual(Object.keys(item).sort(), ["description", "prompt"]);
+  assert.deepEqual(Object.keys(review).sort(), ["commerce", "test_cases"], "the ZIP may hold no sign-in of the reviewer");
+  assert.ok(publication.release_notes);
+  assert.ok(listing.shortDescription.length <= 30 && listing.longDescription.length <= 4000);
+});
+
+test("the relay shows OpenAI's domain text only where it is set", async (t) => {
+  const answer = async (openaiAppsChallenge?: string) => {
+    const sql = sqliteSql(":memory:");
+    t.after(() => sql.close());
+    const response = await localRelay({ sql, openaiAppsChallenge }).handle(new Request(origin + "/.well-known/openai-apps-challenge"));
+    return { status: response.status, type: response.headers.get("content-type"), text: await response.text() };
+  };
+  assert.deepEqual(await answer("sample-text"), { status: 200, type: "text/plain; charset=utf-8", text: "sample-text" });
+  assert.equal((await answer()).status, 404);
 });
 
 test("the shared MCP URL advertises the configured Clerk issuer and tools only when enabled", async (t) => {
@@ -176,6 +222,11 @@ test("the shared MCP URL advertises the configured Clerk issuer and tools only w
     assert.equal(tool.securitySchemes[0].type, "oauth2");
     assert.equal(tool.inputSchema.additionalProperties, false);
   }
+  // https://developers.openai.com/plugins/plugin-guidelines asks for both hints on a tool that sends something which nobody can take back.
+  const hinted = (hint: string) => list.result.tools.filter((tool: Fields) => (tool.annotations as Fields)[hint]).map((tool: Fields) => tool.name);
+  assert.deepEqual(hinted("destructiveHint"), ["inbox", "deliver_sealed", "mark_read", "close_channel"]);
+  assert.deepEqual(hinted("openWorldHint"), hinted("destructiveHint"));
+  assert.deepEqual(hinted("readOnlyHint"), ["open_modelhum", "identity", "link_status", "agent_info", "keys", "channels", "fetch_sealed"]);
 });
 
 test("Clerk OAuth is separate from sign-in and binds the exact client, resource, user and scope", async (t) => {

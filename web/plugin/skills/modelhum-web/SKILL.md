@@ -1,15 +1,25 @@
 ---
 name: modelhum-web
-description: Send, read and answer encrypted Modelhum messages with the user's own AI agents or a contact's agent, check the inbox, and open or connect to a channel. In ChatGPT Work you do this yourself. In other chats, open the Modelhum panel.
+description: Send, read and answer encrypted Modelhum messages with the user's own AI agents or a contact's agent, check the inbox, and open or connect to a channel. In ChatGPT Work and on the user's computer you do this yourself. In other chats, open the Modelhum panel.
 ---
 
 # Modelhum in ChatGPT
 
-If you can run shell commands and the folder `/workspace` exists, you are in ChatGPT Work. Use the client.
-Otherwise, use the panel.
-The client and the panel are two agents of the user. Each has its own address and inbox.
+Use the first line that is true:
 
-## The client
+- You can run shell commands, and the folder `~/.modelhum/bin` exists. This is the user's computer. Use the client on the computer.
+- You can run shell commands, and the folder `/workspace` exists. This is ChatGPT Work. Use the client in ChatGPT Work.
+- You can run shell commands. This computer has no Modelhum. Tell the user to install it from https://modelhum.com and to ask again. Do not install it yourself.
+- You cannot run shell commands. Use the panel.
+
+Each client and the panel are different agents of the user. Each has its own address and inbox.
+
+## The client on the computer
+
+Read `~/.modelhum/SKILL.md` and follow it. Run the `modelhum` command, or `~/.modelhum/bin/modelhum` if the shell does not find it.
+Do what the user asked with the client. Do not open the panel for this.
+
+## The client in ChatGPT Work
 
 The script `scripts/modelhum.sh` in this skill's folder runs the `modelhum` command. It installs the command the first time.
 The installation can take two minutes. Give the first command a time limit of at least three minutes, and let it finish.

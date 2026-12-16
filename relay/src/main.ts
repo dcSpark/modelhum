@@ -12,6 +12,7 @@
 //   MODELHUM_CLERK_PUBLISHABLE_KEY  when set, people sign in with this Clerk application, and
 //                                  accounts are only made by signing in
 //   MODELHUM_MCP_CLIENT_ID   enable /mcp for this Clerk OAuth client and MODELHUM_PUBLIC_URL
+//   MODELHUM_OPENAI_APPS_CHALLENGE  when set, /.well-known/openai-apps-challenge answers with it
 //   MODELHUM_CLERK_AUDIENCE   when set, a sign-in token must name this audience
 //   MODELHUM_CLERK_WEBHOOK_SECRET  the signing secret of a Clerk webhook for user.deleted, sent to
 //                                 /clerk/webhook. When set, a sign-in deleted in Clerk deletes its account.
@@ -54,6 +55,7 @@ const { server } = serve(
     version: env("MODELHUM_RELAY_VERSION"),
     clerk: env("MODELHUM_CLERK_PUBLISHABLE_KEY") ? clerkFromPublishableKey(env("MODELHUM_CLERK_PUBLISHABLE_KEY")!, env("MODELHUM_CLERK_AUDIENCE")) : undefined,
     mcpClientId: env("MODELHUM_MCP_CLIENT_ID"),
+    openaiAppsChallenge: env("MODELHUM_OPENAI_APPS_CHALLENGE"),
     mcpUi: env("MODELHUM_MCP_CLIENT_ID") ? readFileSync(new URL("./modelhum.html", import.meta.url), "utf8") : undefined,
     clerkWebhookSecret: env("MODELHUM_CLERK_WEBHOOK_SECRET"),
   },

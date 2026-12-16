@@ -117,12 +117,22 @@ test("the skill's script installs the client in the kept folder, and each chat s
   assert.notEqual(analytics.code, 0, "the client does not take ChatGPT for the person");
 });
 
-test("the skill's script changes nothing outside ChatGPT Work, and says what to turn on when it has no internet", { skip }, async () => {
+test("on a computer that has Modelhum, the skill's script runs that client and installs nothing, also next to a /workspace folder", { skip }, async () => {
+  const home = mkdtempSync(join(root, "computer-"));
+  const workspace = mkdtempSync(join(root, "project-"));
+  mkdirSync(join(home, ".modelhum", "bin"), { recursive: true });
+  writeFileSync(join(home, ".modelhum", "bin", "modelhum"), `#!/bin/sh\nprintf '%s\\n' "$@" "harness=\${MODELHUM_HARNESS-}" "home=\${MODELHUM_HOME-}"\nexit 7\n`, { mode: 0o755 });
+  const ran = await run(["sh", scriptFor(workspace), "inbox", "--channel", "a b"], { PATH: process.env.PATH, HOME: home });
+  assert.deepEqual(ran, { code: 7, stdout: "inbox\n--channel\na b\nharness=\nhome=\n", stderr: "" });
+  assert.deepEqual(readdirSync(workspace), []);
+});
+
+test("the skill's script changes nothing on a computer without Modelhum, and says what to turn on when it has no internet", { skip }, async () => {
   const home = mkdtempSync(join(root, "home-"));
   const env = { PATH: process.env.PATH, HOME: home };
   const elsewhere = await run(["sh", scriptFor(join(root, "no-such-folder")), "status"], env);
   assert.equal(elsewhere.code, 3);
-  assert.match(elsewhere.stderr, /not the one of ChatGPT Work\.\nNothing changed\.\n$/);
+  assert.equal(elsewhere.stderr, "modelhum: Modelhum is not installed on this computer.\nNothing changed.\n\nThe person installs it from https://modelhum.com.\n");
 
   const workspace = mkdtempSync(join(root, "offline-"));
   const offline = await run(["sh", scriptFor(workspace, `file://${join(root, "no-installer.sh")}`), "status"], env);
