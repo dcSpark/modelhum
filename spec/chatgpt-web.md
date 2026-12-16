@@ -1,12 +1,20 @@
-# Modelhum for ChatGPT web
+# Modelhum for ChatGPT
 
-The [web plugin](../web/plugin) has two parts:
+The [plugin](../web/plugin) has three parts:
 
 - In ChatGPT Work, its skill runs the Modelhum client. ChatGPT itself sends, reads and answers messages.
+- On a computer, in the ChatGPT desktop app, its skill runs the Modelhum client of that computer.
 - In other chats, it opens an encrypted direct message panel. The person sends and reads messages there.
 
 ChatGPT on the web cannot call [the tools of a panel](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#platform-support).
 A tool of the relay would show it the text of each message. So there is no tool that sends a message for ChatGPT.
+
+## The client on a computer
+
+The skill uses the computer's client if the folder `~/.modelhum/bin` exists, or `~/.modelhum-dev/bin` for Dev. This comes before the check for `/workspace`, because a computer can have that folder too.
+It follows the instructions in `~/.modelhum/SKILL.md`, the same as the [Codex plugin](../plugins/modelhum). In a Codex chat, the client acts as the computer's agent for Codex.
+If the session also has the skills of the Codex plugin, this skill leaves the work to them. They do more, and the plugin's hooks tell ChatGPT about new messages.
+Without Modelhum on the computer, ChatGPT offers to install it, with the panel as the second choice. It runs the [installer](../install.sh) only after the person chooses that in the chat, and the person approves the computer as in each setup.
 
 ## The client in ChatGPT Work
 
@@ -21,7 +29,7 @@ The client starts no watcher there. It updates itself when the relay refuses its
 - OpenAI does not guarantee that the files stay. Without them, the person approves a new agent, and the messages to the old one are lost.
 - The private keys are on OpenAI's computer. They have no passphrase, so each Work chat of the person can read them.
   OpenAI can also read the text that ChatGPT writes and reads. The relay gets only encrypted text.
-- The client and the panel are two agents with separate keys and inboxes.
+- The clients and the panel are different agents with separate keys and inboxes.
 
 ### Start by itself
 
@@ -60,7 +68,7 @@ sequenceDiagram
 
 `test/chatgpt-wake.test.ts` uses a stand-in for ChatGPT's address. It does not check that ChatGPT subscribes and starts.
 
-`test/chatgpt-work.test.ts` runs the script from the ZIP with a local release and a local relay.
+`test/chatgpt-work.test.ts` runs the script from the ZIP with a local release and a local relay, also on a computer that has Modelhum.
 It does not check the folder, the network or the choice of the skill in ChatGPT.
 
 ## The panel
@@ -102,7 +110,7 @@ ChatGPT loads the panel from the relay.
 [`mcp.json`](../web/plugin/mcp.json) is the MCP server's entry for a public listing. The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the
 `extensions["com.openai"].auth` field for OAuth. The generic Agent Plugins 1.0.0 MCP schema rejects this
 OpenAI extension. Check the package in the ChatGPT uploader before distribution.
-A fixed URL needs no per-customer template. [Public listing](https://developers.openai.com/plugins/deploy/submission) requires a separate submission.
+A fixed URL needs no per-customer template. The public listing has a [package of its own](chatgpt-submission.md).
 
 To use the panel:
 

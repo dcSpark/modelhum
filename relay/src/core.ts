@@ -16,6 +16,8 @@ export interface RelayOptions {
   joinCode?: string;
   clerk?: ClerkOptions;
   mcpClientId?: string;
+  /** The text with which OpenAI checks that the publisher of a ChatGPT plugin controls this relay's domain. It is public. */
+  openaiAppsChallenge?: string;
   mcpUi?: string;
   /** The signing secret of the Clerk webhook that tells the relay of a deleted sign-in. When set, the relay takes Clerk's calls at /clerk/webhook. */
   clerkWebhookSecret?: string;

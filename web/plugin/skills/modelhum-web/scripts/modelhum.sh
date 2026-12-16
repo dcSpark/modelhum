@@ -1,10 +1,13 @@
 #!/bin/sh
-# Runs the Modelhum client in ChatGPT Work, and installs it the first time.
+# Runs the Modelhum client: on the person's computer the installed one, and in ChatGPT Work one of its own.
 # ChatGPT Work keeps /workspace between chats, so the client and its keys stay there.
 set -eu
 
+installed="${HOME:-}/.modelhum/bin/modelhum"
+if [ -x "$installed" ]; then exec "$installed" "$@"; fi
+
 if [ ! -d /workspace ]; then
-  printf '%s\n' "modelhum: this computer has no /workspace folder, so it is not the one of ChatGPT Work." "Nothing changed." >&2
+  printf '%s\n' "modelhum: Modelhum is not installed on this computer." "Nothing changed." "" "The person installs it from https://modelhum.com." >&2
   exit 3
 fi
 

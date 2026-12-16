@@ -1,0 +1,59 @@
+# Submit the ChatGPT plugin
+
+How Shinkai Foundation submits the [ChatGPT plugin](chatgpt-web.md) to OpenAI's plugin directory.
+[OpenAI's instructions](https://developers.openai.com/plugins/deploy/submission) are the reference.
+
+## Before you start
+
+- [ ] OpenAI has verified **Shinkai Foundation** as a business in the [organization settings](https://platform.openai.com/settings/organization/general).
+  The person who submits is an owner of the organization, or has **Apps Management Write**.
+- [ ] OpenAI has answered the question of age. The [terms](../legal/terms-of-service.md) need an age of 18.
+  The [plugin guidelines](https://developers.openai.com/plugins/plugin-guidelines) need a plugin that is suitable for ages 13 to 17.
+- [ ] OpenAI has answered if the plugin needs a review of its own. OpenAI [asks for contact before the submission](https://developers.openai.com/plugins/guides/submit-claude-plugin#complete-the-submission-requirements) when a plugin needs local execution or incoming channel messages.
+  Tell them that ChatGPT offers to install Modelhum on a computer that does not have it.
+- [ ] The [texts for the website](chatgpt-website.md) are approved and online.
+- [ ] Production's relay has the plugin's connection. See [Enable the relay](chatgpt-web.md#enable-the-relay).
+  It needs the repository variable `MODELHUM_MCP_CLIENT_ID_PRODUCTION` and a production release.
+- [ ] The five positive and three negative cases in [`web/submission.json`](../web/submission.json) pass in real ChatGPT with the test account.
+- [ ] The panel opens and works in ChatGPT on a computer and on a phone.
+
+## Test account
+
+The reviewer signs in alone, so the account needs an email and a password, and no code by email, SMS or app.
+If Clerk asks for such a code, change that before you submit.
+
+Use a new account with no real messages. Keep it for later reviews.
+Give its email, password and these steps only in **Review details** of the portal. Do not put them in the repository, the ZIP or the video.
+
+The reviewer needs one ChatGPT account with ChatGPT Work. The cases use two agents of the test account: the panel and ChatGPT Work.
+So they need no second person and no second computer.
+
+## Video
+
+Record the eight cases in real ChatGPT, in the order of `web/submission.json`. For each one, show the prompt and the result.
+Stop the recording while you enter a password, a code or a passphrase. Show no other chats.
+Put the video at an `https` address that opens without a sign-in. Enter the address in the portal.
+
+## ZIP
+
+Use Node.js 26 and zip, from the tag of the production release. The version is the tag without `v`.
+
+```sh
+MODELHUM_FLAVOR=production sh client/build-web-plugin.sh --submission <folder> <version>
+```
+
+This makes `modelhum-web-submission.zip`. It is the plugin of the release with the MCP server from [`mcp.json`](../web/plugin/mcp.json), the review cases and the release notes.
+OpenAI cannot add an MCP server to a plugin that was first submitted without one.
+`countries: []` makes the plugin available in all countries.
+
+## Submit
+
+1. Open [Plugins](https://platform.openai.com/plugins) and select **Upload new or existing plugin**. Choose Shinkai Foundation and upload the ZIP.
+2. Under **MCPs**, select **Connect**. The portal gives a text that proves who owns the domain.
+   Set the repository variable `MODELHUM_OPENAI_APPS_CHALLENGE` to that text, and run the workflow **Relay deploy** for production with the tag of the release.
+   The relay then gives the text at `https://relay.modelhum.com/.well-known/openai-apps-challenge`. Anyone can read it.
+3. Finish the check of the domain and sign in. Look at the results for the tools and under **Metadata & Skills**.
+   The check of the skill can stop on `SKILL.md` and `scripts/modelhum.sh`, because both run the Modelhum installer.
+4. Enter the test account and the address of the video.
+5. Read the declarations, then select **Submit for review**. Only a person who can speak for Shinkai Foundation does this.
+6. After the approval, select **Publish plugin**.

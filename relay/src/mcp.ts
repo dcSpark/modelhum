@@ -10,17 +10,19 @@ const discovery = "/.well-known/oauth-protected-resource";
 const names = Object.keys(operations) as Operation[];
 const scopes = [...new Set(names.map((name) => operations[name].scope))];
 const EVENT_SCOPE = operations.inbox.scope;
+const REACHES_OTHERS: Operation[] = ["inbox", "deliver_sealed", "mark_read", "close_channel"];
 
 const privateTools = names.map((name) => {
   const { scope, description, read } = operations[name];
   const securitySchemes = [{ type: "oauth2", scopes: [scope] }];
+  const reaches = REACHES_OTHERS.includes(name);
   return {
     name, description, inputSchema: toolSchema(name), securitySchemes,
     _meta: {
       securitySchemes, ui: { visibility: ["app"] },
       "openai/visibility": "private", "openai/widgetAccessible": true,
     },
-    annotations: { readOnlyHint: read, destructiveHint: name === "close_channel", openWorldHint: name === "deliver_sealed" },
+    annotations: { readOnlyHint: read, destructiveHint: reaches, openWorldHint: reaches },
   };
 });
 
