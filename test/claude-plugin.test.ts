@@ -110,7 +110,7 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
 
 // The version that a release of the plugin has, and a hash of all of its files then. Claude Code takes
 // a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
-const RELEASED = { version: "0.22.0", files: "2eba921285943f25e3318f07a7cf3f6bc846bf00e7706e95229d8bd8bbd806ab" };
+const RELEASED = { version: "0.22.1", files: "2ddc97e17553c7db9b7b78cfc4a6295e475dd78168049ca1638e1ff0d91b2573" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");

@@ -7,6 +7,7 @@ import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { codexPluginOn } from "./codex.ts";
 import { claudePluginOn, tidyClaudeSkills } from "./claude.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
+import { sessionCheckResponder } from "./session-check.ts";
 import { endsOf, heldBy, learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { syncRoomEvents, type ChannelsResponse } from "./room-client.ts";
@@ -351,7 +352,7 @@ async function runWatcher(once: boolean): Promise<void> {
   const revoked = new Map<string, string>();
 
   async function follow(agent: string, token: string): Promise<void> {
-    const mail = watchInbox(stored.relay, token);
+    const mail = watchInbox(stored.relay, token, sessionCheckResponder(agent, token));
     let revision: string | undefined;
     const snapshotOf = async (listing: InboxListing): Promise<Snapshot> => {
       revision = listing.revision;

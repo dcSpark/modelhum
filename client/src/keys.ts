@@ -138,7 +138,7 @@ export type FullMessage = MessageInfo & { sealed?: unknown; envelope?: unknown; 
 export const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
 export const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
 
-function envelopeOf(raw: unknown): Envelope | null {
+export function envelopeOf(raw: unknown): Envelope | null {
   const e = raw as Partial<Envelope> | null;
   const fits =
     typeof e?.id === "string" && MESSAGE_ID.test(e.id) &&

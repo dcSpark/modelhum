@@ -212,6 +212,7 @@ const ATTACHMENT_METADATA_BYTES = 10 * 1024;
 const SEALED_TEXT_BYTES = 40 + 1 + 120 * 4 + 1 + TEXT_BYTES + ATTACHMENT_METADATA_BYTES + 16;
 
 export const LIMITS = {
+  signalBytes: 16 * 1024,
   requestBytes: Math.ceil((SEALED_TEXT_BYTES * 4) / 3) + 16 * 1024,
   mcpBytes: Math.ceil((SEALED_TEXT_BYTES * 4) / 3) + 48 * 1024,
   bodyBytes: TEXT_BYTES,

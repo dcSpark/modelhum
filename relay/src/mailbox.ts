@@ -1,6 +1,6 @@
 import {
   agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, fullAddress, fullAddressIn, HOW_TO_UPDATE, HttpError, internalError, json, keyHash, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
-  reached, readJson, replyOf, olderRelayLeft, SOCKET_PATH, SOCKET_REFUSED, unknownToken, type AccountFacts, type AccountId, type Address, type ChannelPeerInfo, type ChannelPeersResult, type Contact, type Delivery,
+  reached, readJson, replyOf, olderRelayLeft, sendIn, SOCKET_PATH, SOCKET_REFUSED, unknownToken, type AccountFacts, type AccountId, type Address, type ChannelPeerInfo, type ChannelPeersResult, type Contact, type Delivery,
   type Envelope, type FormerAgent, type Copy, type Mailbox, type Mailboxes, type OutboxEntry, type Outgoing, type OwnAgent, type PublicAgent, type PublicKeys,
   type Receipt, type Refusal, type Reply, type RoomRef, type Sealed, type Sql, type WakeNoLaterThan, type Watcher, type Watchers,
 } from "./core.ts";
@@ -831,6 +831,24 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     return json(200, { thread, closesAt });
   }
 
+  async function signal(owner: AccountId, tokenHash: string, request: Request): Promise<Response> {
+    const { envelope, sealed, channel } = sendIn(await readJson(request, LIMITS.signalBytes));
+    const me = authenticate(owner, tokenHash);
+    if (channel !== null) throw new HttpError(400, "bad_channel");
+    if (envelope.from !== fullAddress(me.account.email, me.agent)) throw new HttpError(409, "address_changed");
+    const to = fullAddressIn(envelope.to);
+    if (to.email !== me.account.email) throw new HttpError(403, "not_yours");
+    const target = reached(me.account, me.known.copy.agents, to);
+    if (target.device === me.agent.device || target.old) throw new HttpError(403, "not_another_device");
+    const refused = lateRefusal(me, me.account, target, envelope);
+    if (refused) throw refused;
+    const frame = JSON.stringify({ signal: { envelope, sealed } });
+    for (const watcher of watchers.of(owner)) {
+      if (watcher.tokenHash === target.token_hash) watcher.send(frame);
+    }
+    return json(200, {});
+  }
+
   async function answer(owner: AccountId, request: Request, tokenHash: string): Promise<Response> {
     const url = new URL(request.url);
     const path = pathOf(url);
@@ -839,6 +857,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     if (method === "GET" && path === "/v1/inbox") return inbox(owner, tokenHash, url, request.signal);
     const me = authenticate(owner, tokenHash);
     const { copy } = me.known;
+    if (method === "POST" && path === "/v1/inbox/signal") return signal(owner, tokenHash, request);
     if (method === "GET" && path === "/v1/me") return json(200, meView(copy, me.agent));
     if (method === "GET" && path === "/v1/agents") return json(200, agentsView(copy, me.agent));
     if (method === "GET" && path === "/v1/contacts") return json(200, contactsView(copy));

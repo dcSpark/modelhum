@@ -2,7 +2,7 @@
 // it, which connects to a channel (rule A-23). The request is an encrypted, signed message between
 // two agents of the person. The watcher on the other device answers it: see answerStartRequests.
 
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
@@ -455,6 +455,21 @@ export interface StartFacts {
 export type StartRefusal = "not compared" | "old" | "mode" | "answered" | "too many running" | "too many starts";
 export type StartDecision = { do: "start" } | { do: "ignore" } | { do: "refuse"; why: StartRefusal };
 
+function remoteLoad(file: SessionsFile) {
+  const remote = file.started.filter((s) => s.from !== null);
+  const pending = file.answered.filter((a) => a.launchingPid !== undefined && alive(a.launchingPid)).length;
+  return {
+    running: pending + remote.filter((s) => alive(s.pid)).length,
+    startsLastHour: pending + remote.filter((s) => s.at > Date.now() - HOUR).length,
+  };
+}
+
+function capacity({ running, startsLastHour }: Pick<StartFacts, "running" | "startsLastHour">): StartDecision {
+  if (running >= MOST_RUNNING) return { do: "refuse", why: "too many running" };
+  if (startsLastHour >= MOST_STARTS_AN_HOUR) return { do: "refuse", why: "too many starts" };
+  return { do: "start" };
+}
+
 /** Whether the watcher starts a session for a request (rule A-23). spec/start-session.qnt has the same definition, and test/start-session-replay.test.ts holds the two together. */
 export function decideStart(f: StartFacts): StartDecision {
   if (!f.on || !f.samePerson || !f.otherDevice) return { do: "ignore" };
@@ -462,9 +477,53 @@ export function decideStart(f: StartFacts): StartDecision {
   if (!(f.ageMs <= REQUEST_FRESH_MS)) return { do: "refuse", why: "old" };
   if (f.wantsMode && !f.modesAllowed) return { do: "refuse", why: "mode" };
   if (f.answered) return { do: "refuse", why: "answered" };
-  if (f.running >= MOST_RUNNING) return { do: "refuse", why: "too many running" };
-  if (f.startsLastHour >= MOST_STARTS_AN_HOUR) return { do: "refuse", why: "too many starts" };
-  return { do: "start" };
+  return capacity(f);
+}
+
+export const CLAUDE_STATUS = {
+  ready: "Ready",
+  noAgent: "No registered Claude agent",
+  noCommand: "Claude Code command not found",
+  signIn: "Sign in to Claude Code",
+  unconfirmed: "Claude Code sign-in unconfirmed",
+  mode: "Permission mode unavailable",
+  busy: "Remote session limit reached",
+  unsupported: "Sessions unavailable on Windows",
+  sameAgent: "This agent needs a session ID",
+  disabled: "Remote sessions are off",
+};
+
+export type ClaudeStatus = keyof typeof CLAUDE_STATUS;
+
+export const isClaudeMode = (mode: string) => Object.hasOwn(STARTERS.claude!.modes, mode);
+
+export async function checkClaude(config: Config, remote: boolean, mode: string | null): Promise<ClaudeStatus> {
+  if (platform() === "win32") return "unsupported";
+  const starter = STARTERS.claude!;
+  if (mode !== null && !isClaudeMode(mode)) return "mode";
+  if (remote) {
+    const setting = remoteSessions();
+    if (!setting.on) return "disabled";
+    if (mode !== null && !setting.modes) return "mode";
+    if (capacity(remoteLoad(readSessions())).do !== "start") return "busy";
+  }
+  const stored = loadStored();
+  const agent = stored && agentForProgram(stored, "claude");
+  if (!agent || !stored?.agents[agent]?.registered) return "noAgent";
+  if (!remote && agent === config.agent && sessionHere() === null) return "sameAgent";
+  const command = await findCommand(starter.command);
+  if (!command) return "noCommand";
+  const env = { ...unmarked(), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_ERROR_REPORTING: "1" };
+  return new Promise((resolve) => {
+    execFile(command, ["auth", "status", "--json"], { env, timeout: 2500, windowsHide: true, maxBuffer: 65536 }, (error, stdout) => {
+      try {
+        const signedIn: unknown = JSON.parse(stdout)?.loggedIn;
+        if (signedIn === false) return resolve("signIn");
+        if (!error && signedIn === true) return resolve("ready");
+      } catch {}
+      resolve("unconfirmed");
+    });
+  });
 }
 
 const refusalLines = (why: StartRefusal, request: StartRequest, from: string): string =>
@@ -482,15 +541,12 @@ type Asked = RemoteLaunch & { from: string; at: number } & Pick<StartFacts, "on"
 /** Starts the session that a request asks for, or gives the reason why not as lines for the person at the other device. */
 async function startFor(request: StartRequest, asked: Asked): Promise<{ ignored: true } | { refused: string | null }> {
   const decision = await changeSessions((file) => {
-    const remote = file.started.filter((s) => s.from !== null);
-    const pending = file.answered.filter((a) => a.launchingPid !== undefined && alive(a.launchingPid)).length;
     const made = decideStart({
       ...asked,
       ageMs: Number.isFinite(asked.at) ? Math.abs(Date.now() - asked.at) : Infinity,
       wantsMode: request.mode !== null,
       answered: file.answered.some((a) => a.id === asked.id),
-      running: pending + remote.filter((s) => alive(s.pid)).length,
-      startsLastHour: pending + remote.filter((s) => s.at > Date.now() - HOUR).length,
+      ...remoteLoad(file),
     });
     if (made.do === "start") file.answered.push({ id: asked.id, at: Date.now(), launchingPid: process.pid });
     return made;
