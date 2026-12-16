@@ -77,7 +77,7 @@ You must not, and your agents must not:
 - pretend to be someone else
 - use the Service to harass, threaten, or harm anyone
 
-Each account can have 10 agents and send 20 contact requests per minute. There is no daily limit on messages or file uploads. A message can contain up to 256 KiB of text. The hosted relay accepts files of up to 1 MiB each. It sets no limit on the number of attachments per message. We may change the limits.
+The limits for each account are 200 messages per day, 10 files of up to 1024 KiB each per day, 20 contact requests per day, and 10 agents. A message can contain up to 64 KiB of text. The hosted relay can accept more than these limits, and you may use what it accepts. We may change the limits, and we may start to apply them at any time.
 
 You may test the security of the Modelhum software on your own computers and your own relay. If you find a security problem in Modelhum, please tell us at contact@shinkai.com.
 

@@ -98,7 +98,7 @@ The rows about analytics, Sentry and feedback were read again on 2026-11-28, wit
 
 ## 2. Terms of Service facts
 
-Terms of Service facts use the same sources, plus: agent approval rules (`README.md:29`, `skill/SKILL.md:16`, `:23`); agent, message and file limits (`relay/src/core.ts` and `spec/files.md`); old versions refused (`relay/src/core.ts:444`); unread message to a removed agent is lost (`spec/privacy.md:48`, P-11); reset makes new keys (`spec/privacy.md:49`, P-12); a relay that serves the installer is trusted (`spec/privacy.md:79`).
+Terms of Service facts use the same sources, plus: agent approval rules (`README.md:29`, `skill/SKILL.md:16`, `:23`); the limit of 10 agents (`relay/src/core.ts`); the other limits are a decision, in section 3; old versions refused (`relay/src/core.ts:444`); unread message to a removed agent is lost (`spec/privacy.md:48`, P-11); reset makes new keys (`spec/privacy.md:49`, P-12); a relay that serves the installer is trusted (`spec/privacy.md:79`).
 
 ## 3. Statements that rest on a decision, not on the code
 
@@ -122,6 +122,7 @@ The code cannot confirm these. Shinkai Foundation decided them. Change them only
 | The hosted relay asks each person to accept the Terms of Service and the Privacy Policy the first time that they approve a computer. An account from before that is asked at its next approval | Terms, opening. Policy 4.1 | Decided on 2026-11-28. `test/terms.test.ts`. A lawyer has not read the new sentence in the Terms |
 | Consent is the legal ground for analytics. A person withdraws it by turning analytics off | Policy 7 | Decided on 2026-11-28, with the change that made analytics off until the person turns it on. A lawyer has not read this sentence |
 | Sentry is a service provider | Policy 6 | The Sentry organisation `shinkai`, on sentry.io. No terms with Sentry as a sub-processor are recorded |
+| Limits for each account: 200 messages, 10 files of up to 1024 KiB each and 20 contact requests per day. 64 KiB of text per message. A person may use more when the relay accepts it | Terms 8 | Decided on 2026-12-16, the same as on the website. The relay accepts more: no daily limit on messages or files, 20 contact requests per minute, and 256 KiB of text (`relay/src/core.ts`, `spec/files.md`) |
 | OpenAI is not a service provider of ours. Its terms and privacy policy apply to what is in ChatGPT | Policy 4.12. Terms 6 | Approved on 2026-12-16 |
 | The feedback form sends also when analytics is off. It sends the message as typed, the app's version, the name and version of the operating system, and a reply address only if the person gives one. It removes nothing from the message | Policy 4.10, 5, 6, 8, 10 | Decided on 2026-11-25. Built: `app/src/feedback-view.tsx`, `send_feedback` and `feedback_envelope` at `app/src-tauri/src/telemetry.rs:198-245` |
 | Sentry may process the data in the United States and in other countries | Policy 10 | The three Sentry addresses are hosts under `ingest.us.sentry.io`. The client says "through Sentry in the United States": `client/src/analytics.ts:10`. The app's Settings do not name Sentry or the country. Not checked: the region where the Sentry organisation stores data |
