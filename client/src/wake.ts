@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { callbackKey, callbackUrl } from "../../relay/src/callback.ts";
 import { api, harness, home, RelayError, withLock, writeAtomic, type Config } from "./lib.ts";
 import { postPublic, type Post } from "./public-post.ts";
-import { keyHash, openWake, type KeyHash, type Wake } from "./seal.ts";
+import { keyHash, openWake, type KeyHash, type RoomEnvelope, type RoomPayload, type Wake } from "./seal.ts";
 
 /** What an agent of this machine gives to the other members of a channel. null says that it has no wake there now. */
 interface Mine {
@@ -83,8 +83,10 @@ export async function toldWake(config: Config, channel: string, wake: Wake | nul
   });
 }
 
-/** The newest message of a member decides. A message id starts with its time, so ids sort by time. */
-export async function learnWakes(channel: string, carried: readonly { sign: KeyHash; message: string; wake: Wake | null }[]): Promise<void> {
+/** Keeps what opened messages of other members carried. The newest message of a member decides. A message id starts with its time, so ids sort by time. */
+export async function learnWakes(config: Config, channel: string, opened: readonly { envelope: RoomEnvelope; payload: RoomPayload }[]): Promise<void> {
+  const carried = opened.flatMap(({ envelope, payload }) =>
+    payload.wake === undefined || envelope.fromSign === ownerOf(config) ? [] : [{ sign: envelope.fromSign, message: envelope.id, wake: payload.wake }]);
   const newer = (stored: Stored) => carried.filter(({ sign, message }) => message > (peerIn(stored, channel, sign)?.message ?? ""));
   if (newer(load()).length === 0) return;
   await change((stored) => {
@@ -156,6 +158,11 @@ async function start({ channel, wake, verified }: Peer & { wake: Wake }, post: P
   return { failure: accepted(status) ? null : failed(status), verified: true, gone: status === GONE };
 }
 
+export function hasWake(channel: string, sign: string): boolean {
+  const wake = peerIn(load(), channel, keyHash(sign))?.wake;
+  return wake !== undefined && wake !== null && wake.until > Date.now();
+}
+
 /** Starts the members that gave a wake on this channel. `signs` are the sign keys of the members that the message is to wake. */
 export async function wakeMembers(channel: string, signs: readonly string[], post: Post = process.env.MODELHUM_WAKE_LOG ? loggedPost : postPublic): Promise<{ sign: string; failure: string | null }[]> {
   const stored = load();
@@ -172,7 +179,8 @@ export async function wakeMembers(channel: string, signs: readonly string[], pos
     await change((now) => {
       for (const { sign, wake, gone } of news) {
         const peer = peerIn(now, channel, keyHash(sign));
-        if (peer?.wake?.url !== wake.url) continue;
+        // Another process can learn a newer subscription, with the same address, while a call runs.
+        if (!peer || JSON.stringify(peer.wake) !== JSON.stringify(wake)) continue;
         if (gone) peer.wake = null;
         else peer.verified = wake.url;
       }

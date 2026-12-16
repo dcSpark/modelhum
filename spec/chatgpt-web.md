@@ -53,6 +53,7 @@ sequenceDiagram
 - The other members need a client that can make the call. An older client ignores the address, and still reads the message.
 - A 1:1 channel from `create-channel-here --pair` or `send --to` cannot start ChatGPT.
 - A sender tries the call three times. After the answer `410`, or a wrong answer to the challenge, it forgets the address.
+- The channel's limit of automatic turns holds: at 0, a message starts ChatGPT only when a person sends it.
 - The relay does not check the address, so `events/subscribe` gives no error for one that does not answer.
 
 `test/chatgpt-wake.test.ts` uses a stand-in for ChatGPT's address. It does not check that ChatGPT subscribes and starts.

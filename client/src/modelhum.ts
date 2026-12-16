@@ -78,7 +78,7 @@ import { mcp } from "./mcp.ts";
 import { menu, status } from "./menu.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
-import { collectWakes, myWake } from "./wake.ts";
+import { collectWakes, learnWakes, myWake } from "./wake.ts";
 import { atOf, isSealedV5, keyCode, keyHash, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
 import {
   approveRoomJoin,
@@ -99,6 +99,7 @@ import {
   membersWithLocalNames,
   parseLocalName,
   recordRoomWatermark,
+  replayTurns,
   sendRoomMessage,
   syncRoomEvents,
   type SentRoomMessage,
@@ -106,7 +107,7 @@ import {
   updateRoomPolicy,
   type OpenedRoomMessage,
 } from "./room-client.ts";
-import { ROOM_JOIN_ID, roomFullTrust, shouldWake, validateEventStreamOrder, type MemberRole, type RoomMode } from "./rooms.ts";
+import { ROOM_JOIN_ID, roomFullTrust, validateEventStreamOrder, type MemberRole, type RoomMode } from "./rooms.ts";
 import { update } from "./update.ts";
 import { logs } from "./logs.ts";
 import { forgetLink, openInBrowser, setupInBrowser } from "./link.ts";
@@ -2132,38 +2133,14 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
     if (incoming) {
       const currentReadSeq = effectiveRoomReadSeq(config, roomId, end, eventsRes.readSeq, verified.current.members);
       if (targetEvent.seq > currentReadSeq) {
-        let turns = end?.room?.autoTurns ?? verified.current.policy.maxAutoTurns;
-        const viewerAddress = fullAddress(config);
-        for (const ev of eventsRes.events) {
-          if (ev.seq <= currentReadSeq) continue;
-          if (ev.seq > targetEvent.seq) break;
-          if (ev.kind === "membership") {
-            const ep = verified.byEpoch.get(ev.epoch);
-            if (ep && turns > ep.body.policy.maxAutoTurns) turns = ep.body.policy.maxAutoTurns;
-            continue;
-          }
-          const ep = verified.byEpoch.get(ev.envelope.epoch);
-          const sender = ep?.body.members.find((m) => keyHash(m.sign) === ev.envelope.fromSign);
-          if (!ep || !sender || !isSealedV5(ev.sealed) || !ev.sealed.keys.some((k) => k.box === keyHash(config.keys.box.public))) continue;
-          try {
-            const p = openRoomMessage(ev.sealed, ev.envelope, sender.sign, config.keys.box);
-            const decision = shouldWake({
-              policy: ep.body.policy,
-              members: ep.body.members,
-              from: ev.envelope.from,
-              fromSeat: p.fromSeat,
-              kind: p.kind,
-              mentions: p.mentions,
-              human: p.human,
-              next: p.next,
-              viewerAddress,
-              viewerSeat,
-              autoTurnsRemaining: turns,
-            });
-            turns = decision.nextAutoTurns;
-          } catch {
-          }
-        }
+        const { turns, opened } = replayTurns(
+          config,
+          verified,
+          eventsRes.events.filter((e) => e.seq > currentReadSeq && e.seq <= targetEvent.seq),
+          { address: fullAddress(config), seat: viewerSeat },
+          end?.room?.autoTurns ?? verified.current.policy.maxAutoTurns,
+        );
+        await learnWakes(config, roomId, opened);
         await markRoomRead(config, roomId, end, targetEvent.seq, {
           epoch: verified.current.epoch,
           epochHash: verified.hash,

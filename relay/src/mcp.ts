@@ -88,7 +88,7 @@ export function createMcp(opts: RelayOptions, execute: (call: McpCall) => Promis
       return json(e instanceof HttpError ? e.status : 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Invalid JSON." } });
     }
     const { method, params, id } = rpc;
-    const bad = (code: number, message: string, data?: Fields) => json(200, { jsonrpc: "2.0", id, error: { code, message, ...(data && { data }) } });
+    const bad = (code: number, message: string) => json(200, { jsonrpc: "2.0", id, error: { code, message } });
     const ok = (result: Fields) => json(200, { jsonrpc: "2.0", id, result });
     if (id === undefined && rpc.jsonrpc === "2.0" && typeof method === "string" && method.startsWith("notifications/")) return new Response(null, { status: 202 });
     if (rpc.jsonrpc !== "2.0" || typeof method !== "string" || !(typeof id === "string" || Number.isSafeInteger(id))) {
@@ -138,7 +138,7 @@ export function createMcp(opts: RelayOptions, execute: (call: McpCall) => Promis
       try {
         return ok(await event(person.sub, resource, params));
       } catch (error) {
-        if (error instanceof RpcError) return bad(error.code, error.message, error.data);
+        if (error instanceof RpcError) return bad(error.code, error.message);
         if (error instanceof HttpError && error.status < 500) return bad(-32602, error.code);
         throw error;
       }

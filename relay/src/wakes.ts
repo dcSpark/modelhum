@@ -15,20 +15,18 @@ export const WAKES_TABLE = `CREATE TABLE IF NOT EXISTS wakes (
      agent TEXT NOT NULL, id TEXT NOT NULL, account TEXT NOT NULL, sealed TEXT NOT NULL, made_at INTEGER NOT NULL, PRIMARY KEY (agent, id))`;
 
 export const WAKE_EVENT = "channel.message";
-const WAITING_PER_AGENT = 20;
+const KEPT_PER_AGENT = 20;
 const SHORTEST_MS = 30 * DAY;
 const LONGEST_MS = 365 * DAY;
 
 type Fields = Record<string, unknown>;
 
-/** An error of JSON-RPC, with the code and the data that the caller gets. */
+/** An error of JSON-RPC, with the code that the caller gets. */
 export class RpcError extends Error {
   readonly code: number;
-  readonly data?: Fields;
-  constructor(code: number, message: string, data?: Fields) {
+  constructor(code: number, message: string) {
     super(message);
     this.code = code;
-    this.data = data;
   }
 }
 const invalid = (message: string) => new RpcError(-32602, message);
@@ -110,9 +108,13 @@ export function createWakes(sql: Sql, now: () => number) {
     return { id, agent: by.agentAt(args.agent), channel: args.channel, url, secret: delivery.secret };
   }
 
+  /** Only the newest ones stay, so that neither many subscriptions nor many stops fill the relay or block the next one. */
   async function keep(id: string, agent: WakeAgent, held: Fields): Promise<void> {
     const sealed = await sealForAgent(agent.box, WAKE_INFO, id, JSON.stringify({ id, at: now(), ...held }));
-    sql.run("INSERT OR REPLACE INTO wakes (agent, id, account, sealed, made_at) VALUES (?, ?, ?, ?, ?)", agent.id, id, agent.account, sealed, now());
+    sql.tx(() => {
+      sql.run("INSERT OR REPLACE INTO wakes (agent, id, account, sealed, made_at) VALUES (?, ?, ?, ?, ?)", agent.id, id, agent.account, sealed, now());
+      sql.run("DELETE FROM wakes WHERE agent = ? AND id NOT IN (SELECT id FROM wakes WHERE agent = ? ORDER BY made_at DESC, rowid DESC LIMIT ?)", agent.id, agent.id, KEPT_PER_AGENT);
+    });
   }
 
   return {
@@ -122,8 +124,6 @@ export function createWakes(sql: Sql, now: () => number) {
       if (!callbackKey(secret)) throw invalid("The secret is whsec_ and the base64 of 24 to 64 bytes.");
       const ttl = (params as Fields).ttlMs;
       if (ttl !== undefined && ttl !== null && !(Number.isSafeInteger(ttl) && (ttl as number) > 0)) throw invalid("ttlMs is a number of milliseconds.");
-      const waiting = sql.all("SELECT id FROM wakes WHERE agent = ? AND id <> ?", agent.id, id).length;
-      if (waiting >= WAITING_PER_AGENT) throw new RpcError(-32000, "Too many subscriptions wait for this agent.", { limit: "subscriptions", max: WAITING_PER_AGENT });
       const until = now() + Math.min(LONGEST_MS, Math.max(SHORTEST_MS, typeof ttl === "number" ? ttl : LONGEST_MS));
       await keep(id, agent, { channel, url: url.href, secret, until });
       return { id, refreshBefore: new Date(until).toISOString(), cursor: null, truncated: false };
