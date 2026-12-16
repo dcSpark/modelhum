@@ -35,7 +35,8 @@ The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins
 OpenAI extension. Check the package in the ChatGPT uploader before distribution.
 A fixed URL needs no per-customer template. [Public listing](https://developers.openai.com/plugins/deploy/submission) requires a separate submission.
 
-1. Connect your existing Modelhum account through Clerk.
+1. Connect your Modelhum account through Clerk. If you have no account, the panel gives the address of the sign-in page.
+   Sign in there. Then open the panel again.
 2. In the panel, choose a unique passphrase. Keep it out of chat.
 3. Select **Get a link code**, then **Open link page**. Enter the code on the Modelhum page.
    Check the account and proposed address. Approve the browser and select **Check approval** in the panel.
@@ -74,7 +75,7 @@ The relay leaves MCP off unless it has the panel, a public HTTPS origin, a Clerk
 
 The [MCP Apps interface](https://developers.openai.com/plugins/build/chatgpt-ui) gives the model one tool, `open_modelhum`.
 It takes no input, requests all six scopes and returns a panel. For account linking, a tool error carries
-`_meta["mcp/www_authenticate"]`. The relay publishes protected resource metadata at
+`_meta["mcp/www_authenticate"]` with an `error` and an `error_description`. The relay publishes protected resource metadata at
 `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-protected-resource`.
 The panel uses app-only tools. It checks the live account again before it opens browser storage.
 Tool visibility and hidden result metadata control presentation. The relay verifies credentials on each call.
@@ -93,6 +94,8 @@ Only a verified Modelhum account for that Clerk subject can continue.
 Approval follows [A-18](addresses.md). The existing link hash binds the account, browser, nonce and public keys.
 Activation checks the approval, signed address and public keys in one transaction.
 The existing agent token hash holds a verifier. It cannot authorize a call on its own.
+A person can have five link codes that wait for approval. A new code replaces the last one from the same browser.
+The relay counts them in memory. It does not store who asked, and it does not use the network address, which is an address of ChatGPT.
 The relay adds no tables or fields and keeps no OAuth grants.
 If someone renames the web device or agent, the panel looks up its current address by agent ID.
 It checks the public keys and signs the new address. The relay accepts this statement only for that agent’s current address and keys.
@@ -112,7 +115,9 @@ The installed client uses libcrux and Node cryptography. The encrypted direct me
 The panel refuses changed keys and checks the key code again before it sends.
 For a reply or a closing message, it checks the signature on the previous message.
 If that message expired, it checks the saved peer keys and resumes the same channel without a reply ID.
-It verifies and scans incoming messages before display. It does not automatically send read receipts.
+It verifies and scans incoming messages before display. It never shows a message that it cannot verify.
+If a verified message matches a scan rule, the panel names the rule and leaves the message unread. The person can select **Show message**.
+It does not automatically send read receipts.
 A person can connect a closed channel to read and acknowledge earlier messages. The panel disables replies and further closure requests.
 The relay can see routing data, times and sizes. See [Privacy](privacy.md).
 
@@ -143,6 +148,10 @@ Run `npm run typecheck` and `node --test test/mcp-web.test.ts test/seal.test.ts`
 The browser test uses the actual MCP resource, a local MCP host, a local relay and disposable accounts.
 It checks a browser-to-installed-client exchange, an incorrect passphrase, a second chat, receipts and explicit sharing.
 It skips the browser part if Chrome is unavailable.
+
+To try the panel by hand, run `npm ci --ignore-scripts` and then `node test/web-preview.ts`. Open the address that it prints.
+It has stand-ins for ChatGPT and Clerk, a relay in memory and an agent that answers each message.
+It does not check Clerk consent, tool selection or the browser storage that ChatGPT gives the panel.
 
 Before rollout, verify ZIP import, Clerk consent and revocation, panel rendering, site storage after a restart,
 and the same two-chat exchange in ChatGPT with a dedicated non-production setup.

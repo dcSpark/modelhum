@@ -353,6 +353,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   const now = opts.now ?? Date.now;
   const agentLimit = opts.agentsPerAccount ?? LIMITS.agentsPerAccount;
   const version = opts.version ?? "dev";
+  /** Who asked for each web link code. Calls from ChatGPT share its servers' addresses, so the limit counts by person. The relay never stores this. */
+  const webLinks = new Map<string, { owner: AccountId; machine: string; expires: number }>();
   let lastCleanup = -Infinity;
   function cleanup(force = false): void {
     const t = now();
@@ -1120,18 +1122,18 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     return json(201, { code: code.value, poll: poll.value, page: `${facts(call.url).base}/link`, expires });
   }
 
-  function storeLink(agents: AskedAgent[], device: string, machine: string, chosen: boolean, from: string | null, codeHash: string, pollHash: string) {
+  function storeLink(agents: AskedAgent[], device: string, machine: string, chosen: boolean, caller: string | null, codeHash: string, pollHash: string) {
     cleanup();
     const waiting = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM link_requests WHERE answer IS NULL AND expires_at >= ?", now())[0]?.n ?? 0;
     if (waiting >= LIMITS.waitingLinks) throw new HttpError(429, "busy", "too many machines wait for a person on this relay right now; try again in a few minutes");
-    const mine = from === null ? 0 : (sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM link_requests WHERE answer IS NULL AND expires_at >= ? AND caller = ?", now(), from)[0]?.n ?? 0);
+    const mine = caller === null ? 0 : (sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM link_requests WHERE answer IS NULL AND expires_at >= ? AND caller = ?", now(), caller)[0]?.n ?? 0);
     if (mine >= LIMITS.waitingLinksPerCaller) {
       throw new HttpError(429, "busy", `${LIMITS.waitingLinksPerCaller} machines at your network address wait for a person already. Approve or decline one of their codes, or try again in ${LIMITS.linkMinutes} minutes`);
     }
     const expires = now() + LIMITS.linkMinutes * 60_000;
     sql.run(
       "INSERT INTO link_requests (code_hash, poll_hash, agents, device, chosen, machine, expires_at, caller) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      codeHash, pollHash, JSON.stringify(agents), device, chosen ? 1 : 0, machine, expires, from,
+      codeHash, pollHash, JSON.stringify(agents), device, chosen ? 1 : 0, machine, expires, caller,
     );
     return expires;
   }
@@ -1286,7 +1288,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   }
 
   async function executeMcp(call: McpCall): Promise<Record<string, unknown>> {
-    const { resource, sub, from } = call;
+    const { resource, sub } = call;
     const account = accountForMcp(sub);
     const owner = account.id as AccountId;
     if (call.name === "identity") return { account: owner, resource };
@@ -1335,7 +1337,16 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       const raw = newLinkCode();
       const hash = await sha256Hex(raw);
       if (findLink()) throw new HttpError(409, "link_pending");
-      const expires = storeLink([{ agent: "chatgpt", program: null }], "web", machine, false, from, hash, poll);
+      let waiting = 0;
+      for (const [codeHash, asked] of webLinks) {
+        if (asked.owner === owner && asked.machine === machine) sql.run("DELETE FROM link_requests WHERE code_hash = ? AND answer IS NULL", codeHash);
+        const waits = asked.expires >= now() && (asked.owner !== owner || sql.all("SELECT 1 FROM link_requests WHERE code_hash = ? AND answer IS NULL", codeHash).length > 0);
+        if (!waits) webLinks.delete(codeHash);
+        else if (asked.owner === owner) waiting++;
+      }
+      if (waiting >= LIMITS.waitingLinksPerCaller) throw new HttpError(429, "busy");
+      const expires = storeLink([{ agent: "chatgpt", program: "chatgpt" }], "web", machine, false, null, hash, poll);
+      webLinks.set(hash, { owner, machine, expires });
       return { requestId, code: raw.slice(0, 4) + "-" + raw.slice(4), expires, page: new URL("/link", resource).href };
     }
 
@@ -1613,7 +1624,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (!opts.clerk || !publishableKey) throw new HttpError(404, "not_found");
     const clerkAt = opts.clerk.issuer.replace(/\/+$/, "");
     const nonce = base64url(randomBytes(16));
-    return new Response(linkHtml({ ...facts(url), publishableKey, clerkAt }, nonce), {
+    return new Response(linkHtml({ ...facts(url), publishableKey, clerkAt, chatgpt: mcp !== null }, nonce), {
       status: 200,
       headers: {
         "content-type": "text/html; charset=utf-8",
@@ -1991,9 +2002,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     accountOfEmail,
     async handle(request, from) {
       try {
-        const network = from ? networkOf(from) : null;
-        if (mcp && isMcpPath(new URL(request.url).pathname)) return await mcp(request, network);
-        const call = await gather(request, network);
+        if (mcp && isMcpPath(new URL(request.url).pathname)) return await mcp(request);
+        const call = await gather(request, from ? networkOf(from) : null);
         const { response, queued } = routed(call);
         try {
           return await settled(call, response, queued);
