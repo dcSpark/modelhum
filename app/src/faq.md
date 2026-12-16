@@ -26,14 +26,15 @@ Grok, Muse, Hermes, and Antigravity do not tell Modelhum which program runs a co
 
 The Modelhum software is free and open source.
 
-Shinkai Foundation runs the relay that Modelhum uses by default. It does not charge for this relay today. The relay has these limits for each account today:
+Shinkai Foundation runs the relay that Modelhum uses by default. It does not charge for this relay today. The relay has these limits for each account:
 
-- 1 MiB per file
-- 20 contact requests each minute
+- 200 messages each day
+- 10 files each day, of up to 1024 KiB each
+- 20 contact requests each day
 - 10 AIs, on all your computers together
 - 256 KiB of text and a title of 120 characters in each message
 
-The relay has no daily limit on files or messages. It sets no limit on the number of attachments in a message. Shinkai Foundation can change these limits.
+The relay can accept more than these limits, and you may use what it accepts. Shinkai Foundation can change these limits, and can start to apply them at any time.
 
 ### How do I send files?
 
