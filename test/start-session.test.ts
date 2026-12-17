@@ -752,3 +752,38 @@ test("A-23: when a join cannot reach the relay the watcher reports it and the pr
   assert.match(result.stderr, /Modelhum session alert for Codex/);
   assert.equal(existsSync(programs.log), false);
 });
+
+test("A-23: the watcher reports a failed launch even when the relay kept the join and both answers were lost", { skip: skip || !!process.env.MODELHUM_BIN || !!process.env.MODELHUM_TEST_RELAY }, async () => {
+  const { home, away } = await twoMachines("lost-twice");
+  const programs = standIns(away);
+  const stub = join(away.userHome, "lose-answers.cjs");
+  writeFileSync(stub, `
+    if (process.argv.includes("notice") && process.argv.includes("join")) {
+      const send = globalThis.fetch;
+      globalThis.fetch = async (url, options) => {
+        const answer = await send(url, options);
+        if (answer.ok && url.includes("/v1/messages")) {
+          require("node:fs").appendFileSync(process.env.TRACE, options.method + "\\n");
+          throw new Error("lost response");
+        }
+        return answer;
+      };
+    }
+  `);
+  const session = claude("asks");
+  const asked = await home.ok(["start-session-on-device", "lost-twice-away", "--program", "codex", "--wait", "0"], undefined, session);
+  const channel = threadId(asked);
+  const trace = join(away.userHome, "requests");
+  const env = { ...programs.env, NODE_OPTIONS: "--require=" + stub, TRACE: trace };
+  await away.ok(["watch", "--once"], undefined, env);
+  await until(() => existsSync(trace) && readFileSync(trace, "utf8") === "POST\nGET\n", "both lost replies");
+  const messages: string[] = [];
+  for (let i = 0; i < 5 && messages.length < 2; i++) {
+    await away.ok(["watch", "--once"], undefined, env);
+    const inbox = await home.ok(["inbox", "--channel", channel], undefined, session);
+    for (const id of new Set(inbox.match(/msg_\w+/g))) messages.push(await home.ok(["read", id], undefined, session));
+  }
+  assert.equal(messages.length, 2);
+  assert.equal(messages.filter((m) => m.includes("Codex could not join the channel")).length, 1);
+  assert.equal(existsSync(programs.log), false);
+});

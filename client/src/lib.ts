@@ -753,7 +753,15 @@ export function accountIdFor(relay: string, token: string): string | undefined {
 
 type Asking = { token?: string; body?: object; timeoutMs?: number; signal?: AbortSignal };
 
+const relayDeadline = new AsyncLocalStorage<AbortSignal>();
+
+export function withRelayDeadline<T>(ms: number, work: () => Promise<T>): Promise<T> {
+  return relayDeadline.run(AbortSignal.timeout(ms), work);
+}
+
 export async function api<T>(relay: string, method: string, path: string, opts: Asking = {}): Promise<T> {
+  const deadline = relayDeadline.getStore();
+  if (deadline) opts = { ...opts, signal: opts.signal ? AbortSignal.any([deadline, opts.signal]) : deadline };
   const accountId = opts.token ? accountIdFor(relay, opts.token) : undefined;
   try {
     return await ask<T>(relay, method, path, opts, accountId);

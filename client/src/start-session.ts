@@ -8,7 +8,7 @@ import { once } from "node:events";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
-import { atTerminal, connectLine, endFor, loadEnds, sessionHere, updateEnds } from "./channels.ts";
+import { atTerminal, connectLine, endFor, loadEnds, pendingJoins, sessionHere, updateEnds } from "./channels.ts";
 import { findCommand } from "./codex.ts";
 import { listInbox } from "./inbox.ts";
 import { currentPins, decided, keysAt, openAndUpdatePins, receivedOf, THREAD_ID, type FullMessage } from "./keys.ts";
@@ -457,11 +457,20 @@ export async function reportRemoteSessionAlerts(): Promise<void> {
     if (!peer || !isMatched(currentPins(), machine.email, peer)) continue;
     const alertId = child.alertId;
     const reason = !end && issue === "exit" ? `${PROGRAMS[child.program]} could not join the channel.` : describeIssue(child.program, issue);
+    const content = {
+      title: ALERT_TITLE,
+      body: `Modelhum session alert from the watcher.\n${reason}\nTell the person now.\nDo not restart the session without permission.`,
+    };
+    const route = { id: alertId, thread: child.channel };
     try {
-      await sendSealed(config, child.from, peer.box, {
-        title: ALERT_TITLE,
-        body: `Modelhum session alert from the watcher.\n${reason}\nTell the person now.\nDo not restart the session without permission.`,
-      }, { id: alertId, thread: child.channel, re: end?.last ?? null, channel: end ? "resume" : "join" });
+      const pending = !end && pendingJoins(config, child.channel)[0];
+      try {
+        await sendSealed(config, child.from, peer.box, content, { ...route, re: end?.last ?? null, channel: end ? "resume" : "join" });
+      } catch (error) {
+        if (!pending || !(error instanceof RelayError && error.code === "thread_taken")) throw error;
+        // The relay kept the join but neither attempt received its receipt.
+        await sendSealed(config, child.from, peer.box, content, { ...route, re: pending, channel: "resume" });
+      }
     } catch (e) {
       if (!(e instanceof RelayError && (e.code === "channel_closed" || e.code === "channel_promoted"))) {
         logFailure("report a session alert", 0, e);
@@ -827,13 +836,19 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
   for (;;) {
     const listing = await listInbox(config.relay, config.token);
     const arrivals = listing.messages.filter((m) => m.thread === channel);
-    if (arrivals.length) {
-      for (const item of arrivals) {
-        const message = await api<FullMessage>(config.relay, "GET", `/v1/messages/${item.id}`, { token: config.token });
-        const opened = decideOpen(currentPins(), { address: fullAddress(config), keys: config.keys }, receivedOf(message, item.id), { plainAllowed: false });
-        if (opened.do !== "show" || opened.envelope.thread !== channel || opened.content.title !== ALERT_TITLE) continue;
+    let connected = false;
+    for (const item of arrivals) {
+      const message = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(item.id)}`, { token: config.token });
+      const opened = decideOpen(currentPins(), { address: fullAddress(config), keys: config.keys }, receivedOf(message, item.id), { plainAllowed: false });
+      if (opened.do !== "show" || opened.envelope.thread !== channel || opened.signedBy === "this agent") continue;
+      const from = opened.envelope.from;
+      if (emailOf(from) !== config.email || from.split("/")[1] !== device) continue;
+      if (opened.content.title === ALERT_TITLE) {
         throw new Exit(EXIT.refused, `Modelhum session alert for ${PROGRAMS[program]} on ${device}.\nThe session could not start or stay connected to channel ${channel}.\n\nTo read the alert, run:\n  ${COMMAND} read ${item.id}`);
       }
+      connected = true;
+    }
+    if (connected) {
       out(`The channel on ${device} connected.\nWait for a reply to confirm that ${PROGRAMS[program]} is running.\n\nTo read its first message, run:\n  ${COMMAND} inbox --channel ${channel}`);
       return;
     }

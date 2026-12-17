@@ -11,6 +11,7 @@ import { currentPins, decided, howToTrust, keysAt, keysOfKey, openAndUpdatePins,
 import { comparisonPin, decideCompared, decideSend, decideTrust, emailOf, pinAt, reaches, sameKeys, type SendRefusal } from "./trust.ts";
 import {
   withProcessLock,
+  withRelayDeadline,
   allWritten,
   AGENT_NAME,
   FIRST_AGENT,
@@ -1504,7 +1505,8 @@ async function joinLaunch(program: string, session: string) {
     const target = launchChannel(config, program, session);
     if (!target) throw new Exit(EXIT.refused, "No verified launch matches this session.");
     try {
-      const sent = await sendJoin(config, target.channel, target.from, session, { trust: "full" }, target.keys);
+      // Both attempts must fit inside the 45-second Claude SessionStart hook.
+      const sent = await withRelayDeadline(15_000, () => sendJoin(config, target.channel, target.from, session, { trust: "full" }, target.keys));
       if (!sent) throw new Exit(EXIT.refused, "The channel already has a session.");
       return target.channel;
     } catch (error) {
