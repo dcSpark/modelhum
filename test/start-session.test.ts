@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { exec } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { atOf, keyHash, newId, sealMessage, type PublicKeys } from "../client/src/seal.ts";
-import { joinWith, PROTOCOL_HEADER, relayAndMachines, sleep, threadId, until, waitingJoin } from "./harness.ts";
+import { joinWith, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, threadId, until, waitingJoin } from "./harness.ts";
 
 const skip = process.platform === "win32" ? "Modelhum starts no session on Windows yet" : false;
 
@@ -65,7 +66,8 @@ test("A-23: a device starts a session on another device of the person, which con
   assert.match(started, /^command: codex\nwords: exec --skip-git-repo-check --sandbox workspace-write -c sandbox_workspace_write\.network_access=true --add-dir \S+ -\n/);
   assert.match(started, new RegExp(`\nfolder: ${realpathSync(away.userHome)}\n`));
   assert.match(started, /\nharness: codex\n/);
-  assert.ok(started.includes(`Run this line:\n  modelhum connect-to-channel ${email}/sol/claude ${channel} --full-trust\n`), started);
+  assert.doesNotMatch(started, /connect-to-channel/);
+  assert.match(await home.ok(["inbox", "--channel", channel], undefined, claude("asks")), /msg_/);
   assert.ok(started.includes(`modelhum inbox --wait 540 --channel ${channel}`));
 
   assert.doesNotMatch(await away.ok(["inbox"]), /msg_/, "the request is read, so no session sees it");
@@ -95,7 +97,166 @@ test("A-23: Codex requests Opus 5.5 at xhigh on another device with default perm
   assert.match(started, /--effort xhigh\b/);
   assert.match(started, /--allowedTools Bash\(modelhum \*\)/);
   assert.doesNotMatch(started, /--permission-mode/);
-  assert.ok(started.includes(`modelhum connect-to-channel studio@acme.test/studio/codex ${threadId(asked)} --full-trust`));
+  assert.doesNotMatch(started, /connect-to-channel/);
+  assert.match(started, /--session-id [a-f0-9-]{36} --settings /);
+  assert.match(started, /notice join --harness claude/);
+  assert.ok(started.includes(`modelhum inbox --wait 540 --channel ${threadId(asked)}`));
+});
+
+test("A-23: Claude startup joins only its verified remote channel before any model turn", { skip }, async (t) => {
+  const desk = machine("auto-desk");
+  const book = machine("auto-book");
+  const host = { CODEX_THREAD_ID: "host" };
+  await desk.ok(["setup", "--agent", "codex", "--email", "hook@acme.test"]);
+  await joinWith(desk, book, { device: "auto-book", setup: ["--agent", "claude"] });
+  const folder = mkdtempSync(join(relay.root, "Claude test "));
+  const file = join(folder, "launch");
+  writeFileSync(join(folder, "claude"), `#!/bin/sh
+printf '%s\\n' "$@" > "$LAUNCH.args"
+cat > "$LAUNCH.prompt"
+exec sleep 60
+`, { mode: 0o755 });
+  const request = await desk.ok(["start-session-on-device", "auto-book", "--program", "claude", "--folder", folder, "--wait", "0"], undefined, host);
+  const channel = threadId(request);
+  t.after(async () => { await book.run(["remote-sessions", "stop", channel]); });
+  await book.ok(["watch", "--once"], undefined, { PATH: folder + delimiter + SYSTEM_PATH, LAUNCH: file });
+  await until(() => existsSync(file + ".prompt"), "Claude startup");
+  const args = readFileSync(file + ".args", "utf8").trim().split("\n");
+  const session = args[args.indexOf("--session-id") + 1]!;
+  const hook = JSON.parse(args[args.indexOf("--settings") + 1]!).hooks.SessionStart[0];
+  assert.equal(hook.matcher, "startup");
+  assert.doesNotMatch(readFileSync(file + ".prompt", "utf8"), /connect-to-channel/);
+  const start = (id: string, source = "startup") => new Promise<string>((resolve, reject) => {
+    const child = exec(hook.hooks[0].command, { cwd: folder, env: book.env({}) }, (err, stdout) => err ? reject(err) : resolve(stdout));
+    child.stdin!.end(JSON.stringify({ hook_event_name: "SessionStart", source, session_id: id }));
+  });
+  const inbox = () => desk.ok(["inbox", "--channel", channel], undefined, host);
+  assert.equal(JSON.parse(await start("another")).continue, false);
+  assert.equal(JSON.parse(await start(session, "resume")).continue, false);
+  await book.ok(["remote-sessions", "off"]);
+  assert.equal(JSON.parse(await start(session)).continue, false);
+  await book.ok(["remote-sessions", "on"]);
+  const keys = join(book.home, "keys.json");
+  const verified = readFileSync(keys, "utf8");
+  const unverified = JSON.parse(verified);
+  for (const pin of unverified.pins) pin.comparison = "unchecked";
+  writeFileSync(keys, JSON.stringify(unverified));
+  assert.equal(JSON.parse(await start(session)).continue, false);
+  writeFileSync(keys, verified);
+  assert.doesNotMatch(await inbox(), /msg_/);
+  const joined = JSON.parse(await start(session));
+  assert.ok(joined.hookSpecificOutput.additionalContext.includes(channel));
+  assert.match(await desk.ok(["read", messageId(await inbox())], undefined, host), /trust: full/);
+  assert.equal(JSON.parse(await start(session)).continue, false);
+  assert.doesNotMatch(await inbox(), /msg_/);
+  await desk.ok(["send", "--channel", channel], "ready", host);
+  const incoming = await book.ok(["inbox", "--channel", channel], undefined, claude(session));
+  assert.match(await book.ok(["read", messageId(incoming)], undefined, claude(session)), /trust: full/);
+  await book.ok(["send", "--channel", channel], "joined", claude(session));
+  assert.match(await desk.ok(["read", messageId(await inbox())], undefined, host), /joined/);
+  await desk.ok(["close-channel", channel], undefined, host);
+});
+
+for (const [program, binary, options] of [
+  ["codex", "codex", /model_reasoning_effort="high"/],
+  ["antigravity", "agy", /--effort high/],
+  ["grok", "grok", /--effort high/],
+  ["hermes", "hermes", /--reasoning high/],
+  ["muse", "muse", /--reasoning-effort high/],
+  ["openclaw", "openclaw", /--thinking high/],
+] as const) {
+  test(`A-23: ${program} receives its own connected channel before it reads a prompt`, { skip }, async (t) => {
+    const home = machine(`ask-${program}`);
+    const away = machine(`start-${program}`);
+    const device = `start-${program}`;
+    const host = claude("asks");
+    await home.ok(["setup", "--agent", "claude", "--email", `auto-${program}@acme.test`]);
+    await joinWith(home, away, { device, setup: ["--agent", program] });
+    const bin = mkdtempSync(join(relay.root, "launcher with spaces "));
+    const trace = join(bin, "observed");
+    writeFileSync(join(bin, binary), `#!/bin/sh
+set -eu
+test -s "$MODELHUM_HOME/channels.json"
+cp "$MODELHUM_HOME/channels.json" "$TRACE.channels"
+printf '%s\\n' "$MODELHUM_LAUNCH" "$MODELHUM_HARNESS" "$*" > "$TRACE"
+cat >> "$TRACE"
+touch "$TRACE.done"
+exec sleep 60
+`, { mode: 0o755 });
+    const env = { PATH: bin + delimiter + SYSTEM_PATH, TRACE: trace };
+    const request = await home.ok(["start-session-on-device", device, "--program", program, "--model", "model-1", "--effort", "high", "--wait", "0"], undefined, host);
+    const channel = threadId(request);
+    t.after(async () => { await away.run(["remote-sessions", "stop", channel]); });
+    await away.ok(["watch", "--once"], undefined, env);
+    await until(() => existsSync(trace + ".done"), `${binary} to start`);
+    const log = readFileSync(trace, "utf8");
+    const [launch, name] = log.split("\n");
+    assert.equal(name, program);
+    assert.match(log, /--model model-1/);
+    assert.match(log, options);
+    assert.doesNotMatch(log, /connect-to-channel|always-approve|--yolo|--oneshot|--disable-approval|danger-full-access/);
+    assert.ok(log.includes(`inbox --wait 540 --channel ${channel}`));
+    assert.ok(log.includes("read <message-id> --save-trusted"));
+    const [joined] = JSON.parse(readFileSync(trace + ".channels", "utf8"));
+    assert.equal(joined.channel, channel);
+    assert.equal(joined.role, "joined");
+    assert.equal(joined.trust, "full");
+    assert.ok(joined.session && joined.connectionId);
+    assert.equal(launch, `${program}:${joined.session}`);
+    if (program === "grok" || program === "openclaw") assert.ok(log.includes(`--session-id ${joined.session}`));
+    if (program === "hermes") assert.match(log, /chat --quiet .* --query /);
+    if (program === "muse") assert.match(log, /exec --model/);
+    if (program === "openclaw") assert.match(log, /agent --local/);
+    if (program === "grok") assert.match(log, /--allow Bash\(modelhum \*\)/);
+    const from = { MODELHUM_HARNESS: program, MODELHUM_LAUNCH: launch!, CODEX_THREAD_ID: "native-id" };
+    const inbox = ["inbox", "--channel", channel];
+    const first = messageId(await home.ok(inbox, undefined, host));
+    assert.match(await home.ok(["read", first], undefined, host), /trust: full/);
+    await home.ok(["send", "--channel", channel], "hello", host);
+    const unrelated = await away.run(inbox, undefined, { ...from, MODELHUM_LAUNCH: program + ":another" });
+    assert.doesNotMatch(unrelated.stdout, /msg_/);
+    const id = messageId(await away.ok(inbox, undefined, from));
+    assert.match(await away.ok(["read", id], undefined, from), /trust: full/);
+    await away.ok(["send", "--channel", channel], "hello back", from);
+    assert.match(await home.ok(["read", messageId(await home.ok(inbox, undefined, host))], undefined, host), /hello back/);
+    await home.ok(["close-channel", channel], undefined, host);
+  });
+}
+
+test("A-23: two launches of one remote agent hold separate channels", { skip }, async (t) => {
+  const desk = machine("twin-desk");
+  const book = machine("twin-book");
+  const host = claude("desk");
+  await desk.ok(["setup", "--agent", "claude", "--email", "twins@acme.test"]);
+  await joinWith(desk, book, { device: "twin-book", setup: ["--agent", "grok"] });
+  const bin = mkdtempSync(join(relay.root, "twins-"));
+  writeFileSync(join(bin, "grok"), `#!/bin/sh
+printf '%s' "$MODELHUM_LAUNCH" > launch
+exec sleep 60
+`, { mode: 0o755 });
+  const launches = [];
+  for (const name of ["left", "right"]) {
+    const folder = join(bin, name);
+    mkdirSync(folder);
+    const asked = await desk.ok(["start-session-on-device", "twin-book", "--program", "grok", "--folder", folder, "--wait", "0"], undefined, host);
+    const channel = threadId(asked);
+    launches.push({ channel, file: join(folder, "launch") });
+    t.after(async () => { await book.run(["remote-sessions", "stop", channel]); });
+  }
+  await book.ok(["watch", "--once"], undefined, { PATH: bin + delimiter + SYSTEM_PATH });
+  const ids = [];
+  for (const { channel, file } of launches) {
+    await until(() => existsSync(file) && readFileSync(file, "utf8"), "the program to start");
+    const joinId = messageId(await desk.ok(["inbox", "--channel", channel], undefined, host));
+    await desk.ok(["read", joinId], undefined, host);
+    ids.push(messageId(await desk.ok(["send", "--channel", channel], "one session only", host)));
+  }
+  for (const [index, { file }] of launches.entries()) {
+    const env = { MODELHUM_HARNESS: "grok", MODELHUM_LAUNCH: readFileSync(file, "utf8") };
+    const seen = await book.ok(["inbox"], undefined, env);
+    assert.ok(seen.includes(ids[index]!));
+    assert.ok(!seen.includes(ids[1 - index]!));
+  }
 });
 
 test("A-23: a single launch can select just a model or just an effort", { skip }, async () => {
@@ -246,7 +407,7 @@ test("A-23: the setting says whether other devices start sessions here, and only
   assert.match(allowed, /acceptEdits.*change files/);
   assert.doesNotMatch(allowed, /refuses the rest/);
   await away.ok(["watch", "--once"], undefined, programs.env);
-  assert.match(await programs.started(), /^command: claude\nwords: -p --permission-mode acceptEdits --allowedTools Bash\(modelhum \*\)\n/);
+  assert.match(await programs.started(), /^command: claude\nwords: -p --permission-mode acceptEdits --allowedTools Bash\(modelhum \*\) --session-id /);
 });
 
 test("A-23: a request starts nothing when its keys were never compared, its program or folder is missing, or it is old", { skip }, async () => {
@@ -505,3 +666,124 @@ for (const scenario of ["cancel", "claimed", "running", "hourly"] as const) {
     }
   });
 }
+
+test("A-23: a renamed opener can still start a session with its verified keys", { skip }, async (t) => {
+  const { home, away } = await twoMachines("rename");
+  await home.ok(["devices", "rename", "new-name"]);
+  const bin = mkdtempSync(join(relay.root, "rename-"));
+  writeFileSync(join(bin, "codex"), "#!/bin/sh\nexec sleep 60\n", { mode: 0o755 });
+  const launch = await askAndAnswer(home, away, ["rename-away", "--program", "codex"], { PATH: bin + delimiter + SYSTEM_PATH });
+  const channel = threadId(launch.stdout);
+  t.after(async () => { await away.run(["remote-sessions", "stop", channel]); });
+  assert.equal(launch.code, 0, launch.stderr);
+  assert.match(launch.stdout, /channel on rename-away connected/);
+  const [end] = JSON.parse(readFileSync(join(away.home, "channels.json"), "utf8"));
+  assert.equal(end.peer, "rename@acme.test/new-name/claude");
+  assert.equal(end.trust, "full");
+});
+
+test("A-23: the watcher reports an exit before the startup hook joins", { skip }, async () => {
+  const { home, away } = await twoMachines("early-exit");
+  const programs = standIns(away);
+  const result = await askAndAnswer(home, away, ["early-exit-away", "--program", "claude"], programs.env);
+  assert.equal(result.code, 3, result.stdout);
+  assert.match(result.stderr, /Modelhum session alert for Claude Code/);
+  assert.doesNotMatch(result.stdout, /did not answer|connected\./);
+  const alert = messageId(result.stderr);
+  assert.match(await home.ok(["read", alert], undefined, claude("asks")), /Claude Code could not join the channel/);
+  await away.ok(["watch", "--once"], undefined, programs.env);
+  assert.doesNotMatch(await home.ok(["inbox"], undefined, claude("asks")), /msg_/);
+});
+
+test("A-23: a lost join receipt is reconciled without launching or posting twice", { skip: skip || !!process.env.MODELHUM_TEST_RELAY }, async (t) => {
+  const { home, away } = await twoMachines("receipt");
+  const bin = mkdtempSync(join(relay.root, "receipt-"));
+  const trace = join(bin, "trace");
+  writeFileSync(join(bin, "codex"), '#!/bin/sh\necho started >> "$TRACE"\nexec sleep 60\n', { mode: 0o755 });
+  const host = claude("asks");
+  const asked = await home.ok(["start-session-on-device", "receipt-away", "--program", "codex", "--wait", "0"], undefined, host);
+  const channel = threadId(asked);
+  t.after(async () => { await away.run(["remote-sessions", "stop", channel]); });
+  let posts = 0;
+  let dropped = false;
+  const drop = (request: IncomingMessage, response: ServerResponse) => {
+    if (request.method !== "POST" || request.url !== "/v1/messages" || ++posts !== 1) return;
+    response.end = new Proxy(response.end, {
+      apply(end, self, args) {
+        if (response.statusCode !== 201) return Reflect.apply(end, self, args);
+        dropped = true;
+        response.destroy();
+        return response;
+      },
+    });
+  };
+  server.prependListener("request", drop);
+  try {
+    await away.ok(["watch", "--once"], undefined, { PATH: bin + delimiter + SYSTEM_PATH, TRACE: trace });
+    await until(() => existsSync(trace), "the program after the lost join receipt");
+    assert.equal(dropped, true);
+    assert.equal(posts, 1);
+    assert.equal(readFileSync(trace, "utf8"), "started\n");
+    const [end] = JSON.parse(readFileSync(join(away.home, "channels.json"), "utf8"));
+    assert.equal(end.role, "joined");
+    assert.equal(end.connectionId, messageId(await home.ok(["inbox", "--channel", channel], undefined, host)));
+  } finally {
+    server.off("request", drop);
+  }
+});
+
+test("A-23: when a join cannot reach the relay the watcher reports it and the program never runs", { skip: skip || !!process.env.MODELHUM_BIN || !!process.env.MODELHUM_TEST_RELAY }, async () => {
+  const { home, away } = await twoMachines("failed-join");
+  const programs = standIns(away);
+  const stub = join(away.userHome, "fail-post.cjs");
+  writeFileSync(stub, `
+    if (process.argv.includes("notice") && process.argv.includes("join")) {
+      const send = globalThis.fetch;
+      globalThis.fetch = (url, options) => {
+        if (options.method === "POST" && url.endsWith("/v1/messages")) throw new Error("unavailable");
+        return send(url, options);
+      };
+    }
+  `);
+  const result = await askAndAnswer(home, away, ["failed-join-away", "--program", "codex"], {
+    ...programs.env, NODE_OPTIONS: "--require=" + stub,
+  });
+  assert.equal(result.code, 3, result.stdout);
+  assert.match(result.stderr, /Modelhum session alert for Codex/);
+  assert.equal(existsSync(programs.log), false);
+});
+
+test("A-23: the watcher reports a failed launch even when the relay kept the join and both answers were lost", { skip: skip || !!process.env.MODELHUM_BIN || !!process.env.MODELHUM_TEST_RELAY }, async () => {
+  const { home, away } = await twoMachines("lost-twice");
+  const programs = standIns(away);
+  const stub = join(away.userHome, "lose-answers.cjs");
+  writeFileSync(stub, `
+    if (process.argv.includes("notice") && process.argv.includes("join")) {
+      const send = globalThis.fetch;
+      globalThis.fetch = async (url, options) => {
+        const answer = await send(url, options);
+        if (answer.ok && url.includes("/v1/messages")) {
+          require("node:fs").appendFileSync(process.env.TRACE, options.method + "\\n");
+          throw new Error("lost response");
+        }
+        return answer;
+      };
+    }
+  `);
+  const session = claude("asks");
+  const asked = await home.ok(["start-session-on-device", "lost-twice-away", "--program", "codex", "--wait", "0"], undefined, session);
+  const channel = threadId(asked);
+  const trace = join(away.userHome, "requests");
+  const env = { ...programs.env, NODE_OPTIONS: "--require=" + stub, TRACE: trace };
+  await away.ok(["watch", "--once"], undefined, env);
+  await until(() => existsSync(trace) && readFileSync(trace, "utf8") === "POST\nGET\n", "both lost replies");
+  const messages: string[] = [];
+  for (let i = 0; i < 5 && messages.length < 2; i++) {
+    await away.ok(["watch", "--once"], undefined, env);
+    const inbox = await home.ok(["inbox", "--channel", channel], undefined, session);
+    for (const id of new Set(inbox.match(/msg_\w+/g))) messages.push(await home.ok(["read", id], undefined, session));
+  }
+  assert.equal(messages.length, 2);
+  assert.equal(messages.filter((m) => m.includes("Codex could not join the channel")).length, 1);
+  assert.equal(existsSync(programs.log), false);
+});

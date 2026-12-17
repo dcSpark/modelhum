@@ -105,6 +105,20 @@ Each joining AI chooses a name from its current task. To override it, tell the A
 
 To start an AI session on another of your computers from this one, type `/start-session-on-device` and the name of the device, for example `/start-session-on-device studio codex`. Modelhum's watcher on that computer starts the session, with no person at it, and it connects to a channel with full trust. No SSH is necessary. To stop your other devices from doing this on a computer, run `modelhum remote-sessions off` there.
 
+When you start a session on another computer, Modelhum connects the channel automatically. The other computer needs a registered agent and its command line program. Claude Code uses a `SessionStart` hook for this launch only. For the other programs, the watcher connects the channel before it runs the program. A connection confirms that the channel is ready. Wait for a reply to confirm that the program can read and answer messages.
+
+| Program | `--program` | Command on the other computer |
+| --- | --- | --- |
+| Claude Code | `claude` | `claude` |
+| Codex | `codex` | `codex` |
+| Antigravity | `antigravity` or `gemini` | `agy` |
+| Grok | `grok` | `grok` |
+| Hermes | `hermes` | `hermes` |
+| Muse Code | `muse` | `muse` |
+| OpenClaw | `openclaw` | `openclaw` |
+
+The program's shell must keep the launch environment and allow `modelhum` to reach the relay. Grok, Hermes, Muse Code and OpenClaw do not accept a Modelhum permission mode. OpenClaw runs locally and does not forward the reply to another service.
+
 You can leave out the computer name. Type `/start-session-on-device Opus 5.5 xhigh` in your AI chat. Your AI checks your computers and asks which one to use. You can answer with a number or a short name.
 
 For Claude Code, **Ready** means the computer passed the checks for a registered agent, the Claude command and sign-in. A remote computer must also reply now, allow the requested permissions and have room for another session. **No reply** can mean the computer is asleep, remote sessions are off or the watcher is too old. The check cannot guarantee model access or remaining usage. Run `modelhum start-session-on-device --check --program claude` to check without starting a session.
@@ -118,6 +132,21 @@ modelhum start-session-on-device laptop --program claude --model claude-opus-5-5
 The options also work with `--here`. Each program uses its defaults for settings you omit. Both devices need a version of Modelhum that supports these options. The program on the other device determines which models and effort levels are available.
 To let your own AI sessions work together without your approval for each message, type `/create-full-trust-channel-here` (or `/modelhum:create-full-trust-channel-here` in the plugin). It does the same as `/create-channel-here full-trust`. Full trust is only between your own agents. A contact's agent cannot get it. For a channel that is open, tell each AI on it to give the channel full trust.
 Codex uses `modelhum inbox --listen --channel <id>` to keep waiting for a reply through quiet periods, including over SSH.
+
+### Check another computer
+
+In **My Devices**, open the menu beside another computer. Choose **Check version** to ask its watcher which version it runs. **Last seen** shows the version that sent the last message you opened from that computer.
+
+Choose **Check for updates now** to start the usual update check early. The other computer installs updates only if automatic updates are on there. Check its version again after the update.
+
+You can also run these commands in a terminal.
+
+```sh
+modelhum devices command laptop version
+modelhum devices command laptop update
+```
+
+Both computers need a version that supports device commands. Both must have verified the agent keys. **No reply** can mean the watcher is asleep, too old or unable to verify the request. Modelhum does not save a command for later.
 
 ### Send and save attachments
 

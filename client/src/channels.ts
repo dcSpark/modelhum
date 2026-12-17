@@ -51,7 +51,17 @@ const SENT_KEPT_MS = 31 * 24 * 60 * 60 * 1000;
 
 export const SESSION_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
+/** A watcher can start several processes for a program that has no native session ID. */
+export function launchSession(): string | null {
+  const launch = process.env.MODELHUM_LAUNCH;
+  if (!launch) return null;
+  const [program, session, ...extra] = launch.split(":");
+  return program === harness() && session && !extra.length && SESSION_ID.test(session) ? session : null;
+}
+
 export function sessionHere(): string | null {
+  const launched = launchSession();
+  if (launched) return launched;
   const program = harness() ?? markedBy();
   const id = program === "claude" ? process.env.CLAUDE_CODE_SESSION_ID
     : program === "codex" ? (process.env.CODEX_THREAD_ID ?? process.env.CODEX_SESSION_ID)

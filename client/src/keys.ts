@@ -115,8 +115,8 @@ export function keyAnswerOf(raw: unknown): KeyAnswer | null {
 /** What a question to the relay about keys needs of the agent that asks. */
 type Asker = Pick<Config, "relay" | "token">;
 
-export async function keysAt(config: Asker, address: string): Promise<KeyAnswer> {
-  const raw = await api<unknown>(config.relay, "GET", `/v1/keys?address=${encodeURIComponent(address)}`, { token: config.token });
+export async function keysAt(config: Asker, address: string, timeoutMs?: number): Promise<KeyAnswer> {
+  const raw = await api<unknown>(config.relay, "GET", `/v1/keys?address=${encodeURIComponent(address)}`, { token: config.token, timeoutMs });
   const answer = keyAnswerOf(raw);
   if (!answer) {
     throw new Exit(EXIT.refused, `the relay gave no usable keys for ${address}.\nNothing was encrypted for that agent.\n\nTell the person that the relay is broken, or does not act as a relay must.`);

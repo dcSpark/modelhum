@@ -15,7 +15,7 @@ import { fingerprint, parseToken } from "../client/src/join.ts";
 import { keyCode, newAgentKeys, publicKeysOf } from "../client/src/seal.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
 import { runOnce } from "../app/src/perform.ts";
-import { BIN, BIN_ARGS, installClient, messageId, PATH_WITHOUT_MODELHUM, PROTOCOL_HEADER, relayAndMachines, threadId, until, waitingJoin, wrapped } from "./harness.ts";
+import { BIN, BIN_ARGS, installClient, joinWith, messageId, PATH_WITHOUT_MODELHUM, PROTOCOL_HEADER, relayAndMachines, threadId, until, waitingJoin, wrapped } from "./harness.ts";
 
 /** Where build-app.sh leaves the app: a bundle on macOS, and the program itself elsewhere. */
 const BUILT = process.env.MODELHUM_APP ?? join(import.meta.dirname, "../dist", process.platform === "darwin" ? `${FLAVOR.app}.app` : process.platform === "win32" ? `${FLAVOR.appFile}.exe` : FLAVOR.appFile);
@@ -2403,6 +2403,15 @@ test("My Devices groups connected AIs by computer and keeps available programs s
     assert.equal(await page.run(`document.querySelector(".devices").scrollWidth <= document.querySelector(".devices").clientWidth`), true);
     assert.equal(await page.run(`document.querySelector(".routing-options").open`), false);
     if (SHOTS) writeFileSync(join(SHOTS, "device-map-multiple.png"), await page.shot());
+    const more = (index: number) => page.run(`document.querySelectorAll(".device-root .menu > button")[${index}].click()`);
+    const actions = () => page.run<string[]>(`[...document.querySelectorAll(".device-root [role=menuitem]")].map(b => b.innerText)`);
+    await more(0);
+    assert.deepEqual(await actions(), ["Rename…"]);
+    await more(0);
+    await more(1);
+    assert.deepEqual(await actions(), ["Check version", "Check for updates now", "Rename…", "Remove…"]);
+    await page.run(`document.querySelectorAll(".device-root [role=menuitem]")[1].click()`);
+    await eventually(() => page.run<boolean>(`document.querySelector('.device-version[role=status]')?.innerText.includes("Compare the agent keys")`), "the remote command requires verified keys");
     assert.equal(await page.run(`document.querySelectorAll(".device-tree > .add-device-ai").length`), 2);
     assert.equal(await page.run(`getComputedStyle(document.querySelector(".add-device-tile")).borderStyle`), "dotted");
     await page.run(`document.querySelector('[aria-label="Add an AI to studio"]').click()`);
@@ -2441,6 +2450,34 @@ test("My Devices groups connected AIs by computer and keeps available programs s
     await eventually(() => page.run<boolean>(`document.querySelectorAll(".route [role=menuitem]").length === 5`), "all five default choices");
     assert.deepEqual(page.problems, []);
   } finally {
+    await page.close();
+  }
+});
+
+test("My Devices asks the other watcher for its version and respects its automatic update setting", { skip: onlyWithPictures }, async () => {
+  const desk = machine("control-desk");
+  const book = machine("control-book");
+  const token = person("control@acme.test", "Kai");
+  await setUp(desk, token, "codex", { CODEX_THREAD_ID: "here" });
+  await joinWith(desk, book, { device: "control-book", setup: ["--agent", "claude"] });
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).page(environment(desk, token), "devices", ["show"]), { width: 940, height: 620 });
+  const watcher = book.start(["watch"]);
+  try {
+    const root = `document.querySelector('.device-tree[aria-label="control-book"]')`;
+    const run = async (label: string, expected: string) => {
+      await eventually(() => page.run<boolean>(`!!${root}?.querySelector(".device-root .menu > button")`), "the remote menu");
+      await page.run(`${root}.querySelector(".device-root .menu > button").click()`);
+      await page.run(`[...${root}.querySelectorAll("[role=menuitem]")].find(b => b.innerText === ${JSON.stringify(label)}).click()`);
+      await eventually(() => page.run<boolean>(`${root}.querySelector(".device-version[role=status]")?.innerText.includes(${JSON.stringify(expected)})`), expected);
+    };
+    await until(() => !!relay.sockets(), "the remote watcher");
+    await run("Check version", `control-book reported Modelhum ${(await book.ok(["version"])).trim()}.`);
+    await run("Check for updates now", "Automatic updates are off");
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await watcher.stop();
     await page.close();
   }
 });

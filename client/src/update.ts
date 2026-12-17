@@ -10,7 +10,7 @@ import { COMMAND, FLAVOR } from "./flavor.ts";
 const TAG = /^v(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.]+)?$/;
 const INSTALL_MINUTES = 15;
 const LOOK_EVERY_MS = 6 * 60 * 60 * 1000;
-const LOOK_AGAIN_WHEN_REFUSED_MS = 60_000;
+const MIN_LOOK_INTERVAL_MS = 60_000;
 const USAGE = `usage: ${COMMAND} update [--check] [--json]\n       ${COMMAND} update --auto on|off`;
 
 export function isNewer(latest: string, current: string): boolean {
@@ -246,23 +246,30 @@ const updating = (state: AutoUpdate) => state.running !== null && Date.now() - s
  * refuses as too old.
  */
 export async function updateItself(why: "due" | "refused"): Promise<boolean> {
-  if (autoOff()) return false;
-  const wait = why === "refused" ? LOOK_AGAIN_WHEN_REFUSED_MS : LOOK_EVERY_MS;
+  const result = await requestUpdate(why);
+  return result === "started" || result === "running";
+}
+
+export async function requestUpdate(why: "due" | "refused" | "requested") {
+  if (autoOff()) return "disabled";
+  const wait = why === "due" ? LOOK_EVERY_MS : MIN_LOOK_INTERVAL_MS;
   const due = (state: AutoUpdate) => Date.now() - state.lookedAt >= wait;
   try {
     const seen = readAuto();
-    if (!seen.on) return false;
-    if (!due(seen)) return updating(seen);
+    if (!seen.on) return "disabled";
+    if (!due(seen)) return updating(seen) ? "running" : "recent";
     return await changeAuto((state) => {
-      if (updating(state)) return true;
-      if (!state.on || !due(state)) return false;
+      if (!state.on) return "disabled";
+      if (updating(state)) return "running";
+      if (!due(state)) return "recent";
       state.lookedAt = Date.now();
       state.running = startInBackground();
-      return state.running !== null;
+      if (state.running === null) return "failed";
+      return "started";
     });
   } catch (e) {
     logFailure("update itself", 0, e);
-    return false;
+    return "failed";
   }
 }
 

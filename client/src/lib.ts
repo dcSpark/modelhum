@@ -247,7 +247,7 @@ const MARKS: [string, string[]][] = [
 
 export const markedBy = (): string | null => MARKS.find(([, variables]) => variables.some((variable) => process.env[variable]))?.[0] ?? null;
 
-export const unmarked = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([name]) => !MARKS.some(([, variables]) => variables.includes(name))));
+export const unmarked = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "MODELHUM_LAUNCH" && !MARKS.some(([, variables]) => variables.includes(name))));
 
 export function actingAgent(stored: Stored): string | null {
   const names = Object.keys(stored.agents);
@@ -753,7 +753,15 @@ export function accountIdFor(relay: string, token: string): string | undefined {
 
 type Asking = { token?: string; body?: object; timeoutMs?: number; signal?: AbortSignal };
 
+const relayDeadline = new AsyncLocalStorage<AbortSignal>();
+
+export function withRelayDeadline<T>(ms: number, work: () => Promise<T>): Promise<T> {
+  return relayDeadline.run(AbortSignal.timeout(ms), work);
+}
+
 export async function api<T>(relay: string, method: string, path: string, opts: Asking = {}): Promise<T> {
+  const deadline = relayDeadline.getStore();
+  if (deadline) opts = { ...opts, signal: opts.signal ? AbortSignal.any([deadline, opts.signal]) : deadline };
   const accountId = opts.token ? accountIdFor(relay, opts.token) : undefined;
   try {
     return await ask<T>(relay, method, path, opts, accountId);

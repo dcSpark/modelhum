@@ -123,7 +123,7 @@ export function versionSaid(version: string | null, mine: string | null, platfor
   const label = `Modelhum ${version}`;
   const older = mine !== null && isOlder(version, mine);
   if (!older) return { label, words: label, older, help: `The newest message from this computer came from Modelhum ${version}.` };
-  return { label, words: `${label}, older`, older, help: `${here(platform, true)} has Modelhum ${mine}. To update that computer, run ${CLIENT} update there (on Windows: ~\\${FLAVOR.home}\\bin\\${COMMAND}.exe update).` };
+  return { label, words: `${label}, older`, older, help: `The newest message from this computer came from Modelhum ${version}. ${here(platform, true)} has Modelhum ${mine}.` };
 }
 
 // ---- what the client says when it gives no answer --------------------------------------------
@@ -2684,6 +2684,12 @@ export class AppModel {
 
   publicKeys(agent: string) {
     return this.json(agentPublicKeys, ["--as", agent, "status", "--key", "--json"]);
+  }
+
+  async deviceCommand(device: string, command: "version" | "update"): Promise<{ ok: boolean; text: string }> {
+    const result = await this.backend.client(["devices", "command", device, command]);
+    if (result.code !== 0) return { ok: false, text: complaint(result, this.platform) };
+    return { ok: true, text: result.out.trim() };
   }
 
   /** Renames a device. The full addresses of its agents change with it (rule A-12). */

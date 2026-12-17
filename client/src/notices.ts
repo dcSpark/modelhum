@@ -7,8 +7,8 @@ import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { codexPluginOn } from "./codex.ts";
 import { claudePluginOn, tidyClaudeSkills } from "./claude.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
-import { sessionCheckResponder } from "./session-check.ts";
-import { endsOf, heldBy, learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
+import { deviceSignalResponder } from "./device-commands.ts";
+import { endsOf, heldBy, launchSession, learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { syncRoomEvents, type ChannelsResponse } from "./room-client.ts";
 import { watcherAtLogin } from "./startup.ts";
@@ -352,7 +352,7 @@ async function runWatcher(once: boolean): Promise<void> {
   const revoked = new Map<string, string>();
 
   async function follow(agent: string, token: string): Promise<void> {
-    const mail = watchInbox(stored.relay, token, sessionCheckResponder(agent, token));
+    const mail = watchInbox(stored.relay, token, deviceSignalResponder(agent, token));
     let revision: string | undefined;
     const snapshotOf = async (listing: InboxListing): Promise<Snapshot> => {
       revision = listing.revision;
@@ -786,7 +786,7 @@ export async function notice(args: Args): Promise<void> {
   }
   try {
     const input = JSON.parse(await readStdin()) as HookInput;
-    const session = typeof input.session_id === "string" && SESSION_ID.test(input.session_id) ? input.session_id : null;
+    const session = launchSession() ?? (typeof input.session_id === "string" && SESSION_ID.test(input.session_id) ? input.session_id : null);
     if (mode === "hook") {
       await updateItself("due");
       const news = await updateNews();
@@ -823,7 +823,7 @@ type HookMap = Record<string, Group[]>;
  * with forward slashes and, when it needs them, double quotes, which Git Bash, PowerShell and
  * cmd all read the same way.
  */
-const shellQuote = (parts: string[]) =>
+export const shellQuote = (parts: string[]) =>
   parts
     .map((part) => {
       if (platform() !== "win32") return /^[A-Za-z0-9_./-]+$/.test(part) ? part : `'${part.replaceAll("'", `'\\''`)}'`;

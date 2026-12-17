@@ -1592,6 +1592,8 @@ select:focus-visible,
 }
 
 .device-version {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   margin-left: 20px;
   padding: 4px 0 0 28px;
   border-left: 1.5px solid var(--border-strong);

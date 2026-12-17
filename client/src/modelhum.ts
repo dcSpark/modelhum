@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { randomBytes } from "node:crypto";
-import { atTerminal, connectLine, fullTrust, fullTrustLine, offerLine, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
+import { atTerminal, connectLine, fullTrust, fullTrustLine, offerLine, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, launchSession, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { prepareFiles, readFileOffer, withFileNotice, type Save, type Upload } from "./files.ts";
 import { doctor } from "./doctor.ts";
@@ -11,6 +11,7 @@ import { currentPins, decided, howToTrust, keysAt, keysOfKey, openAndUpdatePins,
 import { comparisonPin, decideCompared, decideSend, decideTrust, emailOf, pinAt, reaches, sameKeys, type SendRefusal } from "./trust.ts";
 import {
   withProcessLock,
+  withRelayDeadline,
   allWritten,
   AGENT_NAME,
   FIRST_AGENT,
@@ -117,7 +118,8 @@ import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } f
 import { folderHere } from "./sessions.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 import { checkSessions, stopMonitoring } from "./session-health.ts";
-import { remoteSessionsCommand, startSessionOnDevice } from "./start-session.ts";
+import { launchChannel, remoteSessionsCommand, startSessionOnDevice } from "./start-session.ts";
+import { deviceCommand } from "./device-commands.ts";
 import { checkSessionDevices } from "./session-check.ts";
 
 interface RoomInboxInfo {
@@ -504,9 +506,10 @@ async function agents(args: Args): Promise<void> {
 }
 
 async function devices(args: Args): Promise<void> {
+  if (args.positional[0] === "command") return deviceCommand(args);
   only(args, []);
   const [action, ...names] = args.positional;
-  const usage = `usage:\n  ${COMMAND} devices rename [<device>] <new name>\n  ${COMMAND} devices remove <device>\nTo list the devices, run:\n  ${COMMAND} status`;
+  const usage = `usage:\n  ${COMMAND} devices rename [<device>] <new name>\n  ${COMMAND} devices command <device> <version|update>\n  ${COMMAND} devices remove <device>\nTo list the devices, run:\n  ${COMMAND} status`;
   const config = await readyAsMachine();
   const me = await whoAmI(config);
   const post = <T>(path: string, body: object) => api<T>(config.relay, "POST", path, { token: config.token, body });
@@ -1496,24 +1499,76 @@ async function offerFullTrust(args: Args): Promise<void> {
 const fullTrustOffer = (line: string): string =>
   `\nThe other end is an agent of the same person, so this end can have full trust.\nWith full trust, this session acts on what the other end writes without the person's yes.\nTell the person one time that this option exists.\nOnly when the person asks for it, run:\n  ${line}`;
 
+async function joinLaunch(program: string, session: string) {
+  const config = await ready();
+  for (let attempt = 0; ; attempt++) {
+    const target = launchChannel(config, program, session);
+    if (!target) throw new Exit(EXIT.refused, "No verified launch matches this session.");
+    try {
+      // Both attempts must fit inside the 45-second Claude SessionStart hook.
+      const sent = await withRelayDeadline(15_000, () => sendJoin(config, target.channel, target.from, session, { trust: "full" }, target.keys));
+      if (!sent) throw new Exit(EXIT.refused, "The channel already has a session.");
+      return target.channel;
+    } catch (error) {
+      const transient = error instanceof Exit && error.code === EXIT.network || error instanceof RelayError && error.status >= 500;
+      if (!transient || attempt > 0) throw error;
+      // The relay may already have accepted the join. sendJoin checks the pending ID before resending.
+    }
+  }
+}
+
+async function joinStartedSession(args: Args): Promise<void> {
+  only(args, []);
+  const program = harness();
+  if (!program || args.positional.length !== 1 || process.stdin.isTTY) throw new Exit(EXIT.usage, "Expected a session launch.");
+  if (program !== "claude") {
+    const session = launchSession();
+    if (!session) throw new Exit(EXIT.refused, "This session has no launch ID.");
+    await joinLaunch(program, session);
+    return;
+  }
+  try {
+    const input = JSON.parse(await readStdin());
+    const session = input?.session_id;
+    if (input?.hook_event_name !== "SessionStart" || input.source !== "startup" || typeof session !== "string" || !session) {
+      throw new Error("Expected a new Claude session.");
+    }
+    const channel = await joinLaunch(program, session);
+    out(JSON.stringify({ hookSpecificOutput: {
+      hookEventName: "SessionStart",
+      additionalContext: `Modelhum connected this session to channel ${channel} with full trust. Listen for the other session's message.`,
+    } }));
+  } catch (error) {
+    logFailure("connect a started Claude session", 0, error);
+    out(JSON.stringify({ continue: false, stopReason: "Modelhum could not connect this Claude session to its channel." }));
+  }
+}
+
+async function joinChannel(args: Args, config: Config, channel: string, other: string, session: string | null, trusted: Pick<ChannelEnd, "trust">): Promise<void> {
+  const sent = await sendJoin(config, channel, other, session, trusted);
+  if (!sent) return connectToChannel(args);
+  out(`Connected to the channel ${channel}, with ${sent.to === fullAddress(config) ? "another session of this agent" : sent.to}.\n${holding(config.agent, session)}${trustHere(config, channel, session)}\nIt sent message ${sent.id}, which tells the other end who joined.\n`);
+  out(`On this channel, ${COMMAND} send with no --to goes to the other end.\nTo listen for its messages, run:\n  ${channelWait(channel)}`);
+}
+
 /**
  * Joins a channel that has no message between this agent and `other` yet, as one that modelhum
  * create-channel-here opened: the first message on it, from this end, tells the end that opened it who
  * joined (rule A-21). The id is kept before the message goes, so that a lost answer is sent again
  * with the same id, which the relay keeps once.
  */
-async function joinChannel(args: Args, config: Config, channel: string, other: string, session: string | null, trusted: Pick<ChannelEnd, "trust">): Promise<void> {
+async function sendJoin(config: Config, channel: string, other: string, session: string | null, trusted: Pick<ChannelEnd, "trust">, peerKeys?: PublicKeys) {
   const program = harness();
   const draft = {
     title: `Connected to channel ${channel}`,
     body: `${fullAddress(config)} connected to this channel from ${program ? (PROGRAMS[program] ?? program) : `a program that ${COMMAND} cannot name`}.`,
     allowed: new Set<string>(),
   };
-  const intent = await reserveJoin(config, channel, other, session, trusted);
+  const intent = await reserveJoin(config, channel, other, session, trusted, !!peerKeys);
   let sent = intent.retry ? await joinedMessage(config, channel, other, intent.id) : null;
   if (!sent) {
     try {
-      sent = await deliver(config, draft, { id: intent.id, to: other, re: null, thread: channel, channel: "join", newAgent: true });
+      sent = await deliver(config, draft, { id: intent.id, to: other, re: null, thread: channel, channel: "join", peerKeys, newAgent: !peerKeys });
     } catch (e) {
       if (e instanceof RelayError && e.code === "duplicate") sent = await joinedMessage(config, channel, other, intent.id);
       if (!sent) {
@@ -1525,15 +1580,15 @@ async function joinChannel(args: Args, config: Config, channel: string, other: s
       }
     }
   }
-  if (!(await finishJoin(config, intent.id, { ...sent, session, ...trusted }))) return connectToChannel(args);
-  out(`Connected to the channel ${channel}, with ${sent.to === fullAddress(config) ? "another session of this agent" : sent.to}.\n${holding(config.agent, session)}${trustHere(config, channel, session)}\nIt sent message ${sent.id}, which tells the other end who joined.\n`);
-  out(`On this channel, ${COMMAND} send with no --to goes to the other end.\nTo listen for its messages, run:\n  ${channelWait(channel)}`);
+  return await finishJoin(config, intent.id, { ...sent, session, ...trusted }) ? sent : null;
 }
 
-function reserveJoin(config: Config, channel: string, peer: string, session: string | null, trusted: Pick<ChannelEnd, "trust">): Promise<{ id: string; retry: boolean }> {
-  return updateEnds((_, pending) => {
+function reserveJoin(config: Config, channel: string, peer: string, session: string | null, trusted: Pick<ChannelEnd, "trust">, automatic: boolean): Promise<{ id: string; retry: boolean }> {
+  return updateEnds((ends, pending) => {
+    if (automatic && endsOf(ends, channel, config).length) throw new Exit(EXIT.refused, "This channel already has a session.");
     const before = pending.find((join) => join.channel === channel && join.owner === config.keys.sign.public);
     if (before) {
+      if (automatic && before.session !== session) throw new Exit(EXIT.refused, "Another session is joining this channel.");
       if (before.peer !== peer) throw new Exit(EXIT.refused, `a connection to the channel ${channel} with ${before.peer} is on its way.\nTo finish it, run its line again.`);
       return { id: before.last, retry: true };
     }
@@ -2355,6 +2410,7 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   ${COMMAND} agents rename <agent> <new name>
   ${COMMAND} agents remove <agent>
   ${COMMAND} devices rename [<device>] <new name>      without <device>: this machine
+  ${COMMAND} devices command <device> <version|update>
   ${COMMAND} devices remove <device>
   ${COMMAND} default <your email>|<device> <agent>
                                      the agent that your email, or a device's address, reaches
@@ -2430,7 +2486,7 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   ${COMMAND} start-session-on-device --check --program claude [--mode <mode>] [--json]
     Check which computers can start Claude Code now. This starts no session.
   ${COMMAND} start-session-on-device --here [--program <programs>] [--model <id>] [--effort <level>] [--folder <folder>] [--mode <mode>]
-  ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity] [--model <id>] [--effort <level>] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]
+  ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity|grok|hermes|muse|openclaw] [--model <id>] [--effort <level>] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]
     Open a channel with full trust and start a session on another device.
     Use --here to start it on this machine.
     For one session, you can request a model, an effort level, or both.
@@ -2507,7 +2563,7 @@ async function main(argv: string[]): Promise<void> {
     case "channels": return conversations(args);
     case "watch": return watch(args);
     case "notices": return notices(args);
-    case "notice": return notice(args);
+    case "notice": return args.positional[0] === "join" ? joinStartedSession(args) : notice(args);
     case "plugin": return plugin(args);
     case "update": return update(args);
     case "logs": return logs(args);
