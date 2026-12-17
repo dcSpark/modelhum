@@ -204,6 +204,7 @@ fn asked(app: &AppHandle, args: &[String], started_now: bool) {
 
 #[tauri::command]
 fn launch(launch: tauri::State<Launch>) -> Launch {
+    switch_trace("launch");
     launch.inner().clone()
 }
 
@@ -215,16 +216,23 @@ fn listening() -> Vec<Told> {
 
 #[tauri::command]
 async fn client(args: Vec<String>, input: Option<String>, only_files: bool) -> Result<client::Output, String> {
+    switch_trace(match args.first().map(String::as_str) {
+        Some(command @ ("status" | "reset" | "setup" | "channels" | "agents")) => command,
+        _ => "client",
+    });
     let timed = telemetry::Timed::client(&args);
     let output = tauri::async_runtime::spawn_blocking(move || client::run(&args, input.as_deref(), only_files)).await.map_err(|problem| problem.to_string())?;
+    switch_trace("client-done");
     timed.ran(&output);
     Ok(output)
 }
 
 #[tauri::command]
 async fn http(request: net::HttpRequest) -> Result<net::HttpAnswer, String> {
+    switch_trace("http");
     let timed = telemetry::Timed::relay(&request);
     let answer = net::http(request).await;
+    switch_trace("http-done");
     timed.answered(&answer);
     answer
 }
@@ -293,6 +301,7 @@ fn log(line: String) {
 
 #[tauri::command]
 fn report(problem: telemetry::WindowProblem) {
+    switch_trace("window-error");
     telemetry::window_problem(problem);
 }
 
@@ -303,6 +312,7 @@ async fn send_feedback(message: String, email: Option<String>) -> Result<(), Str
 
 #[tauri::command]
 fn save_state(state: serde_json::Value) {
+    switch_trace("save-state");
     logs::save_state(state);
 }
 
@@ -314,6 +324,7 @@ fn tray(app: AppHandle, shows: tray::Shows) -> Result<(), String> {
 /// Modelhum is set to open at login, and macOS keeps it from doing so (login_item.rs).
 #[tauri::command]
 fn login_item_off() -> bool {
+    switch_trace("login-item");
     login_item::switched_off()
 }
 
@@ -331,6 +342,7 @@ async fn ask_for_notices() {
 
 #[tauri::command]
 async fn notices_off() -> bool {
+    switch_trace("notices");
     notices::live() && tauri::async_runtime::spawn_blocking(notices::switched_off).await.unwrap_or(false)
 }
 
@@ -426,11 +438,19 @@ fn reopen(app: AppHandle) {
 /// Ends a run that did one action: prints what the app then knows, and exits.
 #[tauri::command]
 fn finish(app: AppHandle, code: i32, out: String, err: String) {
+    switch_trace("finish");
     let _ = std::io::stdout().write_all(out.as_bytes());
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().write_all(err.as_bytes());
     let _ = std::io::stderr().flush();
     app.exit(code);
+}
+
+fn switch_trace(phase: &str) {
+    if one_action() && std::env::var_os("MODELHUM_SWITCH_TRACE").is_some() {
+        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+        eprintln!("SWITCH {ms} {phase}");
+    }
 }
 
 fn main() {
@@ -459,6 +479,7 @@ fn main() {
         if removed.is_empty() { "none".to_string() } else { removed.join(", ") }
     ));
     ONE_ACTION.store(mode == "do", Ordering::Relaxed);
+    switch_trace("main");
     // Before the app finishes starting, so that a click on a notification that opened the app is heard too.
     notices::listen();
 
@@ -518,6 +539,7 @@ fn main() {
             {
                 window = window.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
             }
+            switch_trace("build-window");
             window.build()?;
             if mode != "do" {
                 register::with_the_system();

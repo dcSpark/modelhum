@@ -307,6 +307,19 @@ jobs:
       # nobody looks at, and on a hosted Mac, whose screen nobody looks at either. A self-hosted
       # Mac's screen may be somebody's, so there they run only when the repository variable
       # MODELHUM_APP_TESTS_ON_OWN_MAC is "yes", and AGENTS.md says why.
+      - name: Time account switches on a hosted Mac
+        if: github.event_name == 'workflow_dispatch' && matrix.target == 'darwin-arm64' && runner.environment == 'github-hosted' && matrix.flavor == 'production'
+        timeout-minutes: 18
+        env:
+          MODELHUM_APP_TESTS: "1"
+        run: |
+          export MODELHUM_APP="$PWD/$BUILT_APP"
+          failed=0
+          for i in 1 2 3 4 5 6; do
+            echo "Switch pair $i"
+            node --test --test-reporter=spec --test-name-pattern='switching the last computer|sign-in to an account that this computer' test/app.test.ts || failed=1
+          done
+          exit "$failed"
       - name: Run the app's tests against the built app
         if: matrix.flavor == 'production' && matrix.native && (startsWith(matrix.target, 'linux-') || runner.environment == 'github-hosted' || vars.MODELHUM_APP_TESTS_ON_OWN_MAC == 'yes')
         # A start of the app is ended after a minute, so a run that takes longer is stuck.

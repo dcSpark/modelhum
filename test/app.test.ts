@@ -158,6 +158,9 @@ async function run(who: Machine, token: string, args: string[], extra: Record<st
     // ended. So a run is over when the app exits, and one that takes more than a minute is ended
     // with all of them, as the group it leads.
     const group = process.platform !== "win32";
+    const trace = process.platform === "darwin" && args[1] === "set-up-for-signed-in";
+    const started = Date.now();
+    if (trace) Object.assign(env, { MODELHUM_SWITCH_TRACE: "1" });
     const child = spawn(programOf(BUILT), args, { env: { ...display(), ...env } as NodeJS.ProcessEnv, detached: group, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     let err = "";
@@ -177,6 +180,10 @@ async function run(who: Machine, token: string, args: string[], extra: Record<st
       resolve({ code: 1, out, err: `${err}${problem.message}` });
     });
     child.on("exit", (code) => {
+      if (trace) {
+        const steps = [...err.matchAll(/SWITCH (\d+) ([a-z-]+)/g)].map(([, when, what]) => [Number(when) - started, what]);
+        console.log("SWITCH", Date.now() - started, JSON.stringify(steps));
+      }
       clearTimeout(timer);
       // What the app printed last is still on its way through the pipes.
       setTimeout(() => resolve({ code: code ?? 1, out, err }), 100);
