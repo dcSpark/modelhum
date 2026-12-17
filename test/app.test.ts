@@ -160,7 +160,11 @@ async function run(who: Machine, token: string, args: string[], extra: Record<st
     const group = process.platform !== "win32";
     const trace = process.platform === "darwin" && args[1] === "set-up-for-signed-in";
     const started = Date.now();
-    if (trace) Object.assign(env, { MODELHUM_SWITCH_TRACE: "1" });
+    if (trace) Object.assign(env, {
+      MODELHUM_SWITCH_TRACE: "1",
+      MODELHUM_SWITCH_DELAY: process.env.SWITCH_MODE ? "1" : undefined,
+      MODELHUM_SWITCH_ACTIVE: process.env.SWITCH_MODE === "active" ? "1" : undefined,
+    });
     const child = spawn(programOf(BUILT), args, { env: { ...display(), ...env } as NodeJS.ProcessEnv, detached: group, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     let err = "";

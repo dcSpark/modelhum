@@ -220,8 +220,13 @@ async fn client(args: Vec<String>, input: Option<String>, only_files: bool) -> R
         Some(command @ ("status" | "reset" | "setup" | "channels" | "agents")) => command,
         _ => "client",
     });
+    let pause = one_action() && args.first().is_some_and(|word| word == "reset") && std::env::var_os("MODELHUM_SWITCH_DELAY").is_some();
     let timed = telemetry::Timed::client(&args);
     let output = tauri::async_runtime::spawn_blocking(move || client::run(&args, input.as_deref(), only_files)).await.map_err(|problem| problem.to_string())?;
+    if pause {
+        switch_trace("delay");
+        tauri::async_runtime::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_secs(12))).await.map_err(|problem| problem.to_string())?;
+    }
     switch_trace("client-done");
     timed.ran(&output);
     Ok(output)
@@ -538,6 +543,11 @@ fn main() {
             #[cfg(target_os = "macos")]
             {
                 window = window.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+            }
+            #[cfg(target_os = "macos")]
+            if one_action() && std::env::var_os("MODELHUM_SWITCH_ACTIVE").is_some() {
+                switch_trace("no-suspension");
+                window = window.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
             }
             switch_trace("build-window");
             window.build()?;

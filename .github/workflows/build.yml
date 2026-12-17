@@ -315,8 +315,9 @@ jobs:
         run: |
           export MODELHUM_APP="$PWD/$BUILT_APP"
           failed=0
-          for i in 1 2 3 4 5 6; do
-            echo "Switch pair $i"
+          for SWITCH_MODE in default active active default; do
+            export SWITCH_MODE
+            echo "Switch pair $SWITCH_MODE"
             node --test --test-reporter=spec --test-name-pattern='switching the last computer|sign-in to an account that this computer' test/app.test.ts || failed=1
           done
           exit "$failed"
