@@ -247,7 +247,7 @@ const MARKS: [string, string[]][] = [
 
 export const markedBy = (): string | null => MARKS.find(([, variables]) => variables.some((variable) => process.env[variable]))?.[0] ?? null;
 
-export const unmarked = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([name]) => !MARKS.some(([, variables]) => variables.includes(name))));
+export const unmarked = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "MODELHUM_LAUNCH" && !MARKS.some(([, variables]) => variables.includes(name))));
 
 export function actingAgent(stored: Stored): string | null {
   const names = Object.keys(stored.agents);

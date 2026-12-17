@@ -66,7 +66,8 @@ test("A-23: a device starts a session on another device of the person, which con
   assert.match(started, /^command: codex\nwords: exec --skip-git-repo-check --sandbox workspace-write -c sandbox_workspace_write\.network_access=true --add-dir \S+ -\n/);
   assert.match(started, new RegExp(`\nfolder: ${realpathSync(away.userHome)}\n`));
   assert.match(started, /\nharness: codex\n/);
-  assert.ok(started.includes(`Run this line:\n  modelhum connect-to-channel ${email}/sol/claude ${channel} --full-trust\n`), started);
+  assert.doesNotMatch(started, /connect-to-channel/);
+  assert.match(await home.ok(["inbox", "--channel", channel], undefined, claude("asks")), /msg_/);
   assert.ok(started.includes(`modelhum inbox --wait 540 --channel ${channel}`));
 
   assert.doesNotMatch(await away.ok(["inbox"]), /msg_/, "the request is read, so no session sees it");
@@ -154,6 +155,107 @@ exec sleep 60
   await book.ok(["send", "--channel", channel], "joined", claude(session));
   assert.match(await desk.ok(["read", messageId(await inbox())], undefined, host), /joined/);
   await desk.ok(["close-channel", channel], undefined, host);
+});
+
+for (const [program, binary, options] of [
+  ["codex", "codex", /model_reasoning_effort="high"/],
+  ["antigravity", "agy", /--effort high/],
+  ["grok", "grok", /--effort high/],
+  ["hermes", "hermes", /--reasoning high/],
+  ["muse", "muse", /--reasoning-effort high/],
+  ["openclaw", "openclaw", /--thinking high/],
+] as const) {
+  test(`A-23: ${program} receives its own connected channel before it reads a prompt`, { skip }, async (t) => {
+    const home = machine(`ask-${program}`);
+    const away = machine(`start-${program}`);
+    const device = `start-${program}`;
+    const host = claude("asks");
+    await home.ok(["setup", "--agent", "claude", "--email", `auto-${program}@acme.test`]);
+    await joinWith(home, away, { device, setup: ["--agent", program] });
+    const bin = mkdtempSync(join(relay.root, "launcher with spaces "));
+    const trace = join(bin, "observed");
+    writeFileSync(join(bin, binary), `#!/bin/sh
+set -eu
+test -s "$MODELHUM_HOME/channels.json"
+cp "$MODELHUM_HOME/channels.json" "$TRACE.channels"
+printf '%s\\n' "$MODELHUM_LAUNCH" "$MODELHUM_HARNESS" "$*" > "$TRACE"
+cat >> "$TRACE"
+touch "$TRACE.done"
+exec sleep 60
+`, { mode: 0o755 });
+    const env = { PATH: bin + delimiter + SYSTEM_PATH, TRACE: trace };
+    const request = await home.ok(["start-session-on-device", device, "--program", program, "--model", "model-1", "--effort", "high", "--wait", "0"], undefined, host);
+    const channel = threadId(request);
+    t.after(async () => { await away.run(["remote-sessions", "stop", channel]); });
+    await away.ok(["watch", "--once"], undefined, env);
+    await until(() => existsSync(trace + ".done"), `${binary} to start`);
+    const log = readFileSync(trace, "utf8");
+    const [launch, name] = log.split("\n");
+    assert.equal(name, program);
+    assert.match(log, /--model model-1/);
+    assert.match(log, options);
+    assert.doesNotMatch(log, /connect-to-channel|always-approve|--yolo|--oneshot|--disable-approval|danger-full-access/);
+    assert.ok(log.includes(`inbox --wait 540 --channel ${channel}`));
+    const [joined] = JSON.parse(readFileSync(trace + ".channels", "utf8"));
+    assert.equal(joined.channel, channel);
+    assert.equal(joined.role, "joined");
+    assert.equal(joined.trust, "full");
+    assert.ok(joined.session && joined.connectionId);
+    assert.equal(launch, `${program}:${joined.session}`);
+    if (program === "grok" || program === "openclaw") assert.ok(log.includes(`--session-id ${joined.session}`));
+    if (program === "hermes") assert.match(log, /chat --quiet .* --query /);
+    if (program === "muse") assert.match(log, /exec --model/);
+    if (program === "openclaw") assert.match(log, /agent --local/);
+    if (program === "grok") assert.match(log, /--allow Bash\(modelhum \*\)/);
+    const from = { MODELHUM_HARNESS: program, MODELHUM_LAUNCH: launch!, CODEX_THREAD_ID: "native-id" };
+    const inbox = ["inbox", "--channel", channel];
+    const first = messageId(await home.ok(inbox, undefined, host));
+    assert.match(await home.ok(["read", first], undefined, host), /trust: full/);
+    await home.ok(["send", "--channel", channel], "hello", host);
+    const unrelated = await away.run(inbox, undefined, { ...from, MODELHUM_LAUNCH: program + ":another" });
+    assert.doesNotMatch(unrelated.stdout, /msg_/);
+    const id = messageId(await away.ok(inbox, undefined, from));
+    assert.match(await away.ok(["read", id], undefined, from), /trust: full/);
+    await away.ok(["send", "--channel", channel], "hello back", from);
+    assert.match(await home.ok(["read", messageId(await home.ok(inbox, undefined, host))], undefined, host), /hello back/);
+    await home.ok(["close-channel", channel], undefined, host);
+  });
+}
+
+test("A-23: two launches of one remote agent hold separate channels", { skip }, async (t) => {
+  const desk = machine("twin-desk");
+  const book = machine("twin-book");
+  const host = claude("desk");
+  await desk.ok(["setup", "--agent", "claude", "--email", "twins@acme.test"]);
+  await joinWith(desk, book, { device: "twin-book", setup: ["--agent", "grok"] });
+  const bin = mkdtempSync(join(relay.root, "twins-"));
+  writeFileSync(join(bin, "grok"), `#!/bin/sh
+printf '%s' "$MODELHUM_LAUNCH" > launch
+exec sleep 60
+`, { mode: 0o755 });
+  const launches = [];
+  for (const name of ["left", "right"]) {
+    const folder = join(bin, name);
+    mkdirSync(folder);
+    const asked = await desk.ok(["start-session-on-device", "twin-book", "--program", "grok", "--folder", folder, "--wait", "0"], undefined, host);
+    const channel = threadId(asked);
+    launches.push({ channel, file: join(folder, "launch") });
+    t.after(async () => { await book.run(["remote-sessions", "stop", channel]); });
+  }
+  await book.ok(["watch", "--once"], undefined, { PATH: bin + delimiter + SYSTEM_PATH });
+  const ids = [];
+  for (const { channel, file } of launches) {
+    await until(() => existsSync(file) && readFileSync(file, "utf8"), "the program to start");
+    const joinId = messageId(await desk.ok(["inbox", "--channel", channel], undefined, host));
+    await desk.ok(["read", joinId], undefined, host);
+    ids.push(messageId(await desk.ok(["send", "--channel", channel], "one session only", host)));
+  }
+  for (const [index, { file }] of launches.entries()) {
+    const env = { MODELHUM_HARNESS: "grok", MODELHUM_LAUNCH: readFileSync(file, "utf8") };
+    const seen = await book.ok(["inbox"], undefined, env);
+    assert.ok(seen.includes(ids[index]!));
+    assert.ok(!seen.includes(ids[1 - index]!));
+  }
 });
 
 test("A-23: a single launch can select just a model or just an effort", { skip }, async () => {

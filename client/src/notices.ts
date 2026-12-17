@@ -8,7 +8,7 @@ import { codexPluginOn } from "./codex.ts";
 import { claudePluginOn, tidyClaudeSkills } from "./claude.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { deviceSignalResponder } from "./device-commands.ts";
-import { endsOf, heldBy, learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
+import { endsOf, heldBy, launchSession, learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { syncRoomEvents, type ChannelsResponse } from "./room-client.ts";
 import { watcherAtLogin } from "./startup.ts";
@@ -786,7 +786,7 @@ export async function notice(args: Args): Promise<void> {
   }
   try {
     const input = JSON.parse(await readStdin()) as HookInput;
-    const session = typeof input.session_id === "string" && SESSION_ID.test(input.session_id) ? input.session_id : null;
+    const session = launchSession() ?? (typeof input.session_id === "string" && SESSION_ID.test(input.session_id) ? input.session_id : null);
     if (mode === "hook") {
       await updateItself("due");
       const news = await updateNews();

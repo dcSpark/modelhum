@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { randomBytes } from "node:crypto";
-import { atTerminal, connectLine, fullTrust, fullTrustLine, offerLine, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
+import { atTerminal, connectLine, fullTrust, fullTrustLine, offerLine, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, launchSession, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { prepareFiles, readFileOffer, withFileNotice, type Save, type Upload } from "./files.ts";
 import { doctor } from "./doctor.ts";
@@ -117,7 +117,7 @@ import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } f
 import { folderHere } from "./sessions.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 import { checkSessions, stopMonitoring } from "./session-health.ts";
-import { claudeChannel, remoteSessionsCommand, startSessionOnDevice } from "./start-session.ts";
+import { launchChannel, remoteSessionsCommand, startSessionOnDevice } from "./start-session.ts";
 import { deviceCommand } from "./device-commands.ts";
 import { checkSessionDevices } from "./session-check.ts";
 
@@ -1498,23 +1498,35 @@ async function offerFullTrust(args: Args): Promise<void> {
 const fullTrustOffer = (line: string): string =>
   `\nThe other end is an agent of the same person, so this end can have full trust.\nWith full trust, this session acts on what the other end writes without the person's yes.\nTell the person one time that this option exists.\nOnly when the person asks for it, run:\n  ${line}`;
 
-async function joinStartedClaude(args: Args): Promise<void> {
+async function joinLaunch(program: string, session: string) {
+  const config = await ready();
+  const target = launchChannel(config, program, session);
+  if (!target) throw new Exit(EXIT.refused, "No verified launch matches this session.");
+  const sent = await sendJoin(config, target.channel, target.from, session, { trust: "full" }, target.keys);
+  if (!sent) throw new Exit(EXIT.refused, "The channel already has a session.");
+  return target.channel;
+}
+
+async function joinStartedSession(args: Args): Promise<void> {
   only(args, []);
+  const program = harness();
+  if (!program || args.positional.length !== 1 || process.stdin.isTTY) throw new Exit(EXIT.usage, "Expected a session launch.");
+  if (program !== "claude") {
+    const session = launchSession();
+    if (!session) throw new Exit(EXIT.refused, "This session has no launch ID.");
+    await joinLaunch(program, session);
+    return;
+  }
   try {
-    if (args.positional.length !== 1 || harness() !== "claude" || process.stdin.isTTY) throw new Error("Expected a Claude startup hook.");
     const input = JSON.parse(await readStdin());
     const session = input?.session_id;
     if (input?.hook_event_name !== "SessionStart" || input.source !== "startup" || typeof session !== "string" || !session) {
       throw new Error("Expected a new Claude session.");
     }
-    const config = await ready();
-    const target = claudeChannel(config, session);
-    if (!target) throw new Error("No verified Claude launch matches this session.");
-    const sent = await sendJoin(config, target.channel, target.from, session, { trust: "full" }, target.keys);
-    if (!sent) throw new Error("The channel already has a session.");
+    const channel = await joinLaunch(program, session);
     out(JSON.stringify({ hookSpecificOutput: {
       hookEventName: "SessionStart",
-      additionalContext: `Modelhum connected this session to channel ${target.channel} with full trust. Listen for the other session's message.`,
+      additionalContext: `Modelhum connected this session to channel ${channel} with full trust. Listen for the other session's message.`,
     } }));
   } catch (error) {
     logFailure("connect a started Claude session", 0, error);
@@ -2464,7 +2476,7 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   ${COMMAND} start-session-on-device --check --program claude [--mode <mode>] [--json]
     Check which computers can start Claude Code now. This starts no session.
   ${COMMAND} start-session-on-device --here [--program <programs>] [--model <id>] [--effort <level>] [--folder <folder>] [--mode <mode>]
-  ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity] [--model <id>] [--effort <level>] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]
+  ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity|grok|hermes|muse|openclaw] [--model <id>] [--effort <level>] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]
     Open a channel with full trust and start a session on another device.
     Use --here to start it on this machine.
     For one session, you can request a model, an effort level, or both.
@@ -2541,7 +2553,7 @@ async function main(argv: string[]): Promise<void> {
     case "channels": return conversations(args);
     case "watch": return watch(args);
     case "notices": return notices(args);
-    case "notice": return args.positional[0] === "join" ? joinStartedClaude(args) : notice(args);
+    case "notice": return args.positional[0] === "join" ? joinStartedSession(args) : notice(args);
     case "plugin": return plugin(args);
     case "update": return update(args);
     case "logs": return logs(args);
