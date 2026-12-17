@@ -117,7 +117,7 @@ import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } f
 import { folderHere } from "./sessions.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 import { checkSessions, stopMonitoring } from "./session-health.ts";
-import { remoteSessionsCommand, startSessionOnDevice } from "./start-session.ts";
+import { claudeChannel, remoteSessionsCommand, startSessionOnDevice } from "./start-session.ts";
 import { deviceCommand } from "./device-commands.ts";
 import { checkSessionDevices } from "./session-check.ts";
 
@@ -1498,24 +1498,55 @@ async function offerFullTrust(args: Args): Promise<void> {
 const fullTrustOffer = (line: string): string =>
   `\nThe other end is an agent of the same person, so this end can have full trust.\nWith full trust, this session acts on what the other end writes without the person's yes.\nTell the person one time that this option exists.\nOnly when the person asks for it, run:\n  ${line}`;
 
+async function joinStartedClaude(args: Args): Promise<void> {
+  only(args, []);
+  try {
+    if (args.positional.length !== 1 || harness() !== "claude" || process.stdin.isTTY) throw new Error("Expected a Claude startup hook.");
+    const input = JSON.parse(await readStdin());
+    const session = input?.session_id;
+    if (input?.hook_event_name !== "SessionStart" || input.source !== "startup" || typeof session !== "string" || !session) {
+      throw new Error("Expected a new Claude session.");
+    }
+    const config = await ready();
+    const target = claudeChannel(config, session);
+    if (!target) throw new Error("No verified Claude launch matches this session.");
+    const sent = await sendJoin(config, target.channel, target.from, session, { trust: "full" }, target.keys);
+    if (!sent) throw new Error("The channel already has a session.");
+    out(JSON.stringify({ hookSpecificOutput: {
+      hookEventName: "SessionStart",
+      additionalContext: `Modelhum connected this session to channel ${target.channel} with full trust. Listen for the other session's message.`,
+    } }));
+  } catch (error) {
+    logFailure("connect a started Claude session", 0, error);
+    out(JSON.stringify({ continue: false, stopReason: "Modelhum could not connect this Claude session to its channel." }));
+  }
+}
+
+async function joinChannel(args: Args, config: Config, channel: string, other: string, session: string | null, trusted: Pick<ChannelEnd, "trust">): Promise<void> {
+  const sent = await sendJoin(config, channel, other, session, trusted);
+  if (!sent) return connectToChannel(args);
+  out(`Connected to the channel ${channel}, with ${sent.to === fullAddress(config) ? "another session of this agent" : sent.to}.\n${holding(config.agent, session)}${trustHere(config, channel, session)}\nIt sent message ${sent.id}, which tells the other end who joined.\n`);
+  out(`On this channel, ${COMMAND} send with no --to goes to the other end.\nTo listen for its messages, run:\n  ${channelWait(channel)}`);
+}
+
 /**
  * Joins a channel that has no message between this agent and `other` yet, as one that modelhum
  * create-channel-here opened: the first message on it, from this end, tells the end that opened it who
  * joined (rule A-21). The id is kept before the message goes, so that a lost answer is sent again
  * with the same id, which the relay keeps once.
  */
-async function joinChannel(args: Args, config: Config, channel: string, other: string, session: string | null, trusted: Pick<ChannelEnd, "trust">): Promise<void> {
+async function sendJoin(config: Config, channel: string, other: string, session: string | null, trusted: Pick<ChannelEnd, "trust">, peerKeys?: PublicKeys) {
   const program = harness();
   const draft = {
     title: `Connected to channel ${channel}`,
     body: `${fullAddress(config)} connected to this channel from ${program ? (PROGRAMS[program] ?? program) : `a program that ${COMMAND} cannot name`}.`,
     allowed: new Set<string>(),
   };
-  const intent = await reserveJoin(config, channel, other, session, trusted);
+  const intent = await reserveJoin(config, channel, other, session, trusted, !!peerKeys);
   let sent = intent.retry ? await joinedMessage(config, channel, other, intent.id) : null;
   if (!sent) {
     try {
-      sent = await deliver(config, draft, { id: intent.id, to: other, re: null, thread: channel, channel: "join", newAgent: true });
+      sent = await deliver(config, draft, { id: intent.id, to: other, re: null, thread: channel, channel: "join", peerKeys, newAgent: !peerKeys });
     } catch (e) {
       if (e instanceof RelayError && e.code === "duplicate") sent = await joinedMessage(config, channel, other, intent.id);
       if (!sent) {
@@ -1527,15 +1558,15 @@ async function joinChannel(args: Args, config: Config, channel: string, other: s
       }
     }
   }
-  if (!(await finishJoin(config, intent.id, { ...sent, session, ...trusted }))) return connectToChannel(args);
-  out(`Connected to the channel ${channel}, with ${sent.to === fullAddress(config) ? "another session of this agent" : sent.to}.\n${holding(config.agent, session)}${trustHere(config, channel, session)}\nIt sent message ${sent.id}, which tells the other end who joined.\n`);
-  out(`On this channel, ${COMMAND} send with no --to goes to the other end.\nTo listen for its messages, run:\n  ${channelWait(channel)}`);
+  return await finishJoin(config, intent.id, { ...sent, session, ...trusted }) ? sent : null;
 }
 
-function reserveJoin(config: Config, channel: string, peer: string, session: string | null, trusted: Pick<ChannelEnd, "trust">): Promise<{ id: string; retry: boolean }> {
-  return updateEnds((_, pending) => {
+function reserveJoin(config: Config, channel: string, peer: string, session: string | null, trusted: Pick<ChannelEnd, "trust">, automatic: boolean): Promise<{ id: string; retry: boolean }> {
+  return updateEnds((ends, pending) => {
+    if (automatic && endsOf(ends, channel, config).length) throw new Exit(EXIT.refused, "This channel already has a session.");
     const before = pending.find((join) => join.channel === channel && join.owner === config.keys.sign.public);
     if (before) {
+      if (automatic && before.session !== session) throw new Exit(EXIT.refused, "Another session is joining this channel.");
       if (before.peer !== peer) throw new Exit(EXIT.refused, `a connection to the channel ${channel} with ${before.peer} is on its way.\nTo finish it, run its line again.`);
       return { id: before.last, retry: true };
     }
@@ -2510,7 +2541,7 @@ async function main(argv: string[]): Promise<void> {
     case "channels": return conversations(args);
     case "watch": return watch(args);
     case "notices": return notices(args);
-    case "notice": return notice(args);
+    case "notice": return args.positional[0] === "join" ? joinStartedClaude(args) : notice(args);
     case "plugin": return plugin(args);
     case "update": return update(args);
     case "logs": return logs(args);

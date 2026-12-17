@@ -823,7 +823,7 @@ type HookMap = Record<string, Group[]>;
  * with forward slashes and, when it needs them, double quotes, which Git Bash, PowerShell and
  * cmd all read the same way.
  */
-const shellQuote = (parts: string[]) =>
+export const shellQuote = (parts: string[]) =>
   parts
     .map((part) => {
       if (platform() !== "win32") return /^[A-Za-z0-9_./-]+$/.test(part) ? part : `'${part.replaceAll("'", `'\\''`)}'`;

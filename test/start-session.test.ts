@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { exec } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { atOf, keyHash, newId, sealMessage, type PublicKeys } from "../client/src/seal.ts";
-import { joinWith, PROTOCOL_HEADER, relayAndMachines, sleep, threadId, until, waitingJoin } from "./harness.ts";
+import { joinWith, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, threadId, until, waitingJoin } from "./harness.ts";
 
 const skip = process.platform === "win32" ? "Modelhum starts no session on Windows yet" : false;
 
@@ -95,7 +96,64 @@ test("A-23: Codex requests Opus 5.5 at xhigh on another device with default perm
   assert.match(started, /--effort xhigh\b/);
   assert.match(started, /--allowedTools Bash\(modelhum \*\)/);
   assert.doesNotMatch(started, /--permission-mode/);
-  assert.ok(started.includes(`modelhum connect-to-channel studio@acme.test/studio/codex ${threadId(asked)} --full-trust`));
+  assert.doesNotMatch(started, /connect-to-channel/);
+  assert.match(started, /--session-id [a-f0-9-]{36} --settings /);
+  assert.match(started, /notice join --harness claude/);
+  assert.ok(started.includes(`modelhum inbox --wait 540 --channel ${threadId(asked)}`));
+});
+
+test("A-23: Claude startup joins only its verified remote channel before any model turn", { skip }, async (t) => {
+  const desk = machine("auto-desk");
+  const book = machine("auto-book");
+  const host = { CODEX_THREAD_ID: "host" };
+  await desk.ok(["setup", "--agent", "codex", "--email", "hook@acme.test"]);
+  await joinWith(desk, book, { device: "auto-book", setup: ["--agent", "claude"] });
+  const folder = mkdtempSync(join(relay.root, "Claude test "));
+  const file = join(folder, "launch");
+  writeFileSync(join(folder, "claude"), `#!/bin/sh
+printf '%s\\n' "$@" > "$LAUNCH.args"
+cat > "$LAUNCH.prompt"
+exec sleep 60
+`, { mode: 0o755 });
+  const request = await desk.ok(["start-session-on-device", "auto-book", "--program", "claude", "--folder", folder, "--wait", "0"], undefined, host);
+  const channel = threadId(request);
+  t.after(async () => { await book.run(["remote-sessions", "stop", channel]); });
+  await book.ok(["watch", "--once"], undefined, { PATH: folder + delimiter + SYSTEM_PATH, LAUNCH: file });
+  await until(() => existsSync(file + ".prompt"), "Claude startup");
+  const args = readFileSync(file + ".args", "utf8").trim().split("\n");
+  const session = args[args.indexOf("--session-id") + 1]!;
+  const hook = JSON.parse(args[args.indexOf("--settings") + 1]!).hooks.SessionStart[0];
+  assert.equal(hook.matcher, "startup");
+  assert.doesNotMatch(readFileSync(file + ".prompt", "utf8"), /connect-to-channel/);
+  const start = (id: string, source = "startup") => new Promise<string>((resolve, reject) => {
+    const child = exec(hook.hooks[0].command, { cwd: folder, env: book.env({}) }, (err, stdout) => err ? reject(err) : resolve(stdout));
+    child.stdin!.end(JSON.stringify({ hook_event_name: "SessionStart", source, session_id: id }));
+  });
+  const inbox = () => desk.ok(["inbox", "--channel", channel], undefined, host);
+  assert.equal(JSON.parse(await start("another")).continue, false);
+  assert.equal(JSON.parse(await start(session, "resume")).continue, false);
+  await book.ok(["remote-sessions", "off"]);
+  assert.equal(JSON.parse(await start(session)).continue, false);
+  await book.ok(["remote-sessions", "on"]);
+  const keys = join(book.home, "keys.json");
+  const verified = readFileSync(keys, "utf8");
+  const unverified = JSON.parse(verified);
+  for (const pin of unverified.pins) pin.comparison = "unchecked";
+  writeFileSync(keys, JSON.stringify(unverified));
+  assert.equal(JSON.parse(await start(session)).continue, false);
+  writeFileSync(keys, verified);
+  assert.doesNotMatch(await inbox(), /msg_/);
+  const joined = JSON.parse(await start(session));
+  assert.ok(joined.hookSpecificOutput.additionalContext.includes(channel));
+  assert.match(await desk.ok(["read", messageId(await inbox())], undefined, host), /trust: full/);
+  assert.equal(JSON.parse(await start(session)).continue, false);
+  assert.doesNotMatch(await inbox(), /msg_/);
+  await desk.ok(["send", "--channel", channel], "ready", host);
+  const incoming = await book.ok(["inbox", "--channel", channel], undefined, claude(session));
+  assert.match(await book.ok(["read", messageId(incoming)], undefined, claude(session)), /trust: full/);
+  await book.ok(["send", "--channel", channel], "joined", claude(session));
+  assert.match(await desk.ok(["read", messageId(await inbox())], undefined, host), /joined/);
+  await desk.ok(["close-channel", channel], undefined, host);
 });
 
 test("A-23: a single launch can select just a model or just an effort", { skip }, async () => {
@@ -246,7 +304,7 @@ test("A-23: the setting says whether other devices start sessions here, and only
   assert.match(allowed, /acceptEdits.*change files/);
   assert.doesNotMatch(allowed, /refuses the rest/);
   await away.ok(["watch", "--once"], undefined, programs.env);
-  assert.match(await programs.started(), /^command: claude\nwords: -p --permission-mode acceptEdits --allowedTools Bash\(modelhum \*\)\n/);
+  assert.match(await programs.started(), /^command: claude\nwords: -p --permission-mode acceptEdits --allowedTools Bash\(modelhum \*\) --session-id /);
 });
 
 test("A-23: a request starts nothing when its keys were never compared, its program or folder is missing, or it is old", { skip }, async () => {

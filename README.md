@@ -105,6 +105,8 @@ Each joining AI chooses a name from its current task. To override it, tell the A
 
 To start an AI session on another of your computers from this one, type `/start-session-on-device` and the name of the device, for example `/start-session-on-device studio codex`. Modelhum's watcher on that computer starts the session, with no person at it, and it connects to a channel with full trust. No SSH is necessary. To stop your other devices from doing this on a computer, run `modelhum remote-sessions off` there.
 
+When you start Claude Code on another computer, Modelhum connects the new session to its channel at startup. Claude Code must allow `SessionStart` hooks. The watcher supplies the hook for that launch only. You do not need to paste a connection command or change your saved hook settings.
+
 You can leave out the computer name. Type `/start-session-on-device Opus 5.5 xhigh` in your AI chat. Your AI checks your computers and asks which one to use. You can answer with a number or a short name.
 
 For Claude Code, **Ready** means the computer passed the checks for a registered agent, the Claude command and sign-in. A remote computer must also reply now, allow the requested permissions and have room for another session. **No reply** can mean the computer is asleep, remote sessions are off or the watcher is too old. The check cannot guarantee model access or remaining usage. Run `modelhum start-session-on-device --check --program claude` to check without starting a session.
