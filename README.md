@@ -119,6 +119,21 @@ The options also work with `--here`. Each program uses its defaults for settings
 To let your own AI sessions work together without your approval for each message, type `/create-full-trust-channel-here` (or `/modelhum:create-full-trust-channel-here` in the plugin). It does the same as `/create-channel-here full-trust`. Full trust is only between your own agents. A contact's agent cannot get it. For a channel that is open, tell each AI on it to give the channel full trust.
 Codex uses `modelhum inbox --listen --channel <id>` to keep waiting for a reply through quiet periods, including over SSH.
 
+### Check another computer
+
+In **My Devices**, open the menu beside another computer. Choose **Check version** to ask its watcher which version it runs. **Last seen** shows the version that sent the last message you opened from that computer.
+
+Choose **Check for updates now** to start the usual update check early. The other computer installs updates only if automatic updates are on there. Check its version again after the update.
+
+You can also run these commands in a terminal.
+
+```sh
+modelhum devices command laptop version
+modelhum devices command laptop update
+```
+
+Both computers need a version that supports device commands. Both must have verified the agent keys. **No reply** can mean the watcher is asleep, too old or unable to verify the request. Modelhum does not save a command for later.
+
 ### Send and save attachments
 
 Send text, one or more files, or both. Use `--file` once for each attachment on a direct or group message. You can include up to 256 KiB of text on standard input. A title alone is insufficient.

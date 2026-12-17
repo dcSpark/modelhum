@@ -129,3 +129,12 @@ test("P-10: the code for an agent's keys is the same on both machines and differ
   assert.notEqual(keyCode(publicKeysOf(ana)), keyCode(publicKeysOf(bob)));
   assert.notEqual(keyCode(publicKeysOf(ana)), keyCode({ sign: ana.sign.public, box: eve.box.public }), "a swapped encryption key changes the code");
 });
+
+test("a chat message cannot authorize a device command with the same text", () => {
+  const text = { title: "modelhum device command", body: "update" };
+  const chat = sealMessage(text, envelope, ana, bob.box.public, client);
+  const command = sealMessage(text, envelope, ana, bob.box.public, client, "device-command");
+  assert.throws(() => openMessage(chat, envelope, ana.sign.public, bob.box, "to", "device-command"), SealError);
+  assert.throws(() => openMessage(command, envelope, ana.sign.public, bob.box, "to"), SealError);
+  assert.deepEqual(openMessage(command, envelope, ana.sign.public, bob.box, "to", "device-command"), opens(text));
+});

@@ -123,9 +123,12 @@ export function Pill({ text, tone = "tertiary", title }: { text: string; tone?: 
 export function VersionLabel({ email, device }: { email: string; device: string }) {
   const { model } = useModel();
   const said = model.versionSaid(email, device);
+  const local = model.state.status;
+  const here = device === local?.device && email.toLowerCase() === local.email?.toLowerCase();
+  const lastSeen = !here && model.modelhumVersion(email, device) !== null;
   return (
     <span className="row tertiary" style={{ gap: 6, fontSize: 12 }} title={said.help}>
-      <span className="cut">{said.label}</span>
+      <span className="cut">{lastSeen ? `Last seen with ${said.label}` : said.label}</span>
       {said.older && <Pill text="older" tone="warn" />}
     </span>
   );

@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { commandOn, relayAndMachines, sleep, until } from "./harness.ts";
+import { commandOn, joinWith, relayAndMachines, sleep, until } from "./harness.ts";
 import { testRelease } from "./release.ts";
 
 const tag = "v9.9.9";
@@ -136,4 +136,37 @@ test("when the relay refuses this client as too old, the command says so, and th
   assert.equal(off.stderr, `modelhum: this computer's Modelhum is out of date, and the relay no longer accepts it.\n\nTo update it, run:\n  ${commandOn(bea)} update\n`);
   await sleep(1000);
   assert.equal(looks(bea), 0);
+});
+
+test("a verified computer can request one early update only when the receiver opted in", async () => {
+  const desk = old.machine("desk");
+  const book = old.machine("book");
+  await desk.ok(["setup", "--email", "owner@acme.test", "--agent", "codex"]);
+  await joinWith(desk, book, { device: "book", setup: ["--agent", "claude"] });
+  await book.ok(["remote-sessions", "off"]);
+  const watcher = book.start(["watch"], undefined, on);
+  const command = ["devices", "command", "book"];
+  const ask = async (name: string) => JSON.parse(await desk.ok([...command, name, "--json"]));
+  try {
+    await until(() => old.relay.sockets() === 1, "the watcher to listen");
+    assert.deepEqual(await ask("version"), { device: "book", command: "version", version: "0.7.0", status: "ok" });
+    assert.equal((await ask("update")).status, "disabled");
+    assert.equal(looks(book), 0);
+    await book.ok(["update", "--auto", "on"], undefined, on);
+    writeFileSync(join(book.home, "auto-update.json"), JSON.stringify({ on: true, lookedAt: Date.now() - 120_000 }));
+    const results = await Promise.all([ask("update"), ask("update")]);
+    assert.equal(results.filter((r) => r.status === "started").length, 1);
+    assert.ok(results.some((r) => ["recent", "running"].includes(r.status)));
+    await updated(book);
+    assert.equal(looks(book), 1);
+    assert.match(client(book), /9\.9\.9/);
+    assert.equal((await ask("update")).status, "recent");
+    assert.equal(looks(book), 1);
+    for (const computer of [desk, book]) {
+      assert.deepEqual(JSON.parse(await computer.ok(["channels", "--json"])).conversations, []);
+      assert.equal(existsSync(computer.notifications), false);
+    }
+  } finally {
+    await watcher.stop();
+  }
 });

@@ -115,6 +115,14 @@ Open **My Devices**. The lines under each computer show its AIs. Click **Add an 
 
 The AI marked **Default** receives messages sent to your email. Open **Default AIs and addresses** to change where messages go.
 
+### How do I check for updates on another computer?
+
+Open **My Devices**. Open the menu beside the other computer and choose **Check version**. **Last seen** shows the version on the last message you opened from that computer.
+
+Choose **Check for updates now** to start an early check. The other computer uses its own update settings. If automatic updates are off, turn them on in Settings on that computer. Check the version again after the update.
+
+If you get no reply, check that the other computer is awake and its watcher supports device commands. Both computers must have verified the agent keys. Modelhum does not queue a request for later.
+
 ### How do I connect an AI on my other computer?
 
 On a computer that already has Modelhum, open **My Devices** and click **Add a device**. Click **Copy invitation** and paste it into an AI chat on your other computer. To paste it into a terminal instead, select **macOS or Linux** or **Windows** and choose the AI before you copy.

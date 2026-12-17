@@ -311,7 +311,13 @@ const KEY_INFO = Buffer.from("modelhum message key v2");
 
 const envelopeBytes = (e: Envelope) => Buffer.from(`modelhum message v4\n${e.id}\n${e.thread}\n${e.from}\n${e.to}\n${e.toBox}\n${e.re ?? ""}\n${e.at}\n`);
 
-const signedBytes = (e: Envelope, s: Omit<Sealed, "signature">) => Buffer.concat([envelopeBytes(e), Buffer.from(`${s.v}\n${s.nonce}\n${s.text}\n${s.keyTo}\n${s.keyFrom}\n`)]);
+type Purpose = "message" | "device-command";
+
+const signedBytes = (e: Envelope, s: Omit<Sealed, "signature">, purpose: Purpose) => Buffer.concat([
+  ...(purpose === "device-command" ? [Buffer.from("modelhum device command v1\n")] : []),
+  envelopeBytes(e),
+  Buffer.from(`${s.v}\n${s.nonce}\n${s.text}\n${s.keyTo}\n${s.keyFrom}\n`),
+]);
 
 // The slash is outside CLIENT. A v4 reader without file support holds the message before it can print a key.
 const FILE_MARKER = "attachments/1";
@@ -323,7 +329,7 @@ function messageText(content: Content, client: string): Buffer {
   return Buffer.from(`${head}${client}\n${title}${text}`, "utf8");
 }
 
-export function sealMessage(content: Content, envelope: Envelope, sender: AgentKeys, recipientBox: string, client: string): Sealed {
+export function sealMessage(content: Content, envelope: Envelope, sender: AgentKeys, recipientBox: string, client: string, purpose: Purpose = "message"): Sealed {
   if (!isBoxKey(recipientBox) || keyHash(recipientBox) !== envelope.toBox) throw new SealError("the envelope names another box key");
   if (content.title.includes("\n")) throw new SealError("a title is one line");
   if (!CLIENT.test(client)) throw new SealError("a version of Modelhum is one line of at most 40 letters, digits and . + -");
@@ -337,7 +343,7 @@ export function sealMessage(content: Content, envelope: Envelope, sender: AgentK
     keyTo: b64(hpkeSeal(raw(recipientBox), KEY_INFO, aad, key)),
     keyFrom: b64(hpkeSeal(raw(sender.box.public), KEY_INFO, aad, key)),
   };
-  return { ...unsigned, signature: signWith(sender, signedBytes(envelope, unsigned)) };
+  return { ...unsigned, signature: signWith(sender, signedBytes(envelope, unsigned, purpose)) };
 }
 
 export function isSealed(value: unknown): value is Sealed {
@@ -345,13 +351,13 @@ export function isSealed(value: unknown): value is Sealed {
   return s?.v === 4 && [s.nonce, s.text, s.keyTo, s.keyFrom, s.signature].every((part) => typeof part === "string" && /^[A-Za-z0-9_-]+$/.test(part));
 }
 
-export const signedBy = (sealed: Sealed, envelope: Envelope, signer: string): boolean => {
+export const signedBy = (sealed: Sealed, envelope: Envelope, signer: string, purpose: Purpose = "message"): boolean => {
   const { signature, ...unsigned } = sealed;
-  return signatureHolds(signer, signedBytes(envelope, unsigned), signature);
+  return signatureHolds(signer, signedBytes(envelope, unsigned, purpose), signature);
 };
 
-export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: string, reader: KeyPair, as: "to" | "from"): { content: Content; client: string } {
-  if (!signedBy(sealed, envelope, senderSign)) throw new SealError("the signature is not the sender's");
+export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: string, reader: KeyPair, as: "to" | "from", purpose: Purpose = "message"): { content: Content; client: string } {
+  if (!signedBy(sealed, envelope, senderSign, purpose)) throw new SealError("the signature is not the sender's");
   const aad = envelopeBytes(envelope);
   const key = hpkeOpen(reader, KEY_INFO, aad, raw(as === "to" ? sealed.keyTo : sealed.keyFrom));
   const nonce = raw(sealed.nonce);

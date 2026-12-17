@@ -118,6 +118,7 @@ import { folderHere } from "./sessions.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 import { checkSessions, stopMonitoring } from "./session-health.ts";
 import { remoteSessionsCommand, startSessionOnDevice } from "./start-session.ts";
+import { deviceCommand } from "./device-commands.ts";
 import { checkSessionDevices } from "./session-check.ts";
 
 interface RoomInboxInfo {
@@ -504,9 +505,10 @@ async function agents(args: Args): Promise<void> {
 }
 
 async function devices(args: Args): Promise<void> {
+  if (args.positional[0] === "command") return deviceCommand(args);
   only(args, []);
   const [action, ...names] = args.positional;
-  const usage = `usage:\n  ${COMMAND} devices rename [<device>] <new name>\n  ${COMMAND} devices remove <device>\nTo list the devices, run:\n  ${COMMAND} status`;
+  const usage = `usage:\n  ${COMMAND} devices rename [<device>] <new name>\n  ${COMMAND} devices command <device> <version|update>\n  ${COMMAND} devices remove <device>\nTo list the devices, run:\n  ${COMMAND} status`;
   const config = await readyAsMachine();
   const me = await whoAmI(config);
   const post = <T>(path: string, body: object) => api<T>(config.relay, "POST", path, { token: config.token, body });
@@ -2355,6 +2357,7 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   ${COMMAND} agents rename <agent> <new name>
   ${COMMAND} agents remove <agent>
   ${COMMAND} devices rename [<device>] <new name>      without <device>: this machine
+  ${COMMAND} devices command <device> <version|update>
   ${COMMAND} devices remove <device>
   ${COMMAND} default <your email>|<device> <agent>
                                      the agent that your email, or a device's address, reaches

@@ -400,7 +400,7 @@ function Devices() {
           </div>
         )}
         <div className="device-map">
-          {devices.map((device) => <DeviceSection key={device.name} device={device} change={setChange} />)}
+          {devices.map((device) => <DeviceSection key={`${state.status?.email}/${device.name}`} device={device} change={setChange} />)}
           <button type="button" className="add-device-tile" onClick={() => model.set({ addingDevice: true })}>
             <Icon name="plus" size={26} />
             Add a device
@@ -514,6 +514,18 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
   const [adding, setAdding] = useState(false);
   const email = state.status?.email ?? state.email ?? "";
   const version = model.versionSaid(email, device.name);
+  const [pending, setPending] = useState(false);
+  const [reply, setReply] = useState<{ ok: boolean; text: string } | null>(null);
+  async function request(command: "version" | "update") {
+    setPending(true);
+    try {
+      setReply(await model.deviceCommand(device.name, command));
+    } catch {
+      setReply({ ok: false, text: "Could not contact this computer." });
+    } finally {
+      setPending(false);
+    }
+  }
   return (
     <section className="device-tree" aria-label={device.name}>
       <div className="row device-root">
@@ -527,12 +539,25 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
         <button className="link" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? "Hide details" : "Details"}</button>
         {model.hasAgentHere && (
           <Menu items={[
+            ...(!device.thisComputer ? [
+              { title: "Check version", run: pending ? undefined : () => void request("version") },
+              { title: "Check for updates now", run: pending ? undefined : () => void request("update") },
+            ] : []),
             { title: "Rename…", run: () => change({ kind: "renameDevice", device: device.name }) },
             ...(!device.thisComputer ? [{ title: "Remove…", danger: true, run: () => change({ kind: "removeDevice", device: device.name }) }] : []),
           ]} />
         )}
       </div>
-      {(details || version.older) && <div className="device-version"><VersionLabel email={email} device={device.name} /></div>}
+      {(details || version.older) && !reply?.ok && (
+        <div className="device-version">
+          <VersionLabel email={email} device={device.name} />
+        </div>
+      )}
+      {(pending || reply) && (
+        <div className="device-version small secondary" role="status">
+          {pending ? <span className="row"><Spinner /> Waiting for a reply…</span> : reply?.text}
+        </div>
+      )}
       <ul className="device-branches">
         {device.agents.map((agent) => (
           <li key={agent.address}>
