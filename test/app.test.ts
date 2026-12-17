@@ -900,6 +900,22 @@ test("the account dialog keeps both choices visible and shows a failed switch ab
   }
 });
 
+test("a hidden Mac window completes its action after a slow client reply", { skip: onlyTheApp || process.platform !== "darwin" }, async () => {
+  const slow = machine("slow-reply");
+  mkdirSync(slow.home, { recursive: true });
+  const script = join(slow.home, "slow-client.sh");
+  writeFileSync(script, `if [ ! -e "$MODELHUM_HOME/delayed" ]; then
+  sleep 12
+  touch "$MODELHUM_HOME/delayed"
+fi
+exec "$@"
+`);
+  const answer = await run(slow, "", ["--do", "show"], { MODELHUM_BIN: ["/bin/sh", script, BIN, ...BIN_ARGS].join("\n") });
+  assert.equal(answer.code, 0, answer.err);
+  assert.ok(existsSync(join(slow.home, "delayed")));
+  assert.equal(seenIn(answer.out).clientProblem, "");
+});
+
 test("a client whose answer the app cannot read is not taken for a missing client", { skip }, async () => {
   const odd = machine("odd");
   mkdirSync(odd.home, { recursive: true });

@@ -517,6 +517,11 @@ fn main() {
             #[cfg(target_os = "macos")]
             {
                 window = window.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+                // WebKit can suspend a hidden view before a client reply. A --do window never becomes visible to resume it.
+                // https://developer.apple.com/documentation/webkit/wkpreferences/inactiveschedulingpolicy
+                if mode == "do" {
+                    window = window.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+                }
             }
             window.build()?;
             if mode != "do" {
