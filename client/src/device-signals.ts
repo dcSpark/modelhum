@@ -1,9 +1,9 @@
 import { COMMAND } from "./flavor.ts";
 import { openSocket } from "./inbox.ts";
-import { currentPins, envelopeOf } from "./keys.ts";
+import { currentPins, envelopeOf, keysAt } from "./keys.ts";
 import { AGENT_NAME, api, fullAddress, identity, loadStored, VERSION, type AgentView, type Config } from "./lib.ts";
 import { atOf, isSealed, keyHash, newId, openMessage, sealMessage, signedBy, type Envelope, type PublicKeys } from "./seal.ts";
-import { emailOf, sameKeys } from "./trust.ts";
+import { decideSend, emailOf, sameKeys } from "./trust.ts";
 
 // Keep the Claude availability check compatible with 0.54.0.
 export const CLAUDE_CHECK = { request: `${COMMAND} check Claude`, reply: `${COMMAND} Claude status`, purpose: "message" } as const;
@@ -29,12 +29,16 @@ function open(config: Config, frame: unknown) {
   if (emailOf(envelope.from) !== config.email || envelope.from.split("/")[1] === config.device) return;
   const age = Math.abs(Date.now() - Date.parse(envelope.at));
   if (!Number.isFinite(age) || age > FRESH_MS) return;
-  const pin = currentPins().find((p) => p.address === envelope.from && p.email === config.email && p.comparison === "matched");
-  if (!pin) return;
-  const protocol = signedBy(signal.sealed, envelope, pin.keys.sign, DEVICE_COMMAND.purpose) ? DEVICE_COMMAND : CLAUDE_CHECK;
-  const { content, client } = openMessage(signal.sealed, envelope, pin.keys.sign, config.keys.box, "to", protocol.purpose);
-  if (content.title !== (envelope.re ? protocol.reply : protocol.request) || !content.body || content.attachments) return;
-  return { envelope, protocol, client, body: content.body.trimEnd(), peer: { address: envelope.from, keys: pin.keys } };
+  const pins = currentPins().filter((p) => p.email === config.email && p.comparison === "matched" && p.address?.split("/")[1] !== config.device);
+  // A rename changes the signed address, but not the verified keys.
+  pins.sort((a, b) => Number(b.address === envelope.from) - Number(a.address === envelope.from));
+  for (const pin of pins) {
+    const protocol = signedBy(signal.sealed, envelope, pin.keys.sign, DEVICE_COMMAND.purpose) ? DEVICE_COMMAND : CLAUDE_CHECK;
+    if (protocol === CLAUDE_CHECK && !signedBy(signal.sealed, envelope, pin.keys.sign)) continue;
+    const { content, client } = openMessage(signal.sealed, envelope, pin.keys.sign, config.keys.box, "to", protocol.purpose);
+    if (content.title !== (envelope.re ? protocol.reply : protocol.request) || !content.body || content.attachments) return;
+    return { envelope, protocol, client, body: content.body.trimEnd(), peer: { address: envelope.from, keys: pin.keys } };
+  }
 }
 
 function envelopeTo(config: Config, peer: Peer, request?: Envelope): Envelope {
@@ -64,7 +68,8 @@ export function responder(agent: string, token: string, handle: (config: Config,
   return (frame: unknown) => void answer(frame).catch(() => {});
 }
 
-export function otherDevices(email: string, here: string, agents: AgentView[]): Map<string, Peer | null> {
+export async function otherDevices(config: Config, agents: AgentView[], deadline: number) {
+  const { email, device: here } = config;
   const devices = new Map<string, Peer | null>();
   const pins = currentPins();
   for (const agent of agents) {
@@ -74,6 +79,18 @@ export function otherDevices(email: string, here: string, agents: AgentView[]): 
     const pin = pins.find((p) => p.email === email && p.address === agent.address && p.comparison === "matched");
     if (pin) devices.set(agent.device, { address: agent.address, keys: pin.keys });
   }
+  const missing = agents.filter((agent) => !agent.old && devices.get(agent.device) === null && agent.address === fullAddress({ ...agent, email }));
+  if (!missing.length || !pins.some((p) => p.email === email && p.comparison === "matched" && p.address?.split("/")[1] !== here)) return devices;
+  await Promise.all(missing.map(async ({ device, address, agent }) => {
+    try {
+      const answer = await keysAt(config, address, Math.max(1, deadline - Date.now()));
+      const decision = decideSend(pins, address, answer, { newAgent: false });
+      if (decision.do !== "send" || !pins.some((p) => p.email === email && p.comparison === "matched" && sameKeys(p.keys, decision.keys))) return;
+      if (!devices.get(device) || agent === "claude") devices.set(device, { address, keys: decision.keys });
+    } catch {
+      // An unavailable key lookup cannot establish a verified route.
+    }
+  }));
   return devices;
 }
 

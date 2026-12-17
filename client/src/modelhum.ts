@@ -1500,11 +1500,19 @@ const fullTrustOffer = (line: string): string =>
 
 async function joinLaunch(program: string, session: string) {
   const config = await ready();
-  const target = launchChannel(config, program, session);
-  if (!target) throw new Exit(EXIT.refused, "No verified launch matches this session.");
-  const sent = await sendJoin(config, target.channel, target.from, session, { trust: "full" }, target.keys);
-  if (!sent) throw new Exit(EXIT.refused, "The channel already has a session.");
-  return target.channel;
+  for (let attempt = 0; ; attempt++) {
+    const target = launchChannel(config, program, session);
+    if (!target) throw new Exit(EXIT.refused, "No verified launch matches this session.");
+    try {
+      const sent = await sendJoin(config, target.channel, target.from, session, { trust: "full" }, target.keys);
+      if (!sent) throw new Exit(EXIT.refused, "The channel already has a session.");
+      return target.channel;
+    } catch (error) {
+      const transient = error instanceof Exit && error.code === EXIT.network || error instanceof RelayError && error.status >= 500;
+      if (!transient || attempt > 0) throw error;
+      // The relay may already have accepted the join. sendJoin checks the pending ID before resending.
+    }
+  }
 }
 
 async function joinStartedSession(args: Args): Promise<void> {

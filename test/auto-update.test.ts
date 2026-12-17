@@ -170,3 +170,27 @@ test("a verified computer can request one early update only when the receiver op
     await watcher.stop();
   }
 });
+
+test("an updater that could not start waits before trying again", async () => {
+  const desk = old.machine("retry-delay");
+  await desk.ok(["update", "--auto", "on"], undefined, on);
+  const stub = join(desk.home, "missing-client.cjs");
+  writeFileSync(stub, `
+    const cp = require("node:child_process");
+    const original = cp.spawn;
+    cp.spawn = (program, args, options) => {
+      if (args.includes("--background")) {
+        require("node:fs").appendFileSync(process.env.TRACE, "attempt\\n");
+        return original(process.env.MISSING, args, options);
+      }
+      return original(program, args, options);
+    };
+    require("node:module").syncBuiltinESMExports();
+  `);
+  const trace = join(desk.home, "attempts");
+  const env = { ...on, NODE_OPTIONS: "--require=" + stub, TRACE: trace, MISSING: join(desk.home, "missing") };
+  await desk.ok(["notice", "hook"], hook(), env);
+  await desk.ok(["notice", "hook"], hook(), env);
+  assert.equal(read(trace), "attempt\n");
+  assert.equal(JSON.parse(read(join(desk.home, "auto-update.json"))).running, null);
+});

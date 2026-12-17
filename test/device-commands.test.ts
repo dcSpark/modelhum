@@ -38,3 +38,28 @@ test("the app can find a verified agent, and never infers a reply from registrat
     await watcher.stop();
   }
 });
+
+test("a verified route follows renames of both computers without accepting new keys", { skip: !!process.env.MODELHUM_TEST_RELAY }, async () => {
+  const desk = machine("rename-desk");
+  const book = machine("rename-book");
+  await desk.ok(["setup", "--email", "renamed@acme.test", "--agent", "codex"]);
+  await joinWith(desk, book, { device: "rename-book", setup: ["--agent", "claude"] });
+  await desk.ok(["devices", "rename", "new-desk"]);
+  await book.ok(["devices", "rename", "new-book"]);
+  const watcher = book.start(["watch"]);
+  try {
+    await until(() => relay.sockets() === 1, "the renamed watcher");
+    const ask = ["devices", "command", "new-book", "version"];
+    assert.match(await desk.ok(ask), /new-book reported Modelhum/);
+    assert.match(await desk.ok(["devices", "command", "new-book", "update"]), /Automatic updates are off/);
+    const check = JSON.parse(await desk.ok(["start-session-on-device", "--check", "--program", "claude", "--json"], undefined, { CODEX_THREAD_ID: "here" }));
+    assert.equal(check.devices.find((d: { device: string }) => d.device === "new-book").online, true);
+    const file = join(desk.home, "keys.json");
+    const keys = JSON.parse(readFileSync(file, "utf8"));
+    for (const pin of keys.pins) pin.comparison = "unchecked";
+    writeFileSync(file, JSON.stringify(keys));
+    assert.match((await desk.run(ask)).stderr, /Compare the agent keys/);
+  } finally {
+    await watcher.stop();
+  }
+});

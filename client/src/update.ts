@@ -262,9 +262,9 @@ export async function requestUpdate(why: "due" | "refused" | "requested") {
       if (!state.on) return "disabled";
       if (updating(state)) return "running";
       if (!due(state)) return "recent";
+      state.lookedAt = Date.now();
       state.running = startInBackground();
       if (state.running === null) return "failed";
-      state.lookedAt = Date.now();
       return "started";
     });
   } catch (e) {

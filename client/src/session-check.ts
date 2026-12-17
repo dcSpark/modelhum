@@ -31,7 +31,7 @@ export async function checkSessionDevices(args: Args): Promise<void> {
   const here: Device = { device: me.device, here: true, online: true, status: "unknown" };
   const devices = [here];
   const targets: (Target & { device: Device })[] = [];
-  for (const [name, peer] of otherDevices(config.email, me.device, me.agents)) {
+  for (const [name, peer] of await otherDevices(config, me.agents, deadline)) {
     const device: Device = { device: name, here: false, online: null, status: peer ? "unknown" : "verify" };
     devices.push(device);
     if (peer) targets.push({ device, peer });

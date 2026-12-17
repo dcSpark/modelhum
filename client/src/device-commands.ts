@@ -75,10 +75,10 @@ export async function deviceCommand(args: Args): Promise<void> {
   const first = senders[0];
   if (!first) throw new Exit(EXIT.refused, NOT_SET_UP);
   const me = await whoAmI(first);
-  const peer = otherDevices(first.email, first.device, me.agents).get(device);
+  const deadline = Date.now() + wait * 1000;
+  const peer = (await otherDevices(first, me.agents.filter((agent) => agent.device === device), deadline)).get(device);
   if (peer === undefined) throw new Exit(EXIT.refused, `This account has no device named ${device}.`);
   if (!peer) throw new Exit(EXIT.refused, `Compare the agent keys on both computers before you send a command to ${device}.`);
-  const deadline = Date.now() + wait * 1000;
   let sender = first;
   let result: Awaited<ReturnType<typeof invoke>>;
   if (senders.length > 1) {

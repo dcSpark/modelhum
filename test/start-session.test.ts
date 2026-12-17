@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { exec } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { atOf, keyHash, newId, sealMessage, type PublicKeys } from "../client/src/seal.ts";
@@ -196,6 +196,7 @@ exec sleep 60
     assert.match(log, options);
     assert.doesNotMatch(log, /connect-to-channel|always-approve|--yolo|--oneshot|--disable-approval|danger-full-access/);
     assert.ok(log.includes(`inbox --wait 540 --channel ${channel}`));
+    assert.ok(log.includes("read <message-id> --save-trusted"));
     const [joined] = JSON.parse(readFileSync(trace + ".channels", "utf8"));
     assert.equal(joined.channel, channel);
     assert.equal(joined.role, "joined");
@@ -665,3 +666,89 @@ for (const scenario of ["cancel", "claimed", "running", "hourly"] as const) {
     }
   });
 }
+
+test("A-23: a renamed opener can still start a session with its verified keys", { skip }, async (t) => {
+  const { home, away } = await twoMachines("rename");
+  await home.ok(["devices", "rename", "new-name"]);
+  const bin = mkdtempSync(join(relay.root, "rename-"));
+  writeFileSync(join(bin, "codex"), "#!/bin/sh\nexec sleep 60\n", { mode: 0o755 });
+  const launch = await askAndAnswer(home, away, ["rename-away", "--program", "codex"], { PATH: bin + delimiter + SYSTEM_PATH });
+  const channel = threadId(launch.stdout);
+  t.after(async () => { await away.run(["remote-sessions", "stop", channel]); });
+  assert.equal(launch.code, 0, launch.stderr);
+  assert.match(launch.stdout, /channel on rename-away connected/);
+  const [end] = JSON.parse(readFileSync(join(away.home, "channels.json"), "utf8"));
+  assert.equal(end.peer, "rename@acme.test/new-name/claude");
+  assert.equal(end.trust, "full");
+});
+
+test("A-23: the watcher reports an exit before the startup hook joins", { skip }, async () => {
+  const { home, away } = await twoMachines("early-exit");
+  const programs = standIns(away);
+  const result = await askAndAnswer(home, away, ["early-exit-away", "--program", "claude"], programs.env);
+  assert.equal(result.code, 3, result.stdout);
+  assert.match(result.stderr, /Modelhum session alert for Claude Code/);
+  assert.doesNotMatch(result.stdout, /did not answer|connected\./);
+  const alert = messageId(result.stderr);
+  assert.match(await home.ok(["read", alert], undefined, claude("asks")), /Claude Code could not join the channel/);
+  await away.ok(["watch", "--once"], undefined, programs.env);
+  assert.doesNotMatch(await home.ok(["inbox"], undefined, claude("asks")), /msg_/);
+});
+
+test("A-23: a lost join receipt is reconciled without launching or posting twice", { skip: skip || !!process.env.MODELHUM_TEST_RELAY }, async (t) => {
+  const { home, away } = await twoMachines("receipt");
+  const bin = mkdtempSync(join(relay.root, "receipt-"));
+  const trace = join(bin, "trace");
+  writeFileSync(join(bin, "codex"), '#!/bin/sh\necho started >> "$TRACE"\nexec sleep 60\n', { mode: 0o755 });
+  const host = claude("asks");
+  const asked = await home.ok(["start-session-on-device", "receipt-away", "--program", "codex", "--wait", "0"], undefined, host);
+  const channel = threadId(asked);
+  t.after(async () => { await away.run(["remote-sessions", "stop", channel]); });
+  let posts = 0;
+  let dropped = false;
+  const drop = (request: IncomingMessage, response: ServerResponse) => {
+    if (request.method !== "POST" || request.url !== "/v1/messages" || ++posts !== 1) return;
+    response.end = new Proxy(response.end, {
+      apply(end, self, args) {
+        if (response.statusCode !== 201) return Reflect.apply(end, self, args);
+        dropped = true;
+        response.destroy();
+        return response;
+      },
+    });
+  };
+  server.prependListener("request", drop);
+  try {
+    await away.ok(["watch", "--once"], undefined, { PATH: bin + delimiter + SYSTEM_PATH, TRACE: trace });
+    await until(() => existsSync(trace), "the program after the lost join receipt");
+    assert.equal(dropped, true);
+    assert.equal(posts, 1);
+    assert.equal(readFileSync(trace, "utf8"), "started\n");
+    const [end] = JSON.parse(readFileSync(join(away.home, "channels.json"), "utf8"));
+    assert.equal(end.role, "joined");
+    assert.equal(end.connectionId, messageId(await home.ok(["inbox", "--channel", channel], undefined, host)));
+  } finally {
+    server.off("request", drop);
+  }
+});
+
+test("A-23: when a join cannot reach the relay the watcher reports it and the program never runs", { skip: skip || !!process.env.MODELHUM_BIN || !!process.env.MODELHUM_TEST_RELAY }, async () => {
+  const { home, away } = await twoMachines("failed-join");
+  const programs = standIns(away);
+  const stub = join(away.userHome, "fail-post.cjs");
+  writeFileSync(stub, `
+    if (process.argv.includes("notice") && process.argv.includes("join")) {
+      const send = globalThis.fetch;
+      globalThis.fetch = (url, options) => {
+        if (options.method === "POST" && url.endsWith("/v1/messages")) throw new Error("unavailable");
+        return send(url, options);
+      };
+    }
+  `);
+  const result = await askAndAnswer(home, away, ["failed-join-away", "--program", "codex"], {
+    ...programs.env, NODE_OPTIONS: "--require=" + stub,
+  });
+  assert.equal(result.code, 3, result.stdout);
+  assert.match(result.stderr, /Modelhum session alert for Codex/);
+  assert.equal(existsSync(programs.log), false);
+});
