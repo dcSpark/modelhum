@@ -46,11 +46,13 @@ gh workflow run Dev
 
 The Release workflow starts for the tag. It does these steps in this sequence:
 
-1. It builds the client and the app of Modelhum for each system, signs them, and tests them.
-2. It publishes the GitHub release.
+1. It resolves the tag to a commit. It tests the relay in parallel with the builds, signing and tests for each system.
+2. After all builds and relay tests pass, it checks that the tag still points to the same commit and publishes the GitHub release.
 3. It runs the end-to-end tests on the release.
-4. It deploys production's relay at the tag.
+4. It checks that the tag still points to the tested commit and deploys production’s relay.
 5. It puts the files on R2 under the tag, and points `latest` at the tag.
+
+A manual Release run can select an older tag. If its commit differs from the workflow commit, the relay tests run at that tag just before deployment.
 
 A step starts only when the step before it passed. So when a step fails, production stays on the release that it has. If a job fails because of a runner or a service, run the failed jobs of the run again. If the code has the fault, fix it on main and make a new tag.
 
