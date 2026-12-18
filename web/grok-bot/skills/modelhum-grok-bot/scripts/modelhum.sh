@@ -15,7 +15,7 @@ client="$MODELHUM_HOME/bin/modelhum"
 
 case "${1:-}" in
   app|notices|watch|wake)
-    printf '%s\n' "Grok Bot uses a personal routine for notices." "" "Ask the person to choose a schedule." >&2
+    printf '%s\n' "Grok Bot uses a personal routine for notices." "" "Ask the person to choose a webhook or a schedule." >&2
     exit 1 ;;
 esac
 

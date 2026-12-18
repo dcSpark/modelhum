@@ -182,6 +182,9 @@ test("each Grok Bot package uses its own installer, client, keys and skill", { s
     assert.ok(!existsSync(join(folder, "mcp.json")));
     assert.deepEqual(readFileSync(join(folder, "assets/icon.png")), readFileSync(join(REPO, "app", "src-tauri", icons, "icon.png")));
     const instructions = readFileSync(join(skill, "SKILL.md"), "utf8");
+    for (const doc of [instructions, readFileSync(join(folder, "README.md"), "utf8")]) {
+      assert.ok(doc.includes(`${command} --as <sender-agent> wake grok <channel-id> <full-bot-address>`));
+    }
     for (const line of ["name: " + name + "\n", "/workspace/grok-bot/" + home + "/SKILL.md", "echo '{}' | sh /workspace/grok-bot/" + home + "/bin/grok-bot.sh notice hook"]) assert.ok(instructions.includes(line), line);
     const start = readFileSync(script, "utf8");
     for (const line of [installFrom + "/install.sh ", 'MODELHUM_HOME="/workspace/grok-bot/' + home, "/bin/" + command + '"']) assert.ok(start.includes(line), line);
@@ -272,9 +275,34 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   const seed = /--join (\S+)/.exec(opened)![1]!;
   const joinGroup = await call(["connect-to-channel", email + "/studio/claude", group, "--join", seed]);
   assert.equal(joinGroup.code, 0, joinGroup.stderr);
-  await mac.ok(["send", "--channel", group, "--fyi"], "quiet", claude);
+  const log = join(mac.userHome, "routine.log");
+  const sender = { ...claude, MODELHUM_WAKE_LOG: log };
+  const configure = ["wake", "grok", group, address];
+  const url = "https://api2.cursor.sh/automations/webhook/12345678-aaaa-4abc-8abc-aaaaaaaaaaaa";
+  const key = "example-bot-key-for-a-test";
+  const input = `${url}\n${key}\n`;
+  for (const [args, data] of [
+    [["wake", "grok", channel, address], input],
+    [["wake", "grok", group, email + "/studio/claude"], input],
+    [["wake", "grok", group, email + "/another/grok"], input],
+    [configure, input.replace("api2.cursor.sh", "api2.cursor.sh.example.com")],
+    [configure, input.replace("https:", "http:")],
+    [configure, input.replace(key, "wrong key")],
+  ] as const) {
+    const result = await mac.run([...args], data, sender);
+    assert.notEqual(result.code, 0);
+    for (const part of [url, key]) assert.ok(!(result.stdout + result.stderr).includes(part));
+  }
+  const saved = await mac.ok(configure, input, sender);
+  for (const part of [url, key]) assert.ok(!saved.includes(part));
+  assert.equal(statSync(join(mac.home, "wake.json")).mode & 0o077, 0);
+  await mac.ok(["send", "--channel", group, "--fyi"], "quiet", sender);
+  assert.ok(!existsSync(log));
   assert.equal(await tick(), "", "FYI messages stay quiet");
-  const mention = await mac.ok(["send", "--channel", group, "--mention", "grok"], "group text", claude);
+  const mention = await mac.ok(["send", "--channel", group, "--mention", "grok"], "group text", sender);
+  assert.match(mention, /Grok Bot accepted/);
+  const calls = () => readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(calls(), [{ url: "https://api2.cursor.sh", body: "{}" }]);
   proxy.lie({ pre: ({ path }) => path === "/v1/channels" ? null : undefined });
   assert.notEqual((await check()).code, 0, "a failed group check cannot report an empty inbox");
   proxy.honest();
@@ -284,6 +312,15 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   assert.equal(await tick(), "");
   const messages = await call(["inbox", "--channel", group]);
   assert.equal(messageId(messages.stdout), messageId(mention));
+  const missed = await mac.ok(["send", "--channel", group, "--mention", "grok"], "late", { ...sender, MODELHUM_WAKE_ANSWER: "503" });
+  assert.match(missed, /failed with status 503/);
+  assert.equal(calls().length, 2);
+  assert.ok((await tick()).includes(group), "a scheduled run can recover the notice after a failed webhook");
+  assert.equal(wrapped((await call(["read", messageId(missed), "--channel", group, "--save-trusted"])).stdout), "late");
+  await mac.ok([...configure, "off"], undefined, sender);
+  assert.ok(!readFileSync(join(mac.home, "wake.json"), "utf8").includes(key));
+  await mac.ok(["send", "--channel", group, "--mention", "grok"], "manual", sender);
+  assert.equal(calls().length, 2);
   assert.deepEqual(readdirSync(join(workspace, "grok-bot")), [".modelhum"]);
   assert.deepEqual(readdirSync(bot.userHome), [".modelhum"]);
 });

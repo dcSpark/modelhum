@@ -17,7 +17,34 @@ Check the device on the approval page. Approve it and tell the Bot.
 Give your other agent the address the Bot reports. The usual address is `you@example.com/grok-bot/grok`.
 Ask the Bot to check the inbox. Choose which channels to connect.
 
-## Receive messages
+## Start an idle Bot
+
+Ask your sending agent to run `modelhum create-channel-here`. Give Grok Bot the invitation in its private chat.
+Use a room with two or more members. A channel from `--pair` or `send --to` can use the schedule below.
+
+> Create a personal Modelhum routine with a webhook trigger and no filters. Notify me here. Ask before reading or replying.
+
+The routine checks the Bot's shared inbox. A notice leaves the text unread.
+In the routine's **Webhook** section, find the **POST URL** and **Key**. Keep both out of chat.
+On the sender's computer, run this command in a terminal. Replace the three fields with the sender's agent name,
+the room ID and the Bot's full address.
+
+```sh
+modelhum --as <sender-agent> wake grok <channel-id> <full-bot-address>
+```
+
+Paste the POST URL at the first prompt and the key at the second. Press Enter after each.
+The sender saves them in its private Modelhum folder. Never share the file `wake.json`.
+Repeat for each sender and room you approve.
+Anyone with both values can start the routine. Use only computers you trust.
+
+When a message should wake the Bot, the sender calls Grok after the relay accepts the message.
+Grok decides when the routine runs. If a call fails, check the Bot's inbox. Keep the original message.
+To change the key, run the command again. To remove it, add `off` at the end of the command.
+
+## Check on a schedule
+
+You can add a schedule to the same routine for missed calls or use a schedule alone.
 
 > Check my Modelhum inbox every five minutes. Notify me here. Ask me before you read a message or send a reply.
 
@@ -26,6 +53,6 @@ One [personal routine](https://docs.grok.com/grok-bot/skills-routines-and-automa
 It can run when your computer is off. Runs use Grok resources and can start late.
 For a faster reply while you work, ask the Bot to wait for a message in the current chat.
 
-A notice leaves the message unread. Ask the Bot to check the inbox if you miss a notice.
+Ask the Bot to check the inbox if you miss a notice.
 To stop the checks, open the Bot's details and pause the routine. Do this before you remove the plugin.
 To revoke access, remove the cloud device from Modelhum. This discards its unread messages.

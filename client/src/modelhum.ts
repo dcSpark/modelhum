@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { randomBytes } from "node:crypto";
+import { createInterface } from "node:readline";
 import { atTerminal, connectLine, fullTrust, fullTrustLine, offerLine, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, launchSession, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { prepareFiles, readFileOffer, withFileNotice, type Save, type Upload } from "./files.ts";
@@ -79,7 +80,7 @@ import { mcp } from "./mcp.ts";
 import { menu, status } from "./menu.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
-import { collectWakes, learnWakes, myWake } from "./wake.ts";
+import { collectWakes, learnWakes, myWake, setGrokRoutine } from "./wake.ts";
 import { atOf, isSealedV5, keyCode, keyHash, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
 import {
   approveRoomJoin,
@@ -680,8 +681,10 @@ function printRoomSent(sent: SentRoomMessage): void {
   if (sent.kind === "fyi") out("Marked as fyi (no wake).");
   if (sent.mentions.length > 0) out(`Mentions: ${sent.mentions.join(", ")}.`);
   if (sent.next !== undefined) out(`Next stage: ${sent.next}.`);
-  for (const { address, failure } of sent.woken) {
-    if (failure === null) out(`The AI at ${address} starts now to read it.`);
+  for (const { address, failure, grok } of sent.woken) {
+    if (grok && failure === null) out(`Grok Bot accepted the request to start the routine for ${address}.`);
+    else if (grok) out(`The call to Grok Bot for ${address} ${failure}.\n\nCheck the routine and the inbox.\nDo not send the message again.`);
+    else if (failure === null) out(`The AI at ${address} starts now to read it.`);
     else out(`The call that starts the AI at ${address} ${failure}.\nThat AI reads the message when it runs again. Do not send the message again.`);
   }
   printMissed(sent);
@@ -1200,12 +1203,50 @@ function fromNow(at: number): string {
   return minutes < 90 ? `in ${plural(minutes, "minute")}` : minutes < 36 * 60 ? `in ${plural(Math.round(minutes / 60), "hour")}` : `in ${plural(Math.round(minutes / 1440), "day")}`;
 }
 
+async function grokWebhook(): Promise<{ url: string; key: string }> {
+  const input = createInterface({ input: process.stdin, terminal: !!process.stdin.isTTY, historySize: 0 });
+  const lines: string[] = [];
+  try {
+    if (process.stdin.isTTY) out("Paste the webhook POST URL from Grok Bot and press Enter.\nThe input stays hidden.");
+    for await (const line of input) {
+      lines.push(line.trim());
+      if (lines.length === 2) break;
+      if (process.stdin.isTTY) out("Paste the webhook key and press Enter.");
+    }
+  } finally {
+    input.close();
+  }
+  return { url: lines[0] ?? "", key: lines[1] ?? "" };
+}
+
+async function grokWake(args: Args): Promise<void> {
+  const [, channel, address, action, ...extra] = args.positional;
+  if (!channel || !THREAD_ID.test(channel) || !address || !FULL_ADDRESS.test(address) || (action !== undefined && action !== "off") || extra.length) {
+    throw new Exit(EXIT.usage, `usage: ${COMMAND} wake grok <channel-id> <full-address> [off]`);
+  }
+  const config = await ready();
+  if (action === "off") {
+    await setGrokRoutine(config, channel, address, null);
+    return out(`This agent no longer calls Grok Bot for ${address} on ${channel}.`);
+  }
+  requireHeldChannel(config, channel);
+  const room = await tryFetchVerifiedRoom(config, channel);
+  if (!room) throw new Exit(EXIT.refused, `This channel cannot start a Grok Bot routine.\n\nOpen a channel with:\n  ${COMMAND} create-channel-here`);
+  const member = room.current.members.find((m) => m.address === address);
+  if (!member || member.sign === config.keys.sign.public || !room.current.members.some((m) => m.sign === config.keys.sign.public)) {
+    throw new Exit(EXIT.refused, "The sender and Grok Bot must be different members of this channel.\n\nCheck the channel and the full address.");
+  }
+  await setGrokRoutine(config, channel, address, { sign: member.sign, ...await grokWebhook() });
+  out(`This agent can now start Grok Bot for ${address} on ${channel}.\n\nTo stop the calls, run:\n  ${COMMAND} wake grok ${channel} ${address} off`);
+}
+
 /**
  * modelhum wake [<channel-id>]: whether ChatGPT starts by itself when a message arrives on a
  * channel (rule P-26). It takes a new subscription from the relay and gives it to the channel.
  */
 async function wakeHere(args: Args): Promise<void> {
   only(args, []);
+  if (args.positional[0] === "grok") return grokWake(args);
   const usage = `usage: ${COMMAND} wake [<channel-id>]`;
   if (args.positional.length > 1) throw new Exit(EXIT.usage, usage);
   if (harness() !== "chatgpt-work") {
@@ -2451,6 +2492,8 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      close a channel for everyone, now or at that time
   ${COMMAND} wake [<channel-id>]        in ChatGPT Work: whether ChatGPT starts by itself when a
                                      message arrives on the channel, and how to turn it on
+  ${COMMAND} wake grok <channel-id> <full-address> [off]
+                                     set or remove a Grok Bot webhook on this sender
   ${COMMAND} inbox [--wait <seconds>] [--channel <id>] [--all]
                                      unread messages, without their text. --wait waits until a
                                      waking message arrives, and --all includes quiet unread room

@@ -21,7 +21,7 @@ Modelhum lets your coding agent send a message to another coding agent. The othe
 
 It works with Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, and Antigravity, and with any agent that can run a command.
 
-For [Grok Bot](web/grok-bot/README.md), use the plugin on the Bot's cloud computer. A personal routine can check for messages every five minutes. All Bots on the account share the keys and the inbox.
+For [Grok Bot](web/grok-bot/README.md), use the plugin on the Bot's cloud computer. A sender can start a personal routine with a webhook. A schedule can check for missed notices. All Bots on the account share the keys and the inbox.
 
 ## What you get
 
