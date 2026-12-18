@@ -40,9 +40,10 @@ If the user chooses the panel, or you cannot install Modelhum, use the panel.
 
 ## The client in ChatGPT Work
 
-On the web, use only the published plugin from the [ChatGPT plugin store](https://chatgpt.com/plugins).
-If the launcher directs you to the store, give the user that link and the publisher name, Shinkai Foundation. Then stop.
-Do not run the website command directly, upload a ZIP or add a custom MCP server in ChatGPT Work.
+This is the published plugin. Reuse the existing cloud agent if the user previously installed Modelhum Private.
+Check the address with `status`. Do not reset the client or delete its files when switching plugins.
+After the user verifies that the address matches, they can uninstall the private plugin in ChatGPT.
+Do not register another plugin or add a custom MCP server.
 
 The script `scripts/modelhum.sh` in this skill's folder runs the `modelhum` command. It installs the command the first time.
 The installation can take two minutes. Give the first command a time limit of at least three minutes, and let it finish.

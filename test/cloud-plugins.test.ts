@@ -20,20 +20,19 @@ const CODE = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/;
 
 const INSTALLER = `file://${join(REPO, "install.sh")}`;
 
-function packaged(folder: string, file: string, build: "--submission" | "--release" = "--submission"): string {
-  const archive = join(folder, build === "--submission" ? "modelhum-web-submission.zip" : "modelhum-web.zip");
-  if (!existsSync(archive)) execFileSync("sh", [join(REPO, "client", "build-web-plugin.sh"), build, folder, "1.0.0"], { env: { ...process.env, MODELHUM_FLAVOR: "production" } });
+function packaged(folder: string, file: string): string {
+  const archive = join(folder, "modelhum-web-submission.zip");
+  if (!existsSync(archive)) execFileSync("sh", [join(REPO, "client", "build-web-plugin.sh"), "--submission", folder, "1.0.0"], { env: { ...process.env, MODELHUM_FLAVOR: "production" } });
   return execFileSync("unzip", ["-p", archive, "skills/modelhum-web/" + file], { encoding: "utf8" });
 }
 
 function scriptFor(workspace: string, installer = INSTALLER): string {
   const folder = mkdtempSync(join(root, "plugin-"));
+  const text = packaged(folder, "scripts/modelhum.sh");
+  assert.match(text, /=\/workspace\/\.modelhum /);
+  assert.match(text, / https:\/\/modelhum\.com\/install\.sh /);
   const script = join(folder, "modelhum.sh");
-  writeFileSync(script, packaged(folder, "scripts/modelhum.sh").replaceAll("/workspace", workspace));
-  const work = packaged(folder, "scripts/work.sh");
-  assert.match(work, /=\/workspace\/\.modelhum /);
-  assert.match(work, / https:\/\/modelhum\.com\/install\.sh /);
-  writeFileSync(join(folder, "work.sh"), work.replaceAll("/workspace", workspace).replace("https://modelhum.com/install.sh", installer));
+  writeFileSync(script, text.replaceAll("/workspace", workspace).replace("https://modelhum.com/install.sh", installer));
   return script;
 }
 
@@ -83,30 +82,66 @@ function workRelease() {
   return { workspace, script, installer, from: release() };
 }
 
-test("the website prompt and the standalone ZIP both direct Work users to the store", { skip }, async () => {
-  const { workspace, installer, from } = workRelease();
+test("the website prompt sets up one agent for the private and store plugins", { skip }, async () => {
+  const { workspace, installer, script } = workRelease();
+  const folder = mkdtempSync(join(root, "private-"));
+  const archive = join(folder, "modelhum-web.zip");
+  execFileSync("sh", [join(REPO, "client", "build-web-plugin.sh"), archive], { env: { ...process.env, MODELHUM_FLAVOR: "production" } });
+  const from = release(archive);
   const session = join(workspace, "scratch", "2b977cc4fc58");
   mkdirSync(session, { recursive: true });
-  const home = mkdtempSync(join(root, "web-home-"));
-  const env = { PATH: process.env.PATH, HOME: home, MODELHUM_DOWNLOAD_BASE: "file://" + from };
+  const cloud = machine("prompt");
+  const { MODELHUM_HOME: _, ...env } = cloud.env({ MODELHUM_DOWNLOAD_BASE: "file://" + from, MODELHUM_AGENT: "unrelated" });
   const prompt = () => run(["sh", "-c", 'curl -fsSL "$1" | sh', "sh", "file://" + installer], env, "", session);
-  const folder = mkdtempSync(join(root, "standalone-"));
-  const launcher = join(folder, "modelhum.sh");
-  writeFileSync(launcher, packaged(folder, "scripts/modelhum.sh", "--release").replaceAll("/workspace", workspace));
-  for (const result of [await prompt(), await run(["sh", launcher, "status"], env, "", session)]) {
-    assert.equal(result.code, 3, result.stderr);
-    assert.equal(result.stdout, "");
-    assert.ok(result.stderr.includes("https://chatgpt.com/plugins"));
-    assert.match(result.stderr, /Shinkai Foundation/);
-  }
-  assert.deepEqual(readdirSync(workspace), ["scratch"]);
-  assert.deepEqual(readdirSync(home), []);
-  const dir = join(workspace, ".modelhum");
-  mkdirSync(dir);
-  writeFileSync(join(dir, "config.json"), "existing");
-  assert.equal((await prompt()).code, 3);
-  assert.deepEqual(readdirSync(dir), ["config.json"]);
-  assert.equal(readFileSync(join(dir, "config.json"), "utf8"), "existing");
+  const installed = await prompt();
+  assert.equal(installed.code, 0, installed.stderr);
+  const runner = join(workspace, ".modelhum/chatgpt-work/scripts/modelhum.sh");
+  const saved = join(workspace, ".modelhum/chatgpt-work/modelhum-web.zip");
+  assert.deepEqual(readFileSync(saved), readFileSync(archive));
+  const privateScript = join(folder, "modelhum.sh");
+  const privateSource = execFileSync("unzip", ["-p", saved, "skills/modelhum-web-private/scripts/modelhum.sh"], { encoding: "utf8" });
+  assert.equal(readFileSync(runner, "utf8"), privateSource);
+  writeFileSync(privateScript, privateSource.replaceAll("/workspace", workspace));
+  const setup = ["sh", privateScript, "setup", "--agent", "chatgpt", "--wait", "0", "--no-browser"];
+  assert.ok(installed.stdout.includes(["sh", runner, ...setup.slice(2)].join(" ")), installed.stdout);
+  assert.ok(!existsSync(join(workspace, ".modelhum/config.json")));
+  const request = await run(setup, env);
+  assert.match(request.stdout, /To set up ChatGPT Work/);
+  assert.ok(!existsSync(env.MODELHUM_OPEN_FILE), "the user opens the link outside the cloud shell");
+  const email = "work@acme.test";
+  const address = email + "/chatgpt-work/chatgpt";
+  await approve(email, CODE.exec(request.stdout)![1]!);
+  assert.ok((await run(setup, env)).stdout.includes(address));
+  const blocked = await run(["sh", privateScript, "wake"], env);
+  assert.equal(blocked.code, 3);
+  assert.match(blocked.stderr, /no automatic notices/);
+  const again = await prompt();
+  assert.equal(again.code, 0, again.stderr);
+  assert.doesNotMatch(again.stdout, /setup --agent|notices on|watch install/);
+  const next = mkdtempSync(join(root, "next-chat-"));
+  mkdirSync(join(next, ".modelhum/bin"), { recursive: true });
+  writeFileSync(join(next, ".modelhum/bin/modelhum"), "#!/bin/sh\nexit 77\n", { mode: 0o755 });
+  assert.deepEqual(readFileSync(saved), readFileSync(archive), "the ZIP contains no account data after approval");
+  const check = await run(["sh", privateScript, "status"], { ...env, HOME: next });
+  assert.equal(check.code, 0, check.stderr);
+  assert.ok(check.stdout.includes(address), check.stdout);
+
+  const client = join(workspace, ".modelhum/bin/modelhum");
+  const originalClient = statSync(client).ino;
+  rmSync(privateScript);
+  const store = await run(["sh", script, "status"], { ...env, HOME: next }, "", session);
+  assert.equal(store.code, 0, store.stderr);
+  assert.ok(store.stdout.includes(address), store.stdout);
+  assert.doesNotMatch(store.stderr, /Installing/);
+  assert.equal(statSync(client).ino, originalClient);
+  assert.ok(!existsSync(join(workspace, ".modelhum/link.json")));
+
+  const reset = await run(["sh", script, "reset", "--yes", "--json"], env);
+  assert.equal(reset.code, 0, reset.stderr);
+  assert.equal(JSON.parse(reset.stdout).relay, "kept", "the only device needs removal by the person");
+  assert.ok(!existsSync(join(workspace, ".modelhum/config.json")));
+  assert.ok(!existsSync(join(workspace, ".modelhum/keys.json")));
+  assert.equal(statSync(client).ino, originalClient, "reset leaves the CLI in place");
 });
 
 test("ChatGPT Work: the store plugin installs the client in the kept folder, and each chat sends and reads with it", { skip }, async () => {

@@ -118,15 +118,15 @@ test("Dev and production ship separate web archives and open their own inbox", {
     const { app, command, icons } = flavorNamed(flavor);
     const version = flavor === "dev" ? "1.2.0-dev.99" : "1.2.0";
     execFileSync("sh", [script, "--release", folder, version], { env: { ...process.env, MODELHUM_FLAVOR: flavor } });
-    const name = command + "-web";
-    const archive = join(folder, name + ".zip");
+    const name = command + "-web-private";
+    const archive = join(folder, command + "-web.zip");
     const read = (path: string) => execFileSync("unzip", ["-p", archive, path], { encoding: "utf8" });
     const manifest = JSON.parse(read("plugin.json"));
     assert.equal(manifest.name, name);
     assert.equal(manifest.version, version);
     assert.ok(manifest.description.includes(app));
     const listing = manifest.extensions["com.openai"].interface;
-    assert.equal(listing.displayName, app);
+    assert.equal(listing.displayName, app + " Private");
     const image = (path: string) => execFileSync("unzip", ["-p", archive, path.replace("./", "")]);
     assert.ok(image(listing.logo).equals(readFileSync(new URL(`../app/src-tauri/${icons}/128x128@2x.png`, import.meta.url))));
     assert.ok(image(listing.composerIcon).equals(readFileSync(new URL(`../app/src-tauri/${icons}/64x64.png`, import.meta.url))));
@@ -136,19 +136,16 @@ test("Dev and production ship separate web archives and open their own inbox", {
     assert.ok(skill.includes("name: " + name + "\n") && skill.includes(app));
     const starter = read("skills/" + name + "/scripts/modelhum.sh");
     const { home, installFrom } = flavorNamed(flavor);
-    assert.match(skill, /channel\.message/);
-    assert.match(skill, /published plugin from the \[ChatGPT plugin store\]/);
-    assert.doesNotMatch(skill, /Add → Add custom MCP server|https:\/\/[^ ]+\/mcp\b/);
-    assert.doesNotMatch(files, /scripts\/work\.sh/);
-    assert.ok(starter.includes("https://chatgpt.com/plugins"));
-    assert.ok(!starter.includes(installFrom + "/install.sh"));
-    const rules = skill.split("\n").filter((line) => line.startsWith("- You "));
-    const [, first, second, plugin] = /^- You have the skills `([^`]+)` and `([^`]+)` of the `([^`]+)` plugin\./.exec(rules[0]!)!;
-    assert.equal(plugin, command, "the computer's own plugin comes before this one");
-    for (const other of [first!, second!]) assert.ok(existsSync(new URL(`../plugins/modelhum/skills/${other}/SKILL.md`, import.meta.url)), other);
-    assert.match(/^description: (.*)$/m.exec(skill)![1]!, new RegExp(`If you also have the skills of the \`${command}\` plugin, such as \`${first}\`, use them instead\\.$`));
-    for (const line of ["`/workspace/" + home + "/SKILL.md`", "`" + command + " status`", "`~/" + home + "/bin`", "`~/" + home + "/bin/" + command + "`", "`curl -fsSL " + installFrom + "/install.sh | sh`", "`irm " + installFrom + "/install.ps1 | iex`"]) assert.ok(skill.includes(line), line);
-    assert.ok(starter.includes('/' + home + "/bin/" + command + '"') && starter.includes(" installs it from " + installFrom + "."));
+    assert.doesNotMatch(skill, /channel\.message|open_modelhum|custom MCP/);
+    assert.match(skill, /inbox --wait/);
+    assert.ok(skill.includes("`/workspace/" + home + "/SKILL.md`"));
+    assert.ok(starter.includes("MODELHUM_HOME=/workspace/" + home + " "));
+    assert.ok(starter.includes('/bin/' + command + '"'));
+    assert.ok(starter.includes("from " + installFrom + "."));
+    assert.doesNotMatch(starter, /curl|watch install|notices on/);
+    assert.deepEqual(files.trim().split("\n").sort(), [
+      "assets/composer-icon.png", "assets/logo.png", "plugin.json", "skills/" + name + "/SKILL.md", "skills/" + name + "/scripts/modelhum.sh",
+    ]);
     const { api, session, call, access, rpc } = setup(t, { flavor });
     await api("/v1/person", {}, session());
     const [open] = (await (await rpc("tools/list", {})).json()).result.tools;
@@ -159,7 +156,7 @@ test("Dev and production ship separate web archives and open their own inbox", {
   }
 });
 
-test("only the production submission includes the Work client setup, MCP server and review cases", { skip: process.platform === "win32" }, (t) => {
+test("only the production submission includes the MCP server, channel events, panel and review cases", { skip: process.platform === "win32" }, (t) => {
   const folder = mkdtempSync(join(tmpdir(), "modelhum-submission-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const script = fileURLToPath(new URL("../client/build-web-plugin.sh", import.meta.url));
@@ -174,16 +171,29 @@ test("only the production submission includes the Work client setup, MCP server 
   };
   const release = zip("modelhum-web.zip");
   const submission = zip("modelhum-web-submission.zip");
-  const work = "skills/modelhum-web/scripts/work.sh";
-  assert.deepEqual(submission.files, [...release.files, "mcp.json", work].sort());
-  assert.ok(submission.read(work).toString().includes(flavorNamed("production").installFrom + "/install.sh "));
-  for (const file of release.files.filter((name) => name !== "plugin.json")) assert.ok(submission.read(file).equals(release.read(file)), file);
+  assert.deepEqual(submission.files, ["assets/composer-icon.png", "assets/logo.png", "mcp.json", "plugin.json", "skills/modelhum-web/SKILL.md", "skills/modelhum-web/scripts/modelhum.sh"]);
+  const skill = submission.read("skills/modelhum-web/SKILL.md").toString();
+  assert.match(skill, /channel\.message/);
+  assert.match(skill, /open_modelhum/);
+  assert.match(skill, /Reuse the existing cloud agent/);
+  assert.doesNotMatch(skill, /Add → Add custom MCP server/);
+  const rules = skill.split("\n").filter((line) => line.startsWith("- You "));
+  const [, first, second, plugin] = /^- You have the skills `([^`]+)` and `([^`]+)` of the `([^`]+)` plugin\./.exec(rules[0]!)!;
+  assert.equal(plugin, "modelhum", "the computer's own plugin comes before this one");
+  for (const other of [first!, second!]) assert.ok(existsSync(new URL(`../plugins/modelhum/skills/${other}/SKILL.md`, import.meta.url)), other);
+  const { installFrom } = flavorNamed("production");
+  for (const line of ["`~/.modelhum/bin/modelhum`", "`curl -fsSL " + installFrom + "/install.sh | sh`", "`irm " + installFrom + "/install.ps1 | iex`"]) assert.ok(skill.includes(line), line);
   assert.ok(submission.read("mcp.json").equals(readFileSync(new URL("../web/plugin/mcp.json", import.meta.url))));
 
   const released = JSON.parse(release.read("plugin.json").toString());
   const { extensions, ...manifest } = JSON.parse(submission.read("plugin.json").toString());
   const { interface: listing, review, publication, ...rest } = extensions["com.openai"];
-  assert.deepEqual({ ...manifest, extensions: { "com.openai": { interface: listing } } }, released);
+  assert.equal(manifest.name, "modelhum-web");
+  assert.equal(listing.displayName, "Modelhum");
+  assert.notEqual(manifest.name, released.name);
+  assert.equal(manifest.version, released.version);
+  assert.deepEqual(manifest.author, released.author);
+  assert.deepEqual(Object.keys(released.extensions["com.openai"]), ["interface"]);
   assert.deepEqual(rest, {});
   // https://developers.openai.com/plugins/deploy/submission#configure-onboarding-review-and-publication
   const { positive, negative } = review.test_cases;

@@ -11,7 +11,8 @@ Each flavor's relay answers `/download/latest` with the tag that its key on R2 n
 
 Both workflows include a [ChatGPT web plugin](spec/chatgpt-web.md) in the release files and checksums.
 Dev builds `modelhum-dev-web.zip`. Production builds `modelhum-web.zip`.
-These standalone ZIPs do not install a client in ChatGPT Work. Only the [production store package](spec/chatgpt-submission.md#zip) includes the Work setup script and MCP connection.
+The website installer uses these ZIPs for the private ChatGPT Work plugin. Each plugin uses its own release channel.
+Only the [production store package](spec/chatgpt-submission.md#zip) includes the MCP connection for automatic notices and the panel.
 
 Each build also includes the [Grok Bot plugin](spec/grok-bot.md) and its checksum.
 Dev builds `modelhum-dev-grok-bot.zip`. Production builds `modelhum-grok-bot.zip`.
