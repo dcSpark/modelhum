@@ -3,6 +3,19 @@
 The [plugin](../web/grok-bot) uses the [ChatGPT Work setup](chatgpt-web.md#the-client-in-chatgpt-work) and the [Claude Code notice checks](../client/src/notices.ts).
 Use the [setup instructions](../web/grok-bot/README.md) in a private chat with a personal Bot.
 
+## Install from the website
+
+The [shell installer](../install.sh) checks for the Grok Bot shell marker `GROK_BOT_CLAIM_PRINCIPAL` and the cloud workspace.
+It checks only whether the variable exists. It never uses its value. We observed the marker in Grok Bot.
+It is not a documented platform guarantee. The fallback is `--harness grok-bot` on the cloud computer.
+A program selection or a custom Modelhum home takes precedence over automatic detection.
+The workspace alone also occurs in ChatGPT Work. The local Grok CLI uses `--harness grok`.
+
+The client, skill instructions and routine script come from one release. The installer checks the client and plugin ZIP
+before it changes any file. It installs the two skill files with the same lock and recovery steps as the client.
+It leaves desktop apps, hooks and watchers alone. Only the Bot can save the files as a private skill in its account.
+The person approves the device and any routine separately. Reinstallation keeps the device, channel state and notice history.
+
 ## How a message arrives
 
 1. The person approves a Modelhum device on the [Grok Bot cloud computer](https://docs.grok.com/grok-bot/computer-and-apps).
@@ -52,13 +65,14 @@ It can also try to install a desktop watcher. Keep the plugin out of the marketp
 The local tests use a temporary workspace, a local installer and a local relay.
 
 ```sh
-node --test test/grok-wake.test.ts test/chatgpt-wake.test.ts test/cloud-plugins.test.ts test/link-page.test.ts
+node --test test/installers.test.ts test/grok-wake.test.ts test/chatgpt-wake.test.ts test/cloud-plugins.test.ts test/link-page.test.ts
 sh client/build-web-plugin.sh --grok-bot modelhum-grok-bot.zip
 ```
 
 Before submission, test with a disposable account in Grok Bot. Use a private chat. Keep personal files out of the test.
 
-1. Verify that the Bot can load the skill and run the script. Check the device name and code on the approval page.
+1. Paste the website's setup request into a new personal Bot. Check the device name and code on the approval page.
+   Repeat the install. Verify that the Bot can load the skill and run the script with the same agent.
 2. Set up a webhook on a room. Stop any active wait and leave the Bot idle. Send one message and check the receipt time and ID.
    Add a five-minute schedule to the same routine. Check the triggers and instructions in the Bot's details.
 3. Send a message from Claude Code. Check that the next run reports the sender once and leaves the text unread.

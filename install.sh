@@ -30,7 +30,7 @@
 #                           never leaves this computer: the relay gets only its hash, and a proof
 #                           made with it. The approval is signed by the keys that the fingerprint
 #                           names, and this computer takes no other. The line works once.
-#   --harness <program>     the AI program that runs this: claude, codex, grok, muse, openclaw,
+#   --harness <program>     the AI program that runs this: claude, codex, grok, grok-bot, muse, openclaw,
 #                           hermes, or antigravity. Its skill is installed even when its folder is
 #                           not there yet.
 #   --ai-name <name>        with --join, the name of the AI's agent. Without it the agent is named
@@ -55,6 +55,7 @@
 #   ~/.hermes/skills/<skill>     Hermes
 #   ~/.agents/skills/<skill>     Muse, a remote sandbox: only where Muse is, or with --harness muse
 #   ~/.gemini/config/skills/<skill>  Antigravity: its app, its IDE, and its CLI
+#   /workspace/grok-bot/.modelhum   Grok Bot: the client, private skill and routine script
 #
 # The release also has the Modelhum plugins for Claude Code and Codex: the same skills and the hooks
 # that tell a session about new messages, as one piece that each program lists among its plugins.
@@ -145,9 +146,26 @@ if [ -z "$JOIN" ] && { [ -n "$AI_NAME" ] || [ -n "$COMPUTER_NAME" ]; }; then
   exit 1
 fi
 case "$HARNESS" in
-  "" | claude | codex | grok | muse | openclaw | hermes | antigravity) ;;
-  *) echo "modelhum: --harness is one of claude, codex, grok, muse, openclaw, hermes, or antigravity, not $HARNESS" >&2; exit 1 ;;
+  "" | claude | codex | grok | grok-bot | muse | openclaw | hermes | antigravity) ;;
+  *) echo "modelhum: --harness is one of claude, codex, grok, grok-bot, muse, openclaw, hermes, or antigravity, not $HARNESS" >&2; exit 1 ;;
 esac
+
+# ChatGPT Work also has /workspace. Check only the presence of Grok Bot's marker.
+grok_bot=""
+program=${HARNESS:-${MODELHUM_HARNESS:-}}
+if [ -z "$program" ] && [ -z "${MODELHUM_HOME:-}" ] && [ "${GROK_BOT_CLAIM_PRINCIPAL+set}" = set ] && [ -d "/workspace" ]; then
+  program=grok-bot
+fi
+if [ "$program" = grok-bot ]; then
+  if [ ! -d "/workspace" ] || [ -n "$JOIN" ]; then
+    printf '%s\n' "Grok Bot needs its cloud workspace and device approval." "" "Run the install command in a private Bot chat without --join." >&2
+    exit 1
+  fi
+  grok_bot="$FLAVOR_COMMAND-grok-bot"
+  export HOME="/workspace/grok-bot" MODELHUM_HARNESS=grok-bot MODELHUM_NO_APP=1 MODELHUM_PLUGIN_LATER=1
+  export MODELHUM_HOME="$HOME/$FLAVOR_HOME"
+  unset MODELHUM_AGENT XDG_CONFIG_HOME
+fi
 
 REPO="${MODELHUM_REPO:-dcSpark/modelhum}"
 VERSION="${MODELHUM_VERSION:-latest}"
@@ -301,7 +319,20 @@ for name in message-an-agent check-messages manage-contacts $opener create-full-
 done
 
 plugin=""
-if listed "$FLAVOR_COMMAND-plugin.tar.gz"; then
+if [ -n "$grok_bot" ]; then
+  if ! listed "$grok_bot.zip" || ! command -v unzip >/dev/null 2>&1; then
+    printf '%s\n' "Grok Bot needs a release with $grok_bot.zip and the unzip command." "Nothing was installed." >&2
+    exit 1
+  fi
+  fetch "$grok_bot.zip"
+  verify "$grok_bot.zip"
+  if ! unzip -p "$tmp/$grok_bot.zip" "skills/$grok_bot/SKILL.md" > "$tmp/grok-bot.SKILL.md" ||
+     ! unzip -p "$tmp/$grok_bot.zip" "skills/$grok_bot/scripts/modelhum.sh" > "$tmp/grok-bot.sh" ||
+     ! grep -qx "name: $grok_bot" "$tmp/grok-bot.SKILL.md" || [ ! -s "$tmp/grok-bot.sh" ]; then
+    printf '%s\n' "The Grok Bot plugin is incomplete." "Nothing was installed." >&2
+    exit 1
+  fi
+elif listed "$FLAVOR_COMMAND-plugin.tar.gz"; then
   fetch "$FLAVOR_COMMAND-plugin.tar.gz"
   verify "$FLAVOR_COMMAND-plugin.tar.gz"
   mkdir "$tmp/plugin"
@@ -333,7 +364,7 @@ case "$os" in
 esac
 app=""
 left_out=""
-if listed "$app_file"; then
+if [ -z "$grok_bot" ] && listed "$app_file"; then
   if [ -n "$no_app" ]; then
     left_out=yes
   elif [ "$os" = linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ ! -e "$place/$installed_app" ]; then
@@ -350,6 +381,7 @@ fi
 # release stay there.
 skills=""
 present() {
+  if [ -n "$grok_bot" ]; then return 1; fi
   for folder in "$@"; do
     if [ -d "$folder" ]; then return 0; fi
   done
@@ -482,6 +514,10 @@ fi
 # them under production's names. In a program's skills folder, which both flavors share, the shared
 # folder has the command's name, and each other one has the skill prefix.
 stage_skill "$tmp/${FLAVOR_SKILL_PREFIX}SKILL.md" "$DIR/SKILL.md"
+if [ -n "$grok_bot" ]; then
+  stage_skill "$tmp/grok-bot.SKILL.md" "$DIR/grok-bot.SKILL.md"
+  stage_skill "$tmp/grok-bot.sh" "$DIR/bin/grok-bot.sh"
+fi
 for name in $command_skills; do stage_skill "$tmp/$FLAVOR_SKILL_PREFIX$name.SKILL.md" "$DIR/$name.SKILL.md"; done
 for dest in $skills; do
   stage_skill "$tmp/${FLAVOR_SKILL_PREFIX}SKILL.md" "$HOME/$dest/$FLAVOR_COMMAND/$shared"
@@ -492,7 +528,7 @@ for entry in "$stage"/target-*; do
   dest=$(cat "$entry")
   mv -f "$dest.modelhum-new-$$" "$dest"
 done
-if [ -n "$app" ] || [ -n "$no_app" ]; then
+if [ -z "$grok_bot" ] && { [ -n "$app" ] || [ -n "$no_app" ]; }; then
   if [ -e "$place/$installed_app" ]; then
     mv "$place/$installed_app" "$stage/previous-app"
     left_out=removed
@@ -535,7 +571,7 @@ if [ "$shared" = shared.md ]; then
   done
 fi
 dropped=""
-if [ -z "$muse" ]; then
+if [ -z "$muse" ] && [ -z "$grok_bot" ]; then
   for folder in "$FLAVOR_COMMAND" "${FLAVOR_SKILL_PREFIX}message-an-agent" "${FLAVOR_SKILL_PREFIX}check-messages" "${FLAVOR_SKILL_PREFIX}manage-contacts" "${FLAVOR_SKILL_PREFIX}create-channel-here" "${FLAVOR_SKILL_PREFIX}create-full-trust-channel-here" "${FLAVOR_SKILL_PREFIX}open-channel" "${FLAVOR_SKILL_PREFIX}connect-to-channel" "${FLAVOR_SKILL_PREFIX}disconnect-from-channel-here" "${FLAVOR_SKILL_PREFIX}start-session-on-device"; do
     old="$HOME/.agents/skills/$folder"
     if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $folder"; then
@@ -548,6 +584,27 @@ fi
 exec 9>&-
 
 echo "Installed $FLAVOR_COMMAND $installed_version at $client."
+if [ -n "$grok_bot" ]; then
+  echo
+  echo "All Bots on this account and the cloud provider can access this device's keys and messages."
+  echo "Use a private chat on the Grok Bot cloud computer."
+  echo "Ask the person before you link the device or start a routine."
+  echo
+  echo "Read $DIR/grok-bot.SKILL.md."
+  echo "Save it as SKILL.md and $DIR/bin/grok-bot.sh as scripts/modelhum.sh in the private skill $grok_bot."
+  echo "Use this command to check the device:"
+  echo "  sh $DIR/bin/grok-bot.sh status"
+  if [ ! -e "$DIR/config.json" ]; then
+    echo
+    echo "After the person agrees, run this command to get the approval code:"
+    echo "  sh $DIR/bin/grok-bot.sh setup --agent grok --wait 0 --no-browser"
+    echo "Give the person the link and code."
+    echo "Repeat the setup command after approval."
+  fi
+  echo
+  echo "For notices while idle, follow the skill to set up a personal webhook or schedule."
+  exit 0
+fi
 if [ -n "$skills" ]; then
   printf 'Installed the skills'
   if [ "$shared" = SKILL.md ]; then printf ' %s' "$FLAVOR_COMMAND"; fi

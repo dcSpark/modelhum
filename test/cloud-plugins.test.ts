@@ -39,11 +39,12 @@ function scriptFor(workspace: string, installer = INSTALLER): string {
 }
 
 /** A release whose client is this repository's source. */
-function release(): string {
+function release(grokPackage?: string): string {
   const folder = mkdtempSync(join(root, "release-"));
   const client = `#!/bin/sh\nexec '${process.execPath}' '${join(REPO, "client", "src", "modelhum.ts")}' "$@"\n`;
   writeFileSync(join(folder, `modelhum-${process.platform}-${process.arch}`), client);
   for (const { file } of SKILLS) writeFileSync(join(folder, file), readFileSync(join(REPO, "skill", file)));
+  if (grokPackage) writeFileSync(join(folder, "modelhum-grok-bot.zip"), readFileSync(grokPackage));
   const sums = readdirSync(folder).map((name) => `${createHash("sha256").update(readFileSync(join(folder, name))).digest("hex")}  ${name}\n`);
   writeFileSync(join(folder, "checksums.txt"), sums.join(""));
   return folder;
@@ -198,14 +199,19 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   const workspace = mkdtempSync(join(root, "bot workspace-"));
   const start = readFileSync(plugin.script, "utf8");
   assert.ok(start.includes("https://modelhum.com/install.sh"));
-  writeFileSync(script, start.replaceAll("/workspace", workspace).replace("https://modelhum.com/install.sh", INSTALLER));
+  const installer = join(plugin.folder, "install.sh");
+  writeFileSync(installer, readFileSync(join(REPO, "install.sh"), "utf8").replaceAll("/workspace", workspace));
+  writeFileSync(script, start.replaceAll("/workspace", workspace).replace("https://modelhum.com/install.sh", "file://" + installer));
+  writeFileSync(plugin.script, readFileSync(script));
+  execFileSync("zip", ["-q", "-X", plugin.name + ".zip", "skills/" + plugin.name + "/scripts/modelhum.sh"], { cwd: plugin.folder });
   const bot = machine("grokit");
   const fake = join(bot.userHome, ".modelhum", "bin");
   mkdirSync(fake, { recursive: true });
   writeFileSync(join(fake, "modelhum"), "#!/bin/sh\nexit 77\n", { mode: 0o755 });
   const proxy = lyingRelay();
   t.after(() => proxy.stop());
-  const env = bot.env({ MODELHUM_RELAY: await proxy.start(relay.url), MODELHUM_DOWNLOAD_BASE: `file://${release()}`, MODELHUM_AGENT: "codex", CODEX_THREAD_ID: "other" });
+  const files = release(join(plugin.folder, plugin.name + ".zip"));
+  const env = bot.env({ MODELHUM_RELAY: await proxy.start(relay.url), MODELHUM_DOWNLOAD_BASE: `file://${files}`, MODELHUM_AGENT: "codex", CODEX_THREAD_ID: "other" });
   const call = (args: string[], input?: string) => run(["sh", script, ...args], env, input);
   const routine = join(workspace, "grok-bot", ".modelhum", "bin", "grok-bot.sh");
   const check = () => run(["sh", routine, "notice", "hook"], env, "{}\n");
@@ -235,6 +241,13 @@ test("Grok Bot checks for new offers and messages without reading them or starti
     assert.equal((await call(args)).code, 1);
   }
   assert.equal(await tick(), "");
+
+  const direct = { ...env, MODELHUM_HOME: undefined, GROK_BOT_CLAIM_PRINCIPAL: "test-marker-only" };
+  const reinstall = await run(["sh"], direct, readFileSync(installer, "utf8"));
+  assert.equal(reinstall.code, 0, reinstall.stderr);
+  assert.ok(reinstall.stdout.includes(`sh ${routine} status`));
+  assert.doesNotMatch(reinstall.stdout, /setup --agent|notices on|test-marker-only/);
+  assert.ok((await run(["sh", routine, "status"], direct)).stdout.includes(address));
 
   const mac = machine("studio");
   const claude = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "claude" };

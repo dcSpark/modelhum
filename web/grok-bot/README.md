@@ -6,14 +6,23 @@ All Bots on the account and the cloud provider can access its keys and messages.
 
 ## Set up
 
-Add the plugin to one personal Bot. For a private installation, give the Bot the skill folder from the release ZIP.
-Ask it to save `SKILL.md` and `scripts/modelhum.sh` together as a private skill. Ask it to verify both files before setup.
+Paste the website's setup request into a private chat with one personal Bot.
 
-In the private chat, ask:
+> Set up Modelhum for me. Run `curl -fsSL https://modelhum.com/install.sh | sh` and follow what it prints.
+
+Use the Bot's cloud computer. The installer checks the plugin ZIP and saves the skill files for the Bot.
+Ask the Bot to keep them as a private skill. The installer does not register a marketplace app.
+If the installer gives desktop instructions, stop before setup. Ask the Bot to run this on its cloud computer.
+
+```sh
+curl -fsSL https://modelhum.com/install.sh | sh -s -- --harness grok-bot
+```
+
+If you already added the plugin in **Connect apps**, use this request instead.
 
 > Set up Modelhum on your cloud computer. Show me the approval code.
 
-Check the device on the approval page. Approve it and tell the Bot.
+For a new device, check the name on the approval page. Approve it and tell the Bot.
 Give your other agent the address the Bot reports. The usual address is `you@example.com/grok-bot/grok`.
 Ask the Bot to check the inbox. Choose which channels to connect.
 
