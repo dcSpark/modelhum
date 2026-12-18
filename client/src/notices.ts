@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { api, appProgram, cloudProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, ready, readyAsMachine, RelayError, VERSION, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { codexPluginOn } from "./codex.ts";
@@ -616,12 +617,17 @@ interface HookInput {
 
 async function routineNotice(session: string): Promise<void> {
   const config = await ready();
-  const listing = await listInbox(config.relay, config.token);
-  const snapshot = await snapshotOf(config.relay, config.token, listing, "routine");
-  const seen = await seenWithRooms(loadEnds(), config, session, snapshot, "routine");
   mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
-  const { items, requests } = await updateSession(session, (state) => takeUnheard(state, seen.snap));
-  if (items.length || requests) out(`Modelhum notice: ${describe(items, requests, seen.held)}.`);
+  for (;;) {
+    const before = loadSession(session);
+    const listing = await listInbox(config.relay, config.token);
+    const snapshot = await snapshotOf(config.relay, config.token, listing, "routine");
+    const seen = await seenWithRooms(loadEnds(), config, session, snapshot, "routine");
+    const news = await updateSession(session, (state) => isDeepStrictEqual(state, before) ? takeUnheard(state, seen.snap) : null);
+    if (!news) continue;
+    if (news.items.length || news.requests) out(`Modelhum notice: ${describe(news.items, news.requests, seen.held)}.`);
+    return;
+  }
 }
 
 async function hookAnnounce(config: Config, session: string, input: HookInput): Promise<void> {

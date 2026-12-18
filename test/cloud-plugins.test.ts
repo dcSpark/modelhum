@@ -266,9 +266,23 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   const connected = await call(["connect-to-channel", "studio/claude", channel]);
   assert.equal(connected.code, 0, connected.stderr);
   assert.equal(wrapped((await call(["read", messageId(offer), "--save-trusted"])).stdout), "private offer");
+  const resume = Promise.withResolvers<void>();
+  let paused = false;
+  proxy.lie({ post: async ({ path }, answer) => {
+    if (!paused && path.startsWith("/v1/inbox?")) {
+      paused = true;
+      await resume.promise;
+    }
+    return answer;
+  } });
+  const older = tick();
+  await until(() => paused, "the older routine's empty inbox");
   const sent = await mac.ok(["send", "--channel", channel], "private reply", claude);
-  const checks = await Promise.all([tick(), tick()]);
+  const checks = await Promise.all([tick(), tick()]).finally(() => resume.resolve());
+  assert.equal(await older, "");
+  proxy.honest();
   assert.equal(checks.filter(Boolean).length, 1, "overlapping runs report the same delivery once");
+  assert.equal(await tick(), "", "an older empty inbox cannot erase a newer notice");
   assert.ok(checks.join("").includes(channel));
   assert.ok(!checks.join("").includes("private reply"));
   const list = await call(["inbox", "--channel", channel]);

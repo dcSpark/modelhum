@@ -37,7 +37,7 @@ export function lyingRelay() {
       answer = await up.json();
       if (up.ok && lies.post) {
         assert.ok(isRecord(answer));
-        answer = lies.post(asked, answer);
+        answer = await lies.post(asked, answer);
       }
     }
     res.writeHead(status, { "content-type": "application/json", ...PROTOCOL_HEADER });
