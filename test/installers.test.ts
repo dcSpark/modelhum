@@ -135,58 +135,40 @@ test("the website installer selects Grok Bot only in its workspace and verifies 
   assert.doesNotMatch(ordinary.out, /grok-bot|webhook|ChatGPT Work/);
 });
 
-test("the website installer recognizes a Work session and verifies the matching web ZIP before changing files", () => {
-  const home = join(work, "chat-home");
+test("ChatGPT Work refuses the website installer before it downloads files or changes either home", () => {
   const workspace = join(work, "chat-workspace");
   const session = join(workspace, "scratch", "e00a0a017944");
-  const release = join(work, "chat-release");
+  const home = join(work, "chat-home");
+  const release = join(work, "absent-release");
   mkdirSync(session, { recursive: true });
-  mkdirSync(join(home, ".claude"), { recursive: true });
+  mkdirSync(home);
   const script = INSTALLER.replaceAll("/workspace", workspace);
   for (const name of FLAVOR_NAMES) {
-    const flavor = flavorNamed(name);
-    addRelease(release, flavor);
-    const plugin = flavor.command + "-web";
-    const archive = join(release, plugin + ".zip");
-    const pack = spawnSync("sh", [join(ROOT, "client/build-web-plugin.sh"), archive], { env: { ...process.env, MODELHUM_FLAVOR: name }, encoding: "utf8" });
-    assert.equal(pack.status, 0, pack.stderr);
-    sumUp(release);
     const env = { MODELHUM_FLAVOR: name };
-    const dir = join(workspace, flavor.home);
-    const installed = install(script, home, release, env, session);
-    assert.equal(installed.code, 0, installed.err);
-    const skill = join(dir, "chatgpt-work");
-    const runner = join(skill, "scripts/modelhum.sh");
-    assert.ok(installed.out.includes(`sh ${runner} setup --agent chatgpt --wait 0 --no-browser`), installed.out);
-    assert.ok(installed.out.includes(`To add the skill to Plugins, select Add in ChatGPT and upload the original ${plugin}.zip.`));
-    assert.match(installed.out, /Connect the MCP server/);
-    assert.match(installed.out, /OpenAI/);
-    assert.doesNotMatch(installed.out, /Grok Bot|webhook|watch install|notices on|desktop|no skill was installed/);
-    assert.deepEqual(readdirSync(home), [".claude"]);
-    assert.deepEqual(readdirSync(join(home, ".claude")), []);
-    assert.deepEqual(readdirSync(join(dir, "bin")), [flavor.command]);
-    for (const file of ["SKILL.md", "scripts/modelhum.sh"]) {
-      const packed = spawnSync("unzip", ["-p", archive, `skills/${plugin}/${file}`]);
-      assert.equal(packed.status, 0);
-      assert.deepEqual(readFileSync(join(skill, file)), packed.stdout);
+    for (const result of [
+      install(script, home, release, env, workspace),
+      install(script, home, release, env, join(workspace, "scratch")),
+      install(script, home, release, { ...env, CODEX_THREAD_ID: "chat" }, session),
+      install(script, home, release, { ...env, MODELHUM_HOME: join(home, "custom") }, session),
+      install(script, home, release, env, session, ["--join", "private-invite"]),
+      install(script, home, release, env, home, ["--harness", "chatgpt-work"]),
+      install(script, home, release, { ...env, MODELHUM_HARNESS: "chatgpt-work" }, home),
+    ]) {
+      assert.equal(result.code, 3, result.err);
+      assert.equal(result.out, "");
+      assert.match(result.err, /ChatGPT on the web\.\nNothing was installed\.\n\n/);
+      assert.ok(result.err.includes("https://chatgpt.com/plugins"));
+      assert.match(result.err, /Install the published Modelhum plugin by Shinkai Foundation\./);
+      assert.equal(result.err.includes("production only"), name === "dev");
+      assert.doesNotMatch(result.err, /private-invite|setup --agent|\.zip|MCP|curl/);
     }
-    const explicit = install(script, home, release, env, home, ["--harness", "chatgpt-work"]);
-    assert.equal(explicit.out, installed.out, explicit.err);
-    const chat = install(script, home, release, { ...env, GROK_BOT_CLAIM_PRINCIPAL: "test", MODELHUM_HARNESS: "chatgpt-work" });
-    assert.equal(chat.out, installed.out, chat.err);
-    const before = readFileSync(runner);
-    writeFileSync(archive, "damaged");
-    assert.match(install(script, home, release, env, session).err, /checksum/);
-    sumUp(release);
-    assert.match(install(script, home, release, env, session).err, /plugin is incomplete/);
-    rmSync(archive);
-    sumUp(release);
-    assert.notEqual(install(script, home, release, env, session).code, 0);
-    assert.deepEqual(readFileSync(runner), before);
   }
+  assert.deepEqual(readdirSync(home), []);
+  assert.deepEqual(readdirSync(workspace), ["scratch"]);
+  assert.deepEqual(readdirSync(session), []);
 });
 
-test("Work detection respects other programs, custom homes and the device approval boundary", () => {
+test("a Grok Bot marker and other explicit programs take priority over a scratch folder", () => {
   const workspace = join(work, "shared");
   const session = join(workspace, "scratch", "abc123def456");
   const home = join(work, "custom");
@@ -196,13 +178,7 @@ test("Work detection respects other programs, custom homes and the device approv
   mkdirSync(home);
   addRelease(release, flavorNamed("production"));
   sumUp(release);
-  assert.match(install(script, home, release, {}, session, ["--join", `hi_${"a".repeat(43)}.${"A".repeat(32)}`]).err, /without --join/);
   assert.match(install(script, home, release, { GROK_BOT_CLAIM_PRINCIPAL: "" }, session).err, /Grok Bot/);
-  assert.match(install(INSTALLER.replaceAll("/workspace", join(work, "absent")), home, release, {}, home, ["--harness", "chatgpt-work"]).err, /ChatGPT Work/);
-  assert.deepEqual(readdirSync(home), []);
-  const custom = join(home, "custom");
-  assert.equal(install(script, home, release, { MODELHUM_HOME: custom }, session).code, 0);
-  assert.ok(existsSync(join(custom, "bin/modelhum")));
   assert.equal(install(script, home, release, {}, session, ["--harness", "claude"]).code, 0);
   assert.ok(existsSync(join(home, ".modelhum/bin/modelhum")));
   assert.deepEqual(readdirSync(workspace), ["scratch"]);

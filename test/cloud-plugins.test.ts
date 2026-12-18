@@ -20,21 +20,20 @@ const CODE = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/;
 
 const INSTALLER = `file://${join(REPO, "install.sh")}`;
 
-/** A file of the skill in the production ZIP. */
-function packaged(folder: string, file: string): string {
-  const archive = join(folder, "web.zip");
-  if (!existsSync(archive)) execFileSync("sh", [join(REPO, "client", "build-web-plugin.sh"), archive], { env: { ...process.env, MODELHUM_FLAVOR: "production" } });
+function packaged(folder: string, file: string, build: "--submission" | "--release" = "--submission"): string {
+  const archive = join(folder, build === "--submission" ? "modelhum-web-submission.zip" : "modelhum-web.zip");
+  if (!existsSync(archive)) execFileSync("sh", [join(REPO, "client", "build-web-plugin.sh"), build, folder, "1.0.0"], { env: { ...process.env, MODELHUM_FLAVOR: "production" } });
   return execFileSync("unzip", ["-p", archive, "skills/modelhum-web/" + file], { encoding: "utf8" });
 }
 
-/** The skill's script, with `workspace` in place of /workspace and the installer of this repository. */
 function scriptFor(workspace: string, installer = INSTALLER): string {
   const folder = mkdtempSync(join(root, "plugin-"));
-  const text = packaged(folder, "scripts/modelhum.sh");
-  assert.match(text, /=\/workspace\/\.modelhum /);
-  assert.match(text, / https:\/\/modelhum\.com\/install\.sh /);
   const script = join(folder, "modelhum.sh");
-  writeFileSync(script, text.replaceAll("/workspace", workspace).replace("https://modelhum.com/install.sh", installer));
+  writeFileSync(script, packaged(folder, "scripts/modelhum.sh").replaceAll("/workspace", workspace));
+  const work = packaged(folder, "scripts/work.sh");
+  assert.match(work, /=\/workspace\/\.modelhum /);
+  assert.match(work, / https:\/\/modelhum\.com\/install\.sh /);
+  writeFileSync(join(folder, "work.sh"), work.replaceAll("/workspace", workspace).replace("https://modelhum.com/install.sh", installer));
   return script;
 }
 
@@ -81,48 +80,37 @@ function workRelease() {
   const installer = join(folder, "install.sh");
   writeFileSync(installer, readFileSync(join(REPO, "install.sh"), "utf8").replaceAll("/workspace", workspace));
   const script = scriptFor(workspace, "file://" + installer);
-  const skill = "skills/modelhum-web";
-  mkdirSync(join(folder, skill, "scripts"), { recursive: true });
-  writeFileSync(join(folder, skill, "SKILL.md"), packaged(folder, "SKILL.md"));
-  writeFileSync(join(folder, skill, "scripts/modelhum.sh"), readFileSync(script));
-  const archive = join(folder, "modelhum-web.zip");
-  execFileSync("zip", ["-q", "-X", archive, skill + "/SKILL.md", skill + "/scripts/modelhum.sh"], { cwd: folder });
-  return { workspace, script, installer, from: release(archive) };
+  return { workspace, script, installer, from: release() };
 }
 
-test("the website command links a Work agent and a later chat can use it without the plugin", { skip }, async () => {
+test("the website prompt and the standalone ZIP both direct Work users to the store", { skip }, async () => {
   const { workspace, installer, from } = workRelease();
   const session = join(workspace, "scratch", "2b977cc4fc58");
   mkdirSync(session, { recursive: true });
-  const cloud = machine("prompt");
-  const { MODELHUM_HOME: _, ...env } = cloud.env({ MODELHUM_DOWNLOAD_BASE: "file://" + from, MODELHUM_AGENT: "unrelated" });
+  const home = mkdtempSync(join(root, "web-home-"));
+  const env = { PATH: process.env.PATH, HOME: home, MODELHUM_DOWNLOAD_BASE: "file://" + from };
   const prompt = () => run(["sh", "-c", 'curl -fsSL "$1" | sh', "sh", "file://" + installer], env, "", session);
-  const installed = await prompt();
-  assert.equal(installed.code, 0, installed.stderr);
-  const runner = join(workspace, ".modelhum/chatgpt-work/scripts/modelhum.sh");
-  const setup = ["sh", runner, "setup", "--agent", "chatgpt", "--wait", "0", "--no-browser"];
-  assert.ok(installed.stdout.includes(setup.join(" ")), installed.stdout);
-  assert.ok(!existsSync(join(workspace, ".modelhum/config.json")));
-  const request = await run(setup, env);
-  assert.match(request.stdout, /To set up ChatGPT Work/);
-  assert.ok(!existsSync(env.MODELHUM_OPEN_FILE), "the user opens the link outside the cloud shell");
-  const email = "work@acme.test";
-  const address = email + "/chatgpt-work/chatgpt";
-  await approve(email, CODE.exec(request.stdout)![1]!);
-  assert.ok((await run(setup, env)).stdout.includes(address));
-  const again = await prompt();
-  assert.equal(again.code, 0, again.stderr);
-  assert.doesNotMatch(again.stdout, /setup --agent|notices on|watch install/);
-  const next = mkdtempSync(join(root, "next-chat-"));
-  mkdirSync(join(next, ".modelhum/bin"), { recursive: true });
-  writeFileSync(join(next, ".modelhum/bin/modelhum"), "#!/bin/sh\nexit 77\n", { mode: 0o755 });
-  const check = await run(["sh", runner, "status"], { ...env, HOME: next });
-  assert.equal(check.code, 0, check.stderr);
-  assert.ok(check.stdout.includes(address), check.stdout);
+  const folder = mkdtempSync(join(root, "standalone-"));
+  const launcher = join(folder, "modelhum.sh");
+  writeFileSync(launcher, packaged(folder, "scripts/modelhum.sh", "--release").replaceAll("/workspace", workspace));
+  for (const result of [await prompt(), await run(["sh", launcher, "status"], env, "", session)]) {
+    assert.equal(result.code, 3, result.stderr);
+    assert.equal(result.stdout, "");
+    assert.ok(result.stderr.includes("https://chatgpt.com/plugins"));
+    assert.match(result.stderr, /Shinkai Foundation/);
+  }
+  assert.deepEqual(readdirSync(workspace), ["scratch"]);
+  assert.deepEqual(readdirSync(home), []);
+  const dir = join(workspace, ".modelhum");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "config.json"), "existing");
+  assert.equal((await prompt()).code, 3);
+  assert.deepEqual(readdirSync(dir), ["config.json"]);
+  assert.equal(readFileSync(join(dir, "config.json"), "utf8"), "existing");
 });
 
-test("ChatGPT Work: the skill's script installs the client in the kept folder, and each chat sends and reads with it", { skip }, async () => {
-  const { workspace, script, from } = workRelease();
+test("ChatGPT Work: the store plugin installs the client in the kept folder, and each chat sends and reads with it", { skip }, async () => {
+  const { workspace, script, installer, from } = workRelease();
   const cloud = machine("cloud");
   let chats = 0;
   const chat = () => {
@@ -139,12 +127,24 @@ test("ChatGPT Work: the skill's script installs the client in the kept folder, a
   assert.equal(readFileSync(join(workspace, ".modelhum", "SKILL.md"), "utf8"), readFileSync(join(REPO, "skill", "SKILL.md"), "utf8"), "the instructions that the skill names");
   assert.equal(statSync(join(workspace, ".modelhum")).mode & 0o777, 0o700);
 
+  assert.ok(!existsSync(join(workspace, ".modelhum", "chatgpt-work")), "the installer does not stage a second skill");
+  assert.deepEqual(readdirSync(join(first.home, ".codex")), []);
+
   const setup = ["setup", "--agent", "chatgpt", "--wait", "0", "--no-browser"];
   const asked = await first.run(setup);
   assert.doesNotMatch(asked.stderr, /Installed/, "the script installs once");
   assert.match(asked.stdout, /^To set up ChatGPT Work on this machine, /);
   assert.deepEqual((await approve("ana@acme.test", CODE.exec(asked.stdout)![1]!)).map((a) => [a.address, a.program]), [["ana@acme.test/chatgpt-work/chatgpt", "chatgpt-work"]]);
   assert.match((await first.run(setup)).stdout, /^Ready\. You are ana@acme\.test\/chatgpt-work\/chatgpt /);
+
+  const update = await run(["sh", installer], cloud.env({
+    HOME: first.home, MODELHUM_HOME: join(workspace, ".modelhum"), MODELHUM_DEVICE: "chatgpt-work",
+    MODELHUM_HARNESS: "chatgpt-work", MODELHUM_DOWNLOAD_BASE: "file://" + from,
+    MODELHUM_UPDATING: "1", MODELHUM_PLUGIN_LATER: "1", MODELHUM_NO_APP: "1",
+  }));
+  assert.equal(update.code, 0, update.stderr);
+  assert.match(update.stdout, /^Installed modelhum /);
+  assert.doesNotMatch(update.stdout, /setup|notices|watch install/);
 
   const mac = machine("mac");
   const waiting = mac.start(["setup", "--agent", "claude"], undefined, { CLAUDECODE: "1" });

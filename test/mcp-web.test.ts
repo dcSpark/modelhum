@@ -136,11 +136,12 @@ test("Dev and production ship separate web archives and open their own inbox", {
     assert.ok(skill.includes("name: " + name + "\n") && skill.includes(app));
     const starter = read("skills/" + name + "/scripts/modelhum.sh");
     const { home, installFrom } = flavorNamed(flavor);
-    assert.ok(skill.includes(flavorNamed(flavor).relay + "/mcp"));
-    assert.ok(!skill.includes(flavorNamed(flavor === "production" ? "dev" : "production").relay + "/mcp"));
     assert.match(skill, /channel\.message/);
-    assert.match(skill, /Connect the MCP server/);
-    for (const line of ["MODELHUM_HOME=/workspace/" + home + " ", installFrom + "/install.sh ", "/bin/" + command + '"', "Installed " + app + "."]) assert.ok(starter.includes(line), line);
+    assert.match(skill, /published plugin from the \[ChatGPT plugin store\]/);
+    assert.doesNotMatch(skill, /Add → Add custom MCP server|https:\/\/[^ ]+\/mcp\b/);
+    assert.doesNotMatch(files, /scripts\/work\.sh/);
+    assert.ok(starter.includes("https://chatgpt.com/plugins"));
+    assert.ok(!starter.includes(installFrom + "/install.sh"));
     const rules = skill.split("\n").filter((line) => line.startsWith("- You "));
     const [, first, second, plugin] = /^- You have the skills `([^`]+)` and `([^`]+)` of the `([^`]+)` plugin\./.exec(rules[0]!)!;
     assert.equal(plugin, command, "the computer's own plugin comes before this one");
@@ -158,7 +159,7 @@ test("Dev and production ship separate web archives and open their own inbox", {
   }
 });
 
-test("the submission package is production's release with its MCP server and the review cases", { skip: process.platform === "win32" }, (t) => {
+test("only the production submission includes the Work client setup, MCP server and review cases", { skip: process.platform === "win32" }, (t) => {
   const folder = mkdtempSync(join(tmpdir(), "modelhum-submission-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const script = fileURLToPath(new URL("../client/build-web-plugin.sh", import.meta.url));
@@ -173,7 +174,9 @@ test("the submission package is production's release with its MCP server and the
   };
   const release = zip("modelhum-web.zip");
   const submission = zip("modelhum-web-submission.zip");
-  assert.deepEqual(submission.files, [...release.files, "mcp.json"].sort());
+  const work = "skills/modelhum-web/scripts/work.sh";
+  assert.deepEqual(submission.files, [...release.files, "mcp.json", work].sort());
+  assert.ok(submission.read(work).toString().includes(flavorNamed("production").installFrom + "/install.sh "));
   for (const file of release.files.filter((name) => name !== "plugin.json")) assert.ok(submission.read(file).equals(release.read(file)), file);
   assert.ok(submission.read("mcp.json").equals(readFileSync(new URL("../web/plugin/mcp.json", import.meta.url))));
 

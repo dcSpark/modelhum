@@ -25,10 +25,7 @@ if (existsSync(dest)) throw new Error("The output file already exists.");
 const version = versioned ? args[2]! : manifest.version;
 const source = (file: string) => readFileSync(new URL(file, root), "utf8");
 const label = (text: string) => text.replaceAll("Modelhum", flavor.app);
-const production = flavorNamed("production");
-const named = (text: string) => label(renamed(text)
-  .replaceAll(production.installFrom, flavor.installFrom)
-  .replaceAll(production.relay + "/mcp", flavor.relay + "/mcp"));
+const named = (text: string) => label(renamed(text).replaceAll(flavorNamed("production").installFrom, flavor.installFrom));
 const folder = mkdtempSync(join(tmpdir(), "modelhum-web-"));
 try {
   const openai = { ...chatgpt.extensions["com.openai"], ...(submission && listing) };
@@ -45,7 +42,9 @@ try {
   const path = "skills/" + name;
   mkdirSync(join(folder, path, "scripts"), { recursive: true });
   const skill = "skills/" + manifest.name + "/";
-  for (const file of ["SKILL.md", "scripts/modelhum.sh"]) {
+  const skillFiles = ["SKILL.md", "scripts/modelhum.sh"];
+  if (submission) skillFiles.push("scripts/work.sh");
+  for (const file of skillFiles) {
     writeFileSync(join(folder, path, file), named(source(skill + file).replace("name: " + manifest.name, "name: " + name)));
     files.push(path + "/" + file);
   }
