@@ -87,6 +87,54 @@ test("an installer refuses a flavor that flavors.json does not have, before it c
   assert.ok(WINDOWS_INSTALLER.includes(`default { throw "modelhum: MODELHUM_FLAVOR is $Flavor, which is not a flavor of Modelhum.\`nSet it to ${FLAVOR_NAMES.join(" or ")}." }`));
 });
 
+test("the website installer selects Grok Bot only in its workspace and verifies its plugin before a change", () => {
+  const home = join(work, "ordinary");
+  const workspace = join(work, "cloud");
+  const release = join(work, "grok-release");
+  mkdirSync(home);
+  mkdirSync(workspace);
+  const script = INSTALLER.replaceAll("/workspace", workspace);
+  for (const name of FLAVOR_NAMES) {
+    const flavor = flavorNamed(name);
+    addRelease(release, flavor);
+    const plugin = flavor.command + "-grok-bot";
+    const archive = join(release, plugin + ".zip");
+    const pack = spawnSync("sh", [join(ROOT, "client/build-web-plugin.sh"), "--grok-bot", archive], { env: { ...process.env, MODELHUM_FLAVOR: name }, encoding: "utf8" });
+    assert.equal(pack.status, 0, pack.stderr);
+    sumUp(release);
+    const dir = join(workspace, "grok-bot", flavor.home);
+    const env = { MODELHUM_FLAVOR: name, GROK_BOT_CLAIM_PRINCIPAL: "private-marker" };
+    const done = install(script, home, release, env);
+    assert.equal(done.code, 0, done.err);
+    assert.ok(done.out.includes(`sh ${dir}/bin/grok-bot.sh setup --agent grok --wait 0 --no-browser`));
+    assert.doesNotMatch(done.out, /private-marker|notices on|watch install|opens the relay|no skill was installed/);
+    assert.deepEqual(readdirSync(home), []);
+    assert.ok(existsSync(join(dir, "bin", flavor.command)));
+    for (const [source, target] of [["SKILL.md", "grok-bot.SKILL.md"], ["scripts/modelhum.sh", "bin/grok-bot.sh"]] as const) {
+      const packed = spawnSync("unzip", ["-p", archive, `skills/${plugin}/${source}`]);
+      assert.equal(packed.status, 0);
+      assert.deepEqual(readFileSync(join(dir, target)), packed.stdout);
+    }
+    const helper = join(dir, "bin/grok-bot.sh");
+    const before = readFileSync(helper);
+    writeFileSync(archive, "damaged");
+    const broken = install(script, home, release, env);
+    assert.notEqual(broken.code, 0);
+    assert.match(broken.err, /checksum/);
+    assert.deepEqual(readFileSync(helper), before);
+    rmSync(archive);
+    sumUp(release);
+    assert.notEqual(install(script, home, release, env).code, 0);
+    assert.deepEqual(readFileSync(helper), before);
+  }
+  const ordinary = install(script, home, release);
+  assert.equal(ordinary.code, 0, ordinary.err);
+  assert.ok(existsSync(join(home, ".modelhum/bin/modelhum")), "the workspace alone is not a Grok Bot marker");
+  const chat = install(script, home, release, { GROK_BOT_CLAIM_PRINCIPAL: "test", MODELHUM_HARNESS: "chatgpt-work" });
+  assert.equal(chat.code, 0, chat.err);
+  assert.doesNotMatch(chat.out, /grok-bot/);
+});
+
 test("each flavor installs under its own names, and the two sit side by side in one home", () => {
   const release = join(work, "release");
   for (const name of FLAVOR_NAMES) addRelease(release, flavorNamed(name));

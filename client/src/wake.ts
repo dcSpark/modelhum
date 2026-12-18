@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { callbackKey, callbackUrl } from "../../relay/src/callback.ts";
-import { api, harness, home, RelayError, withLock, writeAtomic, type Config } from "./lib.ts";
+import { api, Exit, EXIT, harness, home, RelayError, withLock, writeAtomic, type Config } from "./lib.ts";
 import { postPublic, type Post } from "./public-post.ts";
 import { keyHash, openWake, type KeyHash, type RoomEnvelope, type RoomPayload, type Wake } from "./seal.ts";
 
@@ -28,9 +28,20 @@ interface Peer {
   gone?: boolean;
 }
 
+/** Only the local sender can set a Grok routine. Never accept its key or address from a room message. */
+interface GrokRoutine {
+  owner: KeyHash;
+  channel: string;
+  address: string;
+  sign: KeyHash;
+  url: string;
+  key: string;
+}
+
 interface Stored {
   mine: Mine[];
   peers: Peer[];
+  grok?: GrokRoutine[];
 }
 
 const file = () => join(home(), "wake.json");
@@ -51,6 +62,27 @@ const same = (a: Wake | null | undefined, b: Wake | null) => JSON.stringify(a) =
 const ownerOf = (config: Config) => keyHash(config.keys.sign.public);
 const mineIn = (stored: Stored, config: Config, channel: string) => stored.mine.find((m) => m.owner === ownerOf(config) && m.channel === channel);
 const peerIn = (stored: Stored, channel: string, sign: KeyHash) => stored.peers.find((p) => p.channel === channel && p.sign === sign);
+const grokIn = (stored: Stored, config: Config, channel: string, sign: KeyHash) =>
+  stored.grok?.find((g) => g.owner === ownerOf(config) && g.channel === channel && g.sign === sign);
+
+function grokUrl(raw: string): URL | null {
+  const url = callbackUrl(raw);
+  // The Webhook POST URL in Grok Bot's personal routine. https://docs.grok.com/grok-bot/routine-triggers
+  if (!url || url.origin !== "https://api2.cursor.sh" || url.href !== url.origin + url.pathname || raw !== url.href) return null;
+  return /^\/automations\/webhook\/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(url.pathname) ? url : null;
+}
+
+export async function setGrokRoutine(config: Config, channel: string, address: string, input: { sign: string; url: string; key: string } | null): Promise<void> {
+  const owner = ownerOf(config);
+  if (input && (!grokUrl(input.url) || !/^[A-Za-z0-9._~+\/-]{16,512}={0,2}$/.test(input.key))) {
+    throw new Exit(EXIT.usage, "The Grok Bot webhook URL or key is invalid.\n\nCopy the POST URL and key from the routine in Grok Bot.");
+  }
+  await change((stored) => {
+    const sign = input && keyHash(input.sign);
+    stored.grok = (stored.grok ?? []).filter((g) => g.owner !== owner || g.channel !== channel || (g.address !== address && g.sign !== sign));
+    if (input && sign) stored.grok.push({ owner, channel, address, sign, url: input.url, key: input.key });
+  });
+}
 
 export const myWake = (config: Config, channel: string): Pick<Mine, "wake" | "told"> | undefined => mineIn(load(), config, channel);
 
@@ -105,7 +137,8 @@ const LONGEST_MS = 15_000;
 const GONE = 410;
 
 const loggedPost: Post = async (url, headers, body) => {
-  appendFileSync(process.env.MODELHUM_WAKE_LOG!, `${JSON.stringify({ url: url.href, headers, body })}\n`);
+  const entry = headers.authorization ? { url: url.origin, body } : { url: url.href, headers, body };
+  appendFileSync(process.env.MODELHUM_WAKE_LOG!, `${JSON.stringify(entry)}\n`);
   return { status: Number(process.env.MODELHUM_WAKE_ANSWER ?? 200), text: JSON.stringify({ challenge: JSON.parse(body).challenge }) };
 };
 
@@ -162,20 +195,35 @@ async function start({ channel, wake, verified }: Peer & { wake: Wake }, post: P
 
 const works = (peer: Peer | undefined): peer is Peer & { wake: Wake } => !!peer?.wake && !peer.gone && peer.wake.until > Date.now();
 
-export const hasWake = (channel: string, sign: string): boolean => works(peerIn(load(), channel, keyHash(sign)));
+export function hasWake(config: Config, channel: string, sign: string): boolean {
+  const stored = load();
+  const hash = keyHash(sign);
+  return !!grokIn(stored, config, channel, hash) || works(peerIn(stored, channel, hash));
+}
+
+async function startGrok(routine: GrokRoutine, post: Post): Promise<string | null> {
+  const url = grokUrl(routine.url);
+  if (!url) return "has no valid address";
+  // Grok has no event ID for duplicate suppression. A timeout can mean that the run already started.
+  const { status } = await post(url, { "content-type": "application/json", authorization: `Bearer ${routine.key}` }, "{}").catch(() => ({ status: 0 }));
+  return status === 200 ? null : failed(status);
+}
 
 /** Starts the members that gave a wake on this channel. `signs` are the sign keys of the members that the message is to wake. */
-export async function wakeMembers(channel: string, signs: readonly string[], post: Post = process.env.MODELHUM_WAKE_LOG ? loggedPost : postPublic): Promise<{ sign: string; failure: string | null }[]> {
+export async function wakeMembers(config: Config, channel: string, signs: readonly string[], post: Post = process.env.MODELHUM_WAKE_LOG ? loggedPost : postPublic): Promise<{ sign: string; failure: string | null; grok?: boolean }[]> {
   const stored = load();
   const called = await Promise.all(
     [...new Set(signs)].map(async (sign) => {
-      const peer = peerIn(stored, channel, keyHash(sign));
+      const hash = keyHash(sign);
+      const routine = grokIn(stored, config, channel, hash);
+      if (routine) return { sign, grok: true, failure: await startGrok(routine, post) };
+      const peer = peerIn(stored, channel, hash);
       if (!works(peer)) return null;
       return { sign, wake: peer.wake, known: peer.verified, ...(await start(peer, post)) };
     }),
   );
   const made = called.filter((c) => c !== null);
-  const news = made.filter((c) => c.gone || (c.verified && c.known !== c.wake.url));
+  const news = made.filter((c) => "wake" in c).filter((c) => c.gone || (c.verified && c.known !== c.wake.url));
   if (news.length > 0) {
     await change((now) => {
       for (const { sign, wake, gone } of news) {
@@ -187,5 +235,5 @@ export async function wakeMembers(channel: string, signs: readonly string[], pos
       }
     });
   }
-  return made.map(({ sign, failure }) => ({ sign, failure }));
+  return made.map(({ sign, failure, grok }) => grok ? { sign, failure, grok } : { sign, failure });
 }

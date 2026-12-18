@@ -68,7 +68,7 @@ sequenceDiagram
 
 `test/chatgpt-wake.test.ts` uses a stand-in for ChatGPT's address. It does not check that ChatGPT subscribes and starts.
 
-`test/chatgpt-work.test.ts` runs the script from the ZIP with a local release and a local relay, also on a computer that has Modelhum.
+`test/cloud-plugins.test.ts` runs the script from the ZIP with a local release and a local relay, also on a computer that has Modelhum.
 It does not check the folder, the network or the choice of the skill in ChatGPT.
 
 ## The panel

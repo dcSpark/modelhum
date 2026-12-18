@@ -1,0 +1,353 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { flavorNamed, SKILLS } from "../client/src/flavor.ts";
+import { clerk, signedIn } from "./fake-clerk.ts";
+import { lyingRelay } from "./lying-relay.ts";
+import { messageId, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
+
+const REPO = join(import.meta.dirname, "..");
+const skip = process.platform === "win32" ? "the cloud computers run Linux" : process.env.MODELHUM_TEST_RELAY ? "needs the test's own relay, with sign-in" : false;
+const root = mkdtempSync(join(tmpdir(), "modelhum-cloud-"));
+after(() => rmSync(root, { recursive: true, force: true }));
+
+const { relay, machine } = relayAndMachines({ clerk });
+const CODE = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/;
+
+const INSTALLER = `file://${join(REPO, "install.sh")}`;
+
+/** A file of the skill in the production ZIP. */
+function packaged(folder: string, file: string): string {
+  const archive = join(folder, "web.zip");
+  if (!existsSync(archive)) execFileSync("sh", [join(REPO, "client", "build-web-plugin.sh"), archive], { env: { ...process.env, MODELHUM_FLAVOR: "production" } });
+  return execFileSync("unzip", ["-p", archive, "skills/modelhum-web/" + file], { encoding: "utf8" });
+}
+
+/** The skill's script, with `workspace` in place of /workspace and the installer of this repository. */
+function scriptFor(workspace: string, installer = INSTALLER): string {
+  const folder = mkdtempSync(join(root, "plugin-"));
+  const text = packaged(folder, "scripts/modelhum.sh");
+  assert.match(text, /=\/workspace\/\.modelhum /);
+  assert.match(text, / https:\/\/modelhum\.com\/install\.sh /);
+  const script = join(folder, "modelhum.sh");
+  writeFileSync(script, text.replaceAll("/workspace", workspace).replace("https://modelhum.com/install.sh", installer));
+  return script;
+}
+
+/** A release whose client is this repository's source. */
+function release(grokPackage?: string): string {
+  const folder = mkdtempSync(join(root, "release-"));
+  const client = `#!/bin/sh\nexec '${process.execPath}' '${join(REPO, "client", "src", "modelhum.ts")}' "$@"\n`;
+  writeFileSync(join(folder, `modelhum-${process.platform}-${process.arch}`), client);
+  for (const { file } of SKILLS) writeFileSync(join(folder, file), readFileSync(join(REPO, "skill", file)));
+  if (grokPackage) writeFileSync(join(folder, "modelhum-grok-bot.zip"), readFileSync(grokPackage));
+  const sums = readdirSync(folder).map((name) => `${createHash("sha256").update(readFileSync(join(folder, name))).digest("hex")}  ${name}\n`);
+  writeFileSync(join(folder, "checksums.txt"), sums.join(""));
+  return folder;
+}
+
+function run(command: string[], env: NodeJS.ProcessEnv, input = ""): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command[0]!, command.slice(1), { env, stdio: "pipe" });
+    const said = { stdout: "", stderr: "" };
+    child.stdout.setEncoding("utf8").on("data", (text: string) => (said.stdout += text));
+    child.stderr.setEncoding("utf8").on("data", (text: string) => (said.stderr += text));
+    child.on("error", reject);
+    child.on("close", (code) => resolve({ code, ...said }));
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
+}
+
+async function approve(email: string, code: string) {
+  const ask = async (path: string, body: object) => {
+    const response = await fetch(relay.url + path, { method: "POST", headers: { authorization: `Bearer ${signedIn(Date.now, email, { name: "Ana" })}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+    assert.equal(response.status, 200, await response.clone().text());
+    return (await response.json()) as { address: string; agents: { agent: string; program: string; address: string }[] };
+  };
+  await ask("/v1/person", {});
+  const seen = await ask("/v1/links/look", { code });
+  await ask("/v1/links/answer", { code, approve: true, address: seen.address, agents: seen.agents.map((a) => a.agent) });
+  return seen.agents;
+}
+
+test("ChatGPT Work: the skill's script installs the client in the kept folder, and each chat sends and reads with it", { skip }, async () => {
+  const workspace = mkdtempSync(join(root, "workspace-"));
+  const script = scriptFor(workspace);
+  const from = release();
+  const cloud = machine("cloud");
+  let chats = 0;
+  const chat = () => {
+    const home = join(root, `chat-${++chats}`);
+    mkdirSync(join(home, ".codex"), { recursive: true });
+    const { MODELHUM_HOME: _, MODELHUM_DEVICE: __, ...env } = cloud.env({ HOME: home, MODELHUM_DOWNLOAD_BASE: `file://${from}`, MODELHUM_OPEN_FILE: "", CODEX_THREAD_ID: `chat-${chats}` });
+    return { home, run: (args: string[], input?: string) => run(["sh", script, ...args], env, input) };
+  };
+
+  const first = chat();
+  const unready = await first.run(["status"]);
+  assert.match(unready.stderr, /^Installing Modelhum\. This can take two minutes\. Do not stop this command\.\nInstalled Modelhum\.\n/);
+  assert.match(unready.stdout, /^Modelhum is not set up on this machine\./);
+  assert.equal(readFileSync(join(workspace, ".modelhum", "SKILL.md"), "utf8"), readFileSync(join(REPO, "skill", "SKILL.md"), "utf8"), "the instructions that the skill names");
+  assert.equal(statSync(join(workspace, ".modelhum")).mode & 0o777, 0o700);
+
+  const setup = ["setup", "--agent", "chatgpt", "--wait", "0"];
+  const asked = await first.run(setup);
+  assert.doesNotMatch(asked.stderr, /Installed/, "the script installs once");
+  assert.match(asked.stdout, /^To set up ChatGPT Work on this machine, /);
+  assert.deepEqual((await approve("ana@acme.test", CODE.exec(asked.stdout)![1]!)).map((a) => [a.address, a.program]), [["ana@acme.test/chatgpt-work/chatgpt", "chatgpt-work"]]);
+  assert.match((await first.run(setup)).stdout, /^Ready\. You are ana@acme\.test\/chatgpt-work\/chatgpt /);
+
+  const mac = machine("mac");
+  const waiting = mac.start(["setup", "--agent", "claude"], undefined, { CLAUDECODE: "1" });
+  await approve("ana@acme.test", await until(() => CODE.exec(waiting.output().stdout)?.[1], "the code"));
+  assert.equal((await waiting.done).code, 0);
+
+  const sent = await first.run(["send", "--to", "mac/claude", "--title", "Hi", "--new-agent"], "hello Claude");
+  assert.equal(sent.code, 0, sent.stderr);
+  assert.deepEqual([existsSync(join(first.home, ".config")), existsSync(join(first.home, "Library")), existsSync(join(first.home, ".modelhum"))], [false, false, false], "no watcher, and nothing else in the chat's own home");
+  const thread = threadId(sent.stdout);
+  const claude = { CLAUDECODE: "1" };
+  await mac.ok(["connect-to-channel", "chatgpt-work/chatgpt", thread], undefined, claude);
+  assert.match(await mac.ok(["read", messageId(await mac.ok(["inbox"], undefined, claude))], undefined, claude), /\nhello Claude\n/);
+  await mac.ok(["send", "--channel", thread], "hello ChatGPT", claude);
+
+  const second = chat();
+  const read = await second.run(["read", messageId((await second.run(["inbox"])).stdout)]);
+  assert.match(read.stdout, /\nhello ChatGPT\n/, "another chat has the same agent and its channels");
+
+  const analytics = await second.run(["analytics", "on"]);
+  assert.notEqual(analytics.code, 0, "the client does not take ChatGPT for the person");
+});
+
+test("on a computer that has Modelhum, the skill's script runs that client and installs nothing, also next to a /workspace folder", { skip }, async () => {
+  const home = mkdtempSync(join(root, "computer-"));
+  const workspace = mkdtempSync(join(root, "project-"));
+  mkdirSync(join(home, ".modelhum", "bin"), { recursive: true });
+  writeFileSync(join(home, ".modelhum", "bin", "modelhum"), `#!/bin/sh\nprintf '%s\\n' "$@" "harness=\${MODELHUM_HARNESS-}" "home=\${MODELHUM_HOME-}"\nexit 7\n`, { mode: 0o755 });
+  const ran = await run(["sh", scriptFor(workspace), "inbox", "--channel", "a b"], { PATH: process.env.PATH, HOME: home });
+  assert.deepEqual(ran, { code: 7, stdout: "inbox\n--channel\na b\nharness=\nhome=\n", stderr: "" });
+  assert.deepEqual(readdirSync(workspace), []);
+});
+
+test("the command that the skill offers on a computer without Modelhum installs the client that its script and its instructions then use", { skip }, async () => {
+  const home = mkdtempSync(join(root, "new-computer-"));
+  const { MODELHUM_HOME: _, MODELHUM_DEVICE: __, ...env } = machine("new").env({ HOME: home, MODELHUM_DOWNLOAD_BASE: `file://${release()}`, MODELHUM_OPEN_FILE: "", MODELHUM_NO_APP: "1" });
+  const command = /`(curl [^`]+)`/.exec(packaged(mkdtempSync(join(root, "plugin-")), "SKILL.md"))![1]!;
+  assert.equal(command, "curl -fsSL https://modelhum.com/install.sh | sh");
+  const installed = await run(["sh", "-c", command.replace("https://modelhum.com/install.sh", INSTALLER)], env);
+  assert.equal(installed.code, 0, installed.stderr);
+  assert.match(installed.stdout, /\nTo set up this machine, run:\n  \S*\/\.modelhum\/bin\/modelhum setup /);
+  assert.match(readFileSync(join(home, ".modelhum", "SKILL.md"), "utf8"), /\n## Setup\n/);
+  const ran = await run(["sh", scriptFor(join(root, "no-such-folder")), "status"], env);
+  assert.match(ran.stdout, /^Modelhum is not set up on this machine\./);
+});
+
+test("the skill's script changes nothing on a computer without Modelhum, and says what to turn on when it has no internet", { skip }, async () => {
+  const home = mkdtempSync(join(root, "home-"));
+  const env = { PATH: process.env.PATH, HOME: home };
+  const elsewhere = await run(["sh", scriptFor(join(root, "no-such-folder")), "status"], env);
+  assert.equal(elsewhere.code, 3);
+  assert.equal(elsewhere.stderr, "modelhum: Modelhum is not installed on this computer.\nNothing changed.\n\nThe person installs it from https://modelhum.com.\n");
+
+  const workspace = mkdtempSync(join(root, "offline-"));
+  const offline = await run(["sh", scriptFor(workspace, `file://${join(root, "no-installer.sh")}`), "status"], env);
+  assert.equal(offline.code, 2);
+  assert.match(offline.stderr, /could not download Modelhum\.\nNothing was installed\.\n\n.*\n.*Allow public internet access\.\n$/);
+  assert.deepEqual([readdirSync(workspace), readdirSync(home)], [[], []]);
+});
+
+function grokPackage(flavor: "production" | "dev") {
+  const folder = mkdtempSync(join(root, "grok-"));
+  const { command } = flavorNamed(flavor);
+  const name = command + "-grok-bot";
+  const version = flavor === "production" ? "1.0.0" : "1.0.0-dev.1";
+  execFileSync("sh", [join(REPO, "client", "build-web-plugin.sh"), "--grok-bot", "--release", folder, version], { env: { ...process.env, MODELHUM_FLAVOR: flavor } });
+  execFileSync("unzip", ["-q", join(folder, name + ".zip"), "-d", folder]);
+  const skill = join(folder, "skills", name);
+  return { folder, name, version, skill, script: join(skill, "scripts", "modelhum.sh") };
+}
+
+test("each Grok Bot package uses its own installer, client, keys and skill", { skip }, () => {
+  for (const flavor of ["production", "dev"] as const) {
+    const { folder, name, version, skill, script } = grokPackage(flavor);
+    const { home, command, installFrom, icons } = flavorNamed(flavor);
+    const manifest = JSON.parse(readFileSync(join(folder, "plugin.json"), "utf8"));
+    assert.equal(manifest.name, name);
+    assert.equal(manifest.version, version);
+    assert.equal(manifest.extensions, undefined);
+    assert.ok(!existsSync(join(folder, "mcp.json")));
+    assert.deepEqual(readFileSync(join(folder, "assets/icon.png")), readFileSync(join(REPO, "app", "src-tauri", icons, "icon.png")));
+    const instructions = readFileSync(join(skill, "SKILL.md"), "utf8");
+    for (const doc of [instructions, readFileSync(join(folder, "README.md"), "utf8")]) {
+      assert.ok(doc.includes(`${command} --as <sender-agent> wake grok <channel-id> <full-bot-address>`));
+    }
+    for (const line of ["name: " + name + "\n", "/workspace/grok-bot/" + home + "/SKILL.md", "echo '{}' | sh /workspace/grok-bot/" + home + "/bin/grok-bot.sh notice hook"]) assert.ok(instructions.includes(line), line);
+    const start = readFileSync(script, "utf8");
+    for (const line of [installFrom + "/install.sh ", 'MODELHUM_HOME="/workspace/grok-bot/' + home, "/bin/" + command + '"']) assert.ok(start.includes(line), line);
+    execFileSync("sh", ["-n", script]);
+  }
+});
+
+test("Grok Bot checks for new offers and messages without reading them or starting a desktop watcher", { skip }, async (t) => {
+  const plugin = grokPackage("production");
+  const script = join(mkdtempSync(join(root, "skill file-")), "modelhum.sh");
+  const workspace = mkdtempSync(join(root, "bot workspace-"));
+  const start = readFileSync(plugin.script, "utf8");
+  assert.ok(start.includes("https://modelhum.com/install.sh"));
+  const installer = join(plugin.folder, "install.sh");
+  writeFileSync(installer, readFileSync(join(REPO, "install.sh"), "utf8").replaceAll("/workspace", workspace));
+  writeFileSync(script, start.replaceAll("/workspace", workspace).replace("https://modelhum.com/install.sh", "file://" + installer));
+  writeFileSync(plugin.script, readFileSync(script));
+  execFileSync("zip", ["-q", "-X", plugin.name + ".zip", "skills/" + plugin.name + "/scripts/modelhum.sh"], { cwd: plugin.folder });
+  const bot = machine("grokit");
+  const fake = join(bot.userHome, ".modelhum", "bin");
+  mkdirSync(fake, { recursive: true });
+  writeFileSync(join(fake, "modelhum"), "#!/bin/sh\nexit 77\n", { mode: 0o755 });
+  const proxy = lyingRelay();
+  t.after(() => proxy.stop());
+  const files = release(join(plugin.folder, plugin.name + ".zip"));
+  const env = bot.env({ MODELHUM_RELAY: await proxy.start(relay.url), MODELHUM_DOWNLOAD_BASE: `file://${files}`, MODELHUM_AGENT: "codex", CODEX_THREAD_ID: "other" });
+  const call = (args: string[], input?: string) => run(["sh", script, ...args], env, input);
+  const routine = join(workspace, "grok-bot", ".modelhum", "bin", "grok-bot.sh");
+  const check = () => run(["sh", routine, "notice", "hook"], env, "{}\n");
+  const tick = async () => {
+    const result = await check();
+    assert.equal(result.code, 0, result.stderr);
+    return result.stdout;
+  };
+  assert.equal((await call(["notice", "hook"], "{}\n")).code, 3, "a routine cannot install the client");
+  assert.ok(!existsSync(routine));
+  const first = await call(["status"]);
+  assert.match(first.stdout, /^Modelhum is not set up/, first.stderr);
+  assert.deepEqual(readFileSync(routine), readFileSync(script));
+  writeFileSync(routine, "exit 88\n");
+  await call(["status"]);
+  assert.deepEqual(readFileSync(routine), readFileSync(script), "status refreshes the routine after a plugin update");
+  assert.notEqual((await check()).code, 0, "an agent that is not set up cannot report a successful check");
+  const setup = ["setup", "--agent", "grok", "--wait", "0", "--no-browser"];
+  const asked = await call(setup);
+  assert.match(asked.stdout, /^To set up Grok Bot/, asked.stderr);
+  const email = "bot@acme.test";
+  const address = email + "/grok-bot/grok";
+  assert.deepEqual((await approve(email, CODE.exec(asked.stdout)![1]!)).map((a) => [a.address, a.program]), [[address, "grok-bot"]]);
+  assert.ok((await call(setup)).stdout.includes("Ready. You are " + address));
+  assert.equal((await call(["analytics", "on"])).code, 3);
+  for (const args of [["inbox", "--harness=none"], ["--as", "other", "inbox"], ["watch", "install"], ["notices", "on"], ["wake"]]) {
+    assert.equal((await call(args)).code, 1);
+  }
+  assert.equal(await tick(), "");
+
+  const direct = { ...env, MODELHUM_HOME: undefined, GROK_BOT_CLAIM_PRINCIPAL: "test-marker-only" };
+  const reinstall = await run(["sh"], direct, readFileSync(installer, "utf8"));
+  assert.equal(reinstall.code, 0, reinstall.stderr);
+  assert.ok(reinstall.stdout.includes(`sh ${routine} status`));
+  assert.doesNotMatch(reinstall.stdout, /setup --agent|notices on|test-marker-only/);
+  assert.ok((await run(["sh", routine, "status"], direct)).stdout.includes(address));
+
+  const mac = machine("studio");
+  const claude = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "claude" };
+  const waiting = mac.start(["setup", "--agent", "claude"], undefined, claude);
+  await approve(email, await until(() => CODE.exec(waiting.output().stdout)?.[1], "the code"));
+  assert.equal((await waiting.done).code, 0);
+  const offer = await mac.ok(["send", "--to", address, "--new-agent"], "private offer", claude);
+  const channel = threadId(offer);
+  rmSync(script);
+  const offers = await tick();
+  writeFileSync(script, readFileSync(routine));
+  assert.match(offers, /1 new message from "bot@acme.test\/studio\/claude"/);
+  assert.ok(!offers.includes("private offer"));
+  assert.equal(await tick(), "", "an offer gives a single notice");
+  assert.notEqual((await call(["read", messageId(offer)])).code, 0, "the person must connect first");
+  const connected = await call(["connect-to-channel", "studio/claude", channel]);
+  assert.equal(connected.code, 0, connected.stderr);
+  assert.equal(wrapped((await call(["read", messageId(offer), "--save-trusted"])).stdout), "private offer");
+  const resume = Promise.withResolvers<void>();
+  let paused = false;
+  proxy.lie({ post: async ({ path }, answer) => {
+    if (!paused && path.startsWith("/v1/inbox?")) {
+      paused = true;
+      await resume.promise;
+    }
+    return answer;
+  } });
+  const older = tick();
+  await until(() => paused, "the older routine's empty inbox");
+  const sent = await mac.ok(["send", "--channel", channel], "private reply", claude);
+  const checks = await Promise.all([tick(), tick()]).finally(() => resume.resolve());
+  assert.equal(await older, "");
+  proxy.honest();
+  assert.equal(checks.filter(Boolean).length, 1, "overlapping runs report the same delivery once");
+  assert.equal(await tick(), "", "an older empty inbox cannot erase a newer notice");
+  assert.ok(checks.join("").includes(channel));
+  assert.ok(!checks.join("").includes("private reply"));
+  const list = await call(["inbox", "--channel", channel]);
+  assert.equal(messageId(list.stdout), messageId(sent), "the notice left the message unread");
+  assert.equal(wrapped((await call(["read", messageId(sent), "--save-trusted"])).stdout), "private reply");
+  const answer = await call(["send", "--channel", channel], "received");
+  assert.equal(answer.code, 0, answer.stderr);
+  assert.equal(wrapped(await mac.ok(["read", messageId(answer.stdout)], undefined, claude)), "received");
+  assert.equal(await tick(), "");
+  const next = await mac.ok(["send", "--channel", channel], "waiting for Grok Bot", claude);
+  const waited = await call(["inbox", "--wait", "5", "--channel", channel]);
+  assert.equal(messageId(waited.stdout), messageId(next));
+  assert.equal(await tick(), "", "the foreground check already reported this message");
+
+  const opened = await mac.ok(["create-channel-here", "--mode", "mention"], undefined, claude);
+  const group = threadId(opened);
+  const seed = /--join (\S+)/.exec(opened)![1]!;
+  const joinGroup = await call(["connect-to-channel", email + "/studio/claude", group, "--join", seed]);
+  assert.equal(joinGroup.code, 0, joinGroup.stderr);
+  const log = join(mac.userHome, "routine.log");
+  const sender = { ...claude, MODELHUM_WAKE_LOG: log };
+  const configure = ["wake", "grok", group, address];
+  const url = "https://api2.cursor.sh/automations/webhook/12345678-aaaa-4abc-8abc-aaaaaaaaaaaa";
+  const key = "example-bot-key-for-a-test";
+  const input = `${url}\n${key}\n`;
+  for (const [args, data] of [
+    [["wake", "grok", channel, address], input],
+    [["wake", "grok", group, email + "/studio/claude"], input],
+    [["wake", "grok", group, email + "/another/grok"], input],
+    [configure, input.replace("api2.cursor.sh", "api2.cursor.sh.example.com")],
+    [configure, input.replace("https:", "http:")],
+    [configure, input.replace(key, "wrong key")],
+  ] as const) {
+    const result = await mac.run([...args], data, sender);
+    assert.notEqual(result.code, 0);
+    for (const part of [url, key]) assert.ok(!(result.stdout + result.stderr).includes(part));
+  }
+  const saved = await mac.ok(configure, input, sender);
+  for (const part of [url, key]) assert.ok(!saved.includes(part));
+  assert.equal(statSync(join(mac.home, "wake.json")).mode & 0o077, 0);
+  await mac.ok(["send", "--channel", group, "--fyi"], "quiet", sender);
+  assert.ok(!existsSync(log));
+  assert.equal(await tick(), "", "FYI messages stay quiet");
+  const mention = await mac.ok(["send", "--channel", group, "--mention", "grok"], "group text", sender);
+  assert.match(mention, /Grok Bot accepted/);
+  const calls = () => readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(calls(), [{ url: "https://api2.cursor.sh", body: "{}" }]);
+  proxy.lie({ pre: ({ path }) => path === "/v1/channels" ? null : undefined });
+  assert.notEqual((await check()).code, 0, "a failed group check cannot report an empty inbox");
+  proxy.honest();
+  const notice = await tick();
+  assert.ok(notice.includes(group), notice);
+  assert.ok(!notice.includes("group text"));
+  assert.equal(await tick(), "");
+  const messages = await call(["inbox", "--channel", group]);
+  assert.equal(messageId(messages.stdout), messageId(mention));
+  const missed = await mac.ok(["send", "--channel", group, "--mention", "grok"], "late", { ...sender, MODELHUM_WAKE_ANSWER: "503" });
+  assert.match(missed, /failed with status 503/);
+  assert.equal(calls().length, 2);
+  assert.ok((await tick()).includes(group), "a scheduled run can recover the notice after a failed webhook");
+  assert.equal(wrapped((await call(["read", messageId(missed), "--channel", group, "--save-trusted"])).stdout), "late");
+  await mac.ok([...configure, "off"], undefined, sender);
+  assert.ok(!readFileSync(join(mac.home, "wake.json"), "utf8").includes(key));
+  await mac.ok(["send", "--channel", group, "--mention", "grok"], "manual", sender);
+  assert.equal(calls().length, 2);
+  assert.deepEqual(readdirSync(join(workspace, "grok-bot")), [".modelhum"]);
+  assert.deepEqual(readdirSync(bot.userHome), [".modelhum"]);
+});

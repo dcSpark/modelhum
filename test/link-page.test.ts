@@ -255,29 +255,34 @@ test("A-18: in a browser, a wrong code says so, and a request that the person de
   }
 });
 
-test("in a browser, the page speaks of ChatGPT when ChatGPT Work asks", { skip }, async () => {
-  const browser = await launch(chrome!);
-  try {
-    clerkScript.as("wes@acme.test", "Wes");
-    const cloud = machine("chatgpt-work");
-    const setup = cloud.start(["setup", "--agent", "chatgpt", "--wait", "60"], undefined, { MODELHUM_HARNESS: "chatgpt-work" });
-    const code = await until(() => CODE_SHOWN.exec(setup.output().stdout)?.[1], "the code");
-    const page = await browser.open(`${relay.url}/link#${code}`);
-    await eventually(() => page.run<boolean>(shown("#stand-in-sign-in")), "the sign-in");
-    await page.run(`document.querySelector("#stand-in-sign-in").click()`);
-    await eventually(() => page.run<boolean>(shown("#approve")), "what ChatGPT asks");
-    assert.equal(await page.run(text("#approve-title")), "Approve ChatGPT Work");
-    assert.equal(await page.run(text("#asks")), "ChatGPT Work asks to be your device wes@acme.test/chatgpt-work.");
-    assert.match(await page.run<string>(text("#only-if")), /it shows this code\.$/);
-    assert.deepEqual(await page.run(`[...document.querySelectorAll(".choice span")].map((name) => name.textContent)`), ["ChatGPT Work"]);
-    await page.picture("chatgpt-work");
-    await page.run(`document.querySelector("#approve").click()`);
-    await eventually(async () => (await page.run<string>(text("#approved"))) === "Approved wes@acme.test/chatgpt-work/chatgpt. ChatGPT Work is set up.", "the end");
-    assert.equal((await setup.done).code, 0);
-  } finally {
-    await browser.close();
-  }
-});
+for (const [program, name, agent, email] of [
+  ["chatgpt-work", "ChatGPT Work", "chatgpt", "wes@acme.test"],
+  ["grok-bot", "Grok Bot", "grok", "grokit@acme.test"],
+] as const) {
+  test(`the approval page names the cloud client ${name}`, { skip }, async () => {
+    const browser = await launch(chrome!);
+    try {
+      clerkScript.as(email, "Wes");
+      const cloud = machine(program);
+      const setup = cloud.start(["setup", "--agent", agent, "--wait", "60", "--no-browser"], undefined, { MODELHUM_HARNESS: program });
+      const code = await until(() => CODE_SHOWN.exec(setup.output().stdout)?.[1], "the code");
+      const page = await browser.open(`${relay.url}/link#${code}`);
+      await eventually(() => page.run<boolean>(shown("#stand-in-sign-in")), "the sign-in");
+      await page.run(`document.querySelector("#stand-in-sign-in").click()`);
+      await eventually(() => page.run<boolean>(shown("#approve")), "the request");
+      assert.equal(await page.run(text("#approve-title")), "Approve " + name);
+      assert.equal(await page.run(text("#asks")), `${name} asks to be your device ${email}/${program}.`);
+      assert.match(await page.run<string>(text("#only-if")), /it shows this code\.$/);
+      assert.deepEqual(await page.run(`[...document.querySelectorAll(".choice span")].map((name) => name.textContent)`), [name]);
+      await page.picture(program);
+      await page.run(`document.querySelector("#approve").click()`);
+      await eventually(async () => (await page.run<string>(text("#approved"))) === `Approved ${email}/${program}/${agent}. ${name} is set up.`, "the end");
+      assert.equal((await setup.done).code, 0);
+    } finally {
+      await browser.close();
+    }
+  });
+}
 
 test("A-18: in a browser, the person approves the machine that the page shows, also when they entered another code while the first was looked up, and then the other machine", { skip }, async () => {
   const browser = await launch(chrome!);

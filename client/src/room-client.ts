@@ -229,7 +229,7 @@ export interface SentRoomMessage {
   /** The messages for this agent that came before this one and were unread. The send marked them read. */
   missed: OpenedRoomMessage[];
   /** The members whose AI this machine called, and what went wrong. */
-  woken: { address: string; failure: string | null }[];
+  woken: { address: string; failure: string | null; grok?: boolean }[];
 }
 
 export type JoinRoomResult =
@@ -1608,7 +1608,7 @@ async function startMembers(
 ): Promise<SentRoomMessage["woken"]> {
   const { room } = verified.raw;
   const { policy, members } = verified.current;
-  const able = members.filter((m) => m.sign !== config.keys.sign.public && hasWake(room, m.sign));
+  const able = members.filter((m) => m.sign !== config.keys.sign.public && hasWake(config, room, m.sign));
   if (able.length === 0) return [];
   const history = await fetchAllRoomEvents(config, room, 0).catch(() => null);
   const earlier = history?.events.filter((e) => e.seq < seq) ?? [];
@@ -1625,9 +1625,9 @@ async function startMembers(
       autoTurnsRemaining: history ? replayTurns(config, verified, earlier, m, first).turns - gone : 0,
     }),
   }));
-  const called = await wakeMembers(room, decided.filter((m) => m.wake).map((m) => m.sign));
+  const called = await wakeMembers(config, room, decided.filter((m) => m.wake).map((m) => m.sign));
   return [
-    ...called.map(({ sign, failure }) => ({ address: able.find((m) => m.sign === sign)!.address, failure })),
+    ...called.map(({ sign, ...result }) => ({ address: able.find((m) => m.sign === sign)!.address, ...result })),
     ...decided.filter((m) => m.reason === "turn_limit").map(({ address }) => ({ address, failure: "was not made, because the limit of automatic turns holds until a person sends a message" })),
   ];
 }

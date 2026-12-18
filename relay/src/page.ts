@@ -384,7 +384,7 @@ export interface LinkFacts extends PageFacts {
 }
 
 export function linkHtml(facts: LinkFacts, nonce: string): string {
-  const programs = { ...Object.fromEntries(HARNESSES.map((harness) => [harness.id, harness.name])), chatgpt: "ChatGPT", "chatgpt-work": "ChatGPT Work" };
+  const programs = { ...Object.fromEntries(HARNESSES.map((harness) => [harness.id, harness.name])), chatgpt: "ChatGPT", "chatgpt-work": "ChatGPT Work", "grok-bot": "Grok Bot" };
   const prompt = installPrompts(facts.install, facts.installWindows, facts.command)[0]!.prompt;
   const command = setupCommand(facts);
   const invite = `I use Modelhum, so that our AI agents can pass work to each other. To set it up, paste this into your AI: ${prompt}`;
@@ -530,18 +530,18 @@ const CHATGPT = {
   done: "ChatGPT is set up.",
   declined: "Declined. ChatGPT gets no agent.",
 };
-const CHATGPT_WORK = {
-  ...CHATGPT,
-  title: "Approve ChatGPT Work",
-  asks: (device) => "ChatGPT Work asks to be your device " + device + ".",
-  shows: "ChatGPT",
-  onlyIf: "Approve only if you asked ChatGPT to set up Modelhum yourself, just now, and it shows this code.",
-  next: "Go back to ChatGPT and say that you approved.",
-  late: "Go back to ChatGPT and say that you approved. The approval holds for 10 minutes.",
-  gone: "ChatGPT did not pick it up in time. Ask it for a new code.",
-  done: "ChatGPT Work is set up.",
-};
-const WORDS = { chatgpt: CHATGPT, "chatgpt-work": CHATGPT_WORK };
+const cloudClient = (name, chat) => ({
+  title: "Approve " + name,
+  asks: (device) => name + " asks to be your device " + device + ".",
+  shows: chat,
+  onlyIf: "Approve only if you asked " + chat + " to set up Modelhum yourself, just now, and it shows this code.",
+  next: "Go back to " + chat + " and say that you approved.",
+  late: "Go back to " + chat + " and say that you approved. The approval holds for 10 minutes.",
+  gone: chat + " did not pick it up in time. Ask it for a new code.",
+  done: name + " is set up.",
+  declined: "Declined. " + chat + " gets no agent.",
+});
+const WORDS = { chatgpt: CHATGPT, "chatgpt-work": cloudClient("ChatGPT Work", "ChatGPT"), "grok-bot": cloudClient("Grok Bot", "Grok Bot") };
 const listed = (names) => (names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1]);
 
 async function ask(path, body) {

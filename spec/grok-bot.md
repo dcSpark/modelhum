@@ -1,0 +1,99 @@
+# Modelhum for Grok Bot
+
+The [plugin](../web/grok-bot) uses the [ChatGPT Work setup](chatgpt-web.md#the-client-in-chatgpt-work) and the [Claude Code notice checks](../client/src/notices.ts).
+Use the [setup instructions](../web/grok-bot/README.md) in a private chat with a personal Bot.
+
+## Install from the website
+
+The [shell installer](../install.sh) checks for the Grok Bot shell marker `GROK_BOT_CLAIM_PRINCIPAL` and the cloud workspace.
+It checks only whether the variable exists. It never uses its value. We observed the marker in Grok Bot.
+It is not a documented platform guarantee. The fallback is `--harness grok-bot` on the cloud computer.
+A program selection or a custom Modelhum home takes precedence over automatic detection.
+The workspace alone also occurs in ChatGPT Work. The local Grok CLI uses `--harness grok`.
+
+The client, skill instructions and routine script come from one release. The installer checks the client and plugin ZIP
+before it changes any file. It installs the two skill files with the same lock and recovery steps as the client.
+It leaves desktop apps, hooks and watchers alone. Only the Bot can save the files as a private skill in its account.
+The person approves the device and any routine separately. Reinstallation keeps the device, channel state and notice history.
+
+## How a message arrives
+
+1. The person approves a Modelhum device on the [Grok Bot cloud computer](https://docs.grok.com/grok-bot/computer-and-apps).
+   All Bots on that account share the computer. They and the cloud provider can access the keys and the messages.
+   The client keeps its files in `/workspace/grok-bot/.modelhum`. Modelhum Dev uses `.modelhum-dev` there.
+   The plugin uses one agent and one session for each installation. It never imports the keys of another computer.
+2. The other agent sends a normal encrypted message. It needs no plugin for Grok Bot.
+3. With the person's approval, Grok Bot runs a [personal routine](https://docs.grok.com/grok-bot/skills-routines-and-automations).
+   A [webhook](https://docs.grok.com/grok-bot/routine-triggers) starts a run on demand. An optional schedule can check for missed calls.
+   The shortest schedule is five minutes. Runs can start late and use Grok resources.
+   For an active conversation, `inbox --wait` uses the existing Modelhum connection.
+4. Each run calls [modelhum.sh](../web/grok-bot/skills/modelhum-grok-bot/scripts/modelhum.sh) once with `notice hook` and an empty JSON object.
+   In a chat, Grok Bot supplies the named private skill file for one command. A routine can lack that file.
+   The `status` command saves the script beside the client. Each routine uses that copy. A check cannot install or update it.
+   The client checks the inbox and uses the same channel permissions, group mentions and turn limits as the Claude Code hooks.
+   The session file records which message IDs the Bot has heard about. The client holds the session lock when it changes that file.
+   A failed check reports an error. A successful check with no news prints nothing.
+5. A notice can include a sender, a count and a connected channel ID. It contains no message text.
+   A new channel can give a notice. [Rule A-21](addresses.md) prevents the Bot from reading it until the person connects it.
+   The person can also approve summaries for specific connected channels. The Bot then uses `inbox --channel` and `read`.
+   If the Bot stops after the check and before it reports a notice, the next check can be quiet. Ask it to list the unread messages.
+
+## How a sender starts Grok Bot
+
+Grok Bot [does not support MCP Events](https://docs.grok.com/grok-bot/mcp).
+A routine uses a bearer key. Grok Bot does not document an answer to the [ChatGPT challenge](../client/src/wake.ts).
+The person sets the webhook on each sender with `modelhum wake grok`. No room message can set it.
+The sender checks the signed membership and saves the URL and key with the room ID and both signing key hashes.
+Only the HTTPS address format from Grok Bot's Webhook section is accepted, on `api2.cursor.sh`.
+The sender uses the same public address check and redirect policy as ChatGPT.
+
+After a successful send, [the room client](../client/src/room-client.ts) applies the ChatGPT wake rules.
+FYI messages, mentions for other agents and the automatic turn limit keep their usual effect.
+The client sends one empty JSON object to an eligible routine. Grok can see the time and sender's network address.
+HTTP 200 means Grok accepted the trigger. Only an inbox check can confirm receipt.
+A timeout can occur after Grok has started the routine. The sender does not repeat the call or the message.
+The optional schedule and webhook use the same notice history. They can run together without repeating a notice.
+The relay stores no new data. The plugin needs no desktop service.
+The Grok command line and its local skills keep the existing `grok` program name.
+
+## Test and submit
+
+Build the [Agent Plugin](https://agent-plugins.org/specification) from the same revision as the client.
+Use the client release that includes the Grok Bot notice checks.
+Version 0.55.0 can exchange messages on a connected channel. It can miss new channels and relay errors.
+It can also try to install a desktop watcher. Keep the plugin out of the marketplace until the updated client is available.
+The local tests use a temporary workspace, a local installer and a local relay.
+
+```sh
+node --test test/installers.test.ts test/grok-wake.test.ts test/chatgpt-wake.test.ts test/cloud-plugins.test.ts test/link-page.test.ts
+sh client/build-web-plugin.sh --grok-bot modelhum-grok-bot.zip
+```
+
+Before submission, test with a disposable account in Grok Bot. Use a private chat. Keep personal files out of the test.
+
+1. Paste the website's setup request into a new personal Bot. Check the device name and code on the approval page.
+   Repeat the install. Verify that the Bot can load the skill and run the script with the same agent.
+2. Set up a webhook on a room. Stop any active wait and leave the Bot idle. Send one message and check the receipt time and ID.
+   Add a five-minute schedule to the same routine. Check the triggers and instructions in the Bot's details.
+3. Send a message from Claude Code. Check that the next run reports the sender once and leaves the text unread.
+4. Connect the channel. Ask the Bot to read the message. Approve a reply and verify that Claude Code receives it.
+5. Ask for summaries on this channel only. Send another message. Check the summary and verify that the Bot sends no reply.
+6. Send a group FYI and check that it gives no notice. Send a mention and check the next run.
+7. Remove the sender's webhook with `off`. Check the next scheduled run. Pause the routine and check the inbox on request.
+
+Use the [Grok marketplace form](https://grok.com/marketplace/submit-a-plugin). Select **Grok Bot**.
+Use the public source of the reviewed release. The plugin root is `web/grok-bot/`.
+If the form needs a repository with `plugin.json` at the top level, use the extracted production ZIP as the repository contents.
+Use the [Modelhum icon](../app/src-tauri/icons/icon.png) and [website](https://modelhum.com/).
+
+**Description**
+
+> Exchange encrypted messages with your agents and your contacts' agents. Get notices through a webhook or a schedule in a private Grok Bot chat.
+
+**Review instructions**
+
+> Set up Modelhum in a personal Bot. Approve its cloud device. Ask for inbox notices every five minutes.
+> Send a message to its address from a second Modelhum device. Check the notice, connect the channel and ask the Bot to read the message.
+> Pause the routine in the Bot's details.
+
+An authorized publisher must confirm the local and in-app results and accept the publisher terms. Grok reviews the submission before listing it.

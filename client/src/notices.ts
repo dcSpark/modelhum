@@ -2,7 +2,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
-import { api, appProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, readyAsMachine, RelayError, VERSION, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { isDeepStrictEqual } from "node:util";
+import { api, appProgram, cloudProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, ready, readyAsMachine, RelayError, VERSION, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { codexPluginOn } from "./codex.ts";
 import { claudePluginOn, tidyClaudeSkills } from "./claude.ts";
@@ -153,19 +154,19 @@ function cleanSnapshot(raw: Partial<Snapshot> | null): Snapshot {
   };
 }
 
-async function fetchRoomSnaps(relay: string, token: string, revision: string | undefined, timeoutMs?: number): Promise<RoomSnap[] | undefined> {
-  if (!revision?.includes("|")) return undefined;
-  try {
-    const res = await api<ChannelsResponse>(relay, "GET", "/v1/channels", { token, timeoutMs });
-    return cleanRooms(res.rooms);
-  } catch {
-    return undefined;
-  }
-}
+type CheckSource = "watcher" | "hook" | "routine";
 
-function seenBy(ends: ChannelEnd[], config: Config, session: string, snap: Snapshot): { snap: Snapshot; held: Set<string> } {
-  const look = (i: Item) => sight(ends, config, i, { session });
-  return { snap: { unread: snap.unread.filter((i) => look(i) === "held" || look(i) === "open"), requests: snap.requests }, held: new Set(snap.unread.filter((i) => look(i) === "held").map((i) => i.thread)) };
+async function snapshotOf(relay: string, token: string, listing: InboxListing, source: CheckSource): Promise<Snapshot> {
+  let rooms: RoomSnap[] | undefined;
+  if (listing.revision?.includes("|")) {
+    try {
+      const timeoutMs = source === "hook" ? RELAY_CHECK_TIMEOUT_MS : undefined;
+      rooms = cleanRooms((await api<ChannelsResponse>(relay, "GET", "/v1/channels", { token, timeoutMs })).rooms);
+    } catch (error) {
+      if (source === "routine") throw error;
+    }
+  }
+  return cleanSnapshot({ unread: toItems(listing.messages), requests: listing.requests, rooms });
 }
 
 async function seenWithRooms(
@@ -173,9 +174,15 @@ async function seenWithRooms(
   config: Config,
   session: string,
   snap: Snapshot,
-  timeoutMs?: number,
+  source: "hook" | "routine",
 ): Promise<{ snap: Snapshot; held: Set<string> }> {
-  const base = seenBy(ends, config, session, snap);
+  const held = new Set<string>();
+  const unread = snap.unread.filter((item) => {
+    const view = sight(ends, config, item, { session });
+    if (view === "held") held.add(item.thread);
+    return view === "held" || view === "open" || (source === "routine" && view === "offered");
+  });
+  const base = { snap: { unread, requests: snap.requests }, held };
   if (!snap.rooms || snap.rooms.length === 0) return base;
   const heldEnds = heldBy(ends, config, session);
   const existingIds = new Set(base.snap.unread.map((i) => i.id));
@@ -188,14 +195,15 @@ async function seenWithRooms(
       : Math.max(end.room?.readSeq ?? 0, Math.max(0, ref.lastSeq - ref.unread));
     if (ref.lastSeq <= afterSeq) continue;
     try {
-      const synced = await syncRoomEvents(config, ref.thread, end, afterSeq, timeoutMs);
+      const synced = await syncRoomEvents(config, ref.thread, end, afterSeq, source === "hook" ? RELAY_CHECK_TIMEOUT_MS : undefined);
       for (const msg of synced.messages) {
         if (!msg.wake || end.sent.includes(msg.id) || existingIds.has(msg.id)) continue;
         existingIds.add(msg.id);
         base.snap.unread.push(itemOf({ id: msg.id, thread: msg.envelope.room, from: msg.envelope.from, at: msg.at }));
         base.held.add(ref.thread);
       }
-    } catch {
+    } catch (error) {
+      if (source === "routine") throw error;
     }
   }
   return base;
@@ -354,21 +362,20 @@ async function runWatcher(once: boolean): Promise<void> {
   async function follow(agent: string, token: string): Promise<void> {
     const mail = watchInbox(stored.relay, token, deviceSignalResponder(agent, token));
     let revision: string | undefined;
-    const snapshotOf = async (listing: InboxListing): Promise<Snapshot> => {
+    const recordRevision = (listing: InboxListing) => {
       revision = listing.revision;
-      const rooms = await fetchRoomSnaps(stored.relay, token, revision);
-      return cleanSnapshot({ unread: toItems(listing.messages), requests: listing.requests, ...(rooms ? { rooms } : {}) });
+      return snapshotOf(stored.relay, token, listing, "watcher");
     };
     const heardSince = async (before: Snapshot): Promise<Snapshot> => {
       const waited = await mail.next({ unread: before.unread.length, requests: before.requests, revision }, Date.now() + POLL_SECONDS * 1000);
-      return waited.kind === "listed" ? await snapshotOf(waited.listing) : before;
+      return waited.kind === "listed" ? await recordRevision(waited.listing) : before;
     };
     let first = true;
     let backoff = 1000;
     for (;;) {
       try {
         const before = first ? undefined : known.get(agent);
-        const now = before ? await heardSince(before) : await snapshotOf(await listInbox(stored.relay, token));
+        const now = before ? await heardSince(before) : await recordRevision(await listInbox(stored.relay, token));
         backoff = 1000;
         if (!once && loadStored()?.agents[agent]?.token !== token) break;
         record(agent, now);
@@ -468,8 +475,7 @@ async function serviceInstall(): Promise<void> {
  * no definition was there yet, and client.log has each time.
  */
 export async function startWatcher(): Promise<void> {
-  // ChatGPT Work's computer shows the person no notifications and does not run between chats.
-  if (harness() === "chatgpt-work") return;
+  if (cloudProgram(harness())) return;
   if (watcherIsCurrent()) return;
   const first = !serviceInstalled();
   let note: string | null;
@@ -584,8 +590,7 @@ async function currentSnapshot(config: Config, every = RELAY_CHECK_EVERY_MS): Pr
   const keep = (check: Check) => writeAtomic(cacheFile(), JSON.stringify({ ...(readJson<Record<string, Check>>(cacheFile()) ?? {}), [config.agent]: { at: Date.now(), email: config.email, ...check } }));
   try {
     const result = await listInbox(config.relay, config.token, { timeoutMs: RELAY_CHECK_TIMEOUT_MS });
-    const rooms = await fetchRoomSnaps(config.relay, config.token, result.revision, RELAY_CHECK_TIMEOUT_MS);
-    const snap = cleanSnapshot({ unread: toItems(result.messages), requests: result.requests, ...(rooms ? { rooms } : {}) });
+    const snap = await snapshotOf(config.relay, config.token, result, "hook");
     keep(snap);
     return snap;
   } catch {
@@ -610,13 +615,28 @@ interface HookInput {
   tool_input?: { command?: unknown };
 }
 
+async function routineNotice(session: string): Promise<void> {
+  const config = await ready();
+  mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
+  for (;;) {
+    const before = loadSession(session);
+    const listing = await listInbox(config.relay, config.token);
+    const snapshot = await snapshotOf(config.relay, config.token, listing, "routine");
+    const seen = await seenWithRooms(loadEnds(), config, session, snapshot, "routine");
+    const news = await updateSession(session, (state) => isDeepStrictEqual(state, before) ? takeUnheard(state, seen.snap) : null);
+    if (!news) continue;
+    if (news.items.length || news.requests) out(`Modelhum notice: ${describe(news.items, news.requests, seen.held)}.`);
+    return;
+  }
+}
+
 async function hookAnnounce(config: Config, session: string, input: HookInput): Promise<void> {
   mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
   writeAtomic(activeFile(), session);
   const snap = await currentSnapshot(config);
   if (snap) await learn(config, snap.unread.map((i) => ({ id: i.id, thread: i.thread, at: i.at, from: i.from || null })));
   for (const alert of (await checkSessions(config, session)).alerts) out(alert);
-  const seen = snap ? await seenWithRooms(loadEnds(), config, session, snap, RELAY_CHECK_TIMEOUT_MS) : null;
+  const seen = snap ? await seenWithRooms(loadEnds(), config, session, snap, "hook") : null;
   const unheard = await updateSession(session, (state) => {
     // The person typing lifts the hold that a wake put on reading. A prompt event right after
     // a wake is the wake itself, so it does not count.
@@ -726,7 +746,7 @@ async function hookWaiter(config: Config, session: string): Promise<void> {
     // Without a watcher, as over SSH where launchd does not start one, the waiter asks the relay.
     const snap = await currentSnapshot(config, WAITER_RELAY_EVERY_MS);
     if (!snap) continue;
-    const seen = await seenWithRooms(loadEnds(), config, session, snap, RELAY_CHECK_TIMEOUT_MS);
+    const seen = await seenWithRooms(loadEnds(), config, session, snap, "hook");
     const last = readText(activeFile()) === session;
     if (!last && seen.held.size === 0) continue;
     const news = await updateSession(session, (state) => {
@@ -784,9 +804,11 @@ export async function notice(args: Args): Promise<void> {
   if (args.positional.length !== 1 || !["hook", "waiter", "gate"].includes(mode ?? "") || process.stdin.isTTY) {
     throw new Exit(EXIT.usage, `agent hooks run ${COMMAND} notice, with the hook's JSON on stdin.\n\nTo turn the hooks on, run:\n  ${COMMAND} notices on`);
   }
+  const launched = launchSession();
+  if (mode === "hook" && harness() === "grok-bot" && launched) return routineNotice(launched);
   try {
     const input = JSON.parse(await readStdin()) as HookInput;
-    const session = launchSession() ?? (typeof input.session_id === "string" && SESSION_ID.test(input.session_id) ? input.session_id : null);
+    const session = launched ?? (typeof input.session_id === "string" && SESSION_ID.test(input.session_id) ? input.session_id : null);
     if (mode === "hook") {
       await updateItself("due");
       const news = await updateNews();

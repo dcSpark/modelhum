@@ -270,7 +270,7 @@ test("no event goes to an address that does not answer this machine's challenge"
       kinds.push(given.type ?? given.name);
       return answer(given);
     };
-    const [made] = await wakeMembers(channel, [sign], post);
+    const [made] = await wakeMembers(mine, channel, [sign], post);
     return [made?.failure, ...kinds];
   };
   const echo = (body: Fields) => ({ status: 200, text: JSON.stringify({ challenge: body.challenge }) });
@@ -292,7 +292,7 @@ test("no event goes to an address that does not answer this machine's challenge"
   assert.deepEqual(await attempt(() => ({ status: tries++ === 0 ? 503 : 200, text: "" })), [null, "channel.message", "channel.message"]);
   await learn();
   const renewed = Date.now() + 2 * DAY;
-  const late = await wakeMembers(channel, [sign], async (_url, _headers, body) => {
+  const late = await wakeMembers(mine, channel, [sign], async (_url, _headers, body) => {
     if (JSON.parse(body).type) return echo(JSON.parse(body));
     await learn(CALLBACK, renewed);
     return { status: 410, text: "" };
@@ -303,9 +303,9 @@ test("no event goes to an address that does not answer this machine's challenge"
   assert.deepEqual(await attempt(echo), ["has no valid address"]);
   await learn();
   await carry(seq - 1, null);
-  assert.equal(hasWake(channel, sign), true, "an earlier message does not end the subscription");
+  assert.equal(hasWake(mine, channel, sign), true, "an earlier message does not end the subscription");
   await carry(++seq, null, `msg_${"0".repeat(26)}`);
-  assert.equal(hasWake(channel, sign), false, "the order in the channel decides, also when the other clock went back");
+  assert.equal(hasWake(mine, channel, sign), false, "the order in the channel decides, also when the other clock went back");
   await learn(CALLBACK, Date.now() - 1);
   assert.deepEqual(await attempt(echo), [undefined], "an old subscription gets no call");
 });
