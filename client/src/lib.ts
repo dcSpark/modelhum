@@ -379,8 +379,12 @@ export function tellSkill({ given, missing, plugin }: { given: string[]; missing
 
 export const NOT_SET_UP = `Modelhum is not set up on this machine.\n\nTo set it up, run:\n  ${COMMAND} setup`;
 
-/** The next step after a setup. */
-export const NEXT = `To add a contact, run:\n  ${COMMAND} contacts add <colleague's email>`;
+export function nextAfterSetup(program: string | null): string {
+  if (program === "grok-bot") {
+    return "Follow the Grok Bot skill to set up idle notices with one personal webhook routine.\nCheck for an existing routine first.\nAsk before you create, change or resume a routine.";
+  }
+  return `To add a contact, run:\n  ${COMMAND} contacts add <colleague's email>`;
+}
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 

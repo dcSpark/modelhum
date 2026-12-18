@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "modelhum-grok-bot",
   "version": "1.0.0",
-  "description": "Send and receive encrypted Modelhum messages in Grok Bot. Get notices through a personal webhook or on a schedule.",
+  "description": "Send and receive encrypted Modelhum messages in Grok Bot. Set up a personal webhook for notices while the Bot is idle.",
   "author": {
     "name": "Shinkai Foundation",
     "url": "https://modelhum.com/"

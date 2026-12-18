@@ -54,7 +54,7 @@ import {
   RelayError,
   relayProblem,
   identities,
-  NEXT,
+  nextAfterSetup,
   NOT_SET_UP,
   pickAgent,
   settle,
@@ -268,7 +268,7 @@ async function setup(args: Args): Promise<SetupOutcome> {
     const me = await whoAmI(config);
     out(own === null ? `Already set up for ${me.email} on ${config.relay}.` : `Already set up. You are ${who(me)} on ${config.relay}.`);
     hintOwnAgent(machine, own);
-    out(`\n${NEXT}`);
+    out(`\n${nextAfterSetup(own ? harness() : null)}`);
     return "was-set-up";
   }
   const relay = checkRelayUrl(flag(args, "relay") ?? process.env.MODELHUM_RELAY ?? BUILT_IN_RELAY);
@@ -297,7 +297,7 @@ async function setup(args: Args): Promise<SetupOutcome> {
     const made = await api<Identity>(relay, "POST", "/v1/accounts", { body: { email, name: flag(args, "name"), joinCode: flag(args, "join-code"), device: device ?? deviceName(), machine, agent } });
     await enroll({ relay, email: made.email, name: made.name, device: made.device, machine, ...(made.id ? { accountId: made.id } : {}), agents: {} }, { [made.agent]: { token: made.token, ...(program ? { for: program } : {}) } });
     out(`Ready. You are ${who(made)} on ${relay}.\n`);
-    out(NEXT);
+    out(nextAfterSetup(program));
     return "made-ready";
   } catch (e) {
     if (e instanceof RelayError && e.code === "device_taken") {
@@ -688,7 +688,7 @@ function printRoomSent(sent: SentRoomMessage): void {
     else out(`The call that starts the AI at ${address} ${failure}.\nThat AI reads the message when it runs again. Do not send the message again.`);
   }
   printMissed(sent);
-  if (!atTerminal()) out(`\nTo wait for replies, run:\n  ${channelWait(sent.room)}`);
+  if (!atTerminal() && harness() !== "grok-bot") out(`\nTo wait for replies, run:\n  ${channelWait(sent.room)}`);
 }
 
 function printMissed({ missed, room }: SentRoomMessage): void {
@@ -781,7 +781,7 @@ async function send(args: Args): Promise<void> {
     for (const e of alsoHeld) out(`\nThis session also holds the channel ${e.channel} with ${sent.to}.\nTo send on that channel, run:\n  ${COMMAND} send --channel ${e.channel}`);
   }
   out(`\nTo see whether it arrived, run:\n  ${COMMAND} inbox --sent`);
-  if (end || holds) out(`To wait for the reply, run:\n  ${channelWait(sent.thread)}`);
+  if ((end || holds) && harness() !== "grok-bot") out(`To wait for the reply, run:\n  ${channelWait(sent.thread)}`);
 }
 
 function channelWait(channel: string): string {
@@ -789,6 +789,22 @@ function channelWait(channel: string): string {
   if (program === "codex") return `${COMMAND} inbox --listen --channel ${channel}`;
   const seconds = program === "claude" ? 3600 : CHANNEL_WAIT_SECONDS;
   return `${COMMAND} inbox --wait ${seconds} --channel ${channel}`;
+}
+
+function roomNotices(channel: string, me: string): string {
+  if (harness() !== "grok-bot") return `To listen for messages, run:\n  ${channelWait(channel)}`;
+  return [
+    "For idle notices, first check that the personal webhook routine is active.",
+    "After both agents join, replace <sender-agent> with the approved sender's agent name.",
+    "Run this command on the sender's computer:",
+    `  ${COMMAND} --as <sender-agent> wake grok ${channel} ${me}`,
+    "Enter the webhook URL and key only at the hidden prompts.",
+  ].join("\n");
+}
+
+function pairNotices(channel: string, what: string): string {
+  if (harness() === "grok-bot") return "This channel cannot start a webhook routine.\nAsk before you add a schedule for idle notices.";
+  return `To listen for ${what}, run:\n  ${channelWait(channel)}`;
 }
 
 type SendTarget =
@@ -959,7 +975,7 @@ async function createChannelHere(args: Args): Promise<void> {
     out(full
       ? "It can be a session of another AI of the person's, or of this AI.\nA contact's AI can connect too, with the line without --full-trust.\nFull trust holds only when an agent of the same person connects.\n"
       : "It can be a session of another AI of the person's, of this AI, or of a contact's AI.\n");
-    out(`To listen for the first message, run:\n  ${channelWait(channel)}`);
+    out(pairNotices(channel, "the first message"));
     return;
   }
 
@@ -971,7 +987,7 @@ async function createChannelHere(args: Args): Promise<void> {
   out(`${holding(config.agent, session)}${full ? "\nThis end has full trust." : ""}\n`);
   if (localName) out(`Your name on this computer for this channel is @${localName}.\n`);
   printInvitation(invited);
-  out(`To listen for messages, run:\n  ${channelWait(channel)}`);
+  out(roomNotices(channel, me));
 }
 
 function printInvitation(invite: Awaited<ReturnType<typeof inviteToRoom>>): void {
@@ -1431,13 +1447,13 @@ async function connectToChannel(args: Args): Promise<void> {
       if (res.localName) out(`Your local name in this channel is @${res.localName}.`);
       else if (!atTerminal()) out(`\nChoose a short name for your current task and run:\n  ${COMMAND} channel name ${channel} <name>`);
       if (res.switchedToMention) out("Switched the channel mode from direct to mention.\nMention an agent to wake it, or use @all to wake everyone.");
-      out(`\nTo listen for messages, run:\n  ${channelWait(res.room)}`);
+      out(`\n${roomNotices(res.room, me)}`);
       return;
     }
     if (res.kind === "approved") {
       out(`Approved and joined channel ${res.room} (${plural(res.membersCount, "member")}, mode: ${res.mode}).`);
       out(`${holding(config.agent, session)}`);
-      out(`\nTo listen for messages, run:\n  ${channelWait(res.room)}`);
+      out(`\n${roomNotices(res.room, me)}`);
       return;
     }
     if (res.kind === "declined") {
@@ -1459,7 +1475,7 @@ async function connectToChannel(args: Args): Promise<void> {
     const { verified, moved, effectiveFullTrust } = attachedRoom;
     out(`${moved ? "Moved this agent's end of" : "Connected to"} the channel ${channel} (${plural(verified.current.members.length, "member")}, mode: ${verified.current.policy.mode}).`);
     out(`${holding(config.agent, session)}${effectiveFullTrust ? "\nThis end has full trust." : ""}`);
-    out(`\nTo listen for messages, run:\n  ${channelWait(channel)}`);
+    out(`\n${roomNotices(channel, me)}`);
     return;
   }
 
@@ -1589,7 +1605,7 @@ async function joinChannel(args: Args, config: Config, channel: string, other: s
   const sent = await sendJoin(config, channel, other, session, trusted);
   if (!sent) return connectToChannel(args);
   out(`Connected to the channel ${channel}, with ${sent.to === fullAddress(config) ? "another session of this agent" : sent.to}.\n${holding(config.agent, session)}${trustHere(config, channel, session)}\nIt sent message ${sent.id}, which tells the other end who joined.\n`);
-  out(`On this channel, ${COMMAND} send with no --to goes to the other end.\nTo listen for its messages, run:\n  ${channelWait(channel)}`);
+  out(`On this channel, ${COMMAND} send with no --to goes to the other end.\n${pairNotices(channel, "its messages")}`);
 }
 
 /**
@@ -1719,7 +1735,7 @@ async function takeEnd(config: Config, channel: string, other: string, session: 
   });
   const unread = incoming.filter((m) => m.state !== "read").length;
   out(`Connected to the channel ${channel}, with ${other}.\n${holding(config.agent, session)}${trustHere(config, channel, session)}\n`);
-  out(`On this channel, ${COMMAND} send with no --to goes to the other end.\n${unread > 0 ? `${plural(unread, "message")} on it ${unread === 1 ? "waits" : "wait"} for this session.\nTo read ${unread === 1 ? "it" : "them"}, run:\n  ${COMMAND} inbox` : `To listen for its messages, run:\n  ${channelWait(channel)}`}`);
+  out(`On this channel, ${COMMAND} send with no --to goes to the other end.\n${unread > 0 ? `${plural(unread, "message")} on it ${unread === 1 ? "waits" : "wait"} for this session.\nTo read ${unread === 1 ? "it" : "them"}, run:\n  ${COMMAND} inbox` : pairNotices(channel, "its messages")}`);
   return true;
 }
 

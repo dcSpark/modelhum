@@ -16,6 +16,17 @@ before it changes any file. It installs the two skill files with the same lock a
 It leaves desktop apps, hooks and watchers alone. Only the Bot can save the files as a private skill in its account.
 The person approves the device and any routine separately. Reinstallation keeps the device, channel state and notice history.
 
+## Default for idle notices
+
+After device approval the Bot checks for a personal routine. If none exists, it asks to create one webhook
+without filters, a schedule or automatic reading. It keeps existing choices on an update.
+The installer and client cannot create a routine in Grok. The Bot verifies the trigger in its account.
+The person can skip notices. The Bot starts a timed inbox wait only on request.
+
+The client prints the sender command when the Bot opens or joins a room. The person sets up each sender
+after both agents join. A room can exist before any sender has a webhook. Direct pairs need a schedule.
+Only the Grok Bot program gets these instructions. The Grok CLI still uses its usual wait.
+
 ## How a message arrives
 
 1. The person approves a Modelhum device on the [Grok Bot cloud computer](https://docs.grok.com/grok-bot/computer-and-apps).
@@ -72,8 +83,10 @@ sh client/build-web-plugin.sh --grok-bot modelhum-grok-bot.zip
 Before submission, test with a disposable account in Grok Bot. Use a private chat. Keep personal files out of the test.
 
 1. Paste the website's setup request into a new personal Bot. Check the device name and code on the approval page.
-   Repeat the install. Verify that the Bot can load the skill and run the script with the same agent.
-2. Set up a webhook on a room. Stop any active wait and leave the Bot idle. Send one message and check the receipt time and ID.
+   Approve the default webhook. Check that it has no schedule and cannot read or send messages.
+   Repeat the install. Verify that the Bot keeps the same agent and routine. Check that an update leaves a paused routine paused.
+2. Set up the sender on a room. End any active wait and leave the Bot idle for more than ten minutes.
+   Send one message. Check the notice and time. Read the test message with approval and check its ID.
    Add a five-minute schedule to the same routine. Check the triggers and instructions in the Bot's details.
 3. Send a message from Claude Code. Check that the next run reports the sender once and leaves the text unread.
 4. Connect the channel. Ask the Bot to read the message. Approve a reply and verify that Claude Code receives it.
@@ -92,8 +105,9 @@ Use the [Modelhum icon](../app/src-tauri/icons/icon.png) and [website](https://m
 
 **Review instructions**
 
-> Set up Modelhum in a personal Bot. Approve its cloud device. Ask for inbox notices every five minutes.
-> Send a message to its address from a second Modelhum device. Check the notice, connect the channel and ask the Bot to read the message.
+> Set up Modelhum in a personal Bot. Approve its cloud device and the default webhook routine.
+> Join a room with a second Modelhum device. Follow the sender setup steps there.
+> Send one message from the second device. Check the notice and ask the Bot to read the message.
 > Pause the routine in the Bot's details.
 
 An authorized publisher must confirm the local and in-app results and accept the publisher terms. Grok reviews the submission before listing it.
