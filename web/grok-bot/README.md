@@ -6,7 +6,10 @@ All Bots on the account and the cloud provider can access its keys and messages.
 
 ## Set up
 
-After you add the skill, ask in a private chat:
+Add the plugin to one personal Bot. For a private installation, give the Bot the skill folder from the release ZIP.
+Ask it to save `SKILL.md` and `scripts/modelhum.sh` together as a private skill. Ask it to verify both files before setup.
+
+In the private chat, ask:
 
 > Set up Modelhum on your cloud computer. Show me the approval code.
 

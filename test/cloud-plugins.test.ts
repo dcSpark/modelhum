@@ -168,13 +168,12 @@ function grokPackage(flavor: "production" | "dev") {
   execFileSync("sh", [join(REPO, "client", "build-web-plugin.sh"), "--grok-bot", "--release", folder, version], { env: { ...process.env, MODELHUM_FLAVOR: flavor } });
   execFileSync("unzip", ["-q", join(folder, name + ".zip"), "-d", folder]);
   const skill = join(folder, "skills", name);
-  const scripts = join(skill, "scripts");
-  return { folder, name, version, skill, script: join(scripts, "modelhum.sh"), check: join(scripts, "check.sh") };
+  return { folder, name, version, skill, script: join(skill, "scripts", "modelhum.sh") };
 }
 
 test("each Grok Bot package uses its own installer, client, keys and skill", { skip }, () => {
   for (const flavor of ["production", "dev"] as const) {
-    const { folder, name, version, skill, script, check } = grokPackage(flavor);
+    const { folder, name, version, skill, script } = grokPackage(flavor);
     const { home, command, installFrom, icons } = flavorNamed(flavor);
     const manifest = JSON.parse(readFileSync(join(folder, "plugin.json"), "utf8"));
     assert.equal(manifest.name, name);
@@ -183,17 +182,18 @@ test("each Grok Bot package uses its own installer, client, keys and skill", { s
     assert.ok(!existsSync(join(folder, "mcp.json")));
     assert.deepEqual(readFileSync(join(folder, "assets/icon.png")), readFileSync(join(REPO, "app", "src-tauri", icons, "icon.png")));
     const instructions = readFileSync(join(skill, "SKILL.md"), "utf8");
-    for (const line of ["name: " + name + "\n", "/workspace/grok-bot/" + home + "/SKILL.md", "sh scripts/check.sh"]) assert.ok(instructions.includes(line), line);
+    for (const line of ["name: " + name + "\n", "/workspace/grok-bot/" + home + "/SKILL.md", "echo '{}' | sh scripts/modelhum.sh notice hook"]) assert.ok(instructions.includes(line), line);
     const start = readFileSync(script, "utf8");
     for (const line of [installFrom + "/install.sh ", 'MODELHUM_HOME="/workspace/grok-bot/' + home, "/bin/" + command + '"']) assert.ok(start.includes(line), line);
-    for (const file of [script, check]) execFileSync("sh", ["-n", file]);
+    execFileSync("sh", ["-n", script]);
   }
 });
 
 test("Grok Bot checks for new offers and messages without reading them or starting a desktop watcher", { skip }, async (t) => {
-  const { script, check } = grokPackage("production");
+  const plugin = grokPackage("production");
+  const script = join(mkdtempSync(join(root, "skill file-")), "modelhum.sh");
   const workspace = mkdtempSync(join(root, "bot workspace-"));
-  const start = readFileSync(script, "utf8");
+  const start = readFileSync(plugin.script, "utf8");
   assert.ok(start.includes("https://modelhum.com/install.sh"));
   writeFileSync(script, start.replaceAll("/workspace", workspace).replace("https://modelhum.com/install.sh", INSTALLER));
   const bot = machine("grokit");
@@ -204,15 +204,16 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   t.after(() => proxy.stop());
   const env = bot.env({ MODELHUM_RELAY: await proxy.start(relay.url), MODELHUM_DOWNLOAD_BASE: `file://${release()}`, MODELHUM_AGENT: "codex", CODEX_THREAD_ID: "other" });
   const call = (args: string[], input?: string) => run(["sh", script, ...args], env, input);
+  const check = () => call(["notice", "hook"], "{}\n");
   const tick = async () => {
-    const result = await run(["sh", check], env);
+    const result = await check();
     assert.equal(result.code, 0, result.stderr);
     return result.stdout;
   };
-  assert.equal((await run(["sh", check], env)).code, 3, "a routine cannot install the client");
+  assert.equal((await check()).code, 3, "a routine cannot install the client");
   const first = await call(["status"]);
   assert.match(first.stdout, /^Modelhum is not set up/, first.stderr);
-  assert.notEqual((await run(["sh", check], env)).code, 0, "an agent that is not set up cannot report a successful check");
+  assert.notEqual((await check()).code, 0, "an agent that is not set up cannot report a successful check");
   const setup = ["setup", "--agent", "grok", "--wait", "0", "--no-browser"];
   const asked = await call(setup);
   assert.match(asked.stdout, /^To set up Grok Bot/, asked.stderr);
@@ -267,7 +268,7 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   assert.equal(await tick(), "", "FYI messages stay quiet");
   const mention = await mac.ok(["send", "--channel", group, "--mention", "grok"], "group text", claude);
   proxy.lie({ pre: ({ path }) => path === "/v1/channels" ? null : undefined });
-  assert.notEqual((await run(["sh", check], env)).code, 0, "a failed group check cannot report an empty inbox");
+  assert.notEqual((await check()).code, 0, "a failed group check cannot report an empty inbox");
   proxy.honest();
   const notice = await tick();
   assert.ok(notice.includes(group), notice);

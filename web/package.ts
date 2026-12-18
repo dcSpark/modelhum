@@ -42,7 +42,7 @@ try {
   const path = "skills/" + name;
   mkdirSync(join(folder, path, "scripts"), { recursive: true });
   const skill = "skills/" + manifest.name + "/";
-  for (const file of ["SKILL.md", "scripts/modelhum.sh", ...(isGrok ? ["scripts/check.sh"] : [])]) {
+  for (const file of ["SKILL.md", "scripts/modelhum.sh"]) {
     writeFileSync(join(folder, path, file), named(source(skill + file).replace("name: " + manifest.name, "name: " + name)));
     files.push(path + "/" + file);
   }

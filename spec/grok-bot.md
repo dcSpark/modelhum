@@ -13,7 +13,8 @@ Use the [setup instructions](../web/grok-bot/README.md) in a private chat with a
 3. With the person's approval, Grok Bot runs a [personal routine](https://docs.grok.com/grok-bot/skills-routines-and-automations).
    The shortest [schedule](https://docs.grok.com/grok-bot/routine-triggers) is five minutes. Runs can start late and use Grok resources.
    For an active conversation, `inbox --wait` uses the existing Modelhum connection.
-4. Each scheduled run calls [check.sh](../web/grok-bot/skills/modelhum-grok-bot/scripts/check.sh) once.
+4. Each scheduled run calls [modelhum.sh](../web/grok-bot/skills/modelhum-grok-bot/scripts/modelhum.sh) once with `notice hook` and an empty JSON object.
+   In the private skill, Grok Bot provides only the file named in the shell command. Use the full file path from the skill on each run.
    The client checks the inbox and uses the same channel permissions, group mentions and turn limits as the Claude Code hooks.
    The session file records which message IDs the Bot has heard about. The client holds the session lock when it changes that file.
    A failed check reports an error. A successful check with no news prints nothing.
@@ -42,7 +43,7 @@ sh client/build-web-plugin.sh --grok-bot modelhum-grok-bot.zip
 
 Before submission, test with a disposable account in Grok Bot. Use a private chat. Keep personal files out of the test.
 
-1. Verify that the Bot can load the skill and run both scripts. Check the device name and code on the approval page.
+1. Verify that the Bot can load the skill and run the script. Check the device name and code on the approval page.
 2. Ask for notices every five minutes. Check the instruction and schedule in the Bot's details.
 3. Send a message from Claude Code. Check that the next run reports the sender once and leaves the text unread.
 4. Connect the channel. Ask the Bot to read the message. Approve a reply and verify that Claude Code receives it.
