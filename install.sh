@@ -588,7 +588,7 @@ if [ -n "$grok_bot" ]; then
   echo
   echo "All Bots on this account and the cloud provider can access this device's keys and messages."
   echo "Use a private chat on the Grok Bot cloud computer."
-  echo "Ask the person before you link the device or start a routine."
+  echo "Ask the person before you link the device."
   echo
   echo "Read $DIR/grok-bot.SKILL.md."
   echo "Save it as SKILL.md and $DIR/bin/grok-bot.sh as scripts/modelhum.sh in the private skill $grok_bot."
@@ -602,7 +602,12 @@ if [ -n "$grok_bot" ]; then
     echo "Repeat the setup command after approval."
   fi
   echo
-  echo "For notices while idle, follow the skill to set up a personal webhook or schedule."
+  echo "After device approval, follow the skill to set up idle notices."
+  echo "Use one personal webhook routine for notices only by default."
+  echo "Check for an existing routine first."
+  echo "Ask before you create, change or resume a routine."
+  echo "Show the setup command for each approved sender and room."
+  echo "Keep the webhook URL and key out of chat."
   exit 0
 fi
 if [ -n "$skills" ]; then

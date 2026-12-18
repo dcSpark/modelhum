@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { platform } from "node:os";
 import { join } from "node:path";
 import { chooseAnalytics } from "./analytics.ts";
-import { api, enrollLocked, Exit, EXIT, giveSkill, home, loadStored, locked, newMachineId, NEXT, out, PROGRAMS, RelayError, tellSkill, throughOutages, unmarked, who, writeAtomic, type NewAgents, type Stored } from "./lib.ts";
+import { api, enrollLocked, Exit, EXIT, giveSkill, home, loadStored, locked, newMachineId, nextAfterSetup, out, PROGRAMS, RelayError, tellSkill, throughOutages, unmarked, who, writeAtomic, type NewAgents, type Stored } from "./lib.ts";
 import { COMMAND } from "./flavor.ts";
 
 export interface AskedAgent {
@@ -195,7 +195,7 @@ export async function setupInBrowser(relay: string, asked: Asked, wait: number |
       throw new Exit(EXIT.refused, `this machine is set up as ${stored.email}/${stored.device ?? ""}, but the person approved no agent for ${programName(mine)}.\n\nTo add one, run:\n  ${COMMAND} agents add`);
     }
     out(`Ready. You are ${who({ email: stored.email, name: stored.name, address: `${stored.email}/${stored.device}/${mine.agent}` })} on ${relay}.\n`);
-    out(NEXT);
+    out(nextAfterSetup(mine.program));
     return;
   }
   const { made } = ended;
@@ -209,7 +209,7 @@ export async function setupInBrowser(relay: string, asked: Asked, wait: number |
     out(`\nThis machine is the device ${made.device}, because another machine of yours is ${asked.device}.`);
     out(`If ${asked.device} was this machine before a new setup, take the name back with:\n  ${COMMAND} devices remove ${asked.device}\n  ${COMMAND} devices rename ${asked.device}`);
   }
-  out(`\n${NEXT}`);
+  out(`\n${nextAfterSetup(own ? mine.program : null)}`);
 }
 
 async function approval(link: Link, machine: string, expires: number, fresh: boolean, wait: number | undefined): Promise<Exclude<Outcome, { state: "waiting" }>> {

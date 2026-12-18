@@ -107,7 +107,9 @@ test("the website installer selects Grok Bot only in its workspace and verifies 
     const done = install(script, home, release, env);
     assert.equal(done.code, 0, done.err);
     assert.ok(done.out.includes(`sh ${dir}/bin/grok-bot.sh setup --agent grok --wait 0 --no-browser`));
-    assert.doesNotMatch(done.out, /private-marker|notices on|watch install|opens the relay|no skill was installed/);
+    assert.match(done.out, /personal webhook routine/);
+    assert.match(done.out, /Ask before you create, change or resume/);
+    assert.doesNotMatch(done.out, /private-marker|notices on\b|watch install|opens the relay|no skill was installed/);
     assert.deepEqual(readdirSync(home), []);
     assert.ok(existsSync(join(dir, "bin", flavor.command)));
     for (const [source, target] of [["SKILL.md", "grok-bot.SKILL.md"], ["scripts/modelhum.sh", "bin/grok-bot.sh"]] as const) {
@@ -132,7 +134,7 @@ test("the website installer selects Grok Bot only in its workspace and verifies 
   assert.ok(existsSync(join(home, ".modelhum/bin/modelhum")), "the workspace alone is not a Grok Bot marker");
   const chat = install(script, home, release, { GROK_BOT_CLAIM_PRINCIPAL: "test", MODELHUM_HARNESS: "chatgpt-work" });
   assert.equal(chat.code, 0, chat.err);
-  assert.doesNotMatch(chat.out, /grok-bot/);
+  assert.doesNotMatch(chat.out + ordinary.out, /grok-bot|webhook/);
 });
 
 test("each flavor installs under its own names, and the two sit side by side in one home", () => {
