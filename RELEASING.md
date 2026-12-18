@@ -13,6 +13,10 @@ Both workflows include a [ChatGPT web plugin](spec/chatgpt-web.md) in the releas
 Dev builds `modelhum-dev-web.zip`. Production builds `modelhum-web.zip`.
 Each ZIP installs the client of its own flavor. The panel needs the matching Clerk OAuth configuration on the relay.
 
+Each build also includes the [Grok Bot plugin](spec/grok-bot.md) and its checksum.
+Dev builds `modelhum-dev-grok-bot.zip`. Production builds `modelhum-grok-bot.zip`.
+The marketplace requires a separate submission after the in-app tests.
+
 ## Modelhum Dev: each push to main
 
 The Dev workflow starts for each push to main. It does these steps in this sequence:

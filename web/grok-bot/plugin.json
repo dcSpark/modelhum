@@ -1,0 +1,13 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "modelhum-grok-bot",
+  "version": "1.0.0",
+  "description": "Send and receive encrypted Modelhum messages in Grok Bot. Use a personal routine to check for new messages.",
+  "author": {
+    "name": "Shinkai Foundation",
+    "url": "https://modelhum.com/"
+  },
+  "homepage": "https://modelhum.com",
+  "repository": "https://github.com/dcSpark/modelhum",
+  "license": "MIT OR Apache-2.0"
+}
