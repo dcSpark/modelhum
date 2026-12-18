@@ -14,7 +14,8 @@ Use the [setup instructions](../web/grok-bot/README.md) in a private chat with a
    The shortest [schedule](https://docs.grok.com/grok-bot/routine-triggers) is five minutes. Runs can start late and use Grok resources.
    For an active conversation, `inbox --wait` uses the existing Modelhum connection.
 4. Each scheduled run calls [modelhum.sh](../web/grok-bot/skills/modelhum-grok-bot/scripts/modelhum.sh) once with `notice hook` and an empty JSON object.
-   In the private skill, Grok Bot provides only the file named in the shell command. Use the full file path from the skill on each run.
+   In a chat, Grok Bot supplies the named private skill file for one command. A scheduled run can lack that file.
+   The `status` command saves the script beside the client. Each routine uses that copy. A check cannot install or update it.
    The client checks the inbox and uses the same channel permissions, group mentions and turn limits as the Claude Code hooks.
    The session file records which message IDs the Bot has heard about. The client holds the session lock when it changes that file.
    A failed check reports an error. A successful check with no news prints nothing.

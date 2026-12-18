@@ -182,7 +182,7 @@ test("each Grok Bot package uses its own installer, client, keys and skill", { s
     assert.ok(!existsSync(join(folder, "mcp.json")));
     assert.deepEqual(readFileSync(join(folder, "assets/icon.png")), readFileSync(join(REPO, "app", "src-tauri", icons, "icon.png")));
     const instructions = readFileSync(join(skill, "SKILL.md"), "utf8");
-    for (const line of ["name: " + name + "\n", "/workspace/grok-bot/" + home + "/SKILL.md", "echo '{}' | sh scripts/modelhum.sh notice hook"]) assert.ok(instructions.includes(line), line);
+    for (const line of ["name: " + name + "\n", "/workspace/grok-bot/" + home + "/SKILL.md", "echo '{}' | sh /workspace/grok-bot/" + home + "/bin/grok-bot.sh notice hook"]) assert.ok(instructions.includes(line), line);
     const start = readFileSync(script, "utf8");
     for (const line of [installFrom + "/install.sh ", 'MODELHUM_HOME="/workspace/grok-bot/' + home, "/bin/" + command + '"']) assert.ok(start.includes(line), line);
     execFileSync("sh", ["-n", script]);
@@ -204,15 +204,21 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   t.after(() => proxy.stop());
   const env = bot.env({ MODELHUM_RELAY: await proxy.start(relay.url), MODELHUM_DOWNLOAD_BASE: `file://${release()}`, MODELHUM_AGENT: "codex", CODEX_THREAD_ID: "other" });
   const call = (args: string[], input?: string) => run(["sh", script, ...args], env, input);
-  const check = () => call(["notice", "hook"], "{}\n");
+  const routine = join(workspace, "grok-bot", ".modelhum", "bin", "grok-bot.sh");
+  const check = () => run(["sh", routine, "notice", "hook"], env, "{}\n");
   const tick = async () => {
     const result = await check();
     assert.equal(result.code, 0, result.stderr);
     return result.stdout;
   };
-  assert.equal((await check()).code, 3, "a routine cannot install the client");
+  assert.equal((await call(["notice", "hook"], "{}\n")).code, 3, "a routine cannot install the client");
+  assert.ok(!existsSync(routine));
   const first = await call(["status"]);
   assert.match(first.stdout, /^Modelhum is not set up/, first.stderr);
+  assert.deepEqual(readFileSync(routine), readFileSync(script));
+  writeFileSync(routine, "exit 88\n");
+  await call(["status"]);
+  assert.deepEqual(readFileSync(routine), readFileSync(script), "status refreshes the routine after a plugin update");
   assert.notEqual((await check()).code, 0, "an agent that is not set up cannot report a successful check");
   const setup = ["setup", "--agent", "grok", "--wait", "0", "--no-browser"];
   const asked = await call(setup);
@@ -234,7 +240,9 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   assert.equal((await waiting.done).code, 0);
   const offer = await mac.ok(["send", "--to", address, "--new-agent"], "private offer", claude);
   const channel = threadId(offer);
+  rmSync(script);
   const offers = await tick();
+  writeFileSync(script, readFileSync(routine));
   assert.match(offers, /1 new message from "bot@acme.test\/studio\/claude"/);
   assert.ok(!offers.includes("private offer"));
   assert.equal(await tick(), "", "an offer gives a single notice");
