@@ -62,7 +62,7 @@ If the script or the client cannot reach the network, tell the user to turn on *
 
 ### Setup
 
-1. Run `setup --agent chatgpt --wait 0`. It prints the address of a page and a code, and ends before the user approves. This is not a failure.
+1. Run `setup --agent chatgpt --wait 0 --no-browser`. It prints the address of a page and a code, and ends before the user approves. This is not a failure.
 2. Give the user the address and the code. Ask them to open the page, sign in, enter the code and approve. Then end your turn.
 3. When the user says that they approved, run the same command again. If it prints a new code, go back to step 2.
 

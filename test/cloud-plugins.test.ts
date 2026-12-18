@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { after, test } from "node:test";
 import { flavorNamed, SKILLS } from "../client/src/flavor.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
@@ -12,7 +12,7 @@ import { messageId, relayAndMachines, threadId, until, wrapped } from "./harness
 
 const REPO = join(import.meta.dirname, "..");
 const skip = process.platform === "win32" ? "the cloud computers run Linux" : process.env.MODELHUM_TEST_RELAY ? "needs the test's own relay, with sign-in" : false;
-const root = mkdtempSync(join(tmpdir(), "modelhum-cloud-"));
+const root = realpathSync(mkdtempSync(join(tmpdir(), "modelhum-cloud-")));
 after(() => rmSync(root, { recursive: true, force: true }));
 
 const { relay, machine } = relayAndMachines({ clerk });
@@ -39,20 +39,20 @@ function scriptFor(workspace: string, installer = INSTALLER): string {
 }
 
 /** A release whose client is this repository's source. */
-function release(grokPackage?: string): string {
+function release(archive?: string): string {
   const folder = mkdtempSync(join(root, "release-"));
   const client = `#!/bin/sh\nexec '${process.execPath}' '${join(REPO, "client", "src", "modelhum.ts")}' "$@"\n`;
   writeFileSync(join(folder, `modelhum-${process.platform}-${process.arch}`), client);
   for (const { file } of SKILLS) writeFileSync(join(folder, file), readFileSync(join(REPO, "skill", file)));
-  if (grokPackage) writeFileSync(join(folder, "modelhum-grok-bot.zip"), readFileSync(grokPackage));
+  if (archive) writeFileSync(join(folder, basename(archive)), readFileSync(archive));
   const sums = readdirSync(folder).map((name) => `${createHash("sha256").update(readFileSync(join(folder, name))).digest("hex")}  ${name}\n`);
   writeFileSync(join(folder, "checksums.txt"), sums.join(""));
   return folder;
 }
 
-function run(command: string[], env: NodeJS.ProcessEnv, input = ""): Promise<{ code: number | null; stdout: string; stderr: string }> {
+function run(command: string[], env: NodeJS.ProcessEnv, input = "", cwd?: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command[0]!, command.slice(1), { env, stdio: "pipe" });
+    const child = spawn(command[0]!, command.slice(1), { env, cwd, stdio: "pipe" });
     const said = { stdout: "", stderr: "" };
     child.stdout.setEncoding("utf8").on("data", (text: string) => (said.stdout += text));
     child.stderr.setEncoding("utf8").on("data", (text: string) => (said.stderr += text));
@@ -75,10 +75,54 @@ async function approve(email: string, code: string) {
   return seen.agents;
 }
 
-test("ChatGPT Work: the skill's script installs the client in the kept folder, and each chat sends and reads with it", { skip }, async () => {
+function workRelease() {
   const workspace = mkdtempSync(join(root, "workspace-"));
-  const script = scriptFor(workspace);
-  const from = release();
+  const folder = mkdtempSync(join(root, "work-release-"));
+  const installer = join(folder, "install.sh");
+  writeFileSync(installer, readFileSync(join(REPO, "install.sh"), "utf8").replaceAll("/workspace", workspace));
+  const script = scriptFor(workspace, "file://" + installer);
+  const skill = "skills/modelhum-web";
+  mkdirSync(join(folder, skill, "scripts"), { recursive: true });
+  writeFileSync(join(folder, skill, "SKILL.md"), packaged(folder, "SKILL.md"));
+  writeFileSync(join(folder, skill, "scripts/modelhum.sh"), readFileSync(script));
+  const archive = join(folder, "modelhum-web.zip");
+  execFileSync("zip", ["-q", "-X", archive, skill + "/SKILL.md", skill + "/scripts/modelhum.sh"], { cwd: folder });
+  return { workspace, script, installer, from: release(archive) };
+}
+
+test("the website command links a Work agent and a later chat can use it without the plugin", { skip }, async () => {
+  const { workspace, installer, from } = workRelease();
+  const session = join(workspace, "scratch", "2b977cc4fc58");
+  mkdirSync(session, { recursive: true });
+  const cloud = machine("prompt");
+  const { MODELHUM_HOME: _, ...env } = cloud.env({ MODELHUM_DOWNLOAD_BASE: "file://" + from, MODELHUM_AGENT: "unrelated" });
+  const prompt = () => run(["sh", "-c", 'curl -fsSL "$1" | sh', "sh", "file://" + installer], env, "", session);
+  const installed = await prompt();
+  assert.equal(installed.code, 0, installed.stderr);
+  const runner = join(workspace, ".modelhum/chatgpt-work/scripts/modelhum.sh");
+  const setup = ["sh", runner, "setup", "--agent", "chatgpt", "--wait", "0", "--no-browser"];
+  assert.ok(installed.stdout.includes(setup.join(" ")), installed.stdout);
+  assert.ok(!existsSync(join(workspace, ".modelhum/config.json")));
+  const request = await run(setup, env);
+  assert.match(request.stdout, /To set up ChatGPT Work/);
+  assert.ok(!existsSync(env.MODELHUM_OPEN_FILE), "the user opens the link outside the cloud shell");
+  const email = "work@acme.test";
+  const address = email + "/chatgpt-work/chatgpt";
+  await approve(email, CODE.exec(request.stdout)![1]!);
+  assert.ok((await run(setup, env)).stdout.includes(address));
+  const again = await prompt();
+  assert.equal(again.code, 0, again.stderr);
+  assert.doesNotMatch(again.stdout, /setup --agent|notices on|watch install/);
+  const next = mkdtempSync(join(root, "next-chat-"));
+  mkdirSync(join(next, ".modelhum/bin"), { recursive: true });
+  writeFileSync(join(next, ".modelhum/bin/modelhum"), "#!/bin/sh\nexit 77\n", { mode: 0o755 });
+  const check = await run(["sh", runner, "status"], { ...env, HOME: next });
+  assert.equal(check.code, 0, check.stderr);
+  assert.ok(check.stdout.includes(address), check.stdout);
+});
+
+test("ChatGPT Work: the skill's script installs the client in the kept folder, and each chat sends and reads with it", { skip }, async () => {
+  const { workspace, script, from } = workRelease();
   const cloud = machine("cloud");
   let chats = 0;
   const chat = () => {
@@ -95,7 +139,7 @@ test("ChatGPT Work: the skill's script installs the client in the kept folder, a
   assert.equal(readFileSync(join(workspace, ".modelhum", "SKILL.md"), "utf8"), readFileSync(join(REPO, "skill", "SKILL.md"), "utf8"), "the instructions that the skill names");
   assert.equal(statSync(join(workspace, ".modelhum")).mode & 0o777, 0o700);
 
-  const setup = ["setup", "--agent", "chatgpt", "--wait", "0"];
+  const setup = ["setup", "--agent", "chatgpt", "--wait", "0", "--no-browser"];
   const asked = await first.run(setup);
   assert.doesNotMatch(asked.stderr, /Installed/, "the script installs once");
   assert.match(asked.stdout, /^To set up ChatGPT Work on this machine, /);

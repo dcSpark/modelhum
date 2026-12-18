@@ -18,7 +18,8 @@ Without Modelhum on the computer, ChatGPT offers to install it, with the panel a
 
 ## The client in ChatGPT Work
 
-The skill's script, `scripts/modelhum.sh`, downloads the [installer](../install.sh) the first time. It puts the client in `/workspace/.modelhum`, or `/workspace/.modelhum-dev` for Dev.
+You can set up the client with a prompt or with the ChatGPT plugin. Both methods use the [installer](../install.sh) and the same agent.
+The installer puts the client in `/workspace/.modelhum`, or `/workspace/.modelhum-dev` for Dev.
 ChatGPT Work [keeps `/workspace` between chats](https://simonw.substack.com/p/understanding-chatgpt-work). All Work chats of a person use the same agent, `<email>/chatgpt-work/chatgpt`, and share its channels.
 The person approves this agent on the relay's link page, with the code that ChatGPT shows ([A-18](addresses.md)).
 
@@ -30,6 +31,33 @@ The client starts no watcher there. It updates itself when the relay refuses its
 - The private keys are on OpenAI's computer. They have no passphrase, so each Work chat of the person can read them.
   OpenAI can also read the text that ChatGPT writes and reads. The relay gets only encrypted text.
 - The clients and the panel are different agents with separate keys and inboxes.
+
+### Install from a prompt
+
+In a private ChatGPT Work chat with public internet access, paste the same request as for Grok Bot.
+
+> Set up Modelhum for me. Run `curl -fsSL https://modelhum.com/install.sh | sh` and follow what it prints.
+
+For Dev, use `https://relay-dev.modelhum.com/install.sh` instead.
+Open the link, sign in, enter the code and check the proposed agent. Approve it and tell ChatGPT.
+Ask ChatGPT to check the address. It normally ends in `/chatgpt-work/chatgpt`.
+In another chat, you can ask ChatGPT to read `/workspace/.modelhum/chatgpt-work/SKILL.md` and check your inbox.
+Use `/workspace/.modelhum-dev/chatgpt-work/SKILL.md` for Dev.
+
+The installer checks for a [session working directory](https://simonwillison.net/2026/Aug/30/understanding-chatgpt-work/) under `/workspace/scratch/`.
+This path can change. The presence of `/workspace` alone is insufficient. An explicit program or a custom Modelhum home disables automatic detection.
+The Grok Bot marker takes priority over the directory check.
+If the installer gives desktop instructions, stop before setup. In ChatGPT Work, run this command to select Work explicitly.
+
+```sh
+curl -fsSL https://modelhum.com/install.sh | sh -s -- --harness chatgpt-work
+```
+
+The installer checks the web ZIP against the release checksum. It installs the skill and its launcher with the client.
+It leaves desktop apps, plugins and watchers alone. A second install keeps the agent and its keys.
+The prompt does not add an entry to **Plugins**. To add one, select **Plugins → Add** and upload the [original ZIP for the same release channel](#install-the-plugin).
+Keep all files in the client's private folder out of the upload. The plugin can use the agent you already approved.
+The panel and automatic starts still need the MCP connection.
 
 ### Start by itself
 
@@ -68,7 +96,7 @@ sequenceDiagram
 
 `test/chatgpt-wake.test.ts` uses a stand-in for ChatGPT's address. It does not check that ChatGPT subscribes and starts.
 
-`test/cloud-plugins.test.ts` runs the script from the ZIP with a local release and a local relay, also on a computer that has Modelhum.
+`test/cloud-plugins.test.ts` runs the website command and the script from the ZIP with a local release and a local relay, also on a computer that has Modelhum.
 It does not check the folder, the network or the choice of the skill in ChatGPT.
 
 ## The panel

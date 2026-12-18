@@ -4,7 +4,10 @@
 set -eu
 
 installed="${HOME:-}/.modelhum/bin/modelhum"
-if [ -x "$installed" ]; then exec "$installed" "$@"; fi
+if [ -x "$installed" ] && [ ! "$0" -ef "/workspace/.modelhum/chatgpt-work/scripts/modelhum.sh" ] &&
+   [ ! "$installed" -ef "/workspace/.modelhum/bin/modelhum" ]; then
+  exec "$installed" "$@"
+fi
 
 if [ ! -d /workspace ]; then
   printf '%s\n' "modelhum: Modelhum is not installed on this computer." "Nothing changed." "" "The person installs it from https://modelhum.com." >&2
@@ -14,6 +17,7 @@ fi
 # Without MODELHUM_HARNESS, the client takes the AI that runs it for the person.
 export MODELHUM_HOME=/workspace/.modelhum MODELHUM_HARNESS=chatgpt-work MODELHUM_DEVICE=chatgpt-work
 export MODELHUM_NO_APP=1 MODELHUM_PLUGIN_LATER=1
+unset MODELHUM_AGENT
 client="$MODELHUM_HOME/bin/modelhum"
 
 if [ ! -x "$client" ]; then

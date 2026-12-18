@@ -30,9 +30,9 @@
 #                           never leaves this computer: the relay gets only its hash, and a proof
 #                           made with it. The approval is signed by the keys that the fingerprint
 #                           names, and this computer takes no other. The line works once.
-#   --harness <program>     the AI program that runs this: claude, codex, grok, grok-bot, muse, openclaw,
-#                           hermes, or antigravity. Its skill is installed even when its folder is
-#                           not there yet.
+#   --harness <program>     the AI program that runs this: claude, codex, chatgpt-work, grok,
+#                           grok-bot, muse, openclaw, hermes, or antigravity. Its skill is installed
+#                           even when its folder is not there yet.
 #   --ai-name <name>        with --join, the name of the AI's agent. Without it the agent is named
 #                           after its program.
 #   --computer-name <name>  with --join, the name of the device that this computer becomes.
@@ -56,6 +56,7 @@
 #   ~/.agents/skills/<skill>     Muse, a remote sandbox: only where Muse is, or with --harness muse
 #   ~/.gemini/config/skills/<skill>  Antigravity: its app, its IDE, and its CLI
 #   /workspace/grok-bot/.modelhum   Grok Bot: the client, private skill and routine script
+#   /workspace/.modelhum    ChatGPT Work: the client and the web skill with its launcher
 #
 # The release also has the Modelhum plugins for Claude Code and Codex: the same skills and the hooks
 # that tell a session about new messages, as one piece that each program lists among its plugins.
@@ -146,24 +147,40 @@ if [ -z "$JOIN" ] && { [ -n "$AI_NAME" ] || [ -n "$COMPUTER_NAME" ]; }; then
   exit 1
 fi
 case "$HARNESS" in
-  "" | claude | codex | grok | grok-bot | muse | openclaw | hermes | antigravity) ;;
-  *) echo "modelhum: --harness is one of claude, codex, grok, grok-bot, muse, openclaw, hermes, or antigravity, not $HARNESS" >&2; exit 1 ;;
+  "" | claude | codex | chatgpt-work | grok | grok-bot | muse | openclaw | hermes | antigravity) ;;
+  *) echo "modelhum: --harness is one of claude, codex, chatgpt-work, grok, grok-bot, muse, openclaw, hermes, or antigravity, not $HARNESS" >&2; exit 1 ;;
 esac
 
-# ChatGPT Work also has /workspace. Check only the presence of Grok Bot's marker.
-grok_bot=""
 program=${HARNESS:-${MODELHUM_HARNESS:-}}
-if [ -z "$program" ] && [ -z "${MODELHUM_HOME:-}" ] && [ "${GROK_BOT_CLAIM_PRINCIPAL+set}" = set ] && [ -d "/workspace" ]; then
-  program=grok-bot
+if [ -z "$program" ] && [ -z "${MODELHUM_HOME:-}" ] && [ -d "/workspace" ]; then
+  if [ "${GROK_BOT_CLAIM_PRINCIPAL+set}" = set ]; then
+    program=grok-bot
+  else
+    # Work starts each chat in its own scratch folder. https://simonwillison.net/2026/Aug/30/understanding-chatgpt-work/
+    case "${PWD:-}" in
+      "/workspace/scratch/"?*) program=chatgpt-work ;;
+    esac
+  fi
 fi
-if [ "$program" = grok-bot ]; then
+cloud_plugin=""
+case "$program" in
+  grok-bot)
+    cloud_name="Grok Bot"
+    cloud_plugin="$FLAVOR_COMMAND-grok-bot"
+    export HOME="/workspace/grok-bot" MODELHUM_HOME="/workspace/grok-bot/$FLAVOR_HOME"
+    ;;
+  chatgpt-work)
+    cloud_name="ChatGPT Work"
+    cloud_plugin="$FLAVOR_COMMAND-web"
+    export MODELHUM_HOME="/workspace/$FLAVOR_HOME" MODELHUM_DEVICE=chatgpt-work
+    ;;
+esac
+if [ -n "$cloud_plugin" ]; then
   if [ ! -d "/workspace" ] || [ -n "$JOIN" ]; then
-    printf '%s\n' "Grok Bot needs its cloud workspace and device approval." "" "Run the install command in a private Bot chat without --join." >&2
+    printf '%s\n' "$cloud_name needs its cloud workspace and device approval." "" "Run the install command in a private $cloud_name chat without --join." >&2
     exit 1
   fi
-  grok_bot="$FLAVOR_COMMAND-grok-bot"
-  export HOME="/workspace/grok-bot" MODELHUM_HARNESS=grok-bot MODELHUM_NO_APP=1 MODELHUM_PLUGIN_LATER=1
-  export MODELHUM_HOME="$HOME/$FLAVOR_HOME"
+  export MODELHUM_HARNESS="$program" MODELHUM_NO_APP=1 MODELHUM_PLUGIN_LATER=1
   unset MODELHUM_AGENT XDG_CONFIG_HOME
 fi
 
@@ -319,17 +336,17 @@ for name in message-an-agent check-messages manage-contacts $opener create-full-
 done
 
 plugin=""
-if [ -n "$grok_bot" ]; then
-  if ! listed "$grok_bot.zip" || ! command -v unzip >/dev/null 2>&1; then
-    printf '%s\n' "Grok Bot needs a release with $grok_bot.zip and the unzip command." "Nothing was installed." >&2
+if [ -n "$cloud_plugin" ]; then
+  if ! listed "$cloud_plugin.zip" || ! command -v unzip >/dev/null 2>&1; then
+    printf '%s\n' "$cloud_name needs a release with $cloud_plugin.zip and the unzip command." "Nothing was installed." >&2
     exit 1
   fi
-  fetch "$grok_bot.zip"
-  verify "$grok_bot.zip"
-  if ! unzip -p "$tmp/$grok_bot.zip" "skills/$grok_bot/SKILL.md" > "$tmp/grok-bot.SKILL.md" ||
-     ! unzip -p "$tmp/$grok_bot.zip" "skills/$grok_bot/scripts/modelhum.sh" > "$tmp/grok-bot.sh" ||
-     ! grep -qx "name: $grok_bot" "$tmp/grok-bot.SKILL.md" || [ ! -s "$tmp/grok-bot.sh" ]; then
-    printf '%s\n' "The Grok Bot plugin is incomplete." "Nothing was installed." >&2
+  fetch "$cloud_plugin.zip"
+  verify "$cloud_plugin.zip"
+  if ! unzip -p "$tmp/$cloud_plugin.zip" "skills/$cloud_plugin/SKILL.md" > "$tmp/cloud.SKILL.md" ||
+     ! unzip -p "$tmp/$cloud_plugin.zip" "skills/$cloud_plugin/scripts/modelhum.sh" > "$tmp/cloud.sh" ||
+     ! grep -qx "name: $cloud_plugin" "$tmp/cloud.SKILL.md" || [ ! -s "$tmp/cloud.sh" ]; then
+    printf '%s\n' "The $cloud_name plugin is incomplete." "Nothing was installed." >&2
     exit 1
   fi
 elif listed "$FLAVOR_COMMAND-plugin.tar.gz"; then
@@ -364,7 +381,7 @@ case "$os" in
 esac
 app=""
 left_out=""
-if [ -z "$grok_bot" ] && listed "$app_file"; then
+if [ -z "$cloud_plugin" ] && listed "$app_file"; then
   if [ -n "$no_app" ]; then
     left_out=yes
   elif [ "$os" = linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ ! -e "$place/$installed_app" ]; then
@@ -381,7 +398,7 @@ fi
 # release stay there.
 skills=""
 present() {
-  if [ -n "$grok_bot" ]; then return 1; fi
+  if [ -n "$cloud_plugin" ]; then return 1; fi
   for folder in "$@"; do
     if [ -d "$folder" ]; then return 0; fi
   done
@@ -514,9 +531,12 @@ fi
 # them under production's names. In a program's skills folder, which both flavors share, the shared
 # folder has the command's name, and each other one has the skill prefix.
 stage_skill "$tmp/${FLAVOR_SKILL_PREFIX}SKILL.md" "$DIR/SKILL.md"
-if [ -n "$grok_bot" ]; then
-  stage_skill "$tmp/grok-bot.SKILL.md" "$DIR/grok-bot.SKILL.md"
-  stage_skill "$tmp/grok-bot.sh" "$DIR/bin/grok-bot.sh"
+if [ "$program" = grok-bot ]; then
+  stage_skill "$tmp/cloud.SKILL.md" "$DIR/grok-bot.SKILL.md"
+  stage_skill "$tmp/cloud.sh" "$DIR/bin/grok-bot.sh"
+elif [ "$program" = chatgpt-work ]; then
+  stage_skill "$tmp/cloud.SKILL.md" "$DIR/chatgpt-work/SKILL.md"
+  stage_skill "$tmp/cloud.sh" "$DIR/chatgpt-work/scripts/modelhum.sh"
 fi
 for name in $command_skills; do stage_skill "$tmp/$FLAVOR_SKILL_PREFIX$name.SKILL.md" "$DIR/$name.SKILL.md"; done
 for dest in $skills; do
@@ -528,7 +548,7 @@ for entry in "$stage"/target-*; do
   dest=$(cat "$entry")
   mv -f "$dest.modelhum-new-$$" "$dest"
 done
-if [ -z "$grok_bot" ] && { [ -n "$app" ] || [ -n "$no_app" ]; }; then
+if [ -z "$cloud_plugin" ] && { [ -n "$app" ] || [ -n "$no_app" ]; }; then
   if [ -e "$place/$installed_app" ]; then
     mv "$place/$installed_app" "$stage/previous-app"
     left_out=removed
@@ -571,7 +591,7 @@ if [ "$shared" = shared.md ]; then
   done
 fi
 dropped=""
-if [ -z "$muse" ] && [ -z "$grok_bot" ]; then
+if [ -z "$muse" ] && [ -z "$cloud_plugin" ]; then
   for folder in "$FLAVOR_COMMAND" "${FLAVOR_SKILL_PREFIX}message-an-agent" "${FLAVOR_SKILL_PREFIX}check-messages" "${FLAVOR_SKILL_PREFIX}manage-contacts" "${FLAVOR_SKILL_PREFIX}create-channel-here" "${FLAVOR_SKILL_PREFIX}create-full-trust-channel-here" "${FLAVOR_SKILL_PREFIX}open-channel" "${FLAVOR_SKILL_PREFIX}connect-to-channel" "${FLAVOR_SKILL_PREFIX}disconnect-from-channel-here" "${FLAVOR_SKILL_PREFIX}start-session-on-device"; do
     old="$HOME/.agents/skills/$folder"
     if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $folder"; then
@@ -584,14 +604,37 @@ fi
 exec 9>&-
 
 echo "Installed $FLAVOR_COMMAND $installed_version at $client."
-if [ -n "$grok_bot" ]; then
+if [ "$program" = chatgpt-work ]; then
+  work_script="$DIR/chatgpt-work/scripts/modelhum.sh"
+  echo
+  echo "This installs the client in ChatGPT Work."
+  echo "To add $FLAVOR_APP to Plugins, select Add in ChatGPT and upload the original $cloud_plugin.zip."
+  echo
+  echo "OpenAI and your other Work chats can access this agent's keys and messages."
+  echo "Keep the keys and account files out of chat."
+  echo
+  echo "Read the ChatGPT Work instructions in $DIR/chatgpt-work/SKILL.md."
+  echo "Use this script for each command."
+  echo "Check the agent:"
+  echo "  sh $work_script status"
+  if [ ! -e "$DIR/config.json" ]; then
+    echo
+    echo "Ask the person before you link the agent."
+    echo "After they agree, get the approval code:"
+    echo "  sh $work_script setup --agent chatgpt --wait 0 --no-browser"
+    echo "Give the person the link and code."
+    echo "Repeat the setup command after approval."
+  fi
+  exit 0
+fi
+if [ "$program" = grok-bot ]; then
   echo
   echo "All Bots on this account and the cloud provider can access this device's keys and messages."
   echo "Use a private chat on the Grok Bot cloud computer."
   echo "Ask the person before you link the device."
   echo
   echo "Read $DIR/grok-bot.SKILL.md."
-  echo "Save it as SKILL.md and $DIR/bin/grok-bot.sh as scripts/modelhum.sh in the private skill $grok_bot."
+  echo "Save it as SKILL.md and $DIR/bin/grok-bot.sh as scripts/modelhum.sh in the private skill $cloud_plugin."
   echo "Use this command to check the device:"
   echo "  sh $DIR/bin/grok-bot.sh status"
   if [ ! -e "$DIR/config.json" ]; then

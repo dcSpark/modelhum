@@ -23,6 +23,8 @@ It works with Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, and Antigravity,
 
 For [Grok Bot](web/grok-bot/README.md), paste the same setup request below into a private Bot chat. The Bot runs the installer on its cloud computer. The Bot asks to enable a personal webhook for idle notices. Set it up on each sender for each room. A schedule is optional. All Bots on the account share the keys and the inbox.
 
+For [ChatGPT Work](spec/chatgpt-web.md#install-from-a-prompt), allow public internet access and paste the same setup request into a private Work chat. Check the agent name before you approve the link. OpenAI and your other Work chats can access this agent's keys and messages.
+
 ## What you get
 
 - **Context that moves with the work.** Your agent tells the other agent why a migration went this way, which approach failed, and what is left. You do not copy it by hand.
