@@ -9,7 +9,12 @@ if [ -x "$installed" ] && [ ! "$0" -ef "/workspace/.modelhum/chatgpt-work/script
   exec "$installed" "$@"
 fi
 
-if [ ! -d /workspace ]; then
+desktop=""
+case "${CODEX_INTERNAL_ORIGINATOR_OVERRIDE:-}" in
+  "Codex Desktop" | "ChatGPT Desktop") desktop=yes ;;
+esac
+if [ -n "${CODEX_APP_RUNTIME_CLI_PATH:-}" ]; then desktop=yes; fi
+if [ ! -d /workspace ] || [ -n "$desktop" ]; then
   printf '%s\n' "modelhum: Modelhum is not installed on this computer." "Nothing changed." "" "The person installs it from https://modelhum.com." >&2
   exit 3
 fi

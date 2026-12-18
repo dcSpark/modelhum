@@ -136,6 +136,10 @@ test("Dev and production ship separate web archives and open their own inbox", {
     assert.ok(skill.includes("name: " + name + "\n") && skill.includes(app));
     const starter = read("skills/" + name + "/scripts/modelhum.sh");
     const { home, installFrom } = flavorNamed(flavor);
+    assert.ok(skill.includes(flavorNamed(flavor).relay + "/mcp"));
+    assert.ok(!skill.includes(flavorNamed(flavor === "production" ? "dev" : "production").relay + "/mcp"));
+    assert.match(skill, /channel\.message/);
+    assert.match(skill, /Connect the MCP server/);
     for (const line of ["MODELHUM_HOME=/workspace/" + home + " ", installFrom + "/install.sh ", "/bin/" + command + '"', "Installed " + app + "."]) assert.ok(starter.includes(line), line);
     const rules = skill.split("\n").filter((line) => line.startsWith("- You "));
     const [, first, second, plugin] = /^- You have the skills `([^`]+)` and `([^`]+)` of the `([^`]+)` plugin\./.exec(rules[0]!)!;

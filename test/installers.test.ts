@@ -158,7 +158,8 @@ test("the website installer recognizes a Work session and verifies the matching 
     const skill = join(dir, "chatgpt-work");
     const runner = join(skill, "scripts/modelhum.sh");
     assert.ok(installed.out.includes(`sh ${runner} setup --agent chatgpt --wait 0 --no-browser`), installed.out);
-    assert.ok(installed.out.includes(`To add ${flavor.app} to Plugins, select Add in ChatGPT and upload the original ${plugin}.zip.`));
+    assert.ok(installed.out.includes(`To add the skill to Plugins, select Add in ChatGPT and upload the original ${plugin}.zip.`));
+    assert.match(installed.out, /Connect the MCP server/);
     assert.match(installed.out, /OpenAI/);
     assert.doesNotMatch(installed.out, /Grok Bot|webhook|watch install|notices on|desktop|no skill was installed/);
     assert.deepEqual(readdirSync(home), [".claude"]);
@@ -204,6 +205,39 @@ test("Work detection respects other programs, custom homes and the device approv
   assert.ok(existsSync(join(custom, "bin/modelhum")));
   assert.equal(install(script, home, release, {}, session, ["--harness", "claude"]).code, 0);
   assert.ok(existsSync(join(home, ".modelhum/bin/modelhum")));
+  assert.deepEqual(readdirSync(workspace), ["scratch"]);
+});
+
+test("ChatGPT desktop installs the local client and offers the app, even inside a scratch folder", () => {
+  const workspace = join(work, "desktop-project");
+  const session = join(workspace, "scratch", "local");
+  const script = INSTALLER.replaceAll("/workspace", workspace);
+  const release = join(work, "desktop-release");
+  mkdirSync(session, { recursive: true });
+  for (const name of FLAVOR_NAMES) {
+    const flavor = flavorNamed(name);
+    addRelease(release, flavor);
+    sumUp(release);
+    const home = mkdtempSync(join(work, "desktop-"));
+    const env = { MODELHUM_FLAVOR: name, CODEX_INTERNAL_ORIGINATOR_OVERRIDE: name === "production" ? "Codex Desktop" : "ChatGPT Desktop" };
+    const app = os === "darwin" ? join(home, "Applications", flavor.app + ".app") : join(home, flavor.home, flavor.appFile + ".AppImage");
+    const local = install(script, home, release, env, session);
+    assert.equal(local.code, 0, local.err);
+    assert.ok(existsSync(join(home, flavor.home, "bin", flavor.command)));
+    assert.ok(!existsSync(app));
+    assert.match(local.out, /MODELHUM_NO_APP=0/);
+    assert.doesNotMatch(local.out, /ChatGPT Work|MCP server|channel\.message|--no-browser/);
+    const runtime = install(script, home, release, { MODELHUM_FLAVOR: name, CODEX_APP_RUNTIME_CLI_PATH: "/desktop/cli" }, session);
+    assert.equal(runtime.code, 0, runtime.err);
+    assert.ok(!existsSync(app));
+    const withApp = install(script, home, release, { ...env, MODELHUM_NO_APP: "0" }, session);
+    assert.equal(withApp.code, 0, withApp.err);
+    assert.ok(existsSync(app));
+    const again = install(script, home, release, env, session);
+    assert.equal(again.code, 0, again.err);
+    assert.ok(existsSync(app));
+    assert.doesNotMatch(again.out, /MODELHUM_NO_APP=0/);
+  }
   assert.deepEqual(readdirSync(workspace), ["scratch"]);
 });
 

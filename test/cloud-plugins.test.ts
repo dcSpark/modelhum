@@ -199,6 +199,9 @@ test("the skill's script changes nothing on a computer without Modelhum, and say
   assert.equal(elsewhere.stderr, "modelhum: Modelhum is not installed on this computer.\nNothing changed.\n\nThe person installs it from https://modelhum.com.\n");
 
   const workspace = mkdtempSync(join(root, "offline-"));
+  const local = await run(["sh", scriptFor(workspace, "file:///absent"), "status"], { ...env, CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "Codex Desktop" });
+  assert.equal(local.code, 3);
+  assert.equal(local.stderr, elsewhere.stderr);
   const offline = await run(["sh", scriptFor(workspace, `file://${join(root, "no-installer.sh")}`), "status"], env);
   assert.equal(offline.code, 2);
   assert.match(offline.stderr, /could not download Modelhum\.\nNothing was installed\.\n\n.*\n.*Allow public internet access\.\n$/);

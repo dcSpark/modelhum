@@ -83,6 +83,7 @@
 #                          The steps printed at the end are then the ones that work there
 #   MODELHUM_NO_APP         1 to install the client without the Modelhum app, and to remove an app
 #                          that an earlier install put in MODELHUM_HOME, and its Start menu entry
+#                          0 to include the app in ChatGPT desktop
 #   MODELHUM_REPO           the GitHub repository to install from
 #   MODELHUM_VERSION        a release tag such as v0.1.0 (default: the latest release)
 #   MODELHUM_HOME           where the client keeps its state (default: ~\.modelhum)
@@ -275,12 +276,16 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     }
 
     # The Modelhum app is in the release's checksums when the release has one for this machine.
+    $appFile = Join-Path $Dir "$FlavorAppFile.exe"
+    $chatgptDesktop = $env:CODEX_APP_RUNTIME_CLI_PATH -or $env:CODEX_INTERNAL_ORIGINATOR_OVERRIDE -in @("Codex Desktop", "ChatGPT Desktop")
     $noApp = $env:MODELHUM_NO_APP -and $env:MODELHUM_NO_APP -ne "0"
     $app = ""
     $leftOut = ""
     if (Test-Listed "$FlavorAppFile-windows-$arch.zip") {
       if ($noApp) {
         $leftOut = "yes"
+      } elseif ($chatgptDesktop -and -not $env:MODELHUM_NO_APP -and -not (Test-Path -LiteralPath $appFile)) {
+        $leftOut = "optional"
       } else {
         $app = "$FlavorAppFile-windows-$arch.zip"
         Get-ReleaseFile $app
@@ -340,7 +345,6 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     }
     # The app goes in place before the client. An app that runs opens the installed app when it
     # sees a newer client, so the new app has to be there by then (spec/flows/updating).
-    $appFile = Join-Path $Dir "$FlavorAppFile.exe"
     # The person's own Start menu, which needs no administrator rights.
     $startMenu = if ($env:APPDATA) { Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs" } else { [Environment]::GetFolderPath("Programs") }
     $shortcut = Join-Path $startMenu "$FlavorApp.lnk"
@@ -460,6 +464,11 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
       Write-Output "Installed the $FlavorApp app at $appFile."
       if ($inStartMenu) { Write-Output "Open it from the Start menu, or run:" } else { Write-Output "Open it from there, or run:" }
       Write-Output "  $client app"
+    } elseif ($leftOut -eq "optional") {
+      Write-Output ""
+      Write-Output "The $FlavorApp app is optional."
+      Write-Output "Ask the person if they want the app on this computer."
+      Write-Output "If they agree, repeat the install command with MODELHUM_NO_APP set to 0 in that process."
     } elseif ($leftOut -eq "removed") {
       Write-Output "Removed the $FlavorApp app from $Dir, because MODELHUM_NO_APP is set."
       Write-Output "Everything works from the command line."

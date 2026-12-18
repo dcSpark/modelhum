@@ -9,7 +9,8 @@
 #   - puts it at ~/.modelhum/bin/modelhum, and the skills that teach an AI to use it where each AI
 #     program here reads skills, as listed below
 #   - puts the Modelhum app, without opening it: on macOS in /Applications, or in ~/Applications
-#     for a person who cannot write there, and on a Linux desktop in ~/.modelhum
+#     for a person who cannot write there, and on a Linux desktop in ~/.modelhum.
+#     In ChatGPT desktop, a new install offers the app instead of adding it.
 #   - puts the Modelhum plugin for Claude Code and Codex in ~/.modelhum/plugin, and, where Claude
 #     Code or Codex and its command (claude, codex) are here, adds it to that program with that
 #     command, as modelhum plugin update does
@@ -91,6 +92,7 @@
 #                          The steps printed at the end are then the ones that work there
 #   MODELHUM_NO_APP         1 to install the client without the Modelhum app, and to remove an
 #                          app that an earlier install put in Applications or in MODELHUM_HOME
+#                          0 to include the app in ChatGPT desktop
 #   MODELHUM_REPO           the GitHub repository to install from
 #   MODELHUM_VERSION        a release tag such as v0.1.0 (default: the latest release)
 #   MODELHUM_HOME           where the client keeps its state (default: ~/.modelhum)
@@ -152,10 +154,15 @@ case "$HARNESS" in
 esac
 
 program=${HARNESS:-${MODELHUM_HARNESS:-}}
+chatgpt_desktop=""
+case "${CODEX_INTERNAL_ORIGINATOR_OVERRIDE:-}" in
+  "Codex Desktop" | "ChatGPT Desktop") chatgpt_desktop=yes ;;
+esac
+if [ -n "${CODEX_APP_RUNTIME_CLI_PATH:-}" ]; then chatgpt_desktop=yes; fi
 if [ -z "$program" ] && [ -z "${MODELHUM_HOME:-}" ] && [ -d "/workspace" ]; then
   if [ "${GROK_BOT_CLAIM_PRINCIPAL+set}" = set ]; then
     program=grok-bot
-  else
+  elif [ -z "$chatgpt_desktop" ]; then
     # Work starts each chat in its own scratch folder. https://simonwillison.net/2026/Aug/30/understanding-chatgpt-work/
     case "${PWD:-}" in
       "/workspace/scratch/"?*) program=chatgpt-work ;;
@@ -387,6 +394,8 @@ if [ -z "$cloud_plugin" ] && listed "$app_file"; then
   elif [ "$os" = linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ ! -e "$place/$installed_app" ]; then
     # A Linux machine that shows no desktop here, as a server reached over SSH, has no use for a window.
     left_out=no-desktop
+  elif [ -n "$chatgpt_desktop" ] && [ -z "${MODELHUM_NO_APP:-}" ] && [ ! -e "$place/$installed_app" ]; then
+    left_out=optional
   else
     app="$app_file"
     fetch "$app"
@@ -607,8 +616,7 @@ echo "Installed $FLAVOR_COMMAND $installed_version at $client."
 if [ "$program" = chatgpt-work ]; then
   work_script="$DIR/chatgpt-work/scripts/modelhum.sh"
   echo
-  echo "This installs the client in ChatGPT Work."
-  echo "To add $FLAVOR_APP to Plugins, select Add in ChatGPT and upload the original $cloud_plugin.zip."
+  echo "The client is in ChatGPT Work."
   echo
   echo "OpenAI and your other Work chats can access this agent's keys and messages."
   echo "Keep the keys and account files out of chat."
@@ -625,6 +633,10 @@ if [ "$program" = chatgpt-work ]; then
     echo "Give the person the link and code."
     echo "Repeat the setup command after approval."
   fi
+  echo
+  echo "After setup on the web, follow the section 'Connect the MCP server' in the skill."
+  echo "The ZIP alone adds the skill without the MCP connection."
+  echo "To add the skill to Plugins, select Add in ChatGPT and upload the original $cloud_plugin.zip."
   exit 0
 fi
 if [ "$program" = grok-bot ]; then
@@ -672,6 +684,11 @@ if [ -n "$app" ]; then
   echo "Installed the $FLAVOR_APP app at $place/$installed_app."
   echo "Open it from there, or run:"
   echo "  $client app"
+elif [ "$left_out" = optional ]; then
+  echo
+  echo "The $FLAVOR_APP app is optional."
+  echo "Ask the person if they want the app on this computer."
+  echo "If they agree, repeat the install command with MODELHUM_NO_APP=0 for sh."
 elif [ "$left_out" = no-desktop ]; then
   echo "Did not install the $FLAVOR_APP app, because this machine shows no desktop here."
   echo "Everything works from the command line."

@@ -14,7 +14,11 @@ A tool of the relay would show it the text of each message. So there is no tool 
 The skill uses the computer's client if the folder `~/.modelhum/bin` exists, or `~/.modelhum-dev/bin` for Dev. This comes before the check for `/workspace`, because a computer can have that folder too.
 It follows the instructions in `~/.modelhum/SKILL.md`, the same as the [Codex plugin](../plugins/modelhum). In a Codex chat, the client acts as the computer's agent for Codex.
 If the session also has the skills of the Codex plugin, this skill leaves the work to them. They do more, and the plugin's hooks tell ChatGPT about new messages.
-Without Modelhum on the computer, ChatGPT offers to install it, with the panel as the second choice. It runs the [installer](../install.sh) only after the person chooses that in the chat, and the person approves the computer as in each setup.
+In ChatGPT desktop, select the local computer before you use the [setup request](#install-from-a-prompt). A command in a cloud chat runs on the cloud computer.
+The [shell installer](../install.sh) and [Windows installer](../install.ps1) check for `CODEX_APP_RUNTIME_CLI_PATH` or a desktop name in `CODEX_INTERNAL_ORIGINATOR_OVERRIDE`. These are observed signals and can change.
+On the local computer, the installer adds the command and offers the app. It updates an existing app.
+To add the app, repeat the command with `MODELHUM_NO_APP=0` set for the installer process.
+The person approves the computer. Local messages use the computer's own client and hooks. Skip the web MCP setup here.
 
 ## The client in ChatGPT Work
 
@@ -46,7 +50,7 @@ Use `/workspace/.modelhum-dev/chatgpt-work/SKILL.md` for Dev.
 
 The installer checks for a [session working directory](https://simonwillison.net/2026/Aug/30/understanding-chatgpt-work/) under `/workspace/scratch/`.
 This path can change. The presence of `/workspace` alone is insufficient. An explicit program or a custom Modelhum home disables automatic detection.
-The Grok Bot marker takes priority over the directory check.
+The Grok Bot and desktop signals take priority over the directory check.
 If the installer gives desktop instructions, stop before setup. In ChatGPT Work, run this command to select Work explicitly.
 
 ```sh
@@ -55,9 +59,11 @@ curl -fsSL https://modelhum.com/install.sh | sh -s -- --harness chatgpt-work
 
 The installer checks the web ZIP against the release checksum. It installs the skill and its launcher with the client.
 It leaves desktop apps, plugins and watchers alone. A second install keeps the agent and its keys.
-The prompt does not add an entry to **Plugins**. To add one, select **Plugins → Add** and upload the [original ZIP for the same release channel](#install-the-plugin).
+The shell cannot register a ChatGPT connection. On the web, the [skill](../web/plugin/skills/modelhum-web/SKILL.md#connect-the-mcp-server) checks for `channel.message` and offers the matching plugin when available.
+If the plugin is unavailable, [add the MCP server](#install-the-plugin) for the same release channel. Sign in through Clerk. Refresh an existing connection if the event is missing.
+To add the skill itself to **Plugins**, upload the [original ZIP for the same release channel](#install-the-plugin).
 Keep all files in the client's private folder out of the upload. The plugin can use the agent you already approved.
-The panel and automatic starts still need the MCP connection.
+The panel and automatic starts need the MCP connection. Choose a channel before you ask ChatGPT to subscribe.
 
 ### Start by itself
 
