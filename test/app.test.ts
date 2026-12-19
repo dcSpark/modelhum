@@ -960,34 +960,77 @@ test("P-23: each computer shows the version of Modelhum that its newest message 
   );
 });
 
-test("after the client updated itself, an older app opens the installed app, once", async () => {
-  const base = standIn(environment(machine("una"), ""), { mode: "background", section: null, action: null });
-  let reopened = 0;
+async function appDuringUpdate(name: string, version: string) {
+  const base = standIn(environment(machine(name), ""), { mode: "window", section: null, action: null });
+  const status = await base.client(["status", "--json"]);
+  const initial = JSON.parse(status.out);
+  const update = { version, reopened: 0 };
   const backend: typeof base = {
     ...base,
     async client(args, options) {
-      const answer = await base.client(args, options);
-      if (args[0] !== "status" || answer.code !== 0) return answer;
-      return { ...answer, out: JSON.stringify({ ...JSON.parse(answer.out), version: "9.9.9" }) };
+      if (args[0] === "status") return { ...status, out: JSON.stringify({ ...initial, version: update.version }) };
+      if (args[0] === "update") return { ...status, out: JSON.stringify({ current: update.version, latest: update.version, available: false }) };
+      return base.client(args, options);
     },
     async reopen() {
-      reopened++;
+      update.reopened++;
     },
   };
+  return { backend, update };
+}
+
+test("an app that starts with a newer client stays open on startup and on refresh", async () => {
+  const { backend, update } = await appDuringUpdate("mismatch", "0.58.0-dev.46");
+  for (const mode of ["window", "background"] as const) {
+    const model = new AppModel({
+      ...backend,
+      async launch() {
+        return { ...(await backend.launch()), mode, version: "0.57.0-dev.44" };
+      },
+    });
+    try {
+      await model.start();
+      await model.refresh();
+      assert.equal(model.state.status?.version, update.version);
+      assert.equal(update.reopened, 0, mode);
+    } finally {
+      model.stop();
+    }
+  }
+});
+
+test("after the client updates while the app runs, only an older app opens the installed app once", async () => {
+  const { backend, update } = await appDuringUpdate("una", "0.13.2");
   const older = new AppModel(backend);
   older.launch = { ...older.launch, version: "0.13.2", mode: "background" };
-  await older.refresh();
-  await older.refresh();
-  assert.equal(reopened, 1);
-  assert.deepEqual(older.state.update, { kind: "installed", latest: "9.9.9" });
-
   const same = new AppModel(backend);
   same.launch = { ...same.launch, version: "9.9.9", mode: "background" };
-  await same.refresh();
   const action = new AppModel(backend);
   action.launch = { ...action.launch, version: "0.13.2", mode: "do" };
+  for (const app of [older, same, action]) await app.refresh();
+  assert.equal(update.reopened, 0);
+
+  update.version = "9.9.9";
+  await same.refresh();
   await action.refresh();
-  assert.equal(reopened, 1, "an app as new as the client, and a run for one action, open nothing");
+  assert.equal(update.reopened, 0, "an app as new as the client, and a run for one action, open nothing");
+  await older.refresh();
+  await older.refresh();
+  assert.equal(update.reopened, 1);
+  assert.deepEqual(older.state.update, { kind: "installed", latest: "9.9.9" });
+});
+
+test("a status check after a manual update does not open the app a second time", async () => {
+  const { backend, update } = await appDuringUpdate("manual", "0.13.2");
+  const model = new AppModel(backend);
+  model.launch = { ...model.launch, version: update.version, mode: "window" };
+  await model.refresh();
+  model.set({ update: { kind: "available", latest: "9.9.9" } });
+  update.version = "9.9.9";
+  await model.installUpdate();
+  assert.equal(update.reopened, 1);
+  await model.refresh();
+  assert.equal(update.reopened, 1);
 });
 
 test("the tray's menu: each channel that is not closed has a row with its dot and a grey row, in the order of Channels, at most three, and each computer that asks to join has a row", () => {
