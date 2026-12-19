@@ -251,9 +251,9 @@ test("the desktop setup command installs the client and the channel skill uses l
   assert.equal((await desktop(...setup)).code, 0);
   const notices = await desktop("notices", "on");
   assert.equal(notices.code, 0, notices.stderr);
-  assert.match((await desktop("notices", "status")).stdout, /^Codex: on\./);
+  assert.match((await desktop("notices", "status")).stdout, /^Codex: on, with a Stop hook for idle sessions\./);
   const hooks = JSON.parse(readFileSync(join(home, ".codex", "hooks.json"), "utf8")).hooks;
-  assert.deepEqual(Object.keys(hooks).sort(), ["SessionStart", "UserPromptSubmit"]);
+  assert.deepEqual(Object.keys(hooks).sort(), ["SessionStart", "Stop", "UserPromptSubmit"]);
 });
 
 test("the plugin reports a missing desktop client or a failed cloud download", { skip }, async () => {

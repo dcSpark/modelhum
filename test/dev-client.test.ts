@@ -113,7 +113,7 @@ test("notices on writes hooks that run modelhum-dev.ts into Claude Code's and Co
     StopFailure: [run("waiter", "claude")],
     PreToolUse: [run("gate", "claude")],
   });
-  assert.deepEqual(commands(codexFile), { SessionStart: [run("hook", "codex")], UserPromptSubmit: [run("hook", "codex")] });
+  assert.deepEqual(commands(codexFile), { SessionStart: [run("hook", "codex")], UserPromptSubmit: [run("hook", "codex")], Stop: [run("waiter", "codex")] });
   assert.deepEqual(JSON.parse(readFileSync(`${claudeFile}.modelhum-dev-backup`, "utf8")), { model: "some-model" });
   assert.equal(existsSync(`${claudeFile}.modelhum-backup`), false);
 

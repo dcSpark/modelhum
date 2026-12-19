@@ -17,6 +17,7 @@ const FILES = [
   "account-header",
   "analytics",
   "client",
+  "codex-wake",
   "files",
   "inbox-watch",
   "mcp",
