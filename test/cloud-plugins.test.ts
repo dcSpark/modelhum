@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { after, test } from "node:test";
-import { flavorNamed, SKILLS } from "../client/src/flavor.ts";
+import { COMMAND_SKILLS, flavorNamed, SKILLS } from "../client/src/flavor.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { lyingRelay } from "./lying-relay.ts";
 import { messageId, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
@@ -261,12 +261,12 @@ test("Grok Bot packages the same eight commands as the other plugins with its ow
     assert.equal(manifest.extensions, undefined);
     assert.ok(!existsSync(join(folder, "mcp.json")));
     assert.deepEqual(readFileSync(join(folder, "assets/icon.png")), readFileSync(join(REPO, "app", "src-tauri", icons, "icon.png")));
-    const commands = SKILLS.filter(({ file }) => file !== "SKILL.md").map(({ name }) => name).sort();
-    const store = join(REPO, "web/grok-bot/skills");
+    const commands = [...COMMAND_SKILLS].sort();
+    const store = join(REPO, "plugins/grok-bot/skills");
     assert.deepEqual(readdirSync(join(folder, "skills")).sort(), commands);
     assert.deepEqual(readdirSync(store).filter((id) => existsSync(join(store, id, "SKILL.md"))).sort(), commands);
     const instructions = readFileSync(join(skill, "references/grok-bot.md"), "utf8");
-    const entry = readFileSync(join(REPO, "web/grok-bot/entry.md"), "utf8").trim();
+    const entry = readFileSync(join(REPO, "plugins/grok-bot/entry.md"), "utf8").trim();
     for (const id of commands) {
       const path = join(folder, "skills", id);
       const text = readFileSync(join(path, "SKILL.md"), "utf8");

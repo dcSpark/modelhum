@@ -15,9 +15,22 @@ These ZIPs support local use. Only the [production store package](spec/chatgpt-s
 
 Each build also includes the [Grok Bot plugin](spec/grok-bot.md) and its checksum.
 Dev builds `modelhum-dev-grok-bot.zip`. Production builds `modelhum-grok-bot.zip`.
-Run `sh build-plugin.sh` after changes to the shared skills or Grok Bot instructions.
-Commit the generated files in `web/grok-bot/skills/` with the updated sources.
 The marketplace requires a separate submission after the in-app tests. Give the reviewers the link to the new release folder.
+
+## Update the plugins
+
+Edit the eight commands in [skill](skill/). The client and the [plugin builder](plugins/skills.ts) use the same [command list](client/src/flavor.ts).
+Keep setup and notice instructions in the folder for each platform.
+
+- [ChatGPT desktop](plugins/chatgpt/desktop/) and [Claude Code](plugins/claude-code/) use local hooks.
+- [ChatGPT store](plugins/chatgpt/store/) and [Grok Bot](plugins/grok-bot/) include a guide and a launcher with each command.
+
+Run `sh build-plugin.sh` after you change a command, a guide or a launcher.
+Commit the generated files with the source files. The marketplaces read these files from Git.
+The ChatGPT ZIP build reads the sources directly.
+
+Keep the desktop plugin at `plugins/modelhum` in release archives. Existing installers use this path.
+Keep the store files outside the desktop folder. A change to a file in that folder can require a new approval for hooks.
 
 ## Modelhum Dev: each push to main
 

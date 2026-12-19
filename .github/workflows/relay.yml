@@ -9,7 +9,8 @@ on:
   pull_request:
     paths:
       - relay/**
-      - web/**
+      - plugins/**
+      - skill/**
       - client/src/**
       - test/mcp-web.test.ts
       - package.json
@@ -28,7 +29,8 @@ on:
     paths:
       - relay/**
       - client/**
-      - web/**
+      - plugins/**
+      - skill/**
       - test/**
       - install.sh
       - install.ps1

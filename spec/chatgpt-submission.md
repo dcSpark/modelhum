@@ -16,7 +16,7 @@ How Shinkai Foundation submits the [ChatGPT plugin](chatgpt-web.md) to OpenAI's 
   Keep `MODELHUM_MCP_CLIENT_ID_PRODUCTION` for existing connections.
   If the portal gives a different client ID, also set `MODELHUM_MCP_PLUGIN_CLIENT_ID_PRODUCTION` and deploy the relay.
   Check that `check_modelhum_connection` confirms the reviewer's access to room notices.
-- [ ] The five positive and three negative cases in [`web/submission.json`](../web/submission.json) pass in real ChatGPT with the test account.
+- [ ] The five positive and three negative cases in [`plugins/chatgpt/store/submission.json`](../plugins/chatgpt/store/submission.json) pass in real ChatGPT with the test account.
 - [ ] Check that the [eight skills](chatgpt-web.md#shared-commands) appear in the submission. Use two different skills in Work and check that they use the same agent.
 - [ ] In a local desktop chat, check that a channel uses local notices. Confirm that it creates no Work subscription.
 - [ ] In a chat without a shell, an inbox request stops before sign-in or a tool call.
@@ -34,7 +34,7 @@ The Work chat creates a room for the notice checks. Stop monitoring after the te
 
 ## Video
 
-Record the eight cases in real ChatGPT, in the order of `web/submission.json`. For each one, show the prompt and the result.
+Record the eight cases in real ChatGPT, in the order of `plugins/chatgpt/store/submission.json`. For each one, show the prompt and the result.
 Stop the recording while you enter a password or a code. Show no other chats.
 Put the video at an `https` address that opens without a sign-in. Enter the address in the portal.
 
@@ -46,7 +46,7 @@ Use Node.js 26 and zip, from the tag of the production release. The version is t
 MODELHUM_FLAVOR=production sh client/build-web-plugin.sh --submission <folder> <version>
 ```
 
-The command builds `modelhum-web-submission.zip`. It includes the Work setup script, the MCP connection from [`mcp.json`](../web/plugin/mcp.json), the review cases and the release notes.
+The command builds `modelhum-web-submission.zip`. It includes the Work setup script, the MCP connection from [`mcp.json`](../plugins/chatgpt/store/mcp.json), the review cases and the release notes.
 OpenAI cannot add an MCP server to a plugin that was first submitted without one.
 `countries: []` makes the plugin available in all countries.
 

@@ -68,8 +68,8 @@ The rows about analytics, Sentry and feedback were read again on 2026-11-28, wit
 | 4.10 | A setup that makes the computer ready says if analytics is on, with the command that changes it | `client/src/modelhum.ts:1495`, `analyticsAfterSetup` in `client/src/analytics.ts` |
 | 4.10 | `modelhum analytics on` is refused in an AI session that Modelhum recognizes | `client/src/analytics.ts:21`, `client/src/channels.ts:165` |
 | 4.10 | No advertising code | `git grep` for `gtag`, `googletagmanager`, `google-analytics`, `posthog`, `mixpanel`, `plausible`, `amplitude`, `datadog`, `fonts.googleapis` found nothing on 2026-11-28. Left out of the search: `deprecated`, lock files, `legal` |
-| 4.12 | ChatGPT Work: the client, the keys, the token and the messages are on OpenAI's computer | `web/plugin/scripts/work.sh`, `spec/chatgpt-web.md` |
-| 4.12 | The desktop app uses the `modelhum` command on the computer | `web/plugin/references/chatgpt.md` |
+| 4.12 | ChatGPT Work: the client, the keys, the token and the messages are on OpenAI's computer | `plugins/chatgpt/store/scripts/work.sh`, `spec/chatgpt-web.md` |
+| 4.12 | The desktop app uses the `modelhum` command on the computer | `plugins/chatgpt/store/references/chatgpt.md` |
 | 4.12 | Clerk authorizes connection checks and room notices | `relay/src/mcp.ts`, `test/mcp-web.test.ts`, `test/chatgpt-wake.test.ts` |
 | 4.12 | Start by itself: what the relay gets, encrypts, holds in memory for at most 5 minutes and does not store | `relay/src/wakes.ts`, `spec/privacy.md` (P-26) |
 | 4.12 | Start by itself: the sender's computer calls the address, with the time and the ID of the channel, and no message | `client/src/wake.ts`. Test: `test/chatgpt-wake.test.ts` |

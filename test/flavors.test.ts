@@ -11,6 +11,11 @@ import { FLAVOR_NAMES, flavorNamed, SKILLS, skillFolder, skillReleaseFile } from
 
 const ROOT = join(import.meta.dirname, "..");
 
+test("the client and plugins include every skill source", () => {
+  const sources = readdirSync(join(ROOT, "skill")).filter((file) => file.endsWith("SKILL.md"));
+  assert.deepEqual(SKILLS.map(({ file }) => file).sort(), sources.sort());
+});
+
 test("production's names are the ones that installed clients, services and plugins already have", () => {
   assert.deepEqual(flavorNamed("production"), {
     name: "production",

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { FLAVOR } from "../client/src/flavor.ts";
+import { COMMAND_SKILLS, FLAVOR } from "../client/src/flavor.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { relayAndMachines, until } from "./harness.ts";
 
@@ -45,7 +45,6 @@ const write = (file: string, text: string) => {
 };
 
 const skillOf = (who: Machine, folder: string, name = "modelhum") => join(who.userHome, folder, "skills", name, name === "modelhum" ? "shared.md" : "SKILL.md");
-const COMMAND_SKILLS = ["message-an-agent", "check-messages", "manage-contacts", "create-channel-here", "create-full-trust-channel-here", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device"];
 
 test("A-18: a setup that stopped waiting finishes when the machine's status is looked at, once the person approved", { skip }, async () => {
   const kit = machine("kit");

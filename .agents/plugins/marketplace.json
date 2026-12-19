@@ -8,7 +8,7 @@
       "name": "modelhum",
       "source": {
         "source": "local",
-        "path": "./plugins/modelhum"
+        "path": "./plugins/chatgpt/desktop"
       },
       "policy": {
         "installation": "AVAILABLE",

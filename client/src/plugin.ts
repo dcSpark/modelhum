@@ -1,9 +1,8 @@
 // modelhum plugin install|update|dismiss [--only claude|codex] adds the copy of the plugins that the
 // installers keep in ~/.modelhum/plugin to Claude Code and Codex, with each program's own command,
 // or brings the program's copy up to it. update, which the installers run, leaves alone a plugin
-// that the person removed or turned off. Each program has its plugin in a folder of its own,
-// plugins/claude-code and plugins/modelhum, because Codex takes every file in its plugin's folder
-// into the trust of the plugin's hooks.
+// that the person removed or turned off. The release keeps plugins/claude-code
+// and plugins/modelhum because installed clients look for these paths.
 
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { platform } from "node:os";

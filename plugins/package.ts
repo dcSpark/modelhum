@@ -1,17 +1,18 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { renamed, skill } from "../client/plugin-names.ts";
-import { FLAVOR as flavor, flavorNamed, SKILLS } from "../client/src/flavor.ts";
+import { renamed } from "./names.ts";
+import { writeSkills } from "./skills.ts";
+import { FLAVOR as flavor, flavorNamed } from "../client/src/flavor.ts";
 import grok from "./grok-bot/plugin.json" with { type: "json" };
-import chatgpt from "./plugin/plugin.json" with { type: "json" };
-import listing from "./submission.json" with { type: "json" };
+import chatgpt from "./chatgpt/store/plugin.json" with { type: "json" };
+import listing from "./chatgpt/store/submission.json" with { type: "json" };
 
 const isGrok = process.argv[2] === "--grok-bot";
 const manifest = isGrok ? grok : chatgpt;
-const root = new URL(isGrok ? "./grok-bot/" : "./plugin/", import.meta.url);
+const root = new URL(isGrok ? "./grok-bot/" : "./chatgpt/store/", import.meta.url);
 const name = flavor.command + (isGrok ? "-grok-bot" : "-web");
 const args = process.argv.slice(isGrok ? 3 : 2);
 const sync = isGrok && args.length === 1 && args[0] === "--sync";
@@ -27,41 +28,21 @@ const source = (file: string) => readFileSync(new URL(file, root), "utf8");
 const label = (text: string) => text.replaceAll("Modelhum", flavor.app);
 const named = (text: string) => label(renamed(text).replaceAll(flavorNamed("production").installFrom, flavor.installFrom));
 
-function writeSkills(folder: string): string[] {
-  const files: string[] = [];
-  function add(path: string, content: string) {
-    const file = join(folder, path);
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, content);
-    files.push(path);
-  }
-
-  const guide = isGrok ? "references/grok-bot.md" : "references/chatgpt.md";
-  const instructions = named(source(guide));
-  const launcher = named(source("scripts/modelhum.sh"));
-  const work = submission ? source("scripts/work.sh") : undefined;
-  const entry = named(source("entry.md")).trim();
-  const shared = "../modelhum/shared.md";
-  for (const { name: command, file } of SKILLS) {
-    if (file === "SKILL.md") continue;
-    const text = skill(readFileSync(new URL("../skill/" + file, import.meta.url), "utf8"));
-    if (!text.includes(shared)) throw new Error(file + " must link to the shared instructions.");
-    const path = "skills/" + command + "/";
-    const instructionsForCommand = text
-      .replaceAll("/" + flavor.command + ":", "/" + name + ":")
-      .replace(shared, guide)
-      .replace(/^# .+$/m, "$&\n\n" + entry);
-    add(path + "SKILL.md", instructionsForCommand);
-    add(path + guide, instructions);
-    add(path + "scripts/modelhum.sh", launcher);
-    if (work) add(path + "scripts/work.sh", work);
-  }
-  return files;
-}
+const guide = isGrok ? "references/grok-bot.md" : "references/chatgpt.md";
+const skills = {
+  plugin: name,
+  entry: named(source("entry.md")).trim(),
+  guide,
+  files: {
+    [guide]: named(source(guide)),
+    "scripts/modelhum.sh": named(source("scripts/modelhum.sh")),
+    ...(submission && { "scripts/work.sh": source("scripts/work.sh") }),
+  },
+};
 
 if (sync) {
   if (flavor.name !== "production") throw new Error("Only production can update the marketplace files.");
-  writeSkills(fileURLToPath(root));
+  writeSkills(fileURLToPath(root), skills);
   process.exit(0);
 }
 
@@ -80,13 +61,13 @@ try {
     copyFileSync(new URL(`../app/src-tauri/${flavor.icons}/${size}.png`, import.meta.url), join(folder, file));
     files.push(file);
   }
-  files.push(...writeSkills(folder));
+  files.push(...writeSkills(folder, skills));
   if (isGrok) {
     writeFileSync(join(folder, "README.md"), named(source("README.md")));
     files.push("README.md");
   }
   if (submission) {
-    copyFileSync(new URL("./plugin/mcp.json", import.meta.url), join(folder, "mcp.json"));
+    copyFileSync(new URL("mcp.json", root), join(folder, "mcp.json"));
     files.push("mcp.json");
   }
   execFileSync("zip", ["-q", "-X", dest, ...files], { cwd: folder });

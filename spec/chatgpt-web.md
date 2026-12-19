@@ -45,7 +45,7 @@ The installer adds the local client and updates an existing desktop app.
 To add the app on a new installation, set `MODELHUM_NO_APP=0` for the installer process.
 Approve the computer in your browser.
 
-If the [local plugin](../plugins/modelhum) is available, ChatGPT uses its skills first.
+If the [local plugin](../plugins/chatgpt/desktop) is available, ChatGPT uses its skills first.
 The local plugin requires the `codex` command. Both plugins use local notices on your computer.
 Review the two hooks in **Settings > Hooks**. They check for messages at session start and at each prompt.
 The local watcher can show a desktop notification. An active channel can also wait for messages in the chat.
@@ -142,11 +142,11 @@ To retire an old agent, check its address in **My Devices** before you remove it
 ## Build files
 
 Dev builds `modelhum-dev-web.zip` on a push to `main`. Production builds `modelhum-web.zip` at release.
-Both builds take the eight commands from `skill/*.SKILL.md`. Each command includes the [ChatGPT guide](../web/plugin/references/chatgpt.md) and its own launcher.
+Both builds take the eight commands from `skill/*.SKILL.md`. Each command includes the [ChatGPT guide](../plugins/chatgpt/store/references/chatgpt.md) and its own launcher.
 The release archives omit the Work setup script and MCP connection.
 The [production store package](chatgpt-submission.md) adds both in `modelhum-web-submission.zip`.
 
-The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the OAuth field `extensions["com.openai"].auth` in [`mcp.json`](../web/plugin/mcp.json).
+The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the OAuth field `extensions["com.openai"].auth` in [`mcp.json`](../plugins/chatgpt/store/mcp.json).
 The generic Agent Plugins 1.0.0 MCP schema rejects this extension. Check the package in the ChatGPT uploader before distribution.
 
 ## Enable the relay

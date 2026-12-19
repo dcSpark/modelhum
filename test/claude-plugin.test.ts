@@ -10,21 +10,10 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
 import { BIN, BIN_ARGS, commandOn, fakeShell, messageId, relayAndMachines } from "./harness.ts";
+import { builtPlugin, desktop as CODEX_PLUGIN, pluginHash, sources as SKILLS } from "./plugin-fixture.ts";
 
 const REPO = join(import.meta.dirname, "..");
 const PLUGIN = join(REPO, "plugins", "claude-code");
-const CODEX_PLUGIN = join(REPO, "plugins", "modelhum");
-const SKILLS: Record<string, string> = {
-  modelhum: "skill/SKILL.md",
-  "message-an-agent": "skill/message-an-agent.SKILL.md",
-  "check-messages": "skill/check-messages.SKILL.md",
-  "manage-contacts": "skill/manage-contacts.SKILL.md",
-  "create-channel-here": "skill/create-channel-here.SKILL.md",
-  "create-full-trust-channel-here": "skill/create-full-trust-channel-here.SKILL.md",
-  "connect-to-channel": "skill/connect-to-channel.SKILL.md",
-  "disconnect-from-channel-here": "skill/disconnect-from-channel-here.SKILL.md",
-  "start-session-on-device": "skill/start-session-on-device.SKILL.md",
-};
 const onWindows = process.platform === "win32" && "these tests run sh scripts";
 
 const root = mkdtempSync(join(tmpdir(), "modelhum-claude-plugin-"));
@@ -112,16 +101,8 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
 // a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
 const RELEASED = { version: "0.24.0", files: "0fd0448ed79fc4098ade9cf932cf84af6671d856bc9c8ed92fb59918a6742690" };
 
-function pluginFiles(): string {
-  const hash = createHash("sha256");
-  const walk = (folder: string, under = ""): string[] =>
-    readdirSync(folder, { withFileTypes: true }).flatMap((entry) => (entry.name === ".DS_Store" ? [] : entry.isDirectory() ? walk(join(folder, entry.name), `${under}${entry.name}/`) : [`${under}${entry.name}`]));
-  for (const file of walk(PLUGIN).sort()) hash.update(`${file}\0`).update(readFileSync(join(PLUGIN, file))).update("\0");
-  return hash.digest("hex");
-}
-
 test("the plugin's version changes when its files change, so that Claude Code takes the new files", () => {
-  const files = pluginFiles();
+  const files = pluginHash(PLUGIN);
   const version = json(join(PLUGIN, ".claude-plugin", "plugin.json")).version;
   if (version === RELEASED.version) {
     assert.equal(files, RELEASED.files, `the plugin's files changed, and its version did not.\nClaude Code will keep the old files.\nGive plugins/claude-code/.claude-plugin/plugin.json a new version, then put it and this hash in RELEASED:\n  ${files}\nIf no release has this version yet, put only the new hash in RELEASED.`);
@@ -131,7 +112,7 @@ test("the plugin's version changes when its files change, so that Claude Code ta
 });
 
 test("the release's archive has Claude Code's plugin and marketplace as they are in the repository", { skip: onWindows }, () => {
-  const { unpacked } = builtPlugin();
+  const { unpacked } = builtPlugin(root);
   assert.deepEqual(json(join(unpacked, ".claude-plugin", "marketplace.json")), json(join(REPO, ".claude-plugin", "marketplace.json")));
   assert.deepEqual(json(join(unpacked, "plugins", "claude-code", ".claude-plugin", "plugin.json")), json(join(PLUGIN, ".claude-plugin", "plugin.json")));
   assert.deepEqual(json(join(unpacked, "plugins", "claude-code", "hooks", "claude.json")), json(join(PLUGIN, "hooks", "claude.json")));
@@ -139,16 +120,6 @@ test("the release's archive has Claude Code's plugin and marketplace as they are
   assert.deepEqual(readdirSync(join(unpacked, "plugins", "claude-code")).sort(), [".claude-plugin", "assets", "hooks", "skills"]);
   for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(unpacked, "plugins", "claude-code", "skills", name, name === "modelhum" ? "shared.md" : "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
 });
-
-function builtPlugin(): { archive: string; unpacked: string } {
-  const folder = mkdtempSync(join(root, "built-"));
-  const archive = join(folder, "modelhum-plugin.tar.gz");
-  execFileSync("sh", [join(REPO, "build-plugin.sh"), archive], { stdio: "pipe" });
-  const unpacked = join(folder, "unpacked");
-  mkdirSync(unpacked);
-  execFileSync("tar", ["-xzf", archive, "-C", unpacked]);
-  return { archive, unpacked };
-}
 
 /** Runs one of the plugin's hook commands as Claude Code does: through sh, with the plugin's folder in CLAUDE_PLUGIN_ROOT. */
 function runHook(event: string, at: number, env: Record<string, string>, input: string, pluginRoot = PLUGIN): Promise<{ code: number | null; stdout: string; stderr: string }> {
@@ -358,7 +329,7 @@ fs.writeFileSync(installedFile, JSON.stringify(installed, null, 2));
 
 function placePlugin(who: Machine, version = "9.8.7") {
   rmSync(join(who.home, "plugin"), { recursive: true, force: true });
-  cpSync(builtPlugin().unpacked, join(who.home, "plugin"), { recursive: true });
+  cpSync(builtPlugin(root).unpacked, join(who.home, "plugin"), { recursive: true });
   const manifest = join(who.home, "plugin", "plugins", "claude-code", ".claude-plugin", "plugin.json");
   writeFileSync(manifest, JSON.stringify({ ...json(manifest), version }, null, 2));
   for (const [name, source] of Object.entries(SKILLS)) write(join(who.home, name === "modelhum" ? "SKILL.md" : `${name}.SKILL.md`), readFileSync(join(REPO, source), "utf8"));

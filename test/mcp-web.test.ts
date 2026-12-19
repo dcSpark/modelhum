@@ -53,7 +53,7 @@ function setup(t: TestContext, options: Pick<RelayOptions, "flavor" | "mcpClient
 test("the web plugin opens the production MCP service with Clerk OAuth", () => {
   const read = (path: string) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
   const { production } = JSON.parse(read("flavors.json"));
-  const root = "web/plugin/";
+  const root = "plugins/chatgpt/store/";
   const { mcpServers } = JSON.parse(read(root + "mcp.json"));
   assert.deepEqual(Object.keys(mcpServers), ["modelhum"]);
   assert.equal(mcpServers.modelhum.type, "streamable-http");
@@ -65,7 +65,7 @@ test("the web plugin opens the production MCP service with Clerk OAuth", () => {
   });
 });
 
-const desktop = new URL("../plugins/modelhum/skills/", import.meta.url);
+const desktop = new URL("../plugins/chatgpt/desktop/skills/", import.meta.url);
 const commands = readdirSync(desktop).filter((name) => existsSync(new URL(name + "/SKILL.md", desktop)));
 
 test("the ChatGPT packages use the eight desktop commands and the correct local client", { skip: process.platform === "win32" }, (t) => {
@@ -98,7 +98,7 @@ test("the ChatGPT packages use the eight desktop commands and the correct local 
     ].sort());
 
     const { home, installFrom } = flavorNamed(flavor);
-    const entry = readFileSync(new URL("../web/plugin/entry.md", import.meta.url), "utf8").trim();
+    const entry = readFileSync(new URL("../plugins/chatgpt/store/entry.md", import.meta.url), "utf8").trim();
     for (const id of commands) {
       const path = "skills/" + id + "/";
       const skill = read(path + "SKILL.md");
@@ -143,9 +143,9 @@ test("only the production submission includes the Work client setup, MCP server 
   const submission = zip("modelhum-web-submission.zip");
   const work = commands.map((command) => "skills/" + command + "/scripts/work.sh");
   assert.deepEqual(submission.files, [...release.files, "mcp.json", ...work].sort());
-  for (const file of work) assert.ok(submission.read(file).equals(readFileSync(new URL("../web/plugin/scripts/work.sh", import.meta.url))), file);
+  for (const file of work) assert.ok(submission.read(file).equals(readFileSync(new URL("../plugins/chatgpt/store/scripts/work.sh", import.meta.url))), file);
   for (const file of release.files.filter((name) => name !== "plugin.json")) assert.ok(submission.read(file).equals(release.read(file)), file);
-  assert.ok(submission.read("mcp.json").equals(readFileSync(new URL("../web/plugin/mcp.json", import.meta.url))));
+  assert.ok(submission.read("mcp.json").equals(readFileSync(new URL("../plugins/chatgpt/store/mcp.json", import.meta.url))));
 
   const released = JSON.parse(release.read("plugin.json").toString());
   const { extensions, ...manifest } = JSON.parse(submission.read("plugin.json").toString());
