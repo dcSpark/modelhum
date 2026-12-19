@@ -56,7 +56,7 @@
 #   ~/.hermes/skills/<skill>     Hermes
 #   ~/.agents/skills/<skill>     Muse, a remote sandbox: only where Muse is, or with --harness muse
 #   ~/.gemini/config/skills/<skill>  Antigravity: its app, its IDE, and its CLI
-#   /workspace/grok-bot/.modelhum   Grok Bot: the client, private skill and routine script
+#   /workspace/grok-bot/.modelhum   Grok Bot: the client, private skills and routine script
 #   ChatGPT on the web requires the published Modelhum plugin from the ChatGPT plugin store.
 #
 # The release also has the Modelhum plugins for Claude Code and Codex: the same skills and the hooks
@@ -350,7 +350,8 @@ opener=create-channel-here
 if ! listed "${FLAVOR_SKILL_PREFIX}create-channel-here.SKILL.md" && listed "${FLAVOR_SKILL_PREFIX}open-channel.SKILL.md"; then opener=open-channel; fi
 shared=SKILL.md
 if listed "${FLAVOR_SKILL_PREFIX}message-an-agent.SKILL.md"; then shared=shared.md; fi
-for name in message-an-agent check-messages manage-contacts $opener create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do
+skill_names="message-an-agent check-messages manage-contacts $opener create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device"
+for name in $skill_names; do
   if listed "$FLAVOR_SKILL_PREFIX$name.SKILL.md"; then
     fetch "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
     verify "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
@@ -366,12 +367,24 @@ if [ -n "$grok_bot" ]; then
   fi
   fetch "$grok_bot.zip"
   verify "$grok_bot.zip"
-  if ! unzip -p "$tmp/$grok_bot.zip" "skills/$grok_bot/SKILL.md" > "$tmp/grok-bot.SKILL.md" ||
-     ! unzip -p "$tmp/$grok_bot.zip" "skills/$grok_bot/scripts/modelhum.sh" > "$tmp/grok-bot.sh" ||
-     ! grep -qx "name: $grok_bot" "$tmp/grok-bot.SKILL.md" || [ ! -s "$tmp/grok-bot.sh" ]; then
+  grok_files="SKILL.md references/grok-bot.md scripts/modelhum.sh"
+  incomplete_plugin() {
     printf '%s\n' "The Grok Bot plugin is incomplete." "Nothing was installed." >&2
     exit 1
-  fi
+  }
+  for name in $skill_names; do
+    folder="$tmp/skills/$name"
+    mkdir -p "$folder/references" "$folder/scripts"
+    for file in $grok_files; do
+      unzip -p "$tmp/$grok_bot.zip" "skills/$name/$file" > "$folder/$file" || incomplete_plugin
+      [ -s "$folder/$file" ] || incomplete_plugin
+    done
+    [ "$(sed -n '2p' "$folder/SKILL.md")" = "name: $name" ] || incomplete_plugin
+    if [ -n "$FLAVOR_SKILL_PREFIX" ]; then
+      sed "2s/^name: /name: $FLAVOR_SKILL_PREFIX/" "$folder/SKILL.md" > "$tmp/private.md"
+      mv "$tmp/private.md" "$folder/SKILL.md"
+    fi
+  done
 elif ! is_cloud && listed "$FLAVOR_COMMAND-plugin.tar.gz"; then
   fetch "$FLAVOR_COMMAND-plugin.tar.gz"
   verify "$FLAVOR_COMMAND-plugin.tar.gz"
@@ -557,8 +570,13 @@ fi
 # folder has the command's name, and each other one has the skill prefix.
 stage_skill "$tmp/${FLAVOR_SKILL_PREFIX}SKILL.md" "$DIR/SKILL.md"
 if [ -n "$grok_bot" ]; then
-  stage_skill "$tmp/grok-bot.SKILL.md" "$DIR/grok-bot.SKILL.md"
-  stage_skill "$tmp/grok-bot.sh" "$DIR/bin/grok-bot.sh"
+  grok_skills="$DIR/grok-bot/skills"
+  for name in $skill_names; do
+    for file in $grok_files; do
+      stage_skill "$tmp/skills/$name/$file" "$grok_skills/$FLAVOR_SKILL_PREFIX$name/$file"
+    done
+  done
+  stage_skill "$tmp/skills/check-messages/scripts/modelhum.sh" "$DIR/bin/grok-bot.sh"
 fi
 for name in $command_skills; do stage_skill "$tmp/$FLAVOR_SKILL_PREFIX$name.SKILL.md" "$DIR/$name.SKILL.md"; done
 for dest in $skills; do
@@ -595,6 +613,9 @@ recover_stage
 trap 'rm -rf "$tmp"' EXIT
 # The skill of the other kind goes. Only now: a failed update restores the old client, which needs
 # its skill, and no copy of it is kept.
+if [ -n "$grok_bot" ] && [ -f "$DIR/grok-bot.SKILL.md" ] && [ "$(sed -n '2p' "$DIR/grok-bot.SKILL.md")" = "name: $grok_bot" ]; then
+  rm -f "$DIR/grok-bot.SKILL.md"
+fi
 if [ "$opener" = open-channel ]; then older=create-channel-here; else older=open-channel; fi
 for name in $older; do
   for dest in $skills; do
@@ -633,8 +654,17 @@ if [ -n "$grok_bot" ]; then
   echo "Use a private chat on the Grok Bot cloud computer."
   echo "Ask the person before you link the device."
   echo
-  echo "Read $DIR/grok-bot.SKILL.md."
-  echo "Save it as SKILL.md and $DIR/bin/grok-bot.sh as scripts/modelhum.sh in the private skill $grok_bot."
+  echo "If the marketplace plugin supplies these skills, use it and do not create duplicates."
+  echo "Otherwise, save or update these private skills from $grok_skills:"
+  for name in $skill_names; do printf '%s\n' "- $FLAVOR_SKILL_PREFIX$name"; done
+  echo "For each skill, keep SKILL.md, references/grok-bot.md and scripts/modelhum.sh together."
+  echo "Do not replace unrelated skills with the same name."
+  echo "Check that all the skills are available to this Bot."
+  echo "Report any missing skills."
+  echo "Only after the check passes, ask before you disable the old $grok_bot private skill."
+  echo "Keep the existing device and routine."
+  echo
+  echo "Read $grok_skills/${FLAVOR_SKILL_PREFIX}manage-contacts/references/grok-bot.md."
   echo "Use this command to check the device:"
   echo "  sh $DIR/bin/grok-bot.sh status"
   if [ ! -e "$DIR/config.json" ]; then
@@ -645,7 +675,7 @@ if [ -n "$grok_bot" ]; then
     echo "Repeat the setup command after approval."
   fi
   echo
-  echo "After device approval, follow the skill to set up idle notices."
+  echo "After device approval, use the ${FLAVOR_SKILL_PREFIX}check-messages skill to set up idle notices."
   echo "Use one personal webhook routine for notices only by default."
   echo "Check for an existing routine first."
   echo "Ask before you create, change or resume a routine."

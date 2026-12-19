@@ -1,8 +1,7 @@
 #!/bin/sh
 #   sh build-plugin.sh
-#       copies skill/*.md and the app's icon into plugins/modelhum (Codex) and plugins/claude-code
-#       (Claude Code), and the small icon into plugins/modelhum. Commit what it changes. These
-#       copies are production's.
+#       updates the production plugins for Codex, Claude Code and Grok Bot from skill/*.md.
+#       Commit the files it changes.
 #   sh build-plugin.sh <archive>
 #       packs .agents/plugins/marketplace.json, .claude-plugin/marketplace.json and both plugins
 #       into <archive>, a .tar.gz, and does not change the repository.
@@ -71,7 +70,8 @@ if [ -z "$archive$release" ]; then
     exit 1
   fi
   copies plugins
-  echo "made the copies in plugins/modelhum and plugins/claude-code"
+  node web/package.ts --grok-bot --sync
+  echo "Updated plugins/modelhum, plugins/claude-code and web/grok-bot."
   exit 0
 fi
 
