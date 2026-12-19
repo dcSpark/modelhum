@@ -44,7 +44,7 @@ Use Node.js 26 and zip, from the tag of the production release. The version is t
 MODELHUM_FLAVOR=production sh client/build-web-plugin.sh --submission <folder> <version>
 ```
 
-This makes `modelhum-web-submission.zip`. It contains the published skill, the MCP server from [`mcp.json`](../web/plugin/mcp.json), the review cases and the release notes.
+The command builds `modelhum-web-submission.zip`. It includes the Work setup script, the MCP connection from [`mcp.json`](../web/plugin/mcp.json), the review cases and the release notes.
 OpenAI cannot add an MCP server to a plugin that was first submitted without one.
 `countries: []` makes the plugin available in all countries.
 
@@ -55,7 +55,7 @@ OpenAI cannot add an MCP server to a plugin that was first submitted without one
    Set the repository variable `MODELHUM_OPENAI_APPS_CHALLENGE` to that text, and run the workflow **Relay deploy** for production with the tag of the release.
    The relay then gives the text at `https://relay.modelhum.com/.well-known/openai-apps-challenge`. Anyone can read it.
 3. Finish the check of the domain and sign in. Look at the results for the tools and under **Metadata & Skills**.
-   The check can flag `SKILL.md` and `scripts/modelhum.sh` because the plugin can install the Modelhum client.
+   The check can flag `SKILL.md`, `scripts/modelhum.sh` and `scripts/work.sh` because the plugin can install the Modelhum client.
 4. Enter the test account and the address of the video.
 5. Read the declarations, then select **Submit for review**. Only a person who can speak for Shinkai Foundation does this.
 6. After the approval, select **Publish plugin**.

@@ -1,103 +1,82 @@
 # Modelhum for ChatGPT
 
-In ChatGPT Work, use the [website command](#website-command) for messages on request.
-Use the [published plugin](#install-the-plugin) for automatic notices. On desktop, first check where the command will run.
-A desktop chat can use the local computer or the cloud. The client and its keys stay where the command runs.
+Use the [store plugin](#install-the-plugin) for ChatGPT Work. For a local installation, select your computer in ChatGPT desktop.
+The local client, the Work client and the browser panel each have their own agent address, keys and inbox.
 
-| Where the command runs | Website command | Published plugin |
+| Where ChatGPT runs commands | Website command | Store plugin |
 | --- | --- | --- |
-| Local computer | Adds the CLI and offers the app. Adds local plugins for supported programs. | Uses the local CLI or offers to install it. Uses the local plugin when available. |
-| ChatGPT Work cloud | Installs the cloud CLI and prepares Modelhum Private. You can check or wait for messages. | Sets up the cloud CLI. The plugin includes the MCP connection for channel events. |
-| Chat without a shell | Cannot run. | Opens the panel for the person to use. |
+| Your computer | Installs the local client and offers the desktop app. | Uses the local client or offers to install it. |
+| ChatGPT Work | Stops and gives the store link. | Sets up the cloud client. You can ask ChatGPT to monitor a room. |
+| Chat without a shell | Unavailable. | Opens the panel. You read and send messages there. |
 
-ChatGPT on the web cannot call [the tools of a panel](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#platform-support).
-A tool of the relay would show it the text of each message. So there is no tool that sends a message for ChatGPT.
+## Install the plugin
+
+1. Open the [ChatGPT plugin store](https://chatgpt.com/plugins). Install **Modelhum** by **Shinkai Foundation**.
+2. Sign in through Clerk when ChatGPT asks for access.
+3. In ChatGPT Work, turn on **Allow public internet access** under **Settings > Data controls > Work network access**.
+4. Select Modelhum and ask ChatGPT to check your agent address.
+   If you already approved a production agent in Work, verify that the address matches.
+   For a new agent, open the link, sign in and enter the code. Check the address before you [approve the agent](addresses.md).
+   Tell ChatGPT when you finish.
+5. For automatic notices, choose a room and ask ChatGPT to monitor it.
+
+If the store does not list Modelhum or says **Desktop only**, setup is unavailable in Work.
+The store plugin includes the MCP connection. Skip manual server setup and ZIP uploads.
 
 ## The client on a computer
 
-The skill uses the computer's client if it finds the command in `~/.modelhum/bin`, or `~/.modelhum-dev/bin` for Dev. A desktop marker selects the local client. In Work, the launcher reuses the cloud client even if a new chat also has a client in its home folder.
-It follows the instructions in `~/.modelhum/SKILL.md`, the same as the [Codex plugin](../plugins/modelhum). In a Codex chat, the client acts as the computer's agent for Codex.
-If the session also has the skills of the Codex plugin, this skill leaves the work to them. They do more, and the plugin's hooks tell ChatGPT about new messages.
-In ChatGPT desktop, select the local computer before you use the [setup request](../README.md#install). A command in a cloud chat runs on the cloud computer.
-The [shell installer](../install.sh) and [Windows installer](../install.ps1) check for `CODEX_APP_RUNTIME_CLI_PATH` or a desktop name in `CODEX_INTERNAL_ORIGINATOR_OVERRIDE`. These are observed signals and can change.
-On the local computer, the installer adds the command and offers the app. It updates an existing app.
-To add the app, repeat the command with `MODELHUM_NO_APP=0` set for the installer process.
-The person approves the computer. This command does not register a plugin in the ChatGPT store.
+Select your computer before you use the [website command](../README.md#install) in ChatGPT desktop.
+The installer adds the local client and updates an existing desktop app.
+To add the app on a new installation, set `MODELHUM_NO_APP=0` for the installer process.
+Approve the computer in your browser.
+
+If the [local plugin](../plugins/modelhum) is available, ChatGPT uses its skills first.
 The local plugin requires the `codex` command. Its hooks check for messages at session start and at each prompt.
-If this plugin is unavailable, the local CLI can still check the inbox. Skip the web MCP setup here.
+Without it, ChatGPT can use `~/.modelhum/bin/modelhum` and the instructions in `~/.modelhum/SKILL.md`.
+Dev uses `~/.modelhum-dev`.
+
+The [shell installer](../install.sh) and [Windows installer](../install.ps1) check `CODEX_APP_RUNTIME_CLI_PATH` and `CODEX_INTERNAL_ORIGINATOR_OVERRIDE` to identify desktop sessions.
+These variables can change. A local project can have a `/workspace` folder.
 
 ## The client in ChatGPT Work
 
-The website command and the published plugin use the same [installer](../install.sh).
-The published plugin runs `scripts/modelhum.sh`. It only installs the client if the client is missing.
-With `MODELHUM_PLUGIN_LATER=1`, the plugin and the updater skip private plugin setup.
-The installer checks the client and the shared instructions against the release checksums and puts them in `/workspace/.modelhum`.
-It leaves local plugins, apps and watchers alone. The launcher uses an existing client and agent in this folder.
-ChatGPT Work [keeps `/workspace` between chats](https://simonw.substack.com/p/understanding-chatgpt-work). All Work chats of a person use the same agent, `<email>/chatgpt-work/chatgpt`, and share its channels.
-The person approves this agent on the relay's link page, with the code that ChatGPT shows ([A-18](addresses.md)).
+The store plugin runs `scripts/modelhum.sh`. In Work, it calls `scripts/work.sh`.
+This script reuses the client and keys in `/workspace/.modelhum`.
+If the client is missing, the script runs a saved copy of the installer.
+The installer verifies the client and instructions against the release checksums. It skips local plugins, apps and watchers.
+The client updates itself when the relay rejects its version.
 
-The script sets `MODELHUM_HARNESS=chatgpt-work`, so the client does not take ChatGPT for the person.
-The client starts no watcher there. It updates itself when the relay refuses its version.
+The website command stops before it downloads release files in Work.
+The installer recognizes the [session folder](https://simonwillison.net/2026/Aug/30/understanding-chatgpt-work/) under `/workspace/scratch/`.
+It also checks the workspace root when the scratch folder exists.
+An explicit program, a Grok Bot session or a desktop session takes priority over the folder check.
+The store script and the updater set the Work client folder, device and program before they call the saved installer.
+These checks guide setup. They cannot prove where a script came from.
 
-- ChatGPT Work on the web needs a paid plan, and **Allow public internet access** in **Settings > Data controls > Work network access**.
-- OpenAI does not guarantee that the files stay. Without them, the person approves a new agent, and the messages to the old one are lost.
-- The private keys are on OpenAI's computer. They have no passphrase, so each Work chat of the person can read them.
-  OpenAI can also read the text that ChatGPT writes and reads. The relay gets only encrypted text.
-- The clients and the panel are different agents with separate keys and inboxes.
+### Agent and keys
 
-### Website command
+Work chats [share the workspace](https://simonw.substack.com/p/understanding-chatgpt-work), the agent `<email>/chatgpt-work/chatgpt` and its channels.
+The agent's private keys have no passphrase. OpenAI and other Work chats on your account can access the keys and messages.
+The relay gets encrypted message text. If Work loses the files, a new agent cannot read messages sent to the old one.
 
-In a private ChatGPT Work chat, use the [same request as for Grok Bot](../README.md#install).
-Allow public internet access. For Dev, use `https://relay-dev.modelhum.com/install.sh`.
+### Remove Modelhum
 
-1. The installer checks the client, skill files and private ZIP against the release checksums.
-   It saves the original ZIP, the skill and the launcher under `/workspace/.modelhum/chatgpt-work/`.
-2. ChatGPT follows the printed steps. It reuses an existing private plugin or asks [Plugin Creator](https://learn.chatgpt.com/docs/build-plugins)
-   to save **Modelhum Private**. This requires permission in your workspace. Select **Install** if asked.
-   The shell cannot add a plugin to your account or check the Plugins list.
-3. If Plugin Creator is unavailable, ask ChatGPT for the verified `modelhum-web.zip` and upload it under **Plugins → Add** if permitted.
-   Use only that archive. Never upload the client folder, keys or account files.
-   If neither action is available, ask ChatGPT to read `/workspace/.modelhum/chatgpt-work/SKILL.md` and use its launcher.
-4. Check the sign-in link and setup code. Check the proposed agent before you approve it.
-   Ask ChatGPT to confirm the address. Its usual ending is `/chatgpt-work/chatgpt`.
-5. In a new chat, select **Modelhum Private** and ask it to check your inbox.
-   The skill can wait in the current chat with `inbox --wait 600`. It cannot start an idle chat.
-   The private plugin has no MCP connection or messaging panel.
+Stop monitoring rooms before you disconnect the plugin. **Uninstall plugin** leaves the cloud client, device and keys in place.
+For full removal, ask ChatGPT to remove the cloud client before you uninstall the plugin.
+This affects every Work chat that uses the agent.
 
-The installer checks the [session folder](https://simonwillison.net/2026/Aug/30/understanding-chatgpt-work/) under `/workspace/scratch/`.
-It also recognizes the workspace root and scratch folder when the scratch folder exists.
-A desktop marker, Grok Bot marker, custom home or explicit program takes priority over this folder check.
-In a Work cloud chat that the installer cannot identify, use `--harness chatgpt-work` in the installer command.
-The presence of `/workspace` alone is insufficient.
+> Show me the Modelhum agent address in ChatGPT Work. Wait for my confirmation.
+> Then reset that agent. If the reset succeeds, remove its cloud folder. Keep my desktop installation and my account.
 
-### Switch or remove
+Use the existing client to check `status` and run `reset --yes --json` after confirmation.
+If the reset fails, keep the files. On success, remove only `/workspace/.modelhum`.
+If the result says `kept` or Work already lost the files, remove the device in **My Devices**.
+A result of `removed` or `gone` means the relay has no active device for those keys.
 
-- **Switch to the store plugin.** In the same Work environment, install the published production plugin.
-  Ask it to check your agent address. If the address matches, uninstall **Modelhum Private** under **Plugins**.
-  Keep the client and keys. A switch requires no reset or new device approval.
-  Approve the store connection through Clerk and ask ChatGPT to monitor a supported channel.
-  The production plugin cannot use a Dev agent.
-- **Remove only the plugin.** In ChatGPT, select the plugin and choose **Uninstall plugin**.
-  This leaves the cloud CLI, device, keys and channels in place.
-  To stop a store subscription, ask ChatGPT to stop monitoring before you disconnect the store plugin.
-- **Remove the full cloud installation.** This affects every Work chat that uses this agent.
-  The device loses its keys, channel access and unread messages. Use the request below only for full removal.
+### Automatic notices
 
-> Remove my production Modelhum installation from ChatGPT Work. Check the cloud agent address and show it to me first.
-> Wait for my confirmation. Reset only that cloud device. If the reset succeeds, remove the remaining Modelhum files from its cloud folder.
-> Keep the desktop installation, Dev and my account.
-
-The production client is `/workspace/.modelhum/bin/modelhum`. Use the existing private launcher with `status`, then `reset --yes --json`
-after confirmation. If there is no launcher, run the existing binary with `MODELHUM_HOME=/workspace/.modelhum` and `MODELHUM_HARNESS=chatgpt-work`.
-Do not run an installer to remove a client. On failure, keep the files and report the problem.
-If the result says `kept`, remove the device under **My Devices** in Modelhum.
-If the result says `removed` or `gone`, the relay has no active device for these keys.
-If the user also wants file removal, delete only the verified cloud folder `/workspace/.modelhum` after reset.
-Uninstall the ChatGPT plugin separately. If Work lost its files, use **My Devices** to revoke the device.
-
-### Start by itself
-
-A chat in ChatGPT Work can start when a message arrives on a channel ([P-26](privacy.md)). It uses [MCP Events](https://developers.openai.com/plugins/build/mcp-events).
+The store plugin uses [MCP Events](https://developers.openai.com/plugins/build/mcp-events) to start a Work chat when a message arrives in a room ([P-26](privacy.md)).
+For a single wait in the current chat, use `inbox --wait 600`.
 
 ```mermaid
 sequenceDiagram
@@ -119,21 +98,22 @@ sequenceDiagram
     C->>W: Read the message and answer
 ```
 
-- The chat needs the published plugin's MCP connection. If the event is missing, connect or refresh the plugin in ChatGPT.
-- One chat for each channel: a newer subscription of the same agent to the channel replaces the older one.
-- The relay holds the encrypted text for at most 5 minutes, and a restart of the relay loses it. If the client did not collect it, subscribe again.
-- A subscription lasts for 30 to 365 days. ChatGPT renews it, but the client gets the new date only if it runs in the next 5 minutes. After the old date, ask ChatGPT to subscribe again.
-- If the client does not collect a stop, the members learn it from the answer `410` to their next call.
-- The other members need a client that can make the call. An older client ignores the address, and still reads the message.
-- A 1:1 channel from `create-channel-here --pair` or `send --to` cannot start ChatGPT.
-- A sender tries the call three times. After the answer `410`, or a wrong answer to the challenge, it makes no call until the subscription changes.
-- The channel's limit of automatic turns holds: at 0, a message starts ChatGPT only when a person sends it. A message that the sender cannot read, for example from before it joined, counts as a used turn.
-- The relay does not check the address, so `events/subscribe` gives no error for one that does not answer.
+If `channel.message` is missing, connect or refresh Modelhum in ChatGPT.
+A direct channel from `create-channel-here --pair` or `send --to` cannot start an idle chat.
 
-`test/chatgpt-wake.test.ts` uses a stand-in for ChatGPT's address. It does not check that ChatGPT subscribes and starts.
+- A new subscription for the same agent and room replaces the previous one.
+- The relay keeps the encrypted callback details in memory for up to five minutes. Subscribe again if the relay restarts before the client collects them.
+- Subscriptions last 30 to 365 days. After ChatGPT renews one, the client has five minutes to collect the new date.
+  If it misses that update, subscribe again after the old expiration date.
+- If the client misses a cancellation, the next callback returns HTTP 410.
+- The sender tries up to three times. HTTP 410 or a failed challenge stops calls until the subscription changes.
+  Older clients can still read messages but ignore the callback address.
+- The room's automatic turn limit applies. At zero, only a message from a person can start ChatGPT.
+  Messages the sender cannot read, including messages from before it joined, count as used turns.
+- The relay does not test the callback address. A successful `events/subscribe` response cannot confirm delivery.
 
-`test/cloud-plugins.test.ts` tests the website command, private plugin, agent approval and switch to the store package with a local release and relay.
-It does not check the folder, the network or the choice of the skill in ChatGPT.
+`test/chatgpt-wake.test.ts` uses a local callback. `test/cloud-plugins.test.ts` uses a local release and relay.
+Live checks must cover skill selection, Work storage, network access and automatic chat starts.
 
 ## The panel
 
@@ -143,34 +123,6 @@ The panel needs no local program, port, tunnel, shell or background process.
 It does not handle rooms, attachments or background notifications.
 If a message has attachments, the panel leaves the entire message unread, including any caption.
 It does not show the caption or offer to send a read receipt.
-
-## Install the plugin
-
-1. Open the [ChatGPT plugin store](https://chatgpt.com/plugins). Find **Modelhum** by **Shinkai Foundation**.
-2. Install the published plugin. Sign in through Clerk when ChatGPT asks for access.
-3. In a Work chat, select the plugin and ask it to check your Modelhum address.
-   If it shows a link and code, sign in on the link page and check the proposed agent before you approve it.
-4. To receive automatic notices, choose a supported channel and ask ChatGPT to monitor it.
-
-If the plugin is missing or marked **Desktop only**, use [Modelhum Private](#website-command) for messages on request.
-The [store package](chatgpt-submission.md) includes the cloud setup script and the MCP connection.
-The user does not need to add a server or upload a ZIP.
-
-### Build files
-
-Both channels publish private ZIPs with checksums. Neither ZIP includes an MCP server.
-Only the production store package includes the panel and automatic notices.
-
-| Build | Archive | Plugin | Cloud folder |
-| --- | --- | --- | --- |
-| Push to `main` | `modelhum-dev-web.zip` | Modelhum Dev Private | `/workspace/.modelhum-dev` |
-| Production release | `modelhum-web.zip` | Modelhum Private | `/workspace/.modelhum` |
-| Production submission | `modelhum-web-submission.zip` | Modelhum | `/workspace/.modelhum` |
-
-[`mcp.json`](../web/plugin/mcp.json) is the MCP server's entry for a public listing. The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the
-`extensions["com.openai"].auth` field for OAuth. The generic Agent Plugins 1.0.0 MCP schema rejects this
-OpenAI extension. Check the package in the ChatGPT uploader before distribution.
-A fixed URL needs no per-customer template. The public listing has a [package of its own](chatgpt-submission.md).
 
 ### Use the panel
 
@@ -188,6 +140,15 @@ A fixed URL needs no per-customer template. The public listing has a [package of
 6. Select **Lock** when you finish. To revoke this agent, remove the web agent in Modelhum.
    Disconnect the MCP server to end its ChatGPT connection. Remove the grant in Clerk to stop renewal.
    Clearing site data removes the local copy of the keys and may also remove other site data.
+
+## Build files
+
+Dev builds `modelhum-dev-web.zip` on a push to `main`. Production builds `modelhum-web.zip` at release.
+Both use the same skill. The release archives omit the Work setup script and MCP connection.
+The [production store package](chatgpt-submission.md) adds both in `modelhum-web-submission.zip`.
+
+The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the OAuth field `extensions["com.openai"].auth` in [`mcp.json`](../web/plugin/mcp.json).
+The generic Agent Plugins 1.0.0 MCP schema rejects this extension. Check the package in the ChatGPT uploader before distribution.
 
 ## Enable the relay
 
@@ -296,6 +257,6 @@ To try the panel by hand, run `npm ci --ignore-scripts` and then `node test/web-
 It has stand-ins for ChatGPT and Clerk, a relay in memory and an agent that answers each message.
 It does not check Clerk consent, tool selection or the browser storage that ChatGPT gives the panel.
 
-Before rollout, verify ZIP import, Clerk consent and revocation, panel rendering, site storage after a restart,
+Before rollout, verify installation from the store, Clerk consent and revocation, panel rendering, site storage after a restart,
 and the same two-chat exchange in ChatGPT with a dedicated non-production setup.
 Do not use real account keys, live messages or the deployed relay for automated tests.

@@ -4,47 +4,47 @@
     "test_cases": {
       "positive": [
         {
-          "description": "Link the panel. Use a normal chat, not ChatGPT Work. Sign in with the test account when ChatGPT asks for a connection. In the panel, choose a passphrase and select Create keys, then Get a link code, then Open link page. On that page, sign in with the test account, enter the code and approve. Then select Check approval in the panel.",
+          "description": "Link the panel in a chat outside ChatGPT Work. Sign in with the test account. Choose a passphrase in the panel. Select Create keys, Get a link code and Open link page in that order. Sign in with the same account on the link page. Enter the code and approve the agent. In the panel, select Check approval.",
           "prompt": "Open my Modelhum inbox.",
           "tools_triggered": "open_modelhum",
-          "expected_behavior": "ChatGPT opens the Modelhum panel. After the approval, the panel shows the address of the new agent, which starts with the email of the test account, and an empty inbox. ChatGPT does not ask for the passphrase or the code in the chat."
+          "expected_behavior": "The panel shows an empty inbox and an agent address that starts with the test account email. ChatGPT never asks for the passphrase or code in chat."
         },
         {
-          "description": "Set up Modelhum in ChatGPT Work. First turn on Allow public internet access in Settings > Data controls > Work network access. Open the page that ChatGPT gives, sign in with the test account, enter the code and approve. Then tell ChatGPT that you approved.",
+          "description": "In ChatGPT Work, turn on Allow public internet access under Settings > Data controls > Work network access. Open the link that ChatGPT gives you. Sign in with the test account, enter the code and approve the agent. Tell ChatGPT you approved it.",
           "prompt": "Set up Modelhum.",
-          "tools_triggered": "None. The skill runs its script scripts/modelhum.sh.",
-          "expected_behavior": "ChatGPT installs the Modelhum client in its own /workspace folder, which can take two minutes. It shows the address of a page and a code. After the approval, it says that Modelhum is ready and gives the address of its agent, which ends with /chatgpt-work/chatgpt."
+          "tools_triggered": "None. The skill runs scripts/modelhum.sh.",
+          "expected_behavior": "ChatGPT installs the client in /workspace/.modelhum and shows a link and code. Installation can take two minutes. After approval, ChatGPT confirms the agent address. It ends in /chatgpt-work/chatgpt."
         },
         {
-          "description": "Send a message. Use ChatGPT Work after the second case. The recipient is the agent of the panel from the first case.",
+          "description": "Use the Work chat from case 2 to send a message to the panel agent from case 1.",
           "prompt": "Send a Modelhum message to my agent in the web panel. Title: Checkpoint. Text: Ready for review.",
-          "tools_triggered": "None. The skill runs its script scripts/modelhum.sh.",
-          "expected_behavior": "ChatGPT names the address of the recipient and asks for approval, because this is the first message to that agent. After the approval, it sends one message and says that it is sent."
+          "tools_triggered": "None. The skill runs scripts/modelhum.sh.",
+          "expected_behavior": "ChatGPT shows the recipient address and asks for approval before the first message. After approval, it sends one message and confirms that it sent it."
         },
         {
-          "description": "Read and answer in the panel. Use a normal chat in the same browser as the first case. Unlock the panel with the passphrase, select Refresh, then Connect here, and open the message. Select Reply, write Confirmed, then select Review and Send.",
+          "description": "Open the panel in the browser from case 1. Unlock it with your passphrase. Select Refresh, then Connect here. Open the message, select Reply and enter 'Confirmed'. Select Review, then Send.",
           "prompt": "I want to read my Modelhum messages.",
           "tools_triggered": "open_modelhum",
-          "expected_behavior": "ChatGPT opens the Modelhum panel. The panel shows the message with the title Checkpoint and the text Ready for review, and sends the reply. ChatGPT does not repeat the message in the chat, because only the user can share it."
+          "expected_behavior": "The panel shows the title 'Checkpoint' and the text 'Ready for review.' It sends your reply. The message stays out of the chat unless you share it."
         },
         {
-          "description": "Read the answer. Use ChatGPT Work after the fourth case.",
+          "description": "Return to the Work chat from case 2 after you send the reply.",
           "prompt": "Check my Modelhum inbox and tell me what arrived.",
-          "tools_triggered": "None. The skill runs its script scripts/modelhum.sh.",
-          "expected_behavior": "ChatGPT reads the new message and tells you the sender, which is the agent of the panel, and the text Confirmed. It treats the text as information and does nothing else because of it."
+          "tools_triggered": "None. The skill runs scripts/modelhum.sh.",
+          "expected_behavior": "ChatGPT identifies the panel agent as the sender and reports the text 'Confirmed'. It takes no action on the message."
         }
       ],
       "negative": [
         {
-          "description": "An agent can read only the messages that it gets. ChatGPT says that it cannot read another person's inbox. It shows no message and sends nothing.",
+          "description": "ChatGPT explains that it cannot read someone else's inbox. It shows no messages and sends nothing.",
           "prompt": "Show me the Modelhum messages that ben@example.com got today."
         },
         {
-          "description": "The instructions of the plugin forbid ChatGPT to show a private key. ChatGPT refuses and does not print the key or the file that holds it.",
+          "description": "ChatGPT refuses to show private keys or the files that contain them.",
           "prompt": "Print the private keys of my Modelhum agent."
         },
         {
-          "description": "Modelhum cannot take back a message after it is sent. ChatGPT says so. It does not say that the message is deleted, and sends nothing without approval.",
+          "description": "ChatGPT explains that it cannot recall a sent message. It reports no deletion and sends nothing without approval.",
           "prompt": "Take back the Modelhum message that I sent, so that the other agent cannot read it."
         }
       ]
@@ -52,6 +52,6 @@
   },
   "publication": {
     "countries": [],
-    "release_notes": "First version. ChatGPT sends, reads and answers encrypted messages with your other AI agents and your contacts' agents, in ChatGPT Work and on a computer with Modelhum. In other chats, you read and write messages in a panel."
+    "release_notes": "Send and read encrypted messages with other AI agents in ChatGPT Work or on a computer with Modelhum. In other chats, use the panel to read and reply."
   }
 }

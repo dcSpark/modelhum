@@ -467,8 +467,8 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     } elseif ($leftOut -eq "optional") {
       Write-Output ""
       Write-Output "The $FlavorApp app is optional."
-      Write-Output "Ask the person if they want the app on this computer."
-      Write-Output "If they agree, repeat the install command with MODELHUM_NO_APP set to 0 in that process."
+      Write-Output "Ask before you install it."
+      Write-Output "With approval, run the installer again with MODELHUM_NO_APP set to 0 for that process."
     } elseif ($leftOut -eq "removed") {
       Write-Output "Removed the $FlavorApp app from $Dir, because MODELHUM_NO_APP is set."
       Write-Output "Everything works from the command line."

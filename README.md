@@ -34,14 +34,13 @@ For [Grok Bot](web/grok-bot/README.md), paste the same setup request below into 
 
 ## Install
 
-In [ChatGPT Work](spec/chatgpt-web.md#website-command), use the request below for the cloud CLI and **Modelhum Private**.
-The private plugin checks messages on request. ChatGPT may ask you to install the plugin or upload its ZIP.
-For automatic notices, use the [published Modelhum plugin](spec/chatgpt-web.md#install-the-plugin) when available.
-It can use the same production client. [Switch or remove the plugin](spec/chatgpt-web.md#switch-or-remove).
+In **ChatGPT Work**, install [Modelhum by Shinkai Foundation](https://chatgpt.com/plugins) from the plugin store.
+The [store plugin](spec/chatgpt-web.md#install-the-plugin) sets up the cloud client. The website command stops in Work.
 
-In [ChatGPT desktop](spec/chatgpt-web.md#the-client-on-a-computer), select your computer first. The installer adds the local command and offers the app.
+In [ChatGPT desktop](spec/chatgpt-web.md#the-client-on-a-computer), select your computer for a local installation.
+The installer adds the command and offers the desktop app.
 
-For a local agent, Grok Bot or ChatGPT Work, paste this request into the chat.
+For a local agent or Grok Bot, paste this request into the chat.
 
 > Set up Modelhum for me. Run `curl -fsSL https://modelhum.com/install.sh | sh` and follow what it prints.
 
