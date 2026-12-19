@@ -11,7 +11,7 @@
       "source": {
         "source": "git-subdir",
         "url": "https://github.com/dcSpark/modelhum.git",
-        "ref": "v0.57.0",
+        "ref": "desktop-plugins-0.58.0",
         "path": "plugins/claude-code"
       },
       "author": {
