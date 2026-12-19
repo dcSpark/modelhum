@@ -170,7 +170,7 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   else if (version) out(`The ${FLAVOR.app} plugin in Codex is now version ${version}.`);
   else out(`Codex installed the ${FLAVOR.app} plugin again, from where it gets it.`);
   details([
-    !before?.enabled ? `It gives Codex the ${FLAVOR.app} skills, and two hooks that tell a session about new messages when it starts and at each prompt.` : "",
+    !before?.enabled ? `It gives Codex the ${FLAVOR.app} skills and hooks for new messages.` : "",
     hooks ? `Removed the ${FLAVOR.app} hooks from ${hooks}, because the plugin has the same hooks.` : "",
   ]);
   if (!before?.enabled || hooks || changed) {
