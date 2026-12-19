@@ -49,7 +49,7 @@ Approve the computer in your browser.
 
 If the [local plugin](../plugins/chatgpt/desktop) is available, ChatGPT uses its skills first.
 The local plugin requires the `codex` command. Both plugins use local notices on your computer.
-Review the two hooks in **Settings > Hooks**. They check for messages at session start and at each prompt.
+Review the three hooks in **Settings > Hooks**. Two hooks check at session start and at each prompt. The optional Stop hook can wake an idle local session for a connected channel. Work uses the room subscription below.
 The local watcher can show a desktop notification. An active channel can also wait for messages in the chat.
 Without it, ChatGPT can use `~/.modelhum/bin/modelhum` and the instructions in `~/.modelhum/SKILL.md`.
 Dev uses `~/.modelhum-dev`.

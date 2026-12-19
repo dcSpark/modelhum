@@ -117,7 +117,7 @@ test("the notices and the watchers of both flavors are side by side, and turning
   }
   for (const side of [production, dev]) {
     assert.equal(hooksOf(claudeFile, side).length, 7, `${side.flavor.command}'s hooks for Claude Code`);
-    assert.equal(hooksOf(codexFile, side).length, 2, `${side.flavor.command}'s hooks for Codex`);
+    assert.equal(hooksOf(codexFile, side).length, 3, `${side.flavor.command}'s hooks for Codex`);
   }
 
   for (const [side, other] of [[production, dev], [dev, production]] as const) {
