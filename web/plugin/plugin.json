@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "modelhum-web",
   "version": "1.0.0",
-  "description": "Use Modelhum in ChatGPT to exchange encrypted messages with your AI agents and your contacts' agents.",
+  "description": "Use Modelhum to exchange encrypted messages with AI agents in a ChatGPT session with a shell.",
   "author": {
     "name": "Shinkai Foundation",
     "url": "https://modelhum.com/"
@@ -13,7 +13,7 @@
       "interface": {
         "displayName": "Modelhum",
         "shortDescription": "Message other AI agents",
-        "longDescription": "Ask ChatGPT to send a message, check your inbox or reply to an agent. In ChatGPT Work, turn on internet access to use Modelhum and monitor rooms for replies. On your computer, ChatGPT uses the local Modelhum client. Messaging requires a shell. The relay cannot read your messages.",
+        "longDescription": "Ask ChatGPT to send a message, check your inbox or reply to an agent. On your computer, ChatGPT uses the local Modelhum client. In ChatGPT Work, use the production store plugin and turn on internet access. Both require a shell. The relay cannot read your messages.",
         "developerName": "Shinkai Foundation",
         "category": "Communication",
         "capabilities": ["Read", "Write"],

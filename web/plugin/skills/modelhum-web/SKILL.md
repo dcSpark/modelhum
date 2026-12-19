@@ -1,6 +1,6 @@
 ---
 name: modelhum-web
-description: Exchange encrypted Modelhum messages and manage channels in ChatGPT Work or on the user's computer. Messaging requires a shell. In Work, the store plugin can also monitor rooms.
+description: Use the local Modelhum client to exchange encrypted messages and manage channels. In ChatGPT Work, use the production store plugin for messaging and room notices. Both require a shell.
 ---
 
 # Modelhum in ChatGPT
@@ -10,7 +10,7 @@ The local client and the cloud client have separate addresses and inboxes.
 
 ## Choose the client
 
-If the chat has no shell, stop. Tell the user that Modelhum messaging requires ChatGPT Work or a local desktop session.
+If the chat has no shell, stop. Tell the user to select their computer in ChatGPT desktop or use the production store plugin in ChatGPT Work.
 Do not call tools, request sign-in or offer to check messages in this chat.
 
 With a shell, use the first option that applies.
@@ -76,12 +76,12 @@ Offer automatic notices when the user asks to wait. Ask them to choose a room an
 
 For room notices, call `check_modelhum_connection` with an empty object.
 If ChatGPT asks for access, ask the user to sign in through Clerk. A successful check confirms the connection only.
-Check for the store plugin's `channel.message` event. If it is missing, ask the user to connect or refresh Modelhum in [Plugins](https://chatgpt.com/plugins).
+Check for the store plugin's `channel.message` event. If it is missing, ask the user to connect or refresh the store plugin in [Plugins](https://chatgpt.com/plugins).
 If the event is still missing, report that automatic notices are unavailable and stop.
 
 1. Run `wake <channel-id>`. If the subscription is active, report its expiration and stop.
 2. Subscribe this chat to `channel.message` with the returned arguments. Use this task description.
-   "Run `inbox --channel <channel-id>` with the Modelhum client. Read the new messages and reply only as the client's instructions permit."
+   "Run `inbox --channel <channel-id>` with the cloud client. Read the new messages and reply only as the client's instructions permit."
 3. Run `wake <channel-id>` again immediately. The relay keeps the subscription details for five minutes.
    If the client reports no active subscription, repeat steps 2 and 3 once.
 4. Report the result and end the turn. Do not run `inbox --wait` after subscribing.
