@@ -321,7 +321,7 @@ export function giveSkill(programs: string[]): { given: string[]; missing: strin
   for (const program of new Set(programs)) {
     if (program === "codex" && program !== running && !codexPluginOn()) plugin = true;
     const folder = SKILL_FOLDERS[program];
-    if (!folder || program === running || (program === "claude" && claudePluginOn())) continue;
+    if (!folder || program === running || (program === "claude" && claudePluginOn(home()))) continue;
     let gave = false;
     for (const { name, kept, installed } of SKILLS) {
       const file = join(homedir(), folder, name, installed);

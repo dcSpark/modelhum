@@ -206,6 +206,10 @@ function programs(): string {
 const path = require("node:path");
 const dir = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME, ".claude");
 const words = process.argv.slice(2);
+if (words.join(" ") === "plugin list --json") {
+  console.log("[]");
+  process.exit(0);
+}
 fs.mkdirSync(path.join(dir, "plugins"), { recursive: true });
 fs.appendFileSync(path.join(dir, "calls.log"), words.join(" ") + "\\n");
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return {}; } };

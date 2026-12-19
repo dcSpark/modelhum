@@ -19,10 +19,10 @@ export function pluginHash(folder: string): string {
   return hash.digest("hex");
 }
 
-export function builtPlugin(root: string) {
+export function builtPlugin(root: string, flavor = process.env.MODELHUM_FLAVOR) {
   const folder = mkdtempSync(join(root, "built-"));
   const archive = join(folder, "modelhum-plugin.tar.gz");
-  execFileSync(process.execPath, [join(repo, "plugins/desktop.ts"), archive], { stdio: "pipe" });
+  execFileSync(process.execPath, [join(repo, "plugins/desktop.ts"), archive], { stdio: "pipe", env: { ...process.env, MODELHUM_FLAVOR: flavor } });
   const unpacked = join(folder, "unpacked");
   mkdirSync(unpacked);
   execFileSync("tar", ["-xzf", archive, "-C", unpacked]);

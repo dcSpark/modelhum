@@ -7,7 +7,7 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { platform } from "node:os";
 import { join, resolve } from "node:path";
-import { claudeDir, claudeInstalledVersion, claudeMarketplace, claudePlugin, runsShHooks, tidyClaudeSkills } from "./claude.ts";
+import { claudeDir, claudeInstalledVersion, claudeMarketplace, claudePlugin, claudePluginOn, runsShHooks, syncedClaudePaths, syncedClaudePlugin, tidyClaudeSkills } from "./claude.ts";
 import { cachedVersions, codexHome, codexMarketplace, codexPlugin, findCommand, MARKETPLACE, PLUGIN_KEY, runCodex as runProgram, samePath } from "./codex.ts";
 import { clientCommand, Exit, EXIT, flag, harness, home, only, out, PROGRAMS, putSkills, writeAtomic, type Args } from "./lib.ts";
 import { CODEX_HOOK_REVIEW, CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
@@ -203,6 +203,10 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   };
   const claude = await findCommand("claude");
   if (!claude) {
+    if (!before && claudePluginOn(home(), false)) {
+      out(`Kept the ${FLAVOR.app} plugin from your Claude account.\nThe claude command is not on PATH.`);
+      return true;
+    }
     if (before?.enabled) {
       out(`The ${FLAVOR.app} plugin in Claude Code stays at its old version, because the claude command is not on PATH.\n\nTo update it, run:\n  claude plugin update ${key}`);
     } else {
@@ -213,6 +217,14 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   if (!runsShHooks()) {
     // Without Git Bash, Claude Code on Windows runs hooks with PowerShell, which cannot run the plugin's.
     out(`Did not add the ${FLAVOR.app} plugin to Claude Code, because Claude Code runs the plugin's hooks with Git Bash, which this computer does not have.${before?.enabled ? "" : asFiles()}\n\nTo add it, install Git for Windows, then run:\n  ${COMMAND} plugin install --only claude`);
+    return true;
+  }
+  const synced = !before && syncedClaudePlugin(claude);
+  if (synced) {
+    const { file, paths, profile } = syncedClaudePaths(home());
+    if (paths[profile] !== synced) writeAtomic(file, JSON.stringify({ ...paths, [profile]: synced }));
+    out(`Claude Code already uses the ${FLAVOR.app} plugin from your Claude account.`);
+    reportClaudeSetup(false);
     return true;
   }
   if (registered === null) {
@@ -247,21 +259,25 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
     return true;
   }
 
-  const hooks = dropSettingsHooks("claude");
-  const skills = tidyClaudeSkills();
   const numbered = version ? ` ${version}` : "";
   if (turnOn) out(`Turned on the ${FLAVOR.app} plugin${numbered} in Claude Code again.`);
   else if (!before?.enabled) out(`Added the ${FLAVOR.app} plugin${numbered} to Claude Code.`);
   else if (known) out(`The ${FLAVOR.app} plugin in Claude Code is up to date, at version ${version}.`);
   else if (version) out(`The ${FLAVOR.app} plugin in Claude Code is now version ${version}.`);
   else out(`Claude Code updated the ${FLAVOR.app} plugin from where it gets it.`);
+  reportClaudeSetup(!before?.enabled && !turnOn);
+  if (!before?.enabled) out("\nNew Claude Code sessions get the plugin.\n\nTo get it in a session that is open now, run there:\n  /reload-plugins");
+  return true;
+}
+
+function reportClaudeSetup(added: boolean): void {
+  const hooks = dropSettingsHooks("claude");
+  const skills = tidyClaudeSkills();
   details([
-    !before?.enabled && !turnOn ? `It gives Claude Code the ${FLAVOR.app} skills, and hooks that tell a session about new messages when it starts and at each prompt, and wake an idle session when one arrives.` : "",
+    added ? `It gives Claude Code the ${FLAVOR.app} skills, and hooks that tell a session about new messages when it starts and at each prompt, and wake an idle session when one arrives.` : "",
     hooks ? `Removed the ${FLAVOR.app} hooks from ${hooks}, because the plugin has the same hooks.` : "",
     skills ? `Removed the ${FLAVOR.app} skills from ${skills}, because the plugin has them.` : "",
   ]);
-  if (!before?.enabled) out("\nNew Claude Code sessions get the plugin.\n\nTo get it in a session that is open now, run there:\n  /reload-plugins");
-  return true;
 }
 
 function details(lines: string[]): void {

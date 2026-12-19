@@ -277,6 +277,10 @@ const path = require("node:path");
 const dir = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME, ".claude");
 const words = process.argv.slice(2);
 fs.mkdirSync(path.join(dir, "plugins"), { recursive: true });
+if (words.join(" ") === "plugin list --json") {
+  console.log(process.env.FAKE_CLAUDE_LIST || "[]");
+  process.exit(0);
+}
 fs.appendFileSync(path.join(dir, "calls.log"), words.join(" ") + "\\n");
 if (process.env.FAKE_CLAUDE_FAIL) { console.error("error: " + process.env.FAKE_CLAUDE_FAIL); process.exit(1); }
 if (process.env.FAKE_CLAUDE_FAIL_INSTALL && words[1] === "install") { console.error("error: " + process.env.FAKE_CLAUDE_FAIL_INSTALL); process.exit(1); }
@@ -547,6 +551,69 @@ test("with another profile in CLAUDE_CONFIG_DIR, the plugin there takes out that
   assert.match(on, new RegExp(`^Claude Code: notices come from the plugin modelhum@modelhum\\.\\nRemoved the Modelhum skills from ${join(work, "skills").replaceAll(".", "\\.")}, because the plugin has them\\.\\n`));
   assert.equal(existsSync(join(work, "skills", "modelhum", "SKILL.md")), false);
   assert.equal(existsSync(claudeSkill(ivo, "modelhum")), true, "the default profile has no plugin, so it keeps its skill");
+});
+
+test("an active Claude account plugin supplies the hooks and skills without another install", { skip: onWindows }, async () => {
+  const user = machine("account-plugin");
+  const claude = fakeClaude();
+  const profile = join(user.userHome, ".claude-work");
+  const accountCopy = join(profile, "plugins", "synced", "modelhum");
+  const env = {
+    CLAUDE_CONFIG_DIR: profile, PATH: claude.path,
+    FAKE_CLAUDE_LIST: JSON.stringify([{ id: "modelhum@synced", scope: "synced", enabled: true, installPath: accountCopy }]),
+  };
+  placePlugin(user);
+  await user.ok(["setup", "--email", "sync@acme.test"], undefined, env);
+  cpSync(PLUGIN, accountCopy, { recursive: true });
+  await user.ok(["notices", "on", "--only", "claude"], undefined, { ...env, FAKE_CLAUDE_LIST: "[]" });
+  const file = join(profile, "settings.json");
+  assert.match(readFileSync(file, "utf8"), /notice waiter/);
+  write(join(profile, "skills", "modelhum", "SKILL.md"), skillText("modelhum"));
+  write(join(profile, "skills", "other", "SKILL.md"), skillText("other"));
+  for (const action of ["update", "install"]) {
+    assert.match(await user.ok(["plugin", action, "--only", "claude"], undefined, env), /already uses the Modelhum plugin from your Claude account/);
+    assert.doesNotMatch(readFileSync(file, "utf8"), /notice waiter|enabledPlugins|extraKnownMarketplaces/);
+    assert.deepEqual(readdirSync(join(profile, "skills")), ["other"]);
+    assert.ok(!existsSync(join(profile, "calls.log")));
+  }
+  assert.match(await user.ok(["notices", "on", "--only", "claude"], undefined, env), /notices come from the plugin modelhum@synced/);
+  assert.match(await user.ok(["notices", "status", "--only", "claude"], undefined, env), /modelhum@synced/);
+  const status = async (dir = profile) => {
+    const result = await user.ok(["status", "--json"], undefined, { CLAUDE_CONFIG_DIR: dir, PATH: PATH_WITHOUT_CLAUDE });
+    return JSON.parse(result).hooks.find((h: Json) => h.program === "claude").plugin;
+  };
+  assert.equal(await status(), "modelhum@synced");
+  assert.equal(await status(join(user.userHome, ".claude")), null);
+  assert.match(await user.ok(["notices", "on", "--only", "claude"], undefined, { ...env, PATH: PATH_WITHOUT_CLAUDE }), /modelhum@synced/);
+  assert.ok(!existsSync(join(profile, "plugins", "installed_plugins.json")));
+  write(file, JSON.stringify({ enabledPlugins: { "modelhum@synced": false } }));
+  assert.equal(await status(), null);
+  write(file, JSON.stringify({ syncClaudeAiPlugins: false }));
+  assert.equal(await status(), null);
+  write(file, "{}");
+  rmSync(join(accountCopy, "hooks", "claude.sh"));
+  assert.equal(await status(), null);
+  await user.ok(["plugin", "update", "--only", "claude"], undefined, env);
+  assert.deepEqual(json(file).enabledPlugins, { "modelhum@modelhum": true });
+});
+
+test("an unavailable, disabled or unrelated synced plugin does not prevent local installation", { skip: onWindows }, async () => {
+  const claude = fakeClaude();
+  const synced = { id: "modelhum@synced", scope: "synced", enabled: true, installPath: PLUGIN };
+  for (const [i, list] of ["invalid", JSON.stringify([
+    { ...synced, enabled: false }, { ...synced, errors: ["load failed"] },
+    { ...synced, id: "modelhum-dev@synced" }, { ...synced, scope: "project" },
+    { ...synced, installPath: undefined },
+  ])].entries()) {
+    const user = machine("fallback-" + i);
+    placePlugin(user);
+    mkdirSync(join(user.userHome, ".claude", "plugins"), { recursive: true });
+    await user.ok(["plugin", "update", "--only", "claude"], undefined, { PATH: claude.path, FAKE_CLAUDE_LIST: list });
+    assert.deepEqual(json(settingsOf(user)).enabledPlugins, { "modelhum@modelhum": true });
+    await user.ok(["plugin", "update", "--only", "claude"], undefined, { PATH: claude.path, FAKE_CLAUDE_LIST: JSON.stringify([synced]) });
+    assert.equal(claude.calls(user).at(-1), "plugin update modelhum@modelhum --scope user");
+    assert.deepEqual(json(settingsOf(user)).enabledPlugins, { "modelhum@modelhum": true });
+  }
 });
 
 test("disabling the account copy leaves Claude Code free to install and update the local plugin", { skip: onWindows }, async () => {

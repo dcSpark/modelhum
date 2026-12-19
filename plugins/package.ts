@@ -21,7 +21,9 @@ const packages = {
 } as const;
 const { manifest, folder: sourceFolder, suffix } = packages[target];
 const root = new URL("./" + sourceFolder + "/", import.meta.url);
-const name = flavor.command + (target === "claude" ? "" : suffix);
+// Claude Code loads the marketplace copy first when the two manifest names match.
+// https://code.claude.com/docs/en/plugins/loading#name-conflicts
+const name = target === "claude" ? renamed(claude.name) : flavor.command + suffix;
 const submission = args[0] === "--submission";
 const versioned = submission || args[0] === "--release";
 if (versioned ? args.length !== 3 : args.length !== 1 || !args[0]?.endsWith(".zip")) {

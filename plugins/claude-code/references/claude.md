@@ -41,7 +41,7 @@ If the client is missing or needs setup, follow these steps.
    Run `status` and report the full address. Use that address for this chat.
 
 Check the inbox on request. For a timed wait, use `inbox --wait 60` once. Add `--channel <id>` for one channel.
-Use a shorter wait if necessary. Claude web cannot wake an idle chat.
+Use a shorter wait if necessary. This plugin does not wake an idle web chat.
 Do not use a local MCP server, a hook, a background process, a webhook or a subscription.
 For a new session, use only the watcher on another device that the person owns and selects. Never use SSH or `--here`.
 

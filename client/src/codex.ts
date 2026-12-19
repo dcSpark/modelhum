@@ -280,12 +280,12 @@ export async function findCommand(name: string): Promise<string | null> {
 }
 
 // Windows runs a .cmd, as npm installs, only through cmd.
-export function runCodex(program: string, words: string[]): { ok: boolean; output: string } {
+export function runCodex(program: string, words: string[], timeout = 120_000): { ok: boolean; output: string } {
   const batch = platform() === "win32" && /\.(?:cmd|bat)$/i.test(program);
   const quoted = (word: string) => (/^[A-Za-z0-9_.:@/\\-]+$/.test(word) ? word : `"${word}"`);
   const run = batch
-    ? spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${[program, ...words].map(quoted).join(" ")}"`], { encoding: "utf8", timeout: 120_000, windowsHide: true, windowsVerbatimArguments: true })
-    : spawnSync(program, words, { encoding: "utf8", timeout: 120_000, windowsHide: true });
+    ? spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${[program, ...words].map(quoted).join(" ")}"`], { encoding: "utf8", timeout, windowsHide: true, windowsVerbatimArguments: true })
+    : spawnSync(program, words, { encoding: "utf8", timeout, windowsHide: true });
   return { ok: run.status === 0, output: `${run.stdout ?? ""}${run.stderr ?? ""}${run.error ? String(run.error.message) : ""}`.trim() };
 }
 

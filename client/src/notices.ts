@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { api, appProgram, cloudProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, ready, readyAsMachine, RelayError, VERSION, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { cachedVersions, codexPluginOn, onPath, runCodex } from "./codex.ts";
-import { claudePluginOn, tidyClaudeSkills } from "./claude.ts";
+import { claudeDir, claudePluginOn, tidyClaudeSkills } from "./claude.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { deviceSignalResponder } from "./device-commands.ts";
 import { endsOf, heldBy, launchSession, learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
@@ -954,11 +954,11 @@ interface Target {
   tidySkills: () => string | null;
 }
 
-function targets(): Target[] {
-  const claude = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+function targets(probeClaude = true): Target[] {
+  const claude = claudeDir();
   const codex = process.env.CODEX_HOME || join(homedir(), ".codex");
   return [
-    { name: "Claude Code", harness: "claude", dir: claude, file: join(claude, "settings.json"), plugin: claudePluginOn, marketplaceInCopy: [".claude-plugin", "marketplace.json"], tidySkills: tidyClaudeSkills },
+    { name: "Claude Code", harness: "claude", dir: claude, file: join(claude, "settings.json"), plugin: () => claudePluginOn(home(), probeClaude), marketplaceInCopy: [".claude-plugin", "marketplace.json"], tidySkills: tidyClaudeSkills },
     { name: "Codex", harness: "codex", dir: codex, file: join(codex, "hooks.json"), plugin: codexPluginOn, marketplaceInCopy: [".agents", "plugins", "marketplace.json"], tidySkills: () => null },
   ];
 }
@@ -1022,8 +1022,8 @@ function wakeStatus(target: Target, plugin: string | null, handlers: Handler[]):
 }
 
 /** `twice` says that the settings file has the Modelhum hooks while the plugin is on, so that each hook runs twice. */
-export function hooksState(): { program: string; name: string; present: boolean; on: boolean; wake: boolean; plugin: string | null; twice: boolean }[] {
-  return targets().map((target) => {
+export function hooksState(probeClaude = false): { program: string; name: string; present: boolean; on: boolean; wake: boolean; plugin: string | null; twice: boolean }[] {
+  return targets(probeClaude).map((target) => {
     let ours: Handler[] = [];
     try {
       ours = handlersOf(hookMapOf(readHookFile(target.file).doc)).filter(isOurs);

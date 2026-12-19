@@ -9,9 +9,9 @@
 
 import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { homedir, platform } from "node:os";
-import { dirname, join } from "node:path";
-import { MARKETPLACE, onPath, PLUGIN } from "./codex.ts";
-import { FLAVOR, SKILLS, skillFolder } from "./flavor.ts";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { MARKETPLACE, onPath, PLUGIN, runCodex as runProgram } from "./codex.ts";
+import { COMMAND_SKILLS, FLAVOR, SKILLS, skillFolder } from "./flavor.ts";
 
 export const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 // The profile that CLAUDE_CONFIG_DIR selects has its own skills, so another profile's stay as they are.
@@ -43,15 +43,47 @@ function marketplaceSource(name: string): string | null {
 
 export const claudeMarketplace = (name: string = MARKETPLACE): string | null => marketplaceSource(name);
 
+export const CLAUDE_SYNCED = `${PLUGIN}@synced`;
+
+// Synced plugins have no marketplace or install record. Claude reports them in the plugin list.
+// https://code.claude.com/docs/en/plugins/cli-reference#plugin-list
+export function syncedClaudePlugin(claude: string): string | null {
+  if (!existsSync(claudeDir())) return null;
+  const result = runProgram(claude, ["plugin", "list", "--json"], 5_000);
+  if (!result.ok) return null;
+  try {
+    const list: unknown = JSON.parse(result.output);
+    if (!Array.isArray(list)) return null;
+    const found = list.map(objectIn).find((row) =>
+      row.id === CLAUDE_SYNCED && row.scope === "synced" && row.enabled === true &&
+      (row.errors === undefined || (Array.isArray(row.errors) && row.errors.length === 0)),
+    );
+    return syncedManifest(found?.installPath);
+  } catch {
+    return null;
+  }
+}
+
+function syncedManifest(folder: unknown): string | null {
+  if (typeof folder !== "string" || !isAbsolute(folder)) return null;
+  const manifest = readObject(join(folder, ".claude-plugin", "plugin.json"));
+  if (manifest.name !== PLUGIN || manifest.hooks !== "./hooks/claude.json" || !Object.hasOwn(objectIn(manifest.mcpServers), PLUGIN)) return null;
+  if (!existsSync(join(folder, manifest.hooks)) || !existsSync(join(folder, "hooks", "claude.sh"))) return null;
+  return COMMAND_SKILLS.every((name) => existsSync(join(folder, "skills", name, "SKILL.md"))) ? folder : null;
+}
+
+export function syncedClaudePaths(home: string) {
+  const file = join(home, "claude-synced.json");
+  return { file, paths: readObject(file), profile: resolve(claudeDir()) };
+}
+
 // Claude Code loads a plugin that the settings turn on only when it has it installed or knows the
 // marketplace to get it from.
 export function claudePlugin(): { key: string; enabled: boolean } | null {
   const turnedOn = objectIn(readObject(join(claudeDir(), "settings.json")).enabledPlugins);
   const installed = objectIn(readObject(join(pluginsDir(), "installed_plugins.json")).plugins);
-  // Claude Code reserves @synced for account plugins. It has no marketplace or install record.
-  // https://code.claude.com/docs/en/plugins/loading#plugins-synced-from-claude-ai
   const keys = [...new Set([...Object.keys(turnedOn), ...Object.keys(installed)])].filter(
-    (key) => key.startsWith(`${PLUGIN}@`) && key.length > PLUGIN.length + 1 && key !== `${PLUGIN}@synced`,
+    (key) => key.startsWith(`${PLUGIN}@`) && key.length > PLUGIN.length + 1 && key !== CLAUDE_SYNCED,
   );
   const found = keys.map((key) => ({ key, enabled: turnedOn[key] === true && (key in installed || marketplaceSource(key.slice(PLUGIN.length + 1)) !== null) }));
   return found.find((plugin) => plugin.enabled) ?? found[0] ?? null;
@@ -63,10 +95,19 @@ export function claudeInstalledVersion(key: string): string {
   return typeof user?.version === "string" ? user.version : "";
 }
 
-export const claudePluginOn = (): string | null => {
+export function claudePluginOn(home: string, probe = true): string | null {
   const plugin = claudePlugin();
-  return plugin?.enabled ? plugin.key : null;
-};
+  if (plugin?.enabled) return plugin.key;
+  const claude = probe && onPath("claude");
+  if (claude) return syncedClaudePlugin(claude) ? CLAUDE_SYNCED : null;
+
+  // The app polls status. Check the last confirmed location without starting Claude Code on each poll.
+  const { paths, profile } = syncedClaudePaths(home);
+  if (!syncedManifest(paths[profile])) return null;
+  const settings = readObject(join(claudeDir(), "settings.json"));
+  if (settings.syncClaudeAiPlugins === false || objectIn(settings.enabledPlugins)[CLAUDE_SYNCED] === false) return null;
+  return CLAUDE_SYNCED;
+}
 
 // open-channel is a skill of earlier versions, which a loose copy may still have.
 const SKILL_NAMES = [...SKILLS.map(({ name }) => name), "open-channel"].map((name) => skillFolder(FLAVOR, name));
@@ -87,7 +128,6 @@ export function claudeSkillFiles(): string[] {
 }
 
 export function tidyClaudeSkills(): string | null {
-  if (!claudePluginOn()) return null;
   const files = claudeSkillFiles();
   for (const file of files) {
     rmSync(file, { force: true });

@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { platform } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { claudeDir, claudeInstalledVersion, claudeMarketplace, claudePlugin, claudeSkillFiles, claudeSkills, runsShHooks } from "./claude.ts";
+import { CLAUDE_SYNCED, claudeDir, claudeInstalledVersion, claudeMarketplace, claudePlugin, claudeSkillFiles, claudeSkills, runsShHooks } from "./claude.ts";
 import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { cachedVersions, codexHome, codexMarketplace, codexPlugin, findCommand, onPath, PLUGIN_KEY, samePath } from "./codex.ts";
 import {
@@ -285,24 +285,24 @@ async function checkApp(): Promise<Found> {
   return { found: `${app.version ?? "an unknown version"} at ${shown(app.path)}, ${state}`, problems, notes: [] };
 }
 
-const hooksOf = (program: "claude" | "codex") => hooksState().find((hooks) => hooks.program === program)!;
+const hooksOf = (program: "claude" | "codex") => hooksState(program === "claude").find((hooks) => hooks.program === program)!;
 
 async function checkClaudeCode(): Promise<Found> {
   if (!existsSync(claudeDir())) return fine("not on this computer");
-  const plugin = claudePlugin();
+  const hooks = hooksOf("claude");
+  const plugin = hooks.plugin ? { key: hooks.plugin, enabled: true } : claudePlugin();
   const files = claudeSkillFiles();
   const addPlugin = `To add the plugin, run:\n  ${COMMAND} plugin install --only claude`;
   if (plugin === null && files.length === 0) {
     return problem(`neither the ${FLAVOR.app} plugin nor the Modelhum skills`, `Claude Code has neither the ${FLAVOR.app} plugin nor the Modelhum skills.\nIts sessions do not know how to use Modelhum.\n\n${addPlugin}`);
   }
-  const hooks = hooksOf("claude");
   if (plugin === null) {
     const without = hooks.wake ? "it has no Modelhum MCP server" : "it has no Modelhum MCP server, and an idle session does not wake when a message arrives";
     return note(`the Modelhum skills as files, without the ${FLAVOR.app} plugin`, `Claude Code has the Modelhum skills as files, without the ${FLAVOR.app} plugin.\nWithout the plugin, ${without}.\n\n${addPlugin}`);
   }
   if (!plugin.enabled) return note(`the ${FLAVOR.app} plugin is turned off`, `The ${FLAVOR.app} plugin is turned off in Claude Code.\n\nTo turn it on, run:\n  ${COMMAND} plugin install --only claude`);
   const version = claudeInstalledVersion(plugin.key);
-  const source = claudeMarketplace(plugin.key.slice(plugin.key.indexOf("@") + 1));
+  const source = plugin.key === CLAUDE_SYNCED ? null : claudeMarketplace(plugin.key.slice(plugin.key.indexOf("@") + 1));
   const fromCopy = source !== null && samePath(source, pluginCopy());
   const copy = versionOf(pluginCopy(), "claude-code/.claude-plugin");
   const problems: string[] = [];
@@ -319,7 +319,8 @@ async function checkClaudeCode(): Promise<Found> {
   if (platform() === "win32" && !runsShHooks()) {
     problems.push(`Claude Code finds no Git Bash on this computer, so it cannot run the plugin's hooks.\n\nInstall Git for Windows, then run:\n  ${COMMAND} plugin install --only claude`);
   }
-  return { found: `the ${FLAVOR.app} plugin${version ? ` ${version}` : ""} is on${fromCopy ? "" : `, from another marketplace, ${source || plugin.key}`}`, problems, notes: [] };
+  const origin = plugin.key === CLAUDE_SYNCED ? ", from your Claude account" : fromCopy ? "" : `, from another marketplace, ${source || plugin.key}`;
+  return { found: `the ${FLAVOR.app} plugin${version ? ` ${version}` : ""} is on${origin}`, problems, notes: [] };
 }
 
 async function checkCodex(): Promise<Found> {

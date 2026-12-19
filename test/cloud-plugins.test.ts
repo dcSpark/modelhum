@@ -11,6 +11,7 @@ import { memoryStore } from "../relay/src/downloads.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { lyingRelay } from "./lying-relay.ts";
 import { installClient, messageId, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
+import { builtPlugin } from "./plugin-fixture.ts";
 
 const REPO = join(import.meta.dirname, "..");
 const skip = process.platform === "win32" ? "the cloud computers run Linux" : process.env.MODELHUM_TEST_RELAY ? "needs the test's own relay, with sign-in" : false;
@@ -524,12 +525,14 @@ test("Grok Bot checks for new offers and messages without reading them or starti
 
 test("the Claude ZIP keeps the local plugin identity, hooks, MCP server and eight skills", { skip }, () => {
   const local = join(REPO, "plugins/claude-code");
-  const desktop = JSON.parse(readFileSync(join(local, ".claude-plugin/plugin.json"), "utf8"));
   for (const flavor of ["production", "dev"] as const) {
+    const { unpacked } = builtPlugin(root, flavor);
+    const desktop = JSON.parse(readFileSync(join(unpacked, "plugins/claude-code/.claude-plugin/plugin.json"), "utf8"));
     const { folder, version } = cloudPackage("claude", flavor);
     const { app, command, home, icons, relay } = flavorNamed(flavor);
     const read = (path: string) => readFileSync(join(folder, path), "utf8");
     const plugin = JSON.parse(read(".claude-plugin/plugin.json"));
+    assert.equal(plugin.name, desktop.name, "Claude Code resolves the two copies by manifest name");
     assert.deepEqual([plugin.name, plugin.displayName, plugin.version], [command, app, version]);
     assert.equal(plugin.author.name, "Shinkai Foundation");
     assert.equal(plugin.license, "MIT OR Apache-2.0");
@@ -539,7 +542,7 @@ test("the Claude ZIP keeps the local plugin identity, hooks, MCP server and eigh
       assert.ok(read("README.md").includes(link), link);
     }
     assert.deepEqual(Object.keys(plugin.mcpServers), [command]);
-    assert.deepEqual(plugin.mcpServers[command], desktop.mcpServers.modelhum);
+    assert.deepEqual(plugin.mcpServers, desktop.mcpServers);
     assert.equal(plugin.hooks, desktop.hooks);
     assert.deepEqual(readFileSync(join(folder, plugin.icon)), readFileSync(join(REPO, "app/src-tauri", icons, "128x128@2x.png")));
     assert.ok(statSync(join(folder, "hooks/claude.sh")).mode & 0o100);

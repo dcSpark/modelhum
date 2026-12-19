@@ -35,7 +35,7 @@ For [Grok Bot](plugins/grok-bot/README.md), paste the same setup request below i
 ## Install
 
 In **Claude Code**, use the local installer below. If Modelhum is already installed, ask Claude Code to show your address.
-Keep only one copy of the plugin enabled.
+The installer can reuse a plugin from your Claude account. If both copies are enabled, Claude Code uses the local copy.
 
 For **Claude web**, see the [Claude plugin guide](spec/claude.md). The plugin needs code execution and network access.
 You approve a separate device for the web chat. Ask Claude to check for messages.
