@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, renameSync, rmdirSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { relayAndMachines } from "./harness.ts";
+import { BIN, BIN_ARGS, relayAndMachines } from "./harness.ts";
 
 const { machine } = relayAndMachines();
 const ana = machine("ana");
@@ -99,6 +103,33 @@ test("a tool runs the client as the AI program: status shows this machine, conta
   assert.equal(answer(3).result!.isError, true);
   assert.match(text(answer(3)), /an AI cannot turn analytics on\./);
   assert.match(await ana.ok(["analytics"]), /^Analytics is off for this computer\./);
+});
+
+test("an open desktop MCP session keeps its profile after a plugin update removes its launch folder", { timeout: 30_000 }, async (t) => {
+  const desktop = machine("desktop");
+  await desktop.ok(["setup", "--email", "desktop@acme.test", "--agent", "codex"]);
+  const plugin = mkdtempSync(join(desktop.userHome, "plugin-"));
+  const server = spawn(resolve(BIN), [...BIN_ARGS, "mcp", "--harness", "codex"], {
+    cwd: plugin,
+    env: desktop.env({ MODELHUM_HOME: relative(plugin, desktop.home) }),
+  });
+  t.after(() => server.kill());
+  const replies = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
+  const status = async (id: number) => {
+    server.stdin.write(JSON.stringify(call(id, "status")) + "\n");
+    const line = await replies.next();
+    assert.ok(!line.done, "MCP server closed before replying");
+    const reply: Answer = JSON.parse(line.value);
+    assert.equal(reply.id, id);
+    assert.equal(reply.result?.isError, false, text(reply));
+    assert.equal(JSON.parse(text(reply)).email, "desktop@acme.test");
+  };
+  await status(1);
+  const retired = join(mkdtempSync(join(desktop.userHome, "replaced-")), "old");
+  renameSync(plugin, retired);
+  await status(2);
+  rmdirSync(retired);
+  await status(3);
 });
 
 test("modelhum mcp does not start without an AI program, because it never acts as the person", async () => {
