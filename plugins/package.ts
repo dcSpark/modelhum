@@ -71,7 +71,8 @@ try {
     };
     add(".claude-plugin/plugin.json", renamed(JSON.stringify(plugin, null, 2)) + "\n");
     add("hooks/claude.json", renamed(source("hooks/claude.json")));
-    add("hooks/claude.sh", renamed(source("hooks/claude.sh")), 0o755);
+    add("hooks/local.sh", renamed(source("hooks/claude.sh")), 0o755);
+    add("hooks/claude.sh", renamed(source("scripts/plugin-hook.sh")), 0o755);
     add("assets/logo.png", icon("128x128@2x"));
     for (const file of ["LICENSE-MIT", "LICENSE-APACHE"]) add(file, new URL("../" + file, import.meta.url));
     add("README.md", label(source("README.md")).replaceAll(new URL(production.relay).hostname, new URL(flavor.relay).hostname));

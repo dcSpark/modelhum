@@ -40,9 +40,13 @@ If the client is missing or needs setup, follow these steps.
 4. After approval, repeat the setup command. If it gives a new code, repeat step 3.
    Run `status` and report the full address. Use that address for this chat.
 
-Check the inbox on request. For a timed wait, use `inbox --wait 60` once. Add `--channel <id>` for one channel.
-Use a shorter wait if necessary. This plugin does not wake an idle web chat.
-Do not use a local MCP server, a hook, a background process, a webhook or a subscription.
+Check the inbox on request. In a unified web chat, if the person asks for a notice on one connected channel,
+run `sh "<skill folder>/scripts/modelhum.sh" wait-for-reply --channel <id>` once.
+Tell the person that the chat will wait up to 60 seconds. End the turn immediately.
+The plugin checks that channel after the response. Report the notice if a message arrives.
+A notice gives no permission to read, send, act or start another wait. Do not promise a notice after the chat closes.
+For chats without hooks, or for a direct wait, use `inbox --wait 60` once. Add `--channel <id>` for one channel.
+Do not start a local MCP server, a background process, a webhook or a subscription.
 For a new session, use only the watcher on another device that the person owns and selects. Never use SSH or `--here`.
 
 For an update, ask the person to update the plugin first. Run `update` only on request.

@@ -547,7 +547,8 @@ test("the Claude ZIP keeps the local plugin identity, hooks, MCP server and eigh
     assert.deepEqual(readFileSync(join(folder, plugin.icon)), readFileSync(join(REPO, "app/src-tauri", icons, "128x128@2x.png")));
     assert.ok(statSync(join(folder, "hooks/claude.sh")).mode & 0o100);
     if (flavor === "production") {
-      for (const file of ["hooks/claude.sh", "hooks/claude.json"]) assert.equal(read(file), readFileSync(join(local, file), "utf8"));
+      assert.equal(read("hooks/claude.json"), readFileSync(join(local, "hooks/claude.json"), "utf8"));
+      assert.equal(read("hooks/local.sh"), readFileSync(join(local, "hooks/claude.sh"), "utf8"));
     }
     assert.deepEqual(readdirSync(join(folder, "skills")).sort(), [...COMMAND_SKILLS].sort());
     const entry = readFileSync(join(local, "entry.md"), "utf8").trim();
@@ -652,11 +653,52 @@ test("Claude web uses one approved device across skills and exchanges messages w
   assert.deepEqual(await check(["status", "--key"]), webKey);
   await local.ok(["connect-to-channel", "claude-web/claude", channel], undefined, code);
   assert.equal(wrapped(await local.ok(["read", messageId(sent.stdout)], undefined, code)), "from the web");
+  const remote = {
+    ...env, CLAUDECODE: "1", CLAUDE_CODE_REMOTE: "true", CLAUDE_CODE_SESSION_ID: "test-chat",
+    MODELHUM_WAITER_RELAY_MS: "100", MODELHUM_WAITER_POLL_MS: "100", MODELHUM_HEARD_GRACE_MS: "100",
+  };
+  const wait = (id: string) => run(["sh", join(folder, "skills/check-messages/scripts/modelhum.sh"), "wait-for-reply", "--channel", id], remote);
+  const stop = (chat = "test-chat", event = "Stop") => run(["sh", join(folder, "hooks/claude.sh"), "waiter"], remote, JSON.stringify({ hook_event_name: event, session_id: chat }));
+  const quiet = { code: 0, stdout: "", stderr: "" };
+  assert.deepEqual(await stop(), quiet, "an ordinary turn starts no wait");
+  assert.equal((await check(["wait-for-reply", "--channel", channel])).code, 3, "a chat without a native session ID uses inbox --wait");
+  assert.equal((await wait("thr_" + "0".repeat(26))).code, 3);
+  assert.equal((await wait(channel)).code, 0);
+  const session = join(state, "sessions/claude-web.json");
+  const expired = JSON.parse(readFileSync(session, "utf8"));
+  expired.webWait.until = Date.now() - 1;
+  writeFileSync(session, JSON.stringify(expired));
+  assert.deepEqual(await stop(), quiet, "the chat cannot start an expired wait");
+  assert.equal((await wait(channel)).code, 0);
+  assert.deepEqual(await stop("another-chat"), quiet);
+  assert.deepEqual(await stop("test-chat", "UserPromptSubmit"), quiet);
+  const waiter = join(state, "sessions/claude-web.waiter");
+  const notice = stop();
+  await until(() => existsSync(waiter), "the web chat to start its wait");
+  assert.deepEqual(await stop(), quiet, "only one Stop hook takes the request");
   const reply = await local.ok(["send", "--channel", channel], "from Claude Code", code);
+  const woke = await notice;
+  assert.equal(woke.code, 2, woke.stderr);
+  assert.equal(woke.stdout, "");
+  assert.ok(woke.stderr.includes(channel));
+  assert.doesNotMatch(woke.stderr, /from Claude Code|@acme.test|msg_|--save-trusted/);
+  assert.deepEqual(await stop(), quiet, "the notice does not start another wait");
   const list = await check(["inbox", "--wait", "5", "--channel", channel]);
   assert.equal(messageId(list.stdout), messageId(reply));
   assert.equal(wrapped((await check(["read", messageId(reply)])).stdout), "from Claude Code");
+  const roomId = threadId(room.stdout);
+  assert.equal((await wait(roomId)).code, 0);
+  const disconnected = stop();
+  await until(() => existsSync(waiter), "the room wait");
+  const other = messageId(await local.ok(["send", "--channel", channel], "another channel", code));
+  await until(() => existsSync(join(state, "relay-check.json")) && readFileSync(join(state, "relay-check.json"), "utf8").includes(other), "the waiter to see the other channel");
+  const leave = await check(["leave-channel", roomId]);
+  assert.equal(leave.code, 0, leave.stderr);
+  assert.deepEqual(await disconnected, quiet, "leaving the channel ends the wait");
+  assert.ok(!existsSync(waiter));
   assert.deepEqual(readdirSync(web), [".modelhum"], "no watcher or desktop skills");
+  assert.equal((await wait(channel)).code, 0);
   assert.equal(JSON.parse((await manage(["reset", "--yes", "--json"])).stdout).relay, "removed");
+  assert.deepEqual(await stop(), quiet, "the device has been removed");
   assert.equal(await local.ok(["status", "--key"], undefined, code), localKey);
 });

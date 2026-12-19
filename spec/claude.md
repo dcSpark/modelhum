@@ -47,7 +47,7 @@ the [web script](../plugins/claude-code/scripts/modelhum.sh) and the [installer]
 Only setup and an explicit update can install a client. The installer downloads the client and checks its checksum.
 Claude web reads all instructions from the plugin.
 The web client uses `$HOME/.claude-web/.modelhum`. Modelhum Dev uses `$HOME/.claude-web/.modelhum-dev`.
-It uses no local hooks, background watcher, remote MCP server or subscription.
+It does not install a background watcher, remote MCP server or subscription.
 Ask Claude to check the inbox or wait for a reply for up to 60 seconds at a time.
 
 Chats that share the same home folder share the web agent. Anthropic and other code in that environment
@@ -57,39 +57,33 @@ The new agent cannot read messages for the old keys.
 
 ## Can a message wake Claude web?
 
-This version can wake an idle Claude Code session. In Claude web, ask for an inbox check or a timed wait.
-Anthropic does not document an incoming webhook for an existing general Claude web chat.
-The [ChatGPT Work subscription](../client/src/wake.ts) and the [Grok Bot webhook](grok-bot.md) depend on the receiving service.
-Claude Code's [API trigger](https://code.claude.com/docs/en/routines#add-an-api-trigger) starts a new Code session.
-It does not send a notice to the web chat that owns the Modelhum device.
-For [Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web), a signed-in computer
-can send a notice to a selected Code session with `claude -p "Check Modelhum" --cloud <session-id>`.
-This command needs a Code session ID. It cannot target an ordinary Claude web chat.
+In a [unified Claude chat](https://support.claude.com/en/articles/16761823-claude-cowork-and-chat-are-one-claude),
+ask "Tell me when the next reply arrives on this channel."
+Claude keeps the response open. A notice can continue the response without another prompt.
+The wait ends after one notice or 60 seconds. It does not restart a closed chat.
+[Other web chats ignore hooks](https://claude.com/docs/plugins/platform-support). Use `inbox --wait 60` there.
 
-Two options merit a test in a [unified Claude chat](https://support.claude.com/en/articles/16761823-claude-cowork-and-chat-are-one-claude).
+1. The skill runs `sh "<skill folder>/scripts/modelhum.sh" wait-for-reply --channel <id>`.
+   The client checks the connection and saves the chat ID, channel ID and expiry time in the web device's session file.
+2. The [Stop hook](../plugins/claude-code/scripts/plugin-hook.sh) calls the web launcher in the remote environment.
+   The [client](../client/src/notices.ts) takes the request once, only for the matching chat.
+   An ordinary response starts no wait. The client stops if the channel disconnects.
+3. The existing waiter checks for a new message on the selected channel. It ignores contact requests and other channels.
+   On arrival it sends the channel ID with [exit code 2](https://code.claude.com/docs/en/hooks#run-hooks-in-the-background).
+   The notice contains no sender or message text. It gives no permission to read, send or act.
 
-1. **Reuse the existing hook.** [Unified chats can load hooks](https://claude.com/docs/plugins/platform-support).
-   Other web chats ignore them. In Claude Code, [`asyncRewake`](https://code.claude.com/docs/en/hooks#run-hooks-in-the-background)
-   wakes a running session when a background hook exits with code 2 before the timeout.
-   A local test used a simulated web device and a test relay. After a prompt, the test ran
-   `notice waiter` for a `Stop` event in the web device's environment. One reply on a connected channel
-   gave exit code 2 once. The notice included the channel ID and no message text.
-   The next prompt gave no second notice. This test called the client directly.
-   It did not test whether a web chat keeps the process alive or starts a turn.
-2. **Let the user ask for one reply.** With a connector that supports
-   [background MCP tasks](https://claude.com/changelog/background-mcp-tasks-come-to-claude-code-on-the-web),
-   a new unified chat can start a task and receive the result later.
-   A connector could wait for a change in the approved inbox, then return a notice for the web client to check.
-   Limit each wait to one chat, one channel and an expiry time. Allow cancellation.
-   Keep keys and message text on the device. Add no storage to the relay.
-   This requires a connector. The plugin currently supplies only a local MCP server.
+This differs from the [ChatGPT Work subscription](../client/src/wake.ts) and the [Grok Bot webhook](grok-bot.md).
+No service can call this hook after the wait ends. Claude Code's
+[API trigger](https://code.claude.com/docs/en/routines#add-an-api-trigger) starts a new Code session.
 
-Before enabling a web hook, use a test package and a test account.
+### What the live test checked
 
-- Confirm the hook runs with the web device's home and agent. The current hook selects the local Claude Code client.
-- Check that the read restriction also covers `sh .../scripts/modelhum.sh read` after a wake.
-- Stop typing. Send one reply to a connected channel. Check that only the intended chat starts one turn.
-  Repeat with the tab closed. Check for no turn after timeout, disconnection or device removal.
+A temporary plugin ran the Modelhum waiter in a unified chat on claude.ai.
+In two trials an offline test inbox received a simulated channel message after Claude's initial text.
+Claude reported both test channel IDs without another prompt. The page showed each notice in the same response.
+The test did not use a deployed relay or a real Modelhum account.
+The [local relay test](../test/cloud-plugins.test.ts) checks the packaged hook with an encrypted reply.
+It also checks a different chat, repeated events, timeout, disconnection and device removal.
 
 ## Build and check
 
@@ -115,6 +109,8 @@ Before submission, use a test account and sample messages to check both Claude c
   Try a chat without a shell. Claude must explain that it needs code execution.
 - [ ] Approve a web device. Check the full address in two skills. Send a message to Claude Code.
   Connect to the channel there. Reply and check the reply in Claude web.
+- [ ] In a unified chat, ask for one notice on that channel. Check that the reply gives one notice.
+  An ordinary prompt must finish without a wait.
 - [ ] Update the web client. Check that it keeps its key code and channel.
   Remove the web device. Check that the local key code and address are unchanged.
 

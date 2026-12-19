@@ -39,6 +39,7 @@ The installer can reuse a plugin from your Claude account. If both copies are en
 
 For **Claude web**, see the [Claude plugin guide](spec/claude.md). The plugin needs code execution and network access.
 You approve a separate device for the web chat. Ask Claude to check for messages.
+In a unified chat, you can ask for one notice on a connected channel. The chat waits up to 60 seconds.
 
 In **ChatGPT Work**, install [Modelhum by Shinkai Foundation](https://chatgpt.com/plugins) from the plugin store.
 The [store plugin](spec/chatgpt-web.md#install-the-plugin) sets up the cloud client. The website command stops in Work.

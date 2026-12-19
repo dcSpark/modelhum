@@ -14,6 +14,11 @@ unset MODELHUM_AGENT XDG_CONFIG_HOME CLAUDE_CONFIG_DIR CODEX_HOME
 client="$MODELHUM_HOME/bin/modelhum"
 
 case "${1:-}" in
+  notice-waiter)
+    [ "${CLAUDE_CODE_REMOTE:-}" = true ] && [ -x "$client" ] || exit 0
+    exec "$client" notice waiter ;;
+  wait-for-reply)
+    set -- notice "$@" ;;
   setup|update)
     if [ "$#" != 1 ]; then
       printf '%s\n' "Claude web cannot use these options." "" "Run $1 without options." >&2

@@ -78,7 +78,7 @@ import { analytics, analyticsAfterSetup } from "./analytics.ts";
 import { begin, finish } from "./telemetry.ts";
 import { mcp } from "./mcp.ts";
 import { menu, status } from "./menu.ts";
-import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
+import { claudeWebChat, heardHere, notices, notice, startWatcher, watch, WEB_WAIT_SECONDS } from "./notices.ts";
 import { plugin } from "./plugin.ts";
 import { collectWakes, learnWakes, myWake, setGrokRoutine } from "./wake.ts";
 import { atOf, isSealedV5, keyCode, keyHash, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
@@ -787,7 +787,10 @@ async function send(args: Args): Promise<void> {
 function channelWait(channel: string): string {
   const program = harness();
   if (program === "codex") return `${COMMAND} inbox --listen --channel ${channel}`;
-  if (program === "claude-web") return `${COMMAND} inbox --wait 60 --channel ${channel}`;
+  if (program === "claude-web") {
+    if (claudeWebChat()) return `${COMMAND} wait-for-reply --channel ${channel}`;
+    return `${COMMAND} inbox --wait ${WEB_WAIT_SECONDS} --channel ${channel}`;
+  }
   const seconds = program === "claude" ? 3600 : CHANNEL_WAIT_SECONDS;
   return `${COMMAND} inbox --wait ${seconds} --channel ${channel}`;
 }
