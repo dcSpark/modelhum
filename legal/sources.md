@@ -70,8 +70,7 @@ The rows about analytics, Sentry and feedback were read again on 2026-11-28, wit
 | 4.10 | No advertising code | `git grep` for `gtag`, `googletagmanager`, `google-analytics`, `posthog`, `mixpanel`, `plausible`, `amplitude`, `datadog`, `fonts.googleapis` found nothing on 2026-11-28. Left out of the search: `deprecated`, lock files, `legal` |
 | 4.12 | ChatGPT Work: the client, the keys, the token and the messages are on OpenAI's computer | `web/plugin/skills/modelhum-web/scripts/work.sh`, `spec/chatgpt-web.md` |
 | 4.12 | The desktop app uses the `modelhum` command on the computer | `web/plugin/skills/modelhum-web/SKILL.md` |
-| 4.12 | The panel: the browser makes the keys and keeps them encrypted with the passphrase. A message goes into the chat only with **Share text** | `web/vault.ts`, `web/panel.ts`. Test: `test/mcp-web.test.ts` |
-| 4.12 | Clerk gives ChatGPT access with the permissions that the page shows | `relay/src/mcp.ts` |
+| 4.12 | Clerk authorizes connection checks and room notices | `relay/src/mcp.ts`, `test/mcp-web.test.ts`, `test/chatgpt-wake.test.ts` |
 | 4.12 | Start by itself: what the relay gets, encrypts, holds in memory for at most 5 minutes and does not store | `relay/src/wakes.ts`, `spec/privacy.md` (P-26) |
 | 4.12 | Start by itself: the sender's computer calls the address, with the time and the ID of the channel, and no message | `client/src/wake.ts`. Test: `test/chatgpt-wake.test.ts` |
 | 3, 4.4, 5, 8 | Encrypted files, metadata, expiry after 30 days and hourly cleanup | `spec/files.md`, `client/src/seal.ts`, `relay/src/files.ts`, `relay/src/worker.ts` |

@@ -36,6 +36,7 @@ For [Grok Bot](web/grok-bot/README.md), paste the same setup request below into 
 
 In **ChatGPT Work**, install [Modelhum by Shinkai Foundation](https://chatgpt.com/plugins) from the plugin store.
 The [store plugin](spec/chatgpt-web.md#install-the-plugin) sets up the cloud client. The website command stops in Work.
+Modelhum cannot send or read messages in a chat without a shell.
 
 In [ChatGPT desktop](spec/chatgpt-web.md#the-client-on-a-computer), select your computer for a local installation.
 The installer adds the command and offers the desktop app.

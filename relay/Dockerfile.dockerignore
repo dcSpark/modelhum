@@ -5,10 +5,4 @@
 !relay/
 !relay/src/
 !relay/src/**
-!package.json
-!package-lock.json
-!web/
-!web/**
-!client/
-!client/src/
-!client/src/**
+relay/src/modelhum.html

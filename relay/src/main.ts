@@ -58,7 +58,6 @@ const { server } = serve(
     mcpClientId: env("MODELHUM_MCP_CLIENT_ID"),
     mcpPluginClientId: env("MODELHUM_MCP_PLUGIN_CLIENT_ID"),
     openaiAppsChallenge: env("MODELHUM_OPENAI_APPS_CHALLENGE"),
-    mcpUi: env("MODELHUM_MCP_CLIENT_ID") ? readFileSync(new URL("./modelhum.html", import.meta.url), "utf8") : undefined,
     clerkWebhookSecret: env("MODELHUM_CLERK_WEBHOOK_SECRET"),
   },
   downloadsDir ? folderStore(downloadsDir) : undefined,

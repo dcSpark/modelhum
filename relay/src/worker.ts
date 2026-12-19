@@ -1,7 +1,6 @@
 import { DurableObject, type DurableObjectNamespace, type DurableObjectState, type HibernatableWebSocket, type R2Bucket } from "cloudflare:workers";
 import installScript from "../../install.sh";
 import windowsInstallScript from "../../install.ps1";
-import mcpUi from "./modelhum.html";
 import privacy from "../../legal/privacy-policy.md";
 import terms from "../../legal/terms-of-service.md";
 import { clerkFromPublishableKey } from "./clerk.ts";
@@ -152,7 +151,6 @@ class RelayObjectBase extends DurableObject<Env> implements DirectoryCalls {
           legal: env.MODELHUM_TERMS === "on" ? { terms, privacy } : undefined,
           version: set(env.MODELHUM_RELAY_VERSION),
           clerk: set(env.MODELHUM_CLERK_PUBLISHABLE_KEY) ? clerkFromPublishableKey(env.MODELHUM_CLERK_PUBLISHABLE_KEY!, set(env.MODELHUM_CLERK_AUDIENCE)) : undefined,
-          mcpUi,
           mcpClientId: set(env.MODELHUM_MCP_CLIENT_ID),
           mcpPluginClientId: set(env.MODELHUM_MCP_PLUGIN_CLIENT_ID),
           openaiAppsChallenge: set(env.MODELHUM_OPENAI_APPS_CHALLENGE),

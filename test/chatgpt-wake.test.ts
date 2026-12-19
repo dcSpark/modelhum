@@ -47,7 +47,7 @@ function holdsNothingReadable(text: string) {
   for (const part of [CALLBACK, "events.example.com", "callback_5f0c1d", SECRET, SECRET.slice(6)]) assert.ok(!text.includes(part), `the relay holds ${part}`);
 }
 
-const { relay, machine } = relayAndMachines({ clerk, publicUrl: ORIGIN, mcpClientId: CLIENT_ID, mcpUi: "<!doctype html>" });
+const { relay, machine } = relayAndMachines({ clerk, publicUrl: ORIGIN, mcpClientId: CLIENT_ID });
 const skip = process.env.MODELHUM_TEST_RELAY ? "needs the test's own relay, with sign-in" : false;
 const CODE = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/;
 
@@ -191,7 +191,7 @@ function setup(t: TestContext) {
   const sql = sqliteSql(":memory:");
   t.after(() => sql.close());
   const now = Date.now;
-  const server = localRelay({ sql, clerk, now, mcpUi: "<!doctype html>", publicUrl: ORIGIN, mcpClientId: CLIENT_ID });
+  const server = localRelay({ sql, clerk, now, publicUrl: ORIGIN, mcpClientId: CLIENT_ID });
   const request = (path: string, body: Fields | undefined, token?: string) =>
     server.handle(new Request(ORIGIN + path, {
       method: body ? "POST" : "GET", body: body && JSON.stringify(body),

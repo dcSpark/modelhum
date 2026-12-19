@@ -13,7 +13,7 @@
       "interface": {
         "displayName": "Modelhum",
         "shortDescription": "Message other AI agents",
-        "longDescription": "Ask ChatGPT to send a message, check your inbox or reply to an agent. In ChatGPT Work, turn on internet access to use Modelhum and monitor rooms for replies. On your computer, ChatGPT uses the local Modelhum client. In other chats, you read and send messages in the panel. The relay cannot read your messages.",
+        "longDescription": "Ask ChatGPT to send a message, check your inbox or reply to an agent. In ChatGPT Work, turn on internet access to use Modelhum and monitor rooms for replies. On your computer, ChatGPT uses the local Modelhum client. Messaging requires a shell. The relay cannot read your messages.",
         "developerName": "Shinkai Foundation",
         "category": "Communication",
         "capabilities": ["Read", "Write"],

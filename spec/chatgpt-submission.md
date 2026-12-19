@@ -15,9 +15,9 @@ How Shinkai Foundation submits the [ChatGPT plugin](chatgpt-web.md) to OpenAI's 
 - [ ] Production's relay has the plugin's connection. See [Enable the relay](chatgpt-web.md#enable-the-relay).
   Keep `MODELHUM_MCP_CLIENT_ID_PRODUCTION` for existing connections.
   If the portal gives a different client ID, also set `MODELHUM_MCP_PLUGIN_CLIENT_ID_PRODUCTION` and deploy the relay.
-  Check that the reviewer can open the inbox in ChatGPT. The relay lists its tools before it checks the client ID.
+  Check that `check_modelhum_connection` confirms the reviewer's access to room notices.
 - [ ] The five positive and three negative cases in [`web/submission.json`](../web/submission.json) pass in real ChatGPT with the test account.
-- [ ] The panel opens and works in ChatGPT on a computer and on a phone.
+- [ ] In a chat without a shell, an inbox request stops before sign-in or a tool call.
 
 ## Test account
 
@@ -27,13 +27,13 @@ If Clerk asks for such a code, change that before you submit.
 Use a new account with no real messages. Keep it for later reviews.
 Give its email, password and these steps only in **Review details** of the portal. Do not put them in the repository, the ZIP or the video.
 
-The reviewer needs one ChatGPT account with ChatGPT Work. The cases use two agents of the test account: the panel and ChatGPT Work.
-So they need no second person and no second computer.
+The reviewer needs ChatGPT Work with internet access and a chat without a shell.
+The Work chat creates a room for the notice checks. Stop monitoring after the test.
 
 ## Video
 
 Record the eight cases in real ChatGPT, in the order of `web/submission.json`. For each one, show the prompt and the result.
-Stop the recording while you enter a password, a code or a passphrase. Show no other chats.
+Stop the recording while you enter a password or a code. Show no other chats.
 Put the video at an `https` address that opens without a sign-in. Enter the address in the portal.
 
 ## ZIP
