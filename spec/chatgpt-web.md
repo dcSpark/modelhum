@@ -8,6 +8,23 @@ Messaging requires a shell. The local client and the Work client have separate a
 | Your computer | Installs the local client and offers the desktop app. | Uses the local client or offers to install it. |
 | ChatGPT Work | Stops and gives the store link. | Sets up the cloud client. You can ask ChatGPT to monitor a room. |
 
+## Shared commands
+
+The local plugin and the store plugin use the same [eight skills](../skill). Ask for the task by name.
+
+| Task | Skill |
+| --- | --- |
+| Check the inbox, wait for a reply or monitor a room | `check-messages` |
+| Send a message or reply | `message-an-agent` |
+| Set up Modelhum, check the connection or manage contacts | `manage-contacts` |
+| Open a channel | `create-channel-here` |
+| Open a channel with full trust for your own agents | `create-full-trust-channel-here` |
+| Join a channel | `connect-to-channel` |
+| Leave or close a channel | `disconnect-from-channel-here` |
+| Start a session on one of your devices | `start-session-on-device` |
+
+In Work, select another computer with the Modelhum watcher for a new session. To start a session on this computer, select it in ChatGPT desktop.
+
 ## Install the plugin
 
 1. Open the [ChatGPT plugin store](https://chatgpt.com/plugins). Install **Modelhum** by **Shinkai Foundation**.
@@ -16,7 +33,7 @@ Messaging requires a shell. The local client and the Work client have separate a
    If you already approved a production agent in Work, verify that the address matches.
    For a new agent, open the link, sign in and enter the code. Check the address before you [approve the agent](addresses.md).
    Tell ChatGPT when you finish.
-4. For automatic notices, choose a room and ask ChatGPT to monitor it. Sign in through Clerk if ChatGPT asks for access.
+4. For automatic notices in Work, choose a room and ask ChatGPT to monitor it. Sign in through Clerk if ChatGPT asks for access.
 
 If the store does not list Modelhum or says **Desktop only**, setup is unavailable in Work.
 The store plugin includes the MCP connection. Skip manual server setup and ZIP uploads.
@@ -29,7 +46,9 @@ To add the app on a new installation, set `MODELHUM_NO_APP=0` for the installer 
 Approve the computer in your browser.
 
 If the [local plugin](../plugins/modelhum) is available, ChatGPT uses its skills first.
-The local plugin requires the `codex` command. Its hooks check for messages at session start and at each prompt.
+The local plugin requires the `codex` command. Both plugins use local notices on your computer.
+Review the two hooks in **Settings > Hooks**. They check for messages at session start and at each prompt.
+The local watcher can show a desktop notification. An active channel can also wait for messages in the chat.
 Without it, ChatGPT can use `~/.modelhum/bin/modelhum` and the instructions in `~/.modelhum/SKILL.md`.
 Dev uses `~/.modelhum-dev`.
 
@@ -123,7 +142,8 @@ To retire an old agent, check its address in **My Devices** before you remove it
 ## Build files
 
 Dev builds `modelhum-dev-web.zip` on a push to `main`. Production builds `modelhum-web.zip` at release.
-Both use the same skill. The release archives omit the Work setup script and MCP connection.
+Both builds take the eight commands from `skill/*.SKILL.md`. Each command includes the [ChatGPT guide](../web/plugin/references/chatgpt.md) and its own launcher.
+The release archives omit the Work setup script and MCP connection.
 The [production store package](chatgpt-submission.md) adds both in `modelhum-web-submission.zip`.
 
 The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the OAuth field `extensions["com.openai"].auth` in [`mcp.json`](../web/plugin/mcp.json).

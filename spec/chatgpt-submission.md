@@ -17,6 +17,8 @@ How Shinkai Foundation submits the [ChatGPT plugin](chatgpt-web.md) to OpenAI's 
   If the portal gives a different client ID, also set `MODELHUM_MCP_PLUGIN_CLIENT_ID_PRODUCTION` and deploy the relay.
   Check that `check_modelhum_connection` confirms the reviewer's access to room notices.
 - [ ] The five positive and three negative cases in [`web/submission.json`](../web/submission.json) pass in real ChatGPT with the test account.
+- [ ] Check that the [eight skills](chatgpt-web.md#shared-commands) appear in the submission. Use two different skills in Work and check that they use the same agent.
+- [ ] In a local desktop chat, check that a channel uses local notices. Confirm that it creates no Work subscription.
 - [ ] In a chat without a shell, an inbox request stops before sign-in or a tool call.
 
 ## Test account

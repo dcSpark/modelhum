@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,7 +54,6 @@ test("the web plugin opens the production MCP service with Clerk OAuth", () => {
   const read = (path: string) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
   const { production } = JSON.parse(read("flavors.json"));
   const root = "web/plugin/";
-  const { name } = JSON.parse(read(root + "plugin.json"));
   const { mcpServers } = JSON.parse(read(root + "mcp.json"));
   assert.deepEqual(Object.keys(mcpServers), ["modelhum"]);
   assert.equal(mcpServers.modelhum.type, "streamable-http");
@@ -64,13 +63,13 @@ test("the web plugin opens the production MCP service with Clerk OAuth", () => {
     authorizationUrl: "https://clerk.modelhum.com/oauth/authorize",
     tokenUrl: "https://clerk.modelhum.com/oauth/token",
   });
-  const skill = read(root + "skills/" + name + "/SKILL.md");
-  assert.match(skill, /check_modelhum_connection/);
-  assert.match(skill, /If the chat has no shell, stop/);
-  assert.doesNotMatch(skill, /open_modelhum|panel/i);
 });
 
-test("Dev and production ship the same ChatGPT skill for their own local clients", { skip: process.platform === "win32" }, async (t) => {
+const desktop = new URL("../plugins/modelhum/skills/", import.meta.url);
+const commands = readdirSync(desktop).filter((name) => existsSync(new URL(name + "/SKILL.md", desktop)));
+
+test("the ChatGPT packages use the eight desktop commands and the correct local client", { skip: process.platform === "win32" }, (t) => {
+  assert.equal(commands.length, 8);
   const folder = mkdtempSync(join(tmpdir(), "modelhum-releases-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const script = fileURLToPath(new URL("../client/build-web-plugin.sh", import.meta.url));
@@ -92,28 +91,38 @@ test("Dev and production ship the same ChatGPT skill for their own local clients
     assert.ok(image(listing.composerIcon).equals(readFileSync(new URL(`../app/src-tauri/${icons}/64x64.png`, import.meta.url))));
     const files = execFileSync("unzip", ["-Z1", archive], { encoding: "utf8" });
     assert.doesNotMatch(files, /mcp\.json/, "ChatGPT marks an imported plugin with an MCP server as Desktop only");
-    const skill = read("skills/" + name + "/SKILL.md");
-    assert.ok(skill.includes("name: " + name + "\n") && skill.includes(app));
-    const starter = read("skills/" + name + "/scripts/modelhum.sh");
-    const { home, installFrom } = flavorNamed(flavor);
-    assert.match(skill, /channel\.message/);
-    assert.doesNotMatch(skill, /open_modelhum|panel/i);
-    assert.doesNotMatch(skill, /Add custom MCP server|https:\/\/[^ ]+\/mcp\b/);
-    assert.doesNotMatch(starter, /curl/);
-    assert.match(starter, /production plugin by Shinkai Foundation/);
-    assert.match(skill, /production plugin by \*\*Shinkai Foundation\*\*/);
-    assert.ok(starter.includes('/' + home + "/bin/" + command + '"'));
-    assert.ok(starter.includes("from " + installFrom + "."));
+    const paths = ["SKILL.md", "references/chatgpt.md", "scripts/modelhum.sh"];
     assert.deepEqual(files.trim().split("\n").sort(), [
-      "assets/composer-icon.png", "assets/logo.png", "plugin.json", "skills/" + name + "/SKILL.md", "skills/" + name + "/scripts/modelhum.sh",
-    ]);
-    const localSkills = skill.split("`curl -fsSL ")[0]!;
-    assert.ok(localSkills.includes("`" + command + "`"));
-    for (const name of ["message-an-agent", "check-messages"]) {
-      assert.ok(localSkills.includes("`" + name + "`"), name + " must appear before the install command");
-      assert.ok(existsSync(new URL(`../plugins/modelhum/skills/${name}/SKILL.md`, import.meta.url)), name);
+      "assets/composer-icon.png", "assets/logo.png", "plugin.json",
+      ...commands.flatMap((command) => paths.map((path) => "skills/" + command + "/" + path)),
+    ].sort());
+
+    const { home, installFrom } = flavorNamed(flavor);
+    const entry = readFileSync(new URL("../web/plugin/entry.md", import.meta.url), "utf8").trim();
+    for (const id of commands) {
+      const path = "skills/" + id + "/";
+      const skill = read(path + "SKILL.md");
+      assert.ok(skill.startsWith("---\nname: " + id + "\ndescription: ") && skill.includes(app), id);
+      assert.match(skill, /If the chat has no shell, stop/);
+      assert.match(skill, /\(references\/chatgpt\.md\)/);
+      assert.doesNotMatch(skill, /\.\.\/modelhum\/shared\.md|open_modelhum|panel/i);
+      if (flavor === "production") {
+        const local = readFileSync(new URL(id + "/SKILL.md", desktop), "utf8");
+        const body = skill.replace(entry + "\n\n", "").replace("references/chatgpt.md", "../modelhum/shared.md");
+        assert.equal(body.replaceAll("/modelhum-web:", "/modelhum:"), local, id);
+      }
+      const guide = read(path + "references/chatgpt.md");
+      const starter = read(path + "scripts/modelhum.sh");
+      assert.match(guide, /check_modelhum_connection/);
+      assert.match(guide, /channel\.message/);
+      assert.match(guide, /production plugin by \*\*Shinkai Foundation\*\*/);
+      assert.doesNotMatch(guide, /open_modelhum|panel|Add custom MCP server|https:\/\/[^ ]+\/mcp\b/i);
+      assert.doesNotMatch(starter, /curl/);
+      assert.match(starter, /production plugin by Shinkai Foundation/);
+      assert.ok(starter.includes('/' + home + "/bin/" + command + '"'));
+      assert.ok(starter.includes("from " + installFrom + "."));
+      for (const line of ["`" + command + " notices on`", "`/workspace/" + home + "/SKILL.md`", "`~/" + home + "/bin/" + command + "`", "`curl -fsSL " + installFrom + "/install.sh | sh`", "`irm " + installFrom + "/install.ps1 | iex`"]) assert.ok(guide.includes(line), line);
     }
-    for (const line of ["`/workspace/" + home + "/SKILL.md`", "`~/" + home + "/bin/" + command + "`", "`curl -fsSL " + installFrom + "/install.sh | sh`", "`irm " + installFrom + "/install.ps1 | iex`"]) assert.ok(skill.includes(line), line);
   }
 });
 
@@ -132,9 +141,9 @@ test("only the production submission includes the Work client setup, MCP server 
   };
   const release = zip("modelhum-web.zip");
   const submission = zip("modelhum-web-submission.zip");
-  const work = "skills/modelhum-web/scripts/work.sh";
-  assert.deepEqual(submission.files, [...release.files, "mcp.json", work].sort());
-  assert.ok(submission.read(work).toString().includes(flavorNamed("production").installFrom + "/install.sh "));
+  const work = commands.map((command) => "skills/" + command + "/scripts/work.sh");
+  assert.deepEqual(submission.files, [...release.files, "mcp.json", ...work].sort());
+  for (const file of work) assert.ok(submission.read(file).equals(readFileSync(new URL("../web/plugin/scripts/work.sh", import.meta.url))), file);
   for (const file of release.files.filter((name) => name !== "plugin.json")) assert.ok(submission.read(file).equals(release.read(file)), file);
   assert.ok(submission.read("mcp.json").equals(readFileSync(new URL("../web/plugin/mcp.json", import.meta.url))));
 

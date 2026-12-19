@@ -994,6 +994,9 @@ export async function notices(args: Args): Promise<void> {
     throw new Exit(EXIT.usage, `usage: ${COMMAND} notices on|off|status [--only claude|codex]`);
   }
   const program = harness();
+  if (program === "chatgpt-work") {
+    return out(`ChatGPT Work does not use local hooks.\n\nAsk ChatGPT to check or change room monitoring in the ${FLAVOR.app} store plugin.`);
+  }
   if (asked === undefined && program !== null && !targets().some((t) => t.harness === program)) {
     return out(`${PROGRAMS[program] ?? program} has no hooks, so nothing changed.\nIt hears about messages only when it runs ${COMMAND} inbox --wait.`);
   }
