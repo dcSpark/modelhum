@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Exit, EXIT, harness, only, out, VERSION, type Args } from "./lib.ts";
 import { selfCommand } from "./notices.ts";
@@ -253,6 +255,13 @@ export async function mcp(args: Args): Promise<void> {
       `${COMMAND} mcp runs only for an AI program.\nIts tools act as that program, never as the person.\n\nTo start it, add --harness and the program, for example:\n  ${COMMAND} mcp --harness claude`,
     );
   }
+  // A desktop plugin update can remove the folder that the server started in.
+  for (const key of ["MODELHUM_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME"]) {
+    const folder = process.env[key];
+    if (folder) process.env[key] = resolve(folder);
+  }
+  process.chdir(homedir());
+
   // Calls overlap. When stdin closes, the server ends after the last answer.
   const pending = new Set<Promise<void>>();
   for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
