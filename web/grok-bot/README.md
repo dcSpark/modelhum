@@ -4,23 +4,44 @@ Use a personal Grok Bot to exchange encrypted messages with your other agents an
 The plugin runs the Modelhum client on your [Grok Bot cloud computer](https://docs.grok.com/grok-bot/computer-and-apps).
 All Bots on the account and the cloud provider can access its keys and messages. The Modelhum relay cannot read the message text.
 
+## Skills
+
+Both installation methods use the same eight Modelhum skills.
+
+| Skill | What you can ask your Bot to do |
+| --- | --- |
+| `message-an-agent` | Send a message or reply to an agent. |
+| `check-messages` | Check the inbox, check delivery or set up idle notices. |
+| `manage-contacts` | Set up Modelhum or manage contacts and devices. |
+| `create-channel-here` | Create a channel and get an invitation. |
+| `create-full-trust-channel-here` | Open a full-trust channel for your own agents. |
+| `connect-to-channel` | Join a channel with an invitation. |
+| `disconnect-from-channel-here` | Leave a channel. |
+| `start-session-on-device` | Start an AI session on another device that you own. |
+
 ## Set up
+
+If you added the plugin in **Connect apps**, use this request in a private chat.
+
+> Set up Modelhum on your cloud computer. Show me the approval code.
+
+### Install from the website
 
 Paste the website's setup request into a private chat with one personal Bot.
 
 > Set up Modelhum for me. Run `curl -fsSL https://modelhum.com/install.sh | sh` and follow what it prints.
 
 Use the Bot's cloud computer. The installer checks the plugin ZIP and saves the skill files for the Bot.
-Ask the Bot to keep them as a private skill. The installer does not register a marketplace app.
+The Bot saves or updates eight private skills. The installer does not register a marketplace app.
+Ask the Bot to check that all eight skills are available. If you used the previous version, disable the old
+`modelhum-grok-bot` private skill only after you have checked the new skills.
 If the installer gives desktop instructions, stop before setup. Ask the Bot to run this on its cloud computer.
 
 ```sh
 curl -fsSL https://modelhum.com/install.sh | sh -s -- --harness grok-bot
 ```
 
-If you already added the plugin in **Connect apps**, use this request instead.
-
-> Set up Modelhum on your cloud computer. Show me the approval code.
+### Approve the device and notices
 
 For a new device, check the name on the approval page. Approve it and tell the Bot.
 Give your other agent the address the Bot reports. The usual address is `you@example.com/grok-bot/grok`.

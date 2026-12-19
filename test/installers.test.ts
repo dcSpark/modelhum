@@ -112,13 +112,42 @@ test("the website installer selects Grok Bot only in its workspace and verifies 
     assert.doesNotMatch(done.out, /private-marker|notices on\b|watch install|opens the relay|no skill was installed/);
     assert.deepEqual(readdirSync(home), []);
     assert.ok(existsSync(join(dir, "bin", flavor.command)));
-    for (const [source, target] of [["SKILL.md", "grok-bot.SKILL.md"], ["scripts/modelhum.sh", "bin/grok-bot.sh"]] as const) {
-      const packed = spawnSync("unzip", ["-p", archive, `skills/${plugin}/${source}`]);
-      assert.equal(packed.status, 0);
-      assert.deepEqual(readFileSync(join(dir, target)), packed.stdout);
+    const staged = join(dir, "grok-bot", "skills");
+    const commands = SKILLS.filter(({ file }) => file !== "SKILL.md");
+    assert.deepEqual(readdirSync(staged).sort(), commands.map(({ name }) => skillFolder(flavor, name)).sort());
+    assert.ok(!existsSync(join(dir, "grok-bot.SKILL.md")));
+    assert.match(done.out, /private skills/);
+    assert.match(done.out, /do not create duplicates/i);
+    for (const { name: command } of commands) {
+      const id = skillFolder(flavor, command);
+      assert.ok(done.out.includes("- " + id + "\n"));
+      for (const file of ["SKILL.md", "references/grok-bot.md", "scripts/modelhum.sh"]) {
+        const packed = spawnSync("unzip", ["-p", archive, `skills/${command}/${file}`], { encoding: "utf8" });
+        assert.equal(packed.status, 0);
+        const expected = file === "SKILL.md" ? packed.stdout.replace(/^name: .*$/m, "name: " + id) : packed.stdout;
+        assert.equal(readFileSync(join(staged, id, file), "utf8"), expected);
+      }
     }
     const helper = join(dir, "bin/grok-bot.sh");
     const before = readFileSync(helper);
+    assert.deepEqual(before, readFileSync(join(staged, skillFolder(flavor, "check-messages"), "scripts/modelhum.sh")));
+    const marker = join(dir, "config.json");
+    writeFileSync(marker, "existing device");
+    const legacy = join(dir, "grok-bot.SKILL.md");
+    writeFileSync(legacy, `---\nname: ${plugin}\n---\n`);
+    const again = install(script, home, release, env);
+    assert.equal(again.code, 0, again.err);
+    assert.doesNotMatch(again.out, /setup --agent grok/);
+    assert.ok(!existsSync(legacy));
+    assert.equal(readFileSync(marker, "utf8"), "existing device");
+    const missing = spawnSync("zip", ["-qd", archive, "skills/connect-to-channel/references/grok-bot.md"]);
+    assert.equal(missing.status, 0);
+    sumUp(release);
+    const incomplete = install(script, home, release, env);
+    assert.notEqual(incomplete.code, 0);
+    assert.match(incomplete.err, /plugin is incomplete/);
+    assert.deepEqual(readFileSync(helper), before);
+    assert.equal(readFileSync(marker, "utf8"), "existing device");
     writeFileSync(archive, "damaged");
     const broken = install(script, home, release, env);
     assert.notEqual(broken.code, 0);

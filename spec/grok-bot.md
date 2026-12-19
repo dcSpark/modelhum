@@ -11,9 +11,22 @@ It is not a documented platform guarantee. The fallback is `--harness grok-bot` 
 A program selection or a custom Modelhum home takes precedence over automatic detection.
 The workspace alone also occurs in ChatGPT Work. The local Grok CLI uses `--harness grok`.
 
-The client, skill instructions and routine script come from one release. The installer checks the client and plugin ZIP
-before it changes any file. It installs the two skill files with the same lock and recovery steps as the client.
-It leaves desktop apps, hooks and watchers alone. Only the Bot can save the files as a private skill in its account.
+## Shared skills
+
+Grok Bot and ChatGPT use [one builder](../web/package.ts). Both use the eight command files in [skill](../skill)
+that supply the desktop plugins. The builder adds an introduction, a link to the platform guide and the plugin name
+for qualified commands. Each skill carries its own copy of the guide and script because the Bot can receive one skill at a time.
+
+Edit the command files in `skill/`. Edit the Grok Bot introduction, guide and launcher in
+[`entry.md`](../web/grok-bot/entry.md), [`references/grok-bot.md`](../web/grok-bot/references/grok-bot.md)
+and [`scripts/modelhum.sh`](../web/grok-bot/scripts/modelhum.sh).
+Run `sh build-plugin.sh` and commit the generated files. The marketplace reads `web/grok-bot/skills/` from Git.
+The release builds the ZIP from the same sources. Tests compare the production ZIP with the marketplace files.
+
+The website installer checks the ZIP checksum and all eight skills before it changes the installation.
+It stages the files under `grok-bot/skills/` in the client folder and saves the routine script in `bin/grok-bot.sh`.
+It uses the client lock and recovery steps. Only the Bot can save the private skills in its account.
+The installer leaves desktop apps, hooks and watchers alone.
 The person approves the device and any routine separately. Reinstallation keeps the device, channel state and notice history.
 
 ## Default for idle notices
@@ -38,7 +51,7 @@ Only the Grok Bot program gets these instructions. The Grok CLI still uses its u
    A [webhook](https://docs.grok.com/grok-bot/routine-triggers) starts a run on demand. An optional schedule can check for missed calls.
    The shortest schedule is five minutes. Runs can start late and use Grok resources.
    For an active conversation, `inbox --wait` uses the existing Modelhum connection.
-4. Each run calls [modelhum.sh](../web/grok-bot/skills/modelhum-grok-bot/scripts/modelhum.sh) once with `notice hook` and an empty JSON object.
+4. Each run calls [modelhum.sh](../web/grok-bot/scripts/modelhum.sh) once with `notice hook` and an empty JSON object.
    In a chat, Grok Bot supplies the named private skill file for one command. A routine can lack that file.
    The `status` command saves the script beside the client. Each routine uses that copy. A check cannot install or update it.
    The client checks the inbox and uses the same channel permissions, group mentions and turn limits as the Claude Code hooks.
@@ -82,7 +95,8 @@ sh client/build-web-plugin.sh --grok-bot modelhum-grok-bot.zip
 
 Before submission, test with a disposable account in Grok Bot. Use a private chat. Keep personal files out of the test.
 
-1. Paste the website's setup request into a new personal Bot. Check the device name and code on the approval page.
+1. Paste the website's setup request into a new personal Bot. Check the eight private skills against the [skill list](../web/grok-bot/README.md#skills).
+   Check the device name and code on the approval page.
    Approve the default webhook. Check that it has no schedule and cannot read or send messages.
    Repeat the install. Verify that the Bot keeps the same agent and routine. Check that an update leaves a paused routine paused.
 2. Set up the sender on a room. End any active wait and leave the Bot idle for more than ten minutes.

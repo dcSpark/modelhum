@@ -247,11 +247,11 @@ function grokPackage(flavor: "production" | "dev") {
   const version = flavor === "production" ? "1.0.0" : "1.0.0-dev.1";
   execFileSync("sh", [join(REPO, "client", "build-web-plugin.sh"), "--grok-bot", "--release", folder, version], { env: { ...process.env, MODELHUM_FLAVOR: flavor } });
   execFileSync("unzip", ["-q", join(folder, name + ".zip"), "-d", folder]);
-  const skill = join(folder, "skills", name);
+  const skill = join(folder, "skills", "check-messages");
   return { folder, name, version, skill, script: join(skill, "scripts", "modelhum.sh") };
 }
 
-test("each Grok Bot package uses its own installer, client, keys and skill", { skip }, () => {
+test("Grok Bot packages the same eight commands as the other plugins with its own guide and launcher", { skip }, () => {
   for (const flavor of ["production", "dev"] as const) {
     const { folder, name, version, skill, script } = grokPackage(flavor);
     const { home, command, installFrom, icons } = flavorNamed(flavor);
@@ -261,11 +261,35 @@ test("each Grok Bot package uses its own installer, client, keys and skill", { s
     assert.equal(manifest.extensions, undefined);
     assert.ok(!existsSync(join(folder, "mcp.json")));
     assert.deepEqual(readFileSync(join(folder, "assets/icon.png")), readFileSync(join(REPO, "app", "src-tauri", icons, "icon.png")));
-    const instructions = readFileSync(join(skill, "SKILL.md"), "utf8");
+    const commands = SKILLS.filter(({ file }) => file !== "SKILL.md").map(({ name }) => name).sort();
+    const store = join(REPO, "web/grok-bot/skills");
+    assert.deepEqual(readdirSync(join(folder, "skills")).sort(), commands);
+    assert.deepEqual(readdirSync(store).filter((id) => existsSync(join(store, id, "SKILL.md"))).sort(), commands);
+    const instructions = readFileSync(join(skill, "references/grok-bot.md"), "utf8");
+    const entry = readFileSync(join(REPO, "web/grok-bot/entry.md"), "utf8").trim();
+    for (const id of commands) {
+      const path = join(folder, "skills", id);
+      const text = readFileSync(join(path, "SKILL.md"), "utf8");
+      assert.ok(text.startsWith("---\nname: " + id + "\ndescription: "), id);
+      assert.match(text, /\(references\/grok-bot\.md\)/);
+      assert.match(text, /scripts\/modelhum\.sh/);
+      assert.doesNotMatch(text, /\.\.\/modelhum\/shared\.md/);
+      assert.equal(readFileSync(join(path, "references/grok-bot.md"), "utf8"), instructions);
+      assert.deepEqual(readFileSync(join(path, "scripts/modelhum.sh")), readFileSync(script));
+      if (flavor === "production") {
+        const body = text.replace(entry + "\n\n", "")
+          .replace("references/grok-bot.md", "../modelhum/shared.md")
+          .replaceAll("/modelhum-grok-bot:", "/modelhum:");
+        assert.equal(body, readFileSync(join(REPO, "skill", id + ".SKILL.md"), "utf8"), id);
+        for (const file of ["SKILL.md", "references/grok-bot.md", "scripts/modelhum.sh"]) {
+          assert.deepEqual(readFileSync(join(store, id, file)), readFileSync(join(path, file)), id + "/" + file);
+        }
+      }
+    }
     for (const doc of [instructions, readFileSync(join(folder, "README.md"), "utf8")]) {
       assert.ok(doc.includes(`${command} --as <sender-agent> wake grok <channel-id> <full-bot-address>`));
     }
-    for (const line of ["name: " + name + "\n", "/workspace/grok-bot/" + home + "/SKILL.md", "echo '{}' | sh /workspace/grok-bot/" + home + "/bin/grok-bot.sh notice hook"]) assert.ok(instructions.includes(line), line);
+    for (const line of ["/workspace/grok-bot/" + home + "/SKILL.md", "echo '{}' | sh /workspace/grok-bot/" + home + "/bin/grok-bot.sh notice hook"]) assert.ok(instructions.includes(line), line);
     assert.match(instructions, /Continue with .*Set up idle notices/);
     assert.match(instructions, /personal webhook routine for notices only/);
     assert.match(instructions, /Ask before you create, change or resume/);
@@ -284,8 +308,10 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   const installer = join(plugin.folder, "install.sh");
   writeFileSync(installer, readFileSync(join(REPO, "install.sh"), "utf8").replaceAll("/workspace", workspace));
   writeFileSync(script, start.replaceAll("/workspace", workspace).replace("https://modelhum.com/install.sh", "file://" + installer));
-  writeFileSync(plugin.script, readFileSync(script));
-  execFileSync("zip", ["-q", "-X", plugin.name + ".zip", "skills/" + plugin.name + "/scripts/modelhum.sh"], { cwd: plugin.folder });
+  for (const id of readdirSync(join(plugin.folder, "skills"))) {
+    writeFileSync(join(plugin.folder, "skills", id, "scripts/modelhum.sh"), readFileSync(script));
+  }
+  execFileSync("zip", ["-qrX", plugin.name + ".zip", "skills"], { cwd: plugin.folder });
   const bot = machine("grokit");
   const fake = join(bot.userHome, ".modelhum", "bin");
   mkdirSync(fake, { recursive: true });

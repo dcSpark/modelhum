@@ -15,7 +15,9 @@ These ZIPs support local use. Only the [production store package](spec/chatgpt-s
 
 Each build also includes the [Grok Bot plugin](spec/grok-bot.md) and its checksum.
 Dev builds `modelhum-dev-grok-bot.zip`. Production builds `modelhum-grok-bot.zip`.
-The marketplace requires a separate submission after the in-app tests.
+Run `sh build-plugin.sh` after changes to the shared skills or Grok Bot instructions.
+Commit the generated files in `web/grok-bot/skills/` with the updated sources.
+The marketplace requires a separate submission after the in-app tests. Give the reviewers the link to the new release folder.
 
 ## Modelhum Dev: each push to main
 
