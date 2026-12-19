@@ -999,6 +999,37 @@ test("an app that starts with a newer client stays open on startup and on refres
   }
 });
 
+test("a later Dev build restarts the app once even when the client was newer at startup", async () => {
+  const { backend, update } = await appDuringUpdate("dev-build", "0.58.0-dev.46");
+  const model = new AppModel(backend);
+  model.launch = { ...model.launch, version: "0.57.0-dev.44", mode: "window" };
+  await model.refresh();
+  assert.equal(update.reopened, 0);
+  update.version = "0.58.0-dev.47";
+  await model.refresh();
+  await model.refresh();
+  assert.equal(update.reopened, 1);
+  assert.deepEqual(model.state.update, { kind: "installed", latest: update.version });
+});
+
+test("Dev builds use numeric order for restarts and leave source builds open", async () => {
+  const { backend, update } = await appDuringUpdate("dev-order", "0.58.0-dev.9");
+  const app = new AppModel(backend);
+  app.launch = { ...app.launch, version: update.version, mode: "background" };
+  const source = new AppModel(backend);
+  source.launch = { ...source.launch, version: "dev", mode: "window" };
+  await app.refresh();
+  await source.refresh();
+  update.version = "0.58.0-dev.8";
+  await app.refresh();
+  assert.equal(update.reopened, 0);
+  update.version = "0.58.0-dev.10";
+  await source.refresh();
+  assert.equal(update.reopened, 0);
+  await app.refresh();
+  assert.equal(update.reopened, 1);
+});
+
 test("after the client updates while the app runs, only an older app opens the installed app once", async () => {
   const { backend, update } = await appDuringUpdate("una", "0.13.2");
   const older = new AppModel(backend);

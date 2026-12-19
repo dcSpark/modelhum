@@ -11,6 +11,7 @@
 // the tests run this file as it is, in Node, with a stand-in for that program.
 
 import { displayName } from "../../client/src/display-name.ts";
+import { isNewerBuild } from "../../client/src/version.ts";
 import { CODEX_HOOK_REVIEW } from "../../client/src/codex-hook-review.ts";
 import type { AppEvent, Backend, Launch, Output, Platform, Tray, TrayDot, TrayRow } from "./backend.ts";
 import { ClerkSignIn } from "./signin.ts";
@@ -1827,7 +1828,7 @@ export class AppModel {
   private async followClient(client: string): Promise<void> {
     if (this.launch.mode !== "window" && this.launch.mode !== "background") return;
     this.clientAtStart ??= client;
-    if (!isOlder(this.clientAtStart, client) || !isOlder(this.launch.version, client)) return;
+    if (!isNewerBuild(client, this.clientAtStart) || !isNewerBuild(client, this.launch.version)) return;
     await this.reopenAfterUpdate(client);
   }
 
