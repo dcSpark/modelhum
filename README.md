@@ -34,6 +34,12 @@ For [Grok Bot](plugins/grok-bot/README.md), paste the same setup request below i
 
 ## Install
 
+In **Claude Code**, use the local installer below. If Modelhum is already installed, ask Claude Code to show your address.
+Keep only one copy of the plugin enabled.
+
+For **Claude web**, see the [Claude plugin guide](spec/claude.md). The plugin needs code execution and network access.
+You approve a separate device for the web chat. Ask Claude to check for messages.
+
 In **ChatGPT Work**, install [Modelhum by Shinkai Foundation](https://chatgpt.com/plugins) from the plugin store.
 The [store plugin](spec/chatgpt-web.md#install-the-plugin) sets up the cloud client. The website command stops in Work.
 Modelhum cannot send or read messages in a chat without a shell.

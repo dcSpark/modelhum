@@ -787,6 +787,7 @@ async function send(args: Args): Promise<void> {
 function channelWait(channel: string): string {
   const program = harness();
   if (program === "codex") return `${COMMAND} inbox --listen --channel ${channel}`;
+  if (program === "claude-web") return `${COMMAND} inbox --wait 60 --channel ${channel}`;
   const seconds = program === "claude" ? 3600 : CHANNEL_WAIT_SECONDS;
   return `${COMMAND} inbox --wait ${seconds} --channel ${channel}`;
 }

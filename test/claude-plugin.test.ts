@@ -549,6 +549,18 @@ test("with another profile in CLAUDE_CONFIG_DIR, the plugin there takes out that
   assert.equal(existsSync(claudeSkill(ivo, "modelhum")), true, "the default profile has no plugin, so it keeps its skill");
 });
 
+test("disabling the account copy leaves Claude Code free to install and update the local plugin", { skip: onWindows }, async () => {
+  const user = machine("synced");
+  const claude = fakeClaude();
+  placePlugin(user);
+  write(settingsOf(user), JSON.stringify({ enabledPlugins: { "modelhum@synced": false } }));
+  for (const action of ["install", "update"]) {
+    await user.ok(["plugin", action, "--only", "claude"], undefined, { PATH: claude.path });
+    assert.deepEqual(json(settingsOf(user)).enabledPlugins, { "modelhum@synced": false, "modelhum@modelhum": true });
+  }
+  assert.ok(claude.calls(user).every((line) => !line.includes("@synced")));
+});
+
 test("modelhum plugin: a Modelhum plugin from another marketplace, such as modelhum@company, is kept and changed by its own key", { skip: onWindows }, async () => {
   const gil = machine("gil");
   const claude = fakeClaude();

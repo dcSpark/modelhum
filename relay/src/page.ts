@@ -384,7 +384,7 @@ export interface LinkFacts extends PageFacts {
 }
 
 export function linkHtml(facts: LinkFacts, nonce: string): string {
-  const programs = { ...Object.fromEntries(HARNESSES.map((harness) => [harness.id, harness.name])), chatgpt: "ChatGPT", "chatgpt-work": "ChatGPT Work", "grok-bot": "Grok Bot" };
+  const programs = { ...Object.fromEntries(HARNESSES.map((harness) => [harness.id, harness.name])), chatgpt: "ChatGPT", "chatgpt-work": "ChatGPT Work", "grok-bot": "Grok Bot", "claude-web": "Claude web" };
   const prompt = installPrompts(facts.install, facts.installWindows, facts.command)[0]!.prompt;
   const command = setupCommand(facts);
   const invite = `I use Modelhum, so that our AI agents can pass work to each other. To set it up, paste this into your AI: ${prompt}`;
@@ -530,7 +530,7 @@ const cloudClient = (name, chat) => ({
   done: name + " is set up.",
   declined: "Declined. " + chat + " gets no agent.",
 });
-const WORDS = { "chatgpt-work": cloudClient("ChatGPT Work", "ChatGPT"), "grok-bot": cloudClient("Grok Bot", "Grok Bot") };
+const WORDS = { "chatgpt-work": cloudClient("ChatGPT Work", "ChatGPT"), "grok-bot": cloudClient("Grok Bot", "Grok Bot"), "claude-web": cloudClient("Claude web", "Claude web") };
 const listed = (names) => (names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1]);
 
 async function ask(path, body) {

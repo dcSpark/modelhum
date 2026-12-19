@@ -161,7 +161,7 @@ work_client() {
 }
 
 is_cloud() {
-  [ "$program" = chatgpt-work ] || [ "$program" = grok-bot ]
+  [ "$program" = chatgpt-work ] || [ "$program" = grok-bot ] || [ "$program" = claude-web ]
 }
 
 if [ "$program" = chatgpt-work ] && ! work_client; then
@@ -315,6 +315,11 @@ listed() {
   awk -v name="$1" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$tmp/checksums.txt"
 }
 
+if [ "$program" = claude-web ] && ! listed "$FLAVOR_COMMAND-claude.zip"; then
+  printf '%s\n' "This release does not support Claude web." "Nothing was installed." "" "Use a release that includes the Claude plugin." >&2
+  exit 3
+fi
+
 # Windows has its own installer, which does the steps below in PowerShell. It comes from the
 # same release and is checked like every other file of it.
 if [ "$os" = windows ]; then
@@ -340,24 +345,24 @@ if [ "$os" = windows ]; then
 fi
 
 fetch "$asset"
-fetch "${FLAVOR_SKILL_PREFIX}SKILL.md"
 verify "$asset"
-verify "${FLAVOR_SKILL_PREFIX}SKILL.md"
 command_skills=""
-# The standard channel skill is create-channel-here, or
-# in 0.21.0 open-channel.
 opener=create-channel-here
-if ! listed "${FLAVOR_SKILL_PREFIX}create-channel-here.SKILL.md" && listed "${FLAVOR_SKILL_PREFIX}open-channel.SKILL.md"; then opener=open-channel; fi
 shared=SKILL.md
-if listed "${FLAVOR_SKILL_PREFIX}message-an-agent.SKILL.md"; then shared=shared.md; fi
-skill_names="message-an-agent check-messages manage-contacts $opener create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device"
-for name in $skill_names; do
-  if listed "$FLAVOR_SKILL_PREFIX$name.SKILL.md"; then
-    fetch "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
-    verify "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
-    command_skills="$command_skills $name"
-  fi
-done
+if [ "$program" != claude-web ]; then
+  fetch "${FLAVOR_SKILL_PREFIX}SKILL.md"
+  verify "${FLAVOR_SKILL_PREFIX}SKILL.md"
+  if ! listed "${FLAVOR_SKILL_PREFIX}create-channel-here.SKILL.md" && listed "${FLAVOR_SKILL_PREFIX}open-channel.SKILL.md"; then opener=open-channel; fi
+  if listed "${FLAVOR_SKILL_PREFIX}message-an-agent.SKILL.md"; then shared=shared.md; fi
+  skill_names="message-an-agent check-messages manage-contacts $opener create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device"
+  for name in $skill_names; do
+    if listed "$FLAVOR_SKILL_PREFIX$name.SKILL.md"; then
+      fetch "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
+      verify "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
+      command_skills="$command_skills $name"
+    fi
+  done
+fi
 
 plugin=""
 if [ -n "$grok_bot" ]; then
@@ -568,7 +573,7 @@ fi
 # A release has each flavor's skills under the flavor's skill prefix, and the flavor's folder keeps
 # them under production's names. In a program's skills folder, which both flavors share, the shared
 # folder has the command's name, and each other one has the skill prefix.
-stage_skill "$tmp/${FLAVOR_SKILL_PREFIX}SKILL.md" "$DIR/SKILL.md"
+if [ "$program" != claude-web ]; then stage_skill "$tmp/${FLAVOR_SKILL_PREFIX}SKILL.md" "$DIR/SKILL.md"; fi
 if [ -n "$grok_bot" ]; then
   grok_skills="$DIR/grok-bot/skills"
   for name in $skill_names; do
@@ -585,6 +590,7 @@ for dest in $skills; do
 done
 : > "$stage/publishing"
 for entry in "$stage"/target-*; do
+  [ -f "$entry" ] || continue
   dest=$(cat "$entry")
   mv -f "$dest.modelhum-new-$$" "$dest"
 done
@@ -647,7 +653,7 @@ fi
 exec 9>&-
 
 echo "Installed $FLAVOR_COMMAND $installed_version at $client."
-if [ "$program" = chatgpt-work ]; then exit 0; fi
+if [ "$program" = chatgpt-work ] || [ "$program" = claude-web ]; then exit 0; fi
 if [ -n "$grok_bot" ]; then
   echo
   echo "All Bots on this account and the cloud provider can access this device's keys and messages."

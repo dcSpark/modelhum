@@ -113,6 +113,7 @@ jobs:
           sh build-plugin.sh --release dist
           sh client/build-web-plugin.sh --release dist "${TAG#v}"
           sh client/build-web-plugin.sh --grok-bot --release dist "${TAG#v}"
+          sh client/build-web-plugin.sh --claude --release dist "${TAG#v}"
           cd dist
           sha256sum -- * > checksums.txt
           cat checksums.txt

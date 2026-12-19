@@ -48,7 +48,11 @@ export const claudeMarketplace = (name: string = MARKETPLACE): string | null => 
 export function claudePlugin(): { key: string; enabled: boolean } | null {
   const turnedOn = objectIn(readObject(join(claudeDir(), "settings.json")).enabledPlugins);
   const installed = objectIn(readObject(join(pluginsDir(), "installed_plugins.json")).plugins);
-  const keys = [...new Set([...Object.keys(turnedOn), ...Object.keys(installed)])].filter((key) => key.startsWith(`${PLUGIN}@`) && key.length > PLUGIN.length + 1);
+  // Claude Code reserves @synced for account plugins. It has no marketplace or install record.
+  // https://code.claude.com/docs/en/plugins/loading#plugins-synced-from-claude-ai
+  const keys = [...new Set([...Object.keys(turnedOn), ...Object.keys(installed)])].filter(
+    (key) => key.startsWith(`${PLUGIN}@`) && key.length > PLUGIN.length + 1 && key !== `${PLUGIN}@synced`,
+  );
   const found = keys.map((key) => ({ key, enabled: turnedOn[key] === true && (key in installed || marketplaceSource(key.slice(PLUGIN.length + 1)) !== null) }));
   return found.find((plugin) => plugin.enabled) ?? found[0] ?? null;
 }

@@ -217,9 +217,11 @@ export function deviceName(): string {
   return fitDeviceName(hostname().split(".")[0] ?? "");
 }
 
-export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes", antigravity: "Antigravity", "chatgpt-work": "ChatGPT Work", "grok-bot": "Grok Bot" };
+const CLOUD_PROGRAMS = { "chatgpt-work": "ChatGPT Work", "grok-bot": "Grok Bot", "claude-web": "Claude web" };
 
-export const cloudProgram = (program: string | null) => program === "chatgpt-work" || program === "grok-bot";
+export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes", antigravity: "Antigravity", ...CLOUD_PROGRAMS };
+
+export const cloudProgram = (program: string | null) => program !== null && Object.hasOwn(CLOUD_PROGRAMS, program);
 
 /** The folders that show that a program is on this machine: any one of them. */
 function foldersOf(program: string): string[] {
@@ -270,7 +272,7 @@ export function agentForProgram(stored: Stored, program: string): string | null 
   const bound = (name: string) => stored.agents[name]!.for;
   const own = names.find((name) => bound(name) === program) ??
     names.find((name) => name === program && bound(name) === undefined);
-  if (own !== undefined || program === "gemini" || program === "grok-bot") return own ?? null;
+  if (own !== undefined || program === "gemini" || program === "grok-bot" || program === "claude-web") return own ?? null;
   return names.find((name) => bound(name) === undefined && !(name in PROGRAMS)) ?? null;
 }
 

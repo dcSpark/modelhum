@@ -43,7 +43,7 @@ export function writeSkills(folder: string, layout: "desktop" | "standalone" | P
     if (installed === "shared.md") continue;
     if (!text.includes(shared)) throw new Error(file + " must link to the shared instructions.");
 
-    // ChatGPT and Grok Bot can give a chat one skill without the rest of the plugin.
+    // A cloud chat can receive one skill without the rest of the plugin.
     const command = text
       .replaceAll("/" + FLAVOR.command + ":", "/" + layout.plugin + ":")
       .replaceAll(shared, layout.guide)
