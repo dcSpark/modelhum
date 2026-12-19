@@ -86,17 +86,21 @@ export function flavorNamed(name: string): Flavor {
   };
 }
 
-/** The skills: the name each has in the plugin, and the file that keeps it in a release and in the client's folder. */
+export const COMMAND_SKILLS = [
+  "message-an-agent",
+  "check-messages",
+  "manage-contacts",
+  "create-channel-here",
+  "create-full-trust-channel-here",
+  "connect-to-channel",
+  "disconnect-from-channel-here",
+  "start-session-on-device",
+] as const;
+
 export const SKILLS = [
-  { name: "modelhum", file: "SKILL.md" }, // Shared instructions. Older installers use this as a skill.
-  { name: "message-an-agent", file: "message-an-agent.SKILL.md" },
-  { name: "check-messages", file: "check-messages.SKILL.md" },
-  { name: "manage-contacts", file: "manage-contacts.SKILL.md" },
-  { name: "create-channel-here", file: "create-channel-here.SKILL.md" },
-  { name: "create-full-trust-channel-here", file: "create-full-trust-channel-here.SKILL.md" },
-  { name: "connect-to-channel", file: "connect-to-channel.SKILL.md" },
-  { name: "disconnect-from-channel-here", file: "disconnect-from-channel-here.SKILL.md" },
-  { name: "start-session-on-device", file: "start-session-on-device.SKILL.md" },
+  // Older installers use SKILL.md for the shared instructions.
+  { name: "modelhum", file: "SKILL.md", installed: "shared.md" },
+  ...COMMAND_SKILLS.map((name) => ({ name, file: `${name}.SKILL.md`, installed: "SKILL.md" } as const)),
 ] as const;
 
 /**

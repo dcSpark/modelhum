@@ -22,7 +22,10 @@ function Fail([string]$why) { throw "FAILED: $why" }
 function New-Release([string]$name, [string]$client, [string]$app) {
   $release = New-Folder (Join-Path $work $name)
   Copy-Item -LiteralPath $client -Destination (Join-Path $release $asset)
-  foreach ($skill in @("SKILL.md", "message-an-agent.SKILL.md", "check-messages.SKILL.md", "manage-contacts.SKILL.md", "create-channel-here.SKILL.md", "create-full-trust-channel-here.SKILL.md", "connect-to-channel.SKILL.md", "disconnect-from-channel-here.SKILL.md", "start-session-on-device.SKILL.md")) { Copy-Item -LiteralPath (Join-Path $root "skill\$skill") -Destination $release }
+  Copy-Item -LiteralPath (Join-Path $root "skills\modelhum\shared.md") -Destination (Join-Path $release "SKILL.md")
+  Get-ChildItem -Path (Join-Path $root "skills\*\SKILL.md") -File | ForEach-Object {
+    Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $release "$($_.Directory.Name).SKILL.md")
+  }
   if ($app) { Compress-Archive -Path $app -DestinationPath (Join-Path $release $packed) }
   $lines = Get-ChildItem -LiteralPath $release -File | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
   Set-Content -LiteralPath (Join-Path $release "checksums.txt") -Value $lines -Encoding ascii

@@ -762,7 +762,7 @@ const beforeContent = (read: string) => read.slice(0, read.indexOf("-----BEGIN M
 test("the channel shortcuts open with normal and full trust respectively", async () => {
   const m = await claudeAndCodex("shortcuts");
   for (const skill of ["create-channel-here", "create-full-trust-channel-here"]) {
-    const text = readFileSync(join(import.meta.dirname, "..", "skill", `${skill}.SKILL.md`), "utf8");
+    const text = readFileSync(join(import.meta.dirname, "..", "skills", skill, "SKILL.md"), "utf8");
     const command = /`modelhum (create-channel-here[^`]*)`/.exec(text);
     assert.ok(command, skill);
     const created = await m.ok(command[1]!.split(" "), undefined, claude(skill));

@@ -15,9 +15,27 @@ These ZIPs support local use. Only the [production store package](spec/chatgpt-s
 
 Each build also includes the [Grok Bot plugin](spec/grok-bot.md) and its checksum.
 Dev builds `modelhum-dev-grok-bot.zip`. Production builds `modelhum-grok-bot.zip`.
-Run `sh build-plugin.sh` after changes to the shared skills or Grok Bot instructions.
-Commit the generated files in `web/grok-bot/skills/` with the updated sources.
 The marketplace requires a separate submission after the in-app tests. Give the reviewers the link to the new release folder.
+
+## Update the plugins
+
+Edit the eight commands in [skills](skills/) and the shared instructions in [skills/modelhum/shared.md](skills/modelhum/shared.md). The client and the [plugin builder](plugins/skills.ts) use the same [command list](client/src/flavor.ts).
+Keep setup and notice instructions in the folder for each platform.
+
+- [ChatGPT desktop](plugins/chatgpt/desktop/) and [Claude Code](plugins/claude-code/) use local hooks.
+- [ChatGPT store](plugins/chatgpt/store/) and [Grok Bot](plugins/grok-bot/) include a guide and a launcher with each command.
+
+Run `sh build-plugin.sh --release dist` for the desktop plugins and standalone skills.
+The desktop and ZIP builds read `skills/` directly. Keep generated files out of the source tree.
+For a local marketplace, extract `dist/modelhum-plugin.tar.gz` and add the extracted folder.
+
+The [desktop](.agents/plugins/marketplace.json) and [Claude Code](.claude-plugin/marketplace.json) Git catalogs use the complete desktop plugins from `v0.57.0`.
+The installed files for those plugins are unchanged. When they change, publish the extracted production archive as a Git snapshot.
+Update both Git catalogs to that snapshot. Verify their plugin folders against the archive.
+The installers always use the two local plugins in the archive for their own release.
+
+Keep the desktop plugin at `plugins/modelhum` in release archives. Existing installers use this path.
+Keep the store files outside the desktop folder. A change to a file in that folder can require a new approval for hooks.
 
 ## Modelhum Dev: each push to main
 

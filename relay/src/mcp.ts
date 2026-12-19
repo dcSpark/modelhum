@@ -11,8 +11,12 @@ const securitySchemes = [{ type: "oauth2", scopes: [scope] }];
 const connection = {
   name: "check_modelhum_connection",
   title: "Check the Modelhum connection",
-  description: "Check whether Modelhum is connected for room notices in ChatGPT Work.",
-  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  description: "Check the connection for room notices. Before monitoring, check that the signed-in account owns the Work agent.",
+  inputSchema: {
+    type: "object",
+    properties: { agent: { type: "string", minLength: 1, description: "The full address of the agent in the Work chat that will monitor the room." } },
+    additionalProperties: false,
+  },
   securitySchemes,
   _meta: { securitySchemes },
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
@@ -77,10 +81,16 @@ export function createMcp(
     if (method === "events/list") return ok({ events: [wakeEvent(app, command)] });
 
     const check = method === "tools/call";
+    let agent: string | undefined;
     if (check) {
       if (!isObj(params) || params.name !== connection.name) return bad(-32602, "Unknown tool.");
-      if (params.arguments !== undefined && (!isObj(params.arguments) || Object.keys(params.arguments).length)) {
-        return bad(-32602, "This tool takes no arguments.");
+      if (params.arguments !== undefined) {
+        const args = params.arguments;
+        if (!isObj(args) || Object.keys(args).some((key) => key !== "agent") ||
+            (args.agent !== undefined && (typeof args.agent !== "string" || !args.agent.trim()))) {
+          return bad(-32602, "Give only the full agent address or omit it.");
+        }
+        agent = args.agent;
       }
     } else if (method !== "events/subscribe" && method !== "events/unsubscribe") {
       return bad(-32601, "Unknown method.");
@@ -108,7 +118,14 @@ export function createMcp(
 
     try {
       const subscriber = subscriberOf(person.sub, resource);
-      if (check) return ok({ content: [{ type: "text", text: `${app} is connected for room notices.` }] });
+      if (check) {
+        if (agent && !subscriber.agentAt(agent)) return ok({
+          isError: true,
+          content: [{ type: "text", text: `This account has no active agent at that address. Check the Work computer and sign in with the account that approved the agent.` }],
+        });
+        const text = agent ? `${app} is connected for this agent's room notices.` : `${app} is connected for room notices.`;
+        return ok({ content: [{ type: "text", text }] });
+      }
       const event = method === "events/subscribe" ? events.subscribe : events.unsubscribe;
       return ok(await event(subscriber, params));
     } catch (error) {

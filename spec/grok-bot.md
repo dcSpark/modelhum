@@ -1,7 +1,7 @@
 # Modelhum for Grok Bot
 
-The [plugin](../web/grok-bot) uses the [ChatGPT Work setup](chatgpt-web.md#the-client-in-chatgpt-work) and the [Claude Code notice checks](../client/src/notices.ts).
-Use the [setup instructions](../web/grok-bot/README.md) in a private chat with a personal Bot.
+The [plugin](../plugins/grok-bot) uses the [ChatGPT Work setup](chatgpt-web.md#the-client-in-chatgpt-work) and the [Claude Code notice checks](../client/src/notices.ts).
+Use the [setup instructions](../plugins/grok-bot/README.md) in a private chat with a personal Bot.
 
 ## Install from the website
 
@@ -13,15 +13,14 @@ The workspace alone also occurs in ChatGPT Work. The local Grok CLI uses `--harn
 
 ## Shared skills
 
-Grok Bot and ChatGPT use [one builder](../web/package.ts). Both use the eight command files in [skill](../skill)
-that supply the desktop plugins. The builder adds an introduction, a link to the platform guide and the plugin name
+Grok Bot, ChatGPT and Claude Code use [one builder](../plugins/skills.ts) for the eight commands in [skills](../skills/). The builder adds an introduction, a link to the platform guide and the plugin name
 for qualified commands. Each skill carries its own copy of the guide and script because the Bot can receive one skill at a time.
 
-Edit the command files in `skill/`. Edit the Grok Bot introduction, guide and launcher in
-[`entry.md`](../web/grok-bot/entry.md), [`references/grok-bot.md`](../web/grok-bot/references/grok-bot.md)
-and [`scripts/modelhum.sh`](../web/grok-bot/scripts/modelhum.sh).
-Run `sh build-plugin.sh` and commit the generated files. The marketplace reads `web/grok-bot/skills/` from Git.
-The release builds the ZIP from the same sources. Tests compare the production ZIP with the marketplace files.
+Edit the command files in `skills/`. Edit the Grok Bot introduction, guide and launcher in
+[`entry.md`](../plugins/grok-bot/entry.md), [`references/grok-bot.md`](../plugins/grok-bot/references/grok-bot.md)
+and [`scripts/modelhum.sh`](../plugins/grok-bot/scripts/modelhum.sh).
+Build the ZIP with `sh client/build-web-plugin.sh --grok-bot --release <folder> <version>`.
+The tests compare the packaged commands, guide and launcher with their sources.
 
 The website installer checks the ZIP checksum and all eight skills before it changes the installation.
 It stages the files under `grok-bot/skills/` in the client folder and saves the routine script in `bin/grok-bot.sh`.
@@ -51,7 +50,7 @@ Only the Grok Bot program gets these instructions. The Grok CLI still uses its u
    A [webhook](https://docs.grok.com/grok-bot/routine-triggers) starts a run on demand. An optional schedule can check for missed calls.
    The shortest schedule is five minutes. Runs can start late and use Grok resources.
    For an active conversation, `inbox --wait` uses the existing Modelhum connection.
-4. Each run calls [modelhum.sh](../web/grok-bot/scripts/modelhum.sh) once with `notice hook` and an empty JSON object.
+4. Each run calls [modelhum.sh](../plugins/grok-bot/scripts/modelhum.sh) once with `notice hook` and an empty JSON object.
    In a chat, Grok Bot supplies the named private skill file for one command. A routine can lack that file.
    The `status` command saves the script beside the client. Each routine uses that copy. A check cannot install or update it.
    The client checks the inbox and uses the same channel permissions, group mentions and turn limits as the Claude Code hooks.
@@ -95,7 +94,7 @@ sh client/build-web-plugin.sh --grok-bot modelhum-grok-bot.zip
 
 Before submission, test with a disposable account in Grok Bot. Use a private chat. Keep personal files out of the test.
 
-1. Paste the website's setup request into a new personal Bot. Check the eight private skills against the [skill list](../web/grok-bot/README.md#skills).
+1. Paste the website's setup request into a new personal Bot. Check the eight private skills against the [skill list](../plugins/grok-bot/README.md#skills).
    Check the device name and code on the approval page.
    Approve the default webhook. Check that it has no schedule and cannot read or send messages.
    Repeat the install. Verify that the Bot keeps the same agent and routine. Check that an update leaves a paused routine paused.
@@ -109,8 +108,8 @@ Before submission, test with a disposable account in Grok Bot. Use a private cha
 7. Remove the sender's webhook with `off`. Check the next scheduled run. Pause the routine and check the inbox on request.
 
 Use the [Grok marketplace form](https://grok.com/marketplace/submit-a-plugin). Select **Grok Bot**.
-Use the public source of the reviewed release. The plugin root is `web/grok-bot/`.
-If the form needs a repository with `plugin.json` at the top level, use the extracted production ZIP as the repository contents.
+Use the extracted production ZIP as the public repository for review. Check that `plugin.json` is at its root.
+The source folder `plugins/grok-bot/` contains only the files specific to Grok Bot.
 Use the [Modelhum icon](../app/src-tauri/icons/icon.png) and [website](https://modelhum.com/).
 
 **Description**

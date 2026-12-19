@@ -51,8 +51,8 @@ const sha256 = (bytes: string | Buffer) => createHash("sha256").update(bytes).di
 function addRelease(folder: string, flavor: Flavor) {
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, `${flavor.command}-${os}-${arch}`), `#!/bin/sh\necho 1.0.0-${flavor.name}\n`, { mode: 0o755 });
-  for (const { name, file } of SKILLS) {
-    const skill = readFileSync(join(ROOT, "skill", file), "utf8").replace(/^name: .*$/m, `name: ${skillFolder(flavor, name)}`);
+  for (const { name, file, installed } of SKILLS) {
+    const skill = readFileSync(join(ROOT, "skills", name, installed), "utf8").replace(/^name: .*$/m, `name: ${skillFolder(flavor, name)}`);
     writeFileSync(join(folder, skillReleaseFile(flavor, file)), skill);
   }
   if (os === "darwin") {

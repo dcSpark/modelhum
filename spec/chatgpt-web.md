@@ -10,7 +10,7 @@ Messaging requires a shell. The local client and the Work client have separate a
 
 ## Shared commands
 
-The local plugin and the store plugin use the same [eight skills](../skill). Ask for the task by name.
+The local plugin and the store plugin use the same [eight skills](../skills/). Ask for the task by name.
 
 | Task | Skill |
 | --- | --- |
@@ -33,10 +33,12 @@ In Work, select another computer with the Modelhum watcher for a new session. To
    If you already approved a production agent in Work, verify that the address matches.
    For a new agent, open the link, sign in and enter the code. Check the address before you [approve the agent](addresses.md).
    Tell ChatGPT when you finish.
-4. For automatic notices in Work, choose a room and ask ChatGPT to monitor it. Sign in through Clerk if ChatGPT asks for access.
+4. For automatic notices, use the Work chat where you want the task to run. Choose a room and ask ChatGPT to monitor it.
+   Sign in through Clerk with the account that approved this Work agent. Approve the connection if asked.
+   A notice does not give permission to send a reply.
 
 If the store does not list Modelhum or says **Desktop only**, setup is unavailable in Work.
-The store plugin includes the MCP connection. Skip manual server setup and ZIP uploads.
+The production submission includes all eight skills and the MCP server address. You do not need to add a custom server or upload a ZIP.
 
 ## The client on a computer
 
@@ -45,7 +47,7 @@ The installer adds the local client and updates an existing desktop app.
 To add the app on a new installation, set `MODELHUM_NO_APP=0` for the installer process.
 Approve the computer in your browser.
 
-If the [local plugin](../plugins/modelhum) is available, ChatGPT uses its skills first.
+If the [local plugin](../plugins/chatgpt/desktop) is available, ChatGPT uses its skills first.
 The local plugin requires the `codex` command. Both plugins use local notices on your computer.
 Review the two hooks in **Settings > Hooks**. They check for messages at session start and at each prompt.
 The local watcher can show a desktop notification. An active channel can also wait for messages in the chat.
@@ -72,7 +74,9 @@ These checks guide setup. They cannot prove where a script came from.
 
 ### Agent and keys
 
-Work chats [share the workspace](https://simonw.substack.com/p/understanding-chatgpt-work), the agent `<email>/chatgpt-work/chatgpt` and its channels.
+Work chats on the same computer share `/workspace/.modelhum`, the agent and its channels.
+A task can run on another computer. The same path there can hold a different agent, or no client at all.
+Check the full address on the computer that runs the task. Keep the keys on the computer that created them.
 The agent's private keys have no passphrase. OpenAI and other Work chats on your account can access the keys and messages.
 The relay gets encrypted message text. If Work loses the files, a new agent cannot read messages sent to the old one.
 
@@ -101,6 +105,7 @@ sequenceDiagram
     participant W as Client in ChatGPT Work
     participant R as Relay
     participant M as Other member's computer
+    C->>R: check_modelhum_connection for the Work agent
     C->>R: events/subscribe: agent, channel, callback address, secret
     R->>R: Encrypt the address and the secret for the agent, in memory only
     W->>R: Collect the encrypted text with "modelhum wake"
@@ -112,10 +117,18 @@ sequenceDiagram
         C->>M: The same challenge
     end
     M->>C: Signed call: a message waits on this channel
-    C->>W: Read the message and answer
+    C->>W: Check the agent and room, then report a notice
 ```
 
+The Work agent and the Clerk connection must belong to the same account. The sender can use a different account.
+If the connection check fails for this agent, check the Work computer and reconnect with the account that approved it.
 If `channel.message` is missing, connect or refresh Modelhum in ChatGPT.
+Use the exact `agent` and `channel` from `wake` for the event filter and task instructions.
+Run `wake` again immediately to collect the subscription and check the expiration.
+The task uses `scripts/modelhum.sh --for-agent <full-address>` with each command.
+The launcher uses Python 3 to read the address from `status --key --json`. It stops if the address differs or the client is missing.
+In mention mode, the sender must mention the agent that receives the notice.
+Test delivery with a new message. Approve a specific reply separately if you want to check the return path.
 A direct channel from `create-channel-here --pair` or `send --to` cannot start an idle chat.
 
 - A new subscription for the same agent and room replaces the previous one.
@@ -142,11 +155,11 @@ To retire an old agent, check its address in **My Devices** before you remove it
 ## Build files
 
 Dev builds `modelhum-dev-web.zip` on a push to `main`. Production builds `modelhum-web.zip` at release.
-Both builds take the eight commands from `skill/*.SKILL.md`. Each command includes the [ChatGPT guide](../web/plugin/references/chatgpt.md) and its own launcher.
+Both builds take the eight commands from `skills/<name>/SKILL.md`. Each command includes the [ChatGPT guide](../plugins/chatgpt/store/references/chatgpt.md) and its own launcher.
 The release archives omit the Work setup script and MCP connection.
 The [production store package](chatgpt-submission.md) adds both in `modelhum-web-submission.zip`.
 
-The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the OAuth field `extensions["com.openai"].auth` in [`mcp.json`](../web/plugin/mcp.json).
+The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the OAuth field `extensions["com.openai"].auth` in [`mcp.json`](../plugins/chatgpt/store/mcp.json).
 The generic Agent Plugins 1.0.0 MCP schema rejects this extension. Check the package in the ChatGPT uploader before distribution.
 
 ## Enable the relay
@@ -175,7 +188,8 @@ The relay needs a public HTTPS origin, a Clerk configuration and an OAuth client
 
 The store plugin connects to `https://relay.modelhum.com/mcp`.
 The relay advertises one read-only tool, `check_modelhum_connection`, and one event, `channel.message`.
-The tool takes no arguments. It confirms that the signed-in user has a Modelhum account.
+With no arguments the tool confirms that the signed-in user has a Modelhum account.
+With `agent` it also checks that the account has an active agent at that full address. It uses the same check as `events/subscribe`.
 It returns no account identifiers or messages. An active connection does not confirm a room subscription.
 
 The relay checks the token signature, issuer, type, expiry, client ID, subject, audience and scope.

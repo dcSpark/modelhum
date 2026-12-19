@@ -53,7 +53,7 @@ function setup(t: TestContext, options: Pick<RelayOptions, "flavor" | "mcpClient
 test("the web plugin opens the production MCP service with Clerk OAuth", () => {
   const read = (path: string) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
   const { production } = JSON.parse(read("flavors.json"));
-  const root = "web/plugin/";
+  const root = "plugins/chatgpt/store/";
   const { mcpServers } = JSON.parse(read(root + "mcp.json"));
   assert.deepEqual(Object.keys(mcpServers), ["modelhum"]);
   assert.equal(mcpServers.modelhum.type, "streamable-http");
@@ -65,8 +65,8 @@ test("the web plugin opens the production MCP service with Clerk OAuth", () => {
   });
 });
 
-const desktop = new URL("../plugins/modelhum/skills/", import.meta.url);
-const commands = readdirSync(desktop).filter((name) => existsSync(new URL(name + "/SKILL.md", desktop)));
+const skills = new URL("../skills/", import.meta.url);
+const commands = readdirSync(skills).filter((name) => existsSync(new URL(name + "/SKILL.md", skills)));
 
 test("the ChatGPT packages use the eight desktop commands and the correct local client", { skip: process.platform === "win32" }, (t) => {
   assert.equal(commands.length, 8);
@@ -98,7 +98,7 @@ test("the ChatGPT packages use the eight desktop commands and the correct local 
     ].sort());
 
     const { home, installFrom } = flavorNamed(flavor);
-    const entry = readFileSync(new URL("../web/plugin/entry.md", import.meta.url), "utf8").trim();
+    const entry = readFileSync(new URL("../plugins/chatgpt/store/entry.md", import.meta.url), "utf8").trim();
     for (const id of commands) {
       const path = "skills/" + id + "/";
       const skill = read(path + "SKILL.md");
@@ -107,7 +107,7 @@ test("the ChatGPT packages use the eight desktop commands and the correct local 
       assert.match(skill, /\(references\/chatgpt\.md\)/);
       assert.doesNotMatch(skill, /\.\.\/modelhum\/shared\.md|open_modelhum|panel/i);
       if (flavor === "production") {
-        const local = readFileSync(new URL(id + "/SKILL.md", desktop), "utf8");
+        const local = readFileSync(new URL(id + "/SKILL.md", skills), "utf8");
         const body = skill.replace(entry + "\n\n", "").replace("references/chatgpt.md", "../modelhum/shared.md");
         assert.equal(body.replaceAll("/modelhum-web:", "/modelhum:"), local, id);
       }
@@ -115,6 +115,8 @@ test("the ChatGPT packages use the eight desktop commands and the correct local 
       const starter = read(path + "scripts/modelhum.sh");
       assert.match(guide, /check_modelhum_connection/);
       assert.match(guide, /channel\.message/);
+      assert.ok(guide.includes("--for-agent <full-address> inbox --channel <channel-id>"));
+      assert.ok(guide.includes("--for-agent <full-address> wake <channel-id>"));
       assert.match(guide, /production plugin by \*\*Shinkai Foundation\*\*/);
       assert.doesNotMatch(guide, /open_modelhum|panel|Add custom MCP server|https:\/\/[^ ]+\/mcp\b/i);
       assert.doesNotMatch(starter, /curl/);
@@ -143,9 +145,9 @@ test("only the production submission includes the Work client setup, MCP server 
   const submission = zip("modelhum-web-submission.zip");
   const work = commands.map((command) => "skills/" + command + "/scripts/work.sh");
   assert.deepEqual(submission.files, [...release.files, "mcp.json", ...work].sort());
-  for (const file of work) assert.ok(submission.read(file).equals(readFileSync(new URL("../web/plugin/scripts/work.sh", import.meta.url))), file);
+  for (const file of work) assert.ok(submission.read(file).equals(readFileSync(new URL("../plugins/chatgpt/store/scripts/work.sh", import.meta.url))), file);
   for (const file of release.files.filter((name) => name !== "plugin.json")) assert.ok(submission.read(file).equals(release.read(file)), file);
-  assert.ok(submission.read("mcp.json").equals(readFileSync(new URL("../web/plugin/mcp.json", import.meta.url))));
+  assert.ok(submission.read("mcp.json").equals(readFileSync(new URL("../plugins/chatgpt/store/mcp.json", import.meta.url))));
 
   const released = JSON.parse(release.read("plugin.json").toString());
   const { extensions, ...manifest } = JSON.parse(submission.read("plugin.json").toString());
@@ -195,7 +197,11 @@ test("the shared MCP URL advertises the configured Clerk issuer and tools only w
   assert.deepEqual(check.securitySchemes, [{ type: "oauth2", scopes }]);
   assert.deepEqual(check._meta, { securitySchemes: check.securitySchemes });
   assert.deepEqual(check.annotations, { readOnlyHint: true, destructiveHint: false, openWorldHint: false });
-  assert.deepEqual(check.inputSchema, { type: "object", properties: {}, additionalProperties: false });
+  assert.equal(check.inputSchema.type, "object");
+  assert.deepEqual(Object.keys(check.inputSchema.properties), ["agent"]);
+  assert.equal(check.inputSchema.properties.agent.type, "string");
+  assert.equal(check.inputSchema.required, undefined);
+  assert.equal(check.inputSchema.additionalProperties, false);
 });
 
 test("MCP cannot open a panel, link an agent or exchange messages, even with a previous grant", async (t) => {
@@ -213,7 +219,9 @@ test("MCP cannot open a panel, link an agent or exchange messages, even with a p
     const response = await (await rpc(method, { uri: "ui://modelhum/inbox-v1.html" }, token)).json();
     assert.equal(response.error.code, -32601);
   }
-  assert.equal((await (await call(connection, { message: "test" }, token)).json()).error.code, -32602);
+  for (const args of [{ message: "test" }, { agent: false }, { agent: "" }, { agent: " " }, { agent: "a", channel: "b" }]) {
+    assert.equal((await (await call(connection, args, token)).json()).error.code, -32602);
+  }
   assert.equal(sql.all("SELECT * FROM link_requests").length, 0);
 });
 

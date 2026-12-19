@@ -15,9 +15,15 @@ How Shinkai Foundation submits the [ChatGPT plugin](chatgpt-web.md) to OpenAI's 
 - [ ] Production's relay has the plugin's connection. See [Enable the relay](chatgpt-web.md#enable-the-relay).
   Keep `MODELHUM_MCP_CLIENT_ID_PRODUCTION` for existing connections.
   If the portal gives a different client ID, also set `MODELHUM_MCP_PLUGIN_CLIENT_ID_PRODUCTION` and deploy the relay.
-  Check that `check_modelhum_connection` confirms the reviewer's access to room notices.
-- [ ] The five positive and three negative cases in [`web/submission.json`](../web/submission.json) pass in real ChatGPT with the test account.
-- [ ] Check that the [eight skills](chatgpt-web.md#shared-commands) appear in the submission. Use two different skills in Work and check that they use the same agent.
+  Verify the production relay accepts `check_modelhum_connection` with the Work agent address.
+  Use a release that includes this check before you upload the new ZIP.
+- [ ] The five positive and three negative cases in [`plugins/chatgpt/store/submission.json`](../plugins/chatgpt/store/submission.json) pass in real ChatGPT with the test account.
+- [ ] Check that the [eight skills](chatgpt-web.md#shared-commands) appear in the submission. Install the store build in Work without a custom MCP connection. Use two skills on the same computer and check the agent address.
+- [ ] Check a room task with a second device. Use the same Clerk account for the connection and the Work agent.
+  Check that the task saves the full agent address and room ID from `wake`. Run `wake` again and check the expiration.
+  Let the chat go idle. Send a new message from the other device. In mention mode, mention the Work agent.
+  Check for one notice and no reply. Then authorize one reply to a new test message and verify it on the other device.
+  Cancel monitoring and confirm that `wake` is inactive.
 - [ ] In a local desktop chat, check that a channel uses local notices. Confirm that it creates no Work subscription.
 - [ ] In a chat without a shell, an inbox request stops before sign-in or a tool call.
 
@@ -34,7 +40,7 @@ The Work chat creates a room for the notice checks. Stop monitoring after the te
 
 ## Video
 
-Record the eight cases in real ChatGPT, in the order of `web/submission.json`. For each one, show the prompt and the result.
+Record the eight cases in real ChatGPT, in the order of `plugins/chatgpt/store/submission.json`. For each one, show the prompt and the result.
 Stop the recording while you enter a password or a code. Show no other chats.
 Put the video at an `https` address that opens without a sign-in. Enter the address in the portal.
 
@@ -46,7 +52,7 @@ Use Node.js 26 and zip, from the tag of the production release. The version is t
 MODELHUM_FLAVOR=production sh client/build-web-plugin.sh --submission <folder> <version>
 ```
 
-The command builds `modelhum-web-submission.zip`. It includes the Work setup script, the MCP connection from [`mcp.json`](../web/plugin/mcp.json), the review cases and the release notes.
+The command builds `modelhum-web-submission.zip`. It includes the Work setup script, the MCP connection from [`mcp.json`](../plugins/chatgpt/store/mcp.json), the review cases and the release notes.
 OpenAI cannot add an MCP server to a plugin that was first submitted without one.
 `countries: []` makes the plugin available in all countries.
 

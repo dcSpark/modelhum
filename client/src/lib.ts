@@ -305,10 +305,10 @@ const SKILL_FOLDERS: Record<string, string> = {
   antigravity: ".gemini/config/skills",
 };
 
-const SKILLS = SKILL_FILES.map(({ name, file }) => ({
+const SKILLS = SKILL_FILES.map(({ name, file, installed }) => ({
   name: skillFolder(FLAVOR, name),
   kept: file,
-  installed: file === "SKILL.md" ? "shared.md" : "SKILL.md",
+  installed,
 }));
 
 export function giveSkill(programs: string[]): { given: string[]; missing: string[]; plugin: boolean } {

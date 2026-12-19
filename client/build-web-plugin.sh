@@ -4,4 +4,4 @@
 # sh client/build-web-plugin.sh [--grok-bot] <archive.zip>
 # sh client/build-web-plugin.sh --grok-bot --release <folder> <version>
 set -eu
-exec node "$(dirname "$0")/../web/package.ts" "$@"
+exec node "$(dirname "$0")/../plugins/package.ts" "$@"

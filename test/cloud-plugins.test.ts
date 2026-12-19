@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { after, test } from "node:test";
-import { flavorNamed, SKILLS } from "../client/src/flavor.ts";
+import { COMMAND_SKILLS, flavorNamed, SKILLS } from "../client/src/flavor.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { lyingRelay } from "./lying-relay.ts";
 import { messageId, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
@@ -42,7 +42,7 @@ function release(archive?: string): string {
   const folder = mkdtempSync(join(root, "release-"));
   const client = `#!/bin/sh\nexec '${process.execPath}' '${join(REPO, "client", "src", "modelhum.ts")}' "$@"\n`;
   writeFileSync(join(folder, `modelhum-${process.platform}-${process.arch}`), client);
-  for (const { file } of SKILLS) writeFileSync(join(folder, file), readFileSync(join(REPO, "skill", file)));
+  for (const { name, file, installed } of SKILLS) writeFileSync(join(folder, file), readFileSync(join(REPO, "skills", name, installed)));
   if (archive) writeFileSync(join(folder, basename(archive)), readFileSync(archive));
   const sums = readdirSync(folder).map((name) => `${createHash("sha256").update(readFileSync(join(folder, name))).digest("hex")}  ${name}\n`);
   writeFileSync(join(folder, "checksums.txt"), sums.join(""));
@@ -111,7 +111,7 @@ test("the website prompt and the standalone ZIP both direct Work users to the st
   assert.equal(readFileSync(join(dir, "config.json"), "utf8"), "existing");
 });
 
-test("ChatGPT Work: the store skills share one client across chats", { skip }, async () => {
+test("ChatGPT Work: skills on the same computer share a client and room tasks check the full agent address", { skip }, async () => {
   const { workspace, installer, from } = workRelease();
   const cloud = machine("cloud");
   let chats = 0;
@@ -125,10 +125,14 @@ test("ChatGPT Work: the store skills share one client across chats", { skip }, a
 
   mkdirSync(join(workspace, "scratch"));
   const first = chat("message-an-agent");
+  const missing = await first.run(["--for-agent", "ana@acme.test/chatgpt-work/chatgpt", "inbox"]);
+  assert.equal(missing.code, 3);
+  assert.match(missing.stderr, /no Modelhum client/);
+  assert.ok(!existsSync(join(workspace, ".modelhum")));
   const unready = await first.run(["status"]);
   assert.match(unready.stderr, /^Installing Modelhum\.\n.+\nInstalled Modelhum\.\n/);
   assert.match(unready.stdout, /^Modelhum is not set up on this machine\./);
-  assert.equal(readFileSync(join(workspace, ".modelhum", "SKILL.md"), "utf8"), readFileSync(join(REPO, "skill", "SKILL.md"), "utf8"), "the instructions that the skill names");
+  assert.equal(readFileSync(join(workspace, ".modelhum", "SKILL.md"), "utf8"), readFileSync(join(REPO, "skills/modelhum/shared.md"), "utf8"), "the instructions that the skill names");
   assert.equal(statSync(join(workspace, ".modelhum")).mode & 0o777, 0o700);
 
   assert.ok(!existsSync(join(workspace, ".modelhum", "chatgpt-work")), "the installer does not stage a second skill");
@@ -175,8 +179,33 @@ test("ChatGPT Work: the store skills share one client across chats", { skip }, a
   const status = await second.run(["status"]);
   assert.match(status.stdout, /ana@acme\.test\/chatgpt-work\/chatgpt/);
   assert.doesNotMatch(status.stderr, /Installing/);
-  const read = await second.run(["read", messageId((await second.run(["inbox"])).stdout)]);
+  const task = ["--for-agent", "ana@acme.test/chatgpt-work/chatgpt"];
+  for (const other of ["bob@other.test/chatgpt-work/chatgpt", "ana@acme.test/other/chatgpt", "ana@acme.test/chatgpt-work/other"]) {
+    const wrong = await second.run(["--for-agent", other, "inbox", "--channel", thread]);
+    assert.deepEqual([wrong.code, wrong.stdout], [3, ""]);
+    assert.match(wrong.stderr, /different agent/);
+  }
+  for (const override of [["--as", "other"], ["--harness=none"]]) {
+    const blocked = await second.run([...task, "inbox", ...override]);
+    assert.equal(blocked.code, 3);
+    assert.match(blocked.stderr, /cannot change/);
+  }
+  const inbox = await second.run([...task, "inbox", "--channel", thread]);
+  assert.equal(inbox.code, 0, inbox.stderr);
+  const read = await second.run([...task, "read", messageId(inbox.stdout)]);
   assert.match(read.stdout, /\nhello ChatGPT\n/, "another chat has the same agent and its channels");
+
+  const reply = await second.run([...task, "send", "--channel", thread], "reply from the Work task");
+  assert.equal(reply.code, 0, reply.stderr);
+  const received = await mac.ok(["read", messageId(reply.stdout), "--channel", thread], undefined, claude);
+  assert.match(received, /reply from the Work task/);
+
+  const room = await second.run(["create-channel-here"]);
+  assert.equal(room.code, 0, room.stderr);
+  const channel = threadId(room.stdout);
+  const wake = await second.run([...task, "wake", channel]);
+  assert.equal(wake.code, 0, wake.stderr);
+  assert.ok(wake.stdout.includes(`  agent: ${task[1]}\n  channel: ${channel}\n`), wake.stdout);
 
   const analytics = await second.run(["analytics", "on"]);
   assert.notEqual(analytics.code, 0, "the client does not take ChatGPT for the person");
@@ -193,7 +222,12 @@ test("a local project with a /workspace folder uses the installed client", { ski
   const workspace = mkdtempSync(join(root, "project-"));
   mkdirSync(join(home, ".modelhum", "bin"), { recursive: true });
   writeFileSync(join(home, ".modelhum", "bin", "modelhum"), `#!/bin/sh\nprintf '%s\\n' "$@" "harness=\${MODELHUM_HARNESS-}" "home=\${MODELHUM_HOME-}"\nexit 7\n`, { mode: 0o755 });
-  const ran = await run(["sh", scriptFor(workspace), "inbox", "--channel", "a b"], { PATH: process.env.PATH, HOME: home });
+  const launcher = scriptFor(workspace);
+  const env = { PATH: process.env.PATH, HOME: home };
+  const task = await run(["sh", launcher, "--for-agent", "ana@acme.test/chatgpt-work/chatgpt", "inbox"], env);
+  assert.equal(task.code, 3);
+  assert.match(task.stderr, /Run this room task in ChatGPT Work/);
+  const ran = await run(["sh", launcher, "inbox", "--channel", "a b"], env);
   assert.deepEqual(ran, { code: 7, stdout: "inbox\n--channel\na b\nharness=\nhome=\n", stderr: "" });
   assert.deepEqual(readdirSync(workspace), []);
 });
@@ -261,12 +295,11 @@ test("Grok Bot packages the same eight commands as the other plugins with its ow
     assert.equal(manifest.extensions, undefined);
     assert.ok(!existsSync(join(folder, "mcp.json")));
     assert.deepEqual(readFileSync(join(folder, "assets/icon.png")), readFileSync(join(REPO, "app", "src-tauri", icons, "icon.png")));
-    const commands = SKILLS.filter(({ file }) => file !== "SKILL.md").map(({ name }) => name).sort();
-    const store = join(REPO, "web/grok-bot/skills");
+    const commands = [...COMMAND_SKILLS].sort();
+    const store = join(REPO, "plugins/grok-bot");
     assert.deepEqual(readdirSync(join(folder, "skills")).sort(), commands);
-    assert.deepEqual(readdirSync(store).filter((id) => existsSync(join(store, id, "SKILL.md"))).sort(), commands);
     const instructions = readFileSync(join(skill, "references/grok-bot.md"), "utf8");
-    const entry = readFileSync(join(REPO, "web/grok-bot/entry.md"), "utf8").trim();
+    const entry = readFileSync(join(REPO, "plugins/grok-bot/entry.md"), "utf8").trim();
     for (const id of commands) {
       const path = join(folder, "skills", id);
       const text = readFileSync(join(path, "SKILL.md"), "utf8");
@@ -280,9 +313,9 @@ test("Grok Bot packages the same eight commands as the other plugins with its ow
         const body = text.replace(entry + "\n\n", "")
           .replace("references/grok-bot.md", "../modelhum/shared.md")
           .replaceAll("/modelhum-grok-bot:", "/modelhum:");
-        assert.equal(body, readFileSync(join(REPO, "skill", id + ".SKILL.md"), "utf8"), id);
-        for (const file of ["SKILL.md", "references/grok-bot.md", "scripts/modelhum.sh"]) {
-          assert.deepEqual(readFileSync(join(store, id, file)), readFileSync(join(path, file)), id + "/" + file);
+        assert.equal(body, readFileSync(join(REPO, "skills", id, "SKILL.md"), "utf8"), id);
+        for (const file of ["references/grok-bot.md", "scripts/modelhum.sh"]) {
+          assert.deepEqual(readFileSync(join(store, file)), readFileSync(join(path, file)), id + "/" + file);
         }
       }
     }
