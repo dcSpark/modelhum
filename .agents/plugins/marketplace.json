@@ -7,8 +7,10 @@
     {
       "name": "modelhum",
       "source": {
-        "source": "local",
-        "path": "./plugins/chatgpt/desktop"
+        "source": "git-subdir",
+        "url": "https://github.com/dcSpark/modelhum.git",
+        "ref": "v0.57.0",
+        "path": "./plugins/modelhum"
       },
       "policy": {
         "installation": "AVAILABLE",

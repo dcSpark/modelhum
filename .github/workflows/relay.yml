@@ -10,7 +10,7 @@ on:
     paths:
       - relay/**
       - plugins/**
-      - skill/**
+      - skills/**
       - client/src/**
       - test/mcp-web.test.ts
       - package.json
@@ -30,7 +30,7 @@ on:
       - relay/**
       - client/**
       - plugins/**
-      - skill/**
+      - skills/**
       - test/**
       - install.sh
       - install.ps1

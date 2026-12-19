@@ -21,7 +21,7 @@ else
   while IFS= read -r file; do
     case "$file" in
       "") ;;
-      skill/* | plugins/*) code=true ;;
+      skills/* | plugins/*) code=true ;;
       # What no job of CI reads: documents, the code from before, and the workflows that are
       # not CI.
       *.md | deprecated/* | .claude/* | .gitignore | spec/flows/*) ;;

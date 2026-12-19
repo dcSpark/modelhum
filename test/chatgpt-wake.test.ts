@@ -221,6 +221,25 @@ function setup(t: TestContext) {
 
 const channel = newId("thr");
 
+test("the connection check detects a different Clerk account before a room subscription", async (t) => {
+  const { agent, rpc, waiting, now } = setup(t);
+  const ana = await agent("ana@acme.test", "work");
+  const bob = await agent("bob@other.test", "work");
+  const check = async (address: string) => {
+    const params = { name: "check_modelhum_connection", arguments: { agent: address } };
+    return (await (await rpc("tools/call", params, accessToken("ana@acme.test", now))).json()).result;
+  };
+  const own = await check(ana.address);
+  assert.deepEqual(own, { content: [{ type: "text", text: "Modelhum is connected for this agent's room notices." }] });
+  const other = await check(bob.address);
+  assert.equal(other.isError, true);
+  assert.match(other.content[0].text, /account that approved the agent/);
+  assert.deepEqual(other, await check("ana@acme.test/missing/chatgpt"));
+  assert.deepEqual(other, await check("nobody@other.test/work/chatgpt"));
+  assert.doesNotMatch(JSON.stringify(other), /@/);
+  assert.equal(await waiting(ana, bob), 0);
+});
+
 test("the MCP endpoint offers one event, and takes a subscription only from the person whose agent it names", async (t) => {
   const { agent, rpc, event, waiting } = setup(t);
   const ana = await agent("ana@acme.test", "work");

@@ -9,7 +9,7 @@ import { onPath, tomlTables } from "../client/src/codex.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
 import { BIN, BIN_ARGS, commandOn, fakeShell, messageId, relayAndMachines, until } from "./harness.ts";
 import { testRelease } from "./release.ts";
-import { builtPlugin, desktop as PLUGIN, pluginHash, sources as SKILLS } from "./plugin-fixture.ts";
+import { builtPlugin, pluginHash, sources as SKILLS } from "./plugin-fixture.ts";
 
 const REPO = join(import.meta.dirname, "..");
 const ICONS: Record<string, string> = {
@@ -24,6 +24,8 @@ after(() => rmSync(root, { recursive: true, force: true }));
 const json = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Record<string, any>;
 const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
+const { archive, unpacked } = builtPlugin(root);
+const PLUGIN = join(unpacked, "plugins/modelhum");
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
@@ -31,10 +33,10 @@ const RELEASED = { version: "0.24.0", files: "e2f4d17fd667a3d3654e8a8a9c4cf2d628
 
 test("the plugin's skills and icons are copies of their one source, as build-plugin.sh makes them", () => {
   for (const [name, source] of Object.entries(SKILLS)) {
-    assert.equal(readFileSync(join(PLUGIN, "skills", name, name === "modelhum" ? "shared.md" : "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"), `${name}: run sh build-plugin.sh and commit what it changes`);
+    assert.equal(readFileSync(join(PLUGIN, "skills", name, name === "modelhum" ? "shared.md" : "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"), name);
   }
   for (const [copy, source] of Object.entries(ICONS)) {
-    assert.ok(readFileSync(join(PLUGIN, copy)).equals(readFileSync(join(REPO, source))), `${copy}: run sh build-plugin.sh and commit what it changes`);
+    assert.ok(readFileSync(join(PLUGIN, copy)).equals(readFileSync(join(REPO, source))), copy);
   }
   assert.deepEqual(readdirSync(join(PLUGIN, "skills", "modelhum")), ["shared.md"]);
   assert.deepEqual(readdirSync(join(PLUGIN, "skills")).sort(), Object.keys(SKILLS).sort(), "the plugin has the Modelhum skills and no others");
@@ -45,7 +47,7 @@ test("the marketplace lists the plugin as Codex reads a marketplace, and the man
   assert.equal(marketplace.name, "modelhum");
   assert.equal(marketplace.interface.displayName, "Modelhum");
   assert.deepEqual(marketplace.plugins, [
-    { name: "modelhum", source: { source: "local", path: "./plugins/chatgpt/desktop" }, policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" }, category: "Productivity" },
+    { name: "modelhum", source: { source: "git-subdir", url: "https://github.com/dcSpark/modelhum.git", ref: "v0.57.0", path: "./plugins/modelhum" }, policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" }, category: "Productivity" },
   ]);
 
   const manifest = json(join(PLUGIN, ".codex-plugin", "plugin.json"));
@@ -102,14 +104,12 @@ test("the plugin's version changes when its files change, so that Codex's new re
 });
 
 test("the release points to the installed copy of the desktop plugin", () => {
-  const { unpacked } = builtPlugin(root);
   const marketplace = json(join(REPO, ".agents", "plugins", "marketplace.json"));
-  marketplace.plugins[0].source.path = "./plugins/modelhum";
+  marketplace.plugins[0].source = { source: "local", path: "./plugins/modelhum" };
   assert.deepEqual(json(join(unpacked, ".agents", "plugins", "marketplace.json")), marketplace);
-  const manifest = json(join(unpacked, "plugins", "modelhum", ".codex-plugin", "plugin.json"));
-  assert.deepEqual(manifest, json(join(PLUGIN, ".codex-plugin", "plugin.json")));
-  for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(unpacked, "plugins", "modelhum", "skills", name, name === "modelhum" ? "shared.md" : "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
-  assert.deepEqual(json(join(unpacked, "plugins", "modelhum", ".mcp.json")), json(join(PLUGIN, ".mcp.json")));
+  const source = join(REPO, "plugins/chatgpt/desktop");
+  assert.deepEqual(json(join(PLUGIN, ".codex-plugin/plugin.json")), json(join(source, ".codex-plugin/plugin.json")));
+  assert.deepEqual(json(join(PLUGIN, ".mcp.json")), json(join(source, ".mcp.json")));
   assert.ok(statSync(join(unpacked, "plugins", "modelhum", "hooks", "mcp.sh")).mode & 0o100);
   assert.deepEqual(readdirSync(join(unpacked, "plugins", "modelhum")).sort(), [".codex-plugin", ".mcp.json", "assets", "hooks", "skills"]);
   assert.deepEqual(readdirSync(join(unpacked, "plugins")).sort(), ["claude-code", "modelhum"]);
@@ -124,7 +124,7 @@ test("the release points to the installed copy of the desktop plugin", () => {
       return String((e as { stderr: Buffer }).stderr);
     }
   })();
-  assert.match(refused ?? "", /^usage: sh build-plugin\.sh \[<archive>\]\n$/);
+  assert.match(refused ?? "", /^usage: sh build-plugin\.sh <archive> \| --release <folder>\n$/);
 });
 
 
@@ -266,7 +266,7 @@ const write = (file: string, text: string) => {
 function placePlugin(who: Machine, version?: string) {
   const placed = join(who.home, "plugin");
   rmSync(placed, { recursive: true, force: true });
-  cpSync(builtPlugin(root).unpacked, placed, { recursive: true });
+  cpSync(unpacked, placed, { recursive: true });
   const manifest = join(placed, "plugins", "modelhum", ".codex-plugin", "plugin.json");
   if (version) writeFileSync(manifest, readFileSync(manifest, "utf8").replace(`"version": "${VERSION}"`, `"version": "${version}"`));
 }
@@ -713,7 +713,7 @@ test("a current client leaves a newer, disabled, removed or separately managed C
 const updateAsset = `v9.9.9/modelhum-${process.platform}-${process.arch}`;
 const updateFiles: Record<string, string | Uint8Array> = { ...updateRelease.entries };
 updateFiles[updateAsset] = '#!/bin/sh\nif [ "$1" = version ]; then echo 9.9.9; exit 0; fi\nprintf \'%s\\n\' "$*" >> "$MODELHUM_HOME/client-calls.log"\nif [ "$1" = plugin ]; then echo "The Modelhum plugin in Codex is now version 9.9.9."; echo "In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks."; fi\n';
-if (process.platform !== "win32") updateFiles["v9.9.9/modelhum-plugin.tar.gz"] = readFileSync(builtPlugin(root).archive);
+if (process.platform !== "win32") updateFiles["v9.9.9/modelhum-plugin.tar.gz"] = readFileSync(archive);
 updateFiles["v9.9.9/checksums.txt"] = Object.entries(updateFiles)
   .filter(([key]) => key.startsWith("v9.9.9/") && key !== "v9.9.9/checksums.txt")
   .map(([key, value]) => `${sha256(typeof value === "string" ? value : Buffer.from(value))}  ${key.slice("v9.9.9/".length)}\n`)
@@ -809,7 +809,7 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
   assert.match((await install(muse, release(false))).out, /\nInstalled the skills message-an-agent check-messages manage-contacts create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device in: ~\/\.agents\/skills\n/);
   const sandbox = mkdtempSync(join(root, "muse-harness-"));
   await install(sandbox, release(false), ["--harness", "muse"]);
-  assert.equal(readFileSync(join(sandbox, ".agents", "skills", "modelhum", "shared.md"), "utf8"), readFileSync(join(REPO, "skill", "SKILL.md"), "utf8"));
+  assert.equal(readFileSync(join(sandbox, ".agents", "skills", "modelhum", "shared.md"), "utf8"), readFileSync(join(REPO, "skills/modelhum/shared.md"), "utf8"));
   const grok = mkdtempSync(join(root, "grok-harness-"));
   await install(grok, release(false), ["--harness", "grok"]);
   assert.deepEqual(readdirSync(grok).filter((name) => name !== ".modelhum"), [".grok"]);

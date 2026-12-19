@@ -13,14 +13,14 @@ The workspace alone also occurs in ChatGPT Work. The local Grok CLI uses `--harn
 
 ## Shared skills
 
-Grok Bot, ChatGPT and Claude Code use [one builder](../plugins/skills.ts) for the eight commands in [skill](../skill). The builder adds an introduction, a link to the platform guide and the plugin name
+Grok Bot, ChatGPT and Claude Code use [one builder](../plugins/skills.ts) for the eight commands in [skills](../skills/). The builder adds an introduction, a link to the platform guide and the plugin name
 for qualified commands. Each skill carries its own copy of the guide and script because the Bot can receive one skill at a time.
 
-Edit the command files in `skill/`. Edit the Grok Bot introduction, guide and launcher in
+Edit the command files in `skills/`. Edit the Grok Bot introduction, guide and launcher in
 [`entry.md`](../plugins/grok-bot/entry.md), [`references/grok-bot.md`](../plugins/grok-bot/references/grok-bot.md)
 and [`scripts/modelhum.sh`](../plugins/grok-bot/scripts/modelhum.sh).
-Run `sh build-plugin.sh` and commit the generated files. The marketplace reads `plugins/grok-bot/skills/` from Git.
-The release builds the ZIP from the same sources. Tests compare the production ZIP with the marketplace files.
+Build the ZIP with `sh client/build-web-plugin.sh --grok-bot --release <folder> <version>`.
+The tests compare the packaged commands, guide and launcher with their sources.
 
 The website installer checks the ZIP checksum and all eight skills before it changes the installation.
 It stages the files under `grok-bot/skills/` in the client folder and saves the routine script in `bin/grok-bot.sh`.
@@ -108,8 +108,8 @@ Before submission, test with a disposable account in Grok Bot. Use a private cha
 7. Remove the sender's webhook with `off`. Check the next scheduled run. Pause the routine and check the inbox on request.
 
 Use the [Grok marketplace form](https://grok.com/marketplace/submit-a-plugin). Select **Grok Bot**.
-Use the public source of the reviewed release. The plugin root is `plugins/grok-bot/`.
-If the form needs a repository with `plugin.json` at the top level, use the extracted production ZIP as the repository contents.
+Use the extracted production ZIP as the public repository for review. Check that `plugin.json` is at its root.
+The source folder `plugins/grok-bot/` contains only the files specific to Grok Bot.
 Use the [Modelhum icon](../app/src-tauri/icons/icon.png) and [website](https://modelhum.com/).
 
 **Description**

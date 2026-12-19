@@ -12,8 +12,12 @@ import { FLAVOR_NAMES, flavorNamed, SKILLS, skillFolder, skillReleaseFile } from
 const ROOT = join(import.meta.dirname, "..");
 
 test("the client and plugins include every skill source", () => {
-  const sources = readdirSync(join(ROOT, "skill")).filter((file) => file.endsWith("SKILL.md"));
-  assert.deepEqual(SKILLS.map(({ file }) => file).sort(), sources.sort());
+  const sources = readdirSync(join(ROOT, "skills"), { recursive: true, withFileTypes: true })
+    .filter((file) => file.isFile() && file.name.endsWith(".md"))
+    .map((file) => relative(ROOT, join(file.parentPath, file.name)));
+  assert.deepEqual(SKILLS.map(({ name, installed }) => join("skills", name, installed)).sort(), sources.sort());
+  const copies = readdirSync(join(ROOT, "plugins"), { recursive: true, withFileTypes: true }).filter((file) => file.name === "skills");
+  assert.deepEqual(copies, [], "build plugin skills from the root skills directory");
 });
 
 test("production's names are the ones that installed clients, services and plugins already have", () => {

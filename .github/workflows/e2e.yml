@@ -107,8 +107,8 @@ jobs:
           release="$RUNNER_TEMP/release/v$VERSION"
           mkdir -p "$release"
           MODELHUM_VERSION="$VERSION" sh build-client.sh "linux-$arch" "$release/modelhum-linux-$arch"
-          sh build-plugin.sh "$release/modelhum-plugin.tar.gz"
-          cp skill/*.md install.sh "$release/"
+          sh build-plugin.sh --release "$release"
+          cp install.sh "$release/"
           (cd "$release" && sha256sum modelhum-* *.md install.sh > checksums.txt)
           echo "TAG=v$VERSION" >> "$GITHUB_ENV"
           echo "RELEASE=$release" >> "$GITHUB_ENV"

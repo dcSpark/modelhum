@@ -5,8 +5,7 @@ import { join } from "node:path";
 import { SKILLS } from "../client/src/flavor.ts";
 
 const repo = join(import.meta.dirname, "..");
-export const desktop = join(repo, "plugins/chatgpt/desktop");
-export const sources = Object.fromEntries(SKILLS.map(({ name, file }) => [name, "skill/" + file]));
+export const sources = Object.fromEntries(SKILLS.map(({ name, installed }) => [name, `skills/${name}/${installed}`]));
 
 export function files(folder: string, under = ""): string[] {
   return readdirSync(join(folder, under), { withFileTypes: true })
@@ -23,7 +22,7 @@ export function pluginHash(folder: string): string {
 export function builtPlugin(root: string) {
   const folder = mkdtempSync(join(root, "built-"));
   const archive = join(folder, "modelhum-plugin.tar.gz");
-  execFileSync("sh", [join(repo, "build-plugin.sh"), archive], { stdio: "pipe" });
+  execFileSync(process.execPath, [join(repo, "plugins/desktop.ts"), archive], { stdio: "pipe" });
   const unpacked = join(folder, "unpacked");
   mkdirSync(unpacked);
   execFileSync("tar", ["-xzf", archive, "-C", unpacked]);

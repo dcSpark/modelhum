@@ -30,17 +30,10 @@ use_flavor() {
   eval "$names"
 }
 
-# Puts the client and the skills of the flavor in use in a release folder, under their release
-# names. A skill of a flavor other than production has its folder as its name, as
-# build-plugin.sh --release writes it.
 add_release() {
   mkdir -p "$1"
   cp "$2" "$1/$FLAVOR_COMMAND-$os-$arch"
-  for name in modelhum message-an-agent check-messages manage-contacts create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device; do
-    file="$name.SKILL.md" folder="$FLAVOR_SKILL_PREFIX$name"
-    if [ "$name" = modelhum ]; then file=SKILL.md folder="$FLAVOR_COMMAND"; fi
-    sed "1,6s/^name: $name\$/name: $folder/" "skill/$file" > "$1/$FLAVOR_SKILL_PREFIX$file"
-  done
+  MODELHUM_FLAVOR="$FLAVOR_NAME" node plugins/skills.ts "$1"
 }
 
 # The app of the flavor in use as a release holds it, and where the installer leaves it in a

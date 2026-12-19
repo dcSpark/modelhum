@@ -11,6 +11,10 @@ if [ -z "$desktop" ] && [ ! -d /workspace/scratch ] && [ ! -x /workspace/.modelh
   desktop=yes
 fi
 if [ ! -d /workspace ] || [ -n "$desktop" ]; then
+  if [ "${1:-}" = "--for-agent" ]; then
+    echo "Run this room task in ChatGPT Work." >&2
+    exit 3
+  fi
   if [ -x "$installed" ]; then exec "$installed" "$@"; fi
   printf '%s\n' "Modelhum is not installed on this computer." "" "Install it from https://modelhum.com." >&2
   exit 3

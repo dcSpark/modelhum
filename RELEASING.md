@@ -19,15 +19,20 @@ The marketplace requires a separate submission after the in-app tests. Give the 
 
 ## Update the plugins
 
-Edit the eight commands in [skill](skill/). The client and the [plugin builder](plugins/skills.ts) use the same [command list](client/src/flavor.ts).
+Edit the eight commands in [skills](skills/) and the shared instructions in [skills/modelhum/shared.md](skills/modelhum/shared.md). The client and the [plugin builder](plugins/skills.ts) use the same [command list](client/src/flavor.ts).
 Keep setup and notice instructions in the folder for each platform.
 
 - [ChatGPT desktop](plugins/chatgpt/desktop/) and [Claude Code](plugins/claude-code/) use local hooks.
 - [ChatGPT store](plugins/chatgpt/store/) and [Grok Bot](plugins/grok-bot/) include a guide and a launcher with each command.
 
-Run `sh build-plugin.sh` after you change a command, a guide or a launcher.
-Commit the generated files with the source files. The marketplaces read these files from Git.
-The ChatGPT ZIP build reads the sources directly.
+Run `sh build-plugin.sh --release dist` for the desktop plugins and standalone skills.
+The desktop and ZIP builds read `skills/` directly. Keep generated files out of the source tree.
+For a local marketplace, extract `dist/modelhum-plugin.tar.gz` and add the extracted folder.
+
+The [desktop](.agents/plugins/marketplace.json) and [Claude Code](.claude-plugin/marketplace.json) Git catalogs use the complete desktop plugins from `v0.57.0`.
+The installed files for those plugins are unchanged. When they change, publish the extracted production archive as a Git snapshot.
+Update both Git catalogs to that snapshot. Verify their plugin folders against the archive.
+The installers always use the two local plugins in the archive for their own release.
 
 Keep the desktop plugin at `plugins/modelhum` in release archives. Existing installers use this path.
 Keep the store files outside the desktop folder. A change to a file in that folder can require a new approval for hooks.

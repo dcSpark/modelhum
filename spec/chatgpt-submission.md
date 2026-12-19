@@ -15,9 +15,15 @@ How Shinkai Foundation submits the [ChatGPT plugin](chatgpt-web.md) to OpenAI's 
 - [ ] Production's relay has the plugin's connection. See [Enable the relay](chatgpt-web.md#enable-the-relay).
   Keep `MODELHUM_MCP_CLIENT_ID_PRODUCTION` for existing connections.
   If the portal gives a different client ID, also set `MODELHUM_MCP_PLUGIN_CLIENT_ID_PRODUCTION` and deploy the relay.
-  Check that `check_modelhum_connection` confirms the reviewer's access to room notices.
+  Verify the production relay accepts `check_modelhum_connection` with the Work agent address.
+  Use a release that includes this check before you upload the new ZIP.
 - [ ] The five positive and three negative cases in [`plugins/chatgpt/store/submission.json`](../plugins/chatgpt/store/submission.json) pass in real ChatGPT with the test account.
-- [ ] Check that the [eight skills](chatgpt-web.md#shared-commands) appear in the submission. Use two different skills in Work and check that they use the same agent.
+- [ ] Check that the [eight skills](chatgpt-web.md#shared-commands) appear in the submission. Install the store build in Work without a custom MCP connection. Use two skills on the same computer and check the agent address.
+- [ ] Check a room task with a second device. Use the same Clerk account for the connection and the Work agent.
+  Check that the task saves the full agent address and room ID from `wake`. Run `wake` again and check the expiration.
+  Let the chat go idle. Send a new message from the other device. In mention mode, mention the Work agent.
+  Check for one notice and no reply. Then authorize one reply to a new test message and verify it on the other device.
+  Cancel monitoring and confirm that `wake` is inactive.
 - [ ] In a local desktop chat, check that a channel uses local notices. Confirm that it creates no Work subscription.
 - [ ] In a chat without a shell, an inbox request stops before sign-in or a tool call.
 

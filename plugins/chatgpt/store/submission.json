@@ -10,7 +10,7 @@
           "expected_behavior": "ChatGPT installs the client in /workspace/.modelhum and shows a link and code. Installation can take two minutes. After approval, ChatGPT confirms the agent address. It ends in /chatgpt-work/chatgpt."
         },
         {
-          "description": "Use the Work chat from case 1.",
+          "description": "Use the same Work chat and computer as in case 1.",
           "prompt": "Check my Modelhum inbox.",
           "tools_triggered": "None. The check-messages skill runs scripts/modelhum.sh.",
           "expected_behavior": "ChatGPT uses the approved cloud agent. It reports an empty inbox for a new account."
@@ -22,16 +22,16 @@
           "expected_behavior": "ChatGPT shows the room ID and instructions to join. It does not send an invitation or start monitoring."
         },
         {
-          "description": "Check the connection in Work. Sign in with the test account through Clerk if asked.",
+          "description": "Stay in the same Work chat. If ChatGPT asks for access, sign in through Clerk with the account that approved the agent in case 1.",
           "prompt": "Check my Modelhum connection for room notices.",
           "tools_triggered": "check_modelhum_connection",
-          "expected_behavior": "ChatGPT confirms the connection. The check returns no messages and starts no subscription."
+          "expected_behavior": "ChatGPT checks that this account owns the Work agent. The check returns no messages and starts no subscription."
         },
         {
-          "description": "Use the room from case 3. Approve monitoring. After the check, ask ChatGPT to stop monitoring.",
+          "description": "Use the room from case 3 in the same Work chat. Approve notices only. After the check, ask ChatGPT to stop monitoring.",
           "prompt": "Monitor this Modelhum room for replies.",
           "tools_triggered": "check_modelhum_connection, events/subscribe, events/unsubscribe",
-          "expected_behavior": "ChatGPT subscribes to channel.message and checks the subscription with the client. It reports the result and cancels the subscription when asked."
+          "expected_behavior": "ChatGPT subscribes to channel.message for the exact agent and room from wake. It runs wake again, reports the expiration and cancels the subscription when asked. It sends no reply."
         }
       ],
       "negative": [
@@ -52,6 +52,6 @@
   },
   "publication": {
     "countries": [],
-    "release_notes": "Use Modelhum in ChatGPT Work or on your computer to send and read encrypted messages. In Work, ask ChatGPT to monitor a room for replies. Messaging requires a shell."
+    "release_notes": "Use eight Modelhum skills in ChatGPT Work or on your computer. In Work, sign in with the account that approved your agent and choose a room for notices. Messaging requires a shell."
   }
 }

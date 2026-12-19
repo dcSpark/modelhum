@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { tomlTables } from "../client/src/codex.ts";
-import { COMMAND_SKILLS, flavorNamed } from "../client/src/flavor.ts";
-import { desktop, files } from "./plugin-fixture.ts";
+import { COMMAND_SKILLS, flavorNamed, SKILLS } from "../client/src/flavor.ts";
+import { files, sources } from "./plugin-fixture.ts";
 
 const REPO = join(import.meta.dirname, "..");
 const onWindows = process.platform === "win32" && "these tests run sh scripts";
@@ -39,25 +39,22 @@ function release(flavor: Flavor): { folder: string; unpacked: string } {
   return { folder, unpacked };
 }
 
-test("production's release is the committed plugin, and the skills of skill/ under their own names", { skip: onWindows }, () => {
+test("the production archive and standalone files use the same skills", { skip: onWindows }, () => {
   const { folder, unpacked } = release("production");
   assert.deepEqual(readdirSync(folder).sort(), ["SKILL.md", "check-messages.SKILL.md", "connect-to-channel.SKILL.md", "create-channel-here.SKILL.md", "create-full-trust-channel-here.SKILL.md", "disconnect-from-channel-here.SKILL.md", "manage-contacts.SKILL.md", "message-an-agent.SKILL.md", "modelhum-plugin.tar.gz", "start-session-on-device.SKILL.md"]);
-  for (const name of readdirSync(folder).filter((file) => file.endsWith(".md"))) assert.ok(readFileSync(join(folder, name)).equals(readFileSync(join(REPO, "skill", name))), name);
-
-  const committed = [".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json"];
-  const plugins = [[desktop, "plugins/modelhum"], [join(REPO, "plugins/claude-code"), "plugins/claude-code"]] as const;
-  for (const [source, installed] of plugins) {
-    for (const file of files(source)) {
-      committed.push(installed + "/" + file);
-      assert.deepEqual(readFileSync(join(unpacked, installed, file)), readFileSync(join(source, file)), file);
+  for (const { name, file } of SKILLS) {
+    const path = sources[name]!;
+    const original = readFileSync(join(REPO, path));
+    assert.deepEqual(readFileSync(join(folder, file)), original, file);
+    for (const plugin of ["modelhum", "claude-code"]) {
+      assert.deepEqual(readFileSync(join(unpacked, "plugins", plugin, path)), original, path);
     }
   }
-  assert.deepEqual(files(unpacked), committed.sort());
 });
 
 test("each skill of both flavors says to use Modelhum Dev only when the person says dev", { skip: onWindows }, () => {
   const { folder, unpacked } = release("dev");
-  for (const file of [...readdirSync(join(REPO, "skill")).map((name) => join(REPO, "skill", name)), ...readdirSync(folder).filter((name) => name.endsWith(".md")).map((name) => join(folder, name))]) {
+  for (const file of [...Object.values(sources).map((path) => join(REPO, path)), ...readdirSync(folder).filter((name) => name.endsWith(".md")).map((name) => join(folder, name))]) {
     assert.ok(readFileSync(file, "utf8").includes(`\n\n${RULE}\n\n`), file);
   }
   for (const program of ["modelhum", "claude-code"]) {
@@ -98,7 +95,7 @@ test("dev's plugin has production's layout, a name of its own everywhere else, a
   const claudeMarket = json(join(unpacked, ".claude-plugin", "marketplace.json"));
   assert.deepEqual([claudeMarket.name, claudeMarket.plugins.map((p: Json) => [p.name, p.displayName, p.source, p.homepage])], ["modelhum-dev", [["modelhum-dev", "Modelhum Dev", "./plugins/claude-code", "https://github.com/dcSpark/modelhum"]]]);
   const codex = json(join(unpacked, "plugins", "modelhum", ".codex-plugin", "plugin.json"));
-  assert.deepEqual([codex.name, codex.interface.displayName, codex.version], ["modelhum-dev", "Modelhum Dev", json(join(desktop, ".codex-plugin", "plugin.json")).version]);
+  assert.deepEqual([codex.name, codex.interface.displayName, codex.version], ["modelhum-dev", "Modelhum Dev", json(join(REPO, "plugins/chatgpt/desktop/.codex-plugin/plugin.json")).version]);
   assert.deepEqual(Object.keys(json(join(unpacked, "plugins", "modelhum", ".mcp.json")).mcpServers), ["modelhum-dev"]);
   const claude = json(join(unpacked, "plugins", "claude-code", ".claude-plugin", "plugin.json"));
   assert.deepEqual([claude.name, claude.displayName, Object.keys(claude.mcpServers), claude.version], ["modelhum-dev", "Modelhum Dev", ["modelhum-dev"], json(join(REPO, "plugins", "claude-code", ".claude-plugin", "plugin.json")).version]);
@@ -139,14 +136,14 @@ test("dev's plugin has production's layout, a name of its own everywhere else, a
   for (const file of files(packed)) assert.ok(readFileSync(join(packed, file)).equals(readFileSync(join(unpacked, file))), file);
 });
 
-test("build-plugin.sh refreshes plugins/ only as production's, and refuses a flavor that flavors.json does not have", { skip: onWindows }, () => {
+test("the builder requires a destination and a known flavor", { skip: onWindows }, () => {
   const before = files(join(REPO, "plugins")).map((file) => readFileSync(join(REPO, "plugins", file)).toString("base64"));
   const build = (flavor: string, args: string[] = []) => spawnSync("sh", [join(REPO, "build-plugin.sh"), ...args], { env: { ...process.env, MODELHUM_FLAVOR: flavor }, encoding: "utf8" });
-  const refused = build("dev");
-  assert.deepEqual(
-    [refused.status, refused.stdout, refused.stderr],
-    [1, "", "build-plugin.sh: plugins/ keeps the plugin of production, and MODELHUM_FLAVOR is dev.\nNothing changed.\n\nTo build the plugin of dev, run:\n  MODELHUM_FLAVOR=dev sh build-plugin.sh --release <folder>\n"],
-  );
+  for (const flavor of ["dev", "production"]) {
+    const refused = build(flavor);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /--release <folder>/);
+  }
   const unknown = build("nightly", [join(root, "nightly.tar.gz")]);
   assert.equal(unknown.status, 1);
   assert.match(unknown.stderr, /MODELHUM_FLAVOR is nightly, and Modelhum has only the flavors production and dev\.\n/);
