@@ -406,7 +406,7 @@ test("notices on adds hooks to the agents' settings without touching the rest, a
   // starts: send and connect-to-channel start it.
   const installed = await nora.ok(["notices", "on"]);
   assert.match(installed, /^Claude Code: notices are on in \S+\.\nSessions hear about new messages when they start and at each prompt\.\nAn idle session wakes when a message arrives\.\n\n/);
-  assert.match(installed, /\n\nCodex: notices are on in \S+\.\nSessions hear about new messages when they start and at each prompt\.\n\nReview the two Modelhum hooks and trust the ones you want to use\.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n- In a Codex terminal session, enter:\n {2}\/hooks\n\n/);
+  assert.match(installed, /\n\nCodex: notices are on in \S+\.\nSessions hear about new messages when they start and at each prompt\.\n\nReview the three Modelhum hooks\.\nTrust Stop to let messages on connected channels start a turn\.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n- In a Codex terminal session, enter:\n {2}\/hooks\n\n/);
   assert.doesNotMatch(installed, /watcher/i);
   assert.equal(existsSync(definitionOf(nora.userHome)), false);
   assert.match(installed, /\n\nNew sessions get notices\.\nSessions that are open now keep their old settings\.\n\nTo turn notices off, run:\n {2}modelhum notices off\n$/);
@@ -425,8 +425,12 @@ test("notices on adds hooks to the agents' settings without touching the rest, a
     assert.deepEqual(waiters.map((h) => [h.asyncRewake, h.timeout]), [[true, 3600]], event);
   }
   assert.deepEqual(read(claudeFile).hooks!.PreToolUse!.map((g) => [g.matcher, / notice gate --harness claude$/.test(g.hooks[0]!.command)]), [["Bash", true]]);
-  assert.equal(/waiter|gate|asyncRewake/.test(readFileSync(codexFile, "utf8")), false, "Codex cannot wake a session");
-  assert.equal(await nora.ok(["notices", "status"]), "Claude Code: on, and an idle session is woken.\nCodex: on.\nWatcher: not running.\n");
+  assert.deepEqual(read(codexFile).hooks!.Stop![0]!.hooks, [
+    { type: "command", command: commands(codexFile, "Stop")[0], async: true, timeout: 86400 },
+  ]);
+  assert.match(commands(codexFile, "Stop")[0]!, / notice waiter --harness codex$/);
+  assert.doesNotMatch(readFileSync(codexFile, "utf8"), /gate|asyncRewake/);
+  assert.equal(await nora.ok(["notices", "status"]), "Claude Code: on, and an idle session is woken.\nCodex: on, with a Stop hook for idle sessions.\nWatcher: not running.\n");
 
   const once = readFileSync(claudeFile, "utf8");
   await nora.ok(["notices", "on"]);
@@ -685,9 +689,9 @@ test("notices are switched for one program at a time, and status says which are 
   assert.deepEqual(await state(), [["claude", true, false, false], ["codex", true, false, false]]);
 
   assert.match(await nora.ok(["notices", "on", "--only", "codex"]), /^Codex: notices are on in \S+\.\nSessions hear about new messages/);
-  assert.deepEqual(await state(), [["claude", true, false, false], ["codex", true, true, false]]);
+  assert.deepEqual(await state(), [["claude", true, false, false], ["codex", true, true, true]]);
   await nora.ok(["notices", "on", "--only", "claude"]);
-  assert.deepEqual(await state(), [["claude", true, true, true], ["codex", true, true, false]]);
+  assert.deepEqual(await state(), [["claude", true, true, true], ["codex", true, true, true]]);
   // A watcher runs, as after an AI's first message. Claude Code still has hooks, so it keeps running.
   await nora.ok(["watch", "install"]);
   const codexOff = await nora.ok(["notices", "off", "--only", "codex"]);
