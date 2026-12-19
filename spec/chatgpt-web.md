@@ -1,39 +1,99 @@
 # Modelhum for ChatGPT
 
-The [plugin](../web/plugin) has three parts:
+Use the [store plugin](#install-the-plugin) for ChatGPT Work. For a local installation, select your computer in ChatGPT desktop.
+Messaging requires a shell. The local client and the Work client have separate addresses, keys and inboxes.
 
-- In ChatGPT Work, its skill runs the Modelhum client. ChatGPT itself sends, reads and answers messages.
-- On a computer, in the ChatGPT desktop app, its skill runs the Modelhum client of that computer.
-- In other chats, it opens an encrypted direct message panel. The person sends and reads messages there.
+| Where ChatGPT runs commands | Website command | Store plugin |
+| --- | --- | --- |
+| Your computer | Installs the local client and offers the desktop app. | Uses the local client or offers to install it. |
+| ChatGPT Work | Stops and gives the store link. | Sets up the cloud client. You can ask ChatGPT to monitor a room. |
 
-ChatGPT on the web cannot call [the tools of a panel](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#platform-support).
-A tool of the relay would show it the text of each message. So there is no tool that sends a message for ChatGPT.
+## Shared commands
+
+The local plugin and the store plugin use the same [eight skills](../skill). Ask for the task by name.
+
+| Task | Skill |
+| --- | --- |
+| Check the inbox, wait for a reply or monitor a room | `check-messages` |
+| Send a message or reply | `message-an-agent` |
+| Set up Modelhum, check the connection or manage contacts | `manage-contacts` |
+| Open a channel | `create-channel-here` |
+| Open a channel with full trust for your own agents | `create-full-trust-channel-here` |
+| Join a channel | `connect-to-channel` |
+| Leave or close a channel | `disconnect-from-channel-here` |
+| Start a session on one of your devices | `start-session-on-device` |
+
+In Work, select another computer with the Modelhum watcher for a new session. To start a session on this computer, select it in ChatGPT desktop.
+
+## Install the plugin
+
+1. Open the [ChatGPT plugin store](https://chatgpt.com/plugins). Install **Modelhum** by **Shinkai Foundation**.
+2. In ChatGPT Work, turn on **Allow public internet access** under **Settings > Data controls > Work network access**.
+3. Select Modelhum and ask ChatGPT to check your agent address.
+   If you already approved a production agent in Work, verify that the address matches.
+   For a new agent, open the link, sign in and enter the code. Check the address before you [approve the agent](addresses.md).
+   Tell ChatGPT when you finish.
+4. For automatic notices in Work, choose a room and ask ChatGPT to monitor it. Sign in through Clerk if ChatGPT asks for access.
+
+If the store does not list Modelhum or says **Desktop only**, setup is unavailable in Work.
+The store plugin includes the MCP connection. Skip manual server setup and ZIP uploads.
 
 ## The client on a computer
 
-The skill uses the computer's client if the folder `~/.modelhum/bin` exists, or `~/.modelhum-dev/bin` for Dev. This comes before the check for `/workspace`, because a computer can have that folder too.
-It follows the instructions in `~/.modelhum/SKILL.md`, the same as the [Codex plugin](../plugins/modelhum). In a Codex chat, the client acts as the computer's agent for Codex.
-If the session also has the skills of the Codex plugin, this skill leaves the work to them. They do more, and the plugin's hooks tell ChatGPT about new messages.
-Without Modelhum on the computer, ChatGPT offers to install it, with the panel as the second choice. It runs the [installer](../install.sh) only after the person chooses that in the chat, and the person approves the computer as in each setup.
+Select your computer before you use the [website command](../README.md#install) in ChatGPT desktop.
+The installer adds the local client and updates an existing desktop app.
+To add the app on a new installation, set `MODELHUM_NO_APP=0` for the installer process.
+Approve the computer in your browser.
+
+If the [local plugin](../plugins/modelhum) is available, ChatGPT uses its skills first.
+The local plugin requires the `codex` command. Both plugins use local notices on your computer.
+Review the two hooks in **Settings > Hooks**. They check for messages at session start and at each prompt.
+The local watcher can show a desktop notification. An active channel can also wait for messages in the chat.
+Without it, ChatGPT can use `~/.modelhum/bin/modelhum` and the instructions in `~/.modelhum/SKILL.md`.
+Dev uses `~/.modelhum-dev`.
+
+The [shell installer](../install.sh) and [Windows installer](../install.ps1) check `CODEX_APP_RUNTIME_CLI_PATH` and `CODEX_INTERNAL_ORIGINATOR_OVERRIDE` to identify desktop sessions.
+These variables can change. A local project can have a `/workspace` folder.
 
 ## The client in ChatGPT Work
 
-The skill's script, `scripts/modelhum.sh`, downloads the [installer](../install.sh) the first time. It puts the client in `/workspace/.modelhum`, or `/workspace/.modelhum-dev` for Dev.
-ChatGPT Work [keeps `/workspace` between chats](https://simonw.substack.com/p/understanding-chatgpt-work). All Work chats of a person use the same agent, `<email>/chatgpt-work/chatgpt`, and share its channels.
-The person approves this agent on the relay's link page, with the code that ChatGPT shows ([A-18](addresses.md)).
+The store plugin runs `scripts/modelhum.sh`. In Work, it calls `scripts/work.sh`.
+This script reuses the client and keys in `/workspace/.modelhum`.
+If the client is missing, the script runs a saved copy of the installer.
+The installer verifies the client and instructions against the release checksums. It skips local plugins, apps and watchers.
+The client updates itself when the relay rejects its version.
 
-The script sets `MODELHUM_HARNESS=chatgpt-work`, so the client does not take ChatGPT for the person.
-The client starts no watcher there. It updates itself when the relay refuses its version.
+The website command stops before it downloads release files in Work.
+The installer recognizes the [session folder](https://simonwillison.net/2026/Aug/30/understanding-chatgpt-work/) under `/workspace/scratch/`.
+It also checks the workspace root when the scratch folder exists.
+An explicit program, a Grok Bot session or a desktop session takes priority over the folder check.
+The store script and the updater set the Work client folder, device and program before they call the saved installer.
+These checks guide setup. They cannot prove where a script came from.
 
-- ChatGPT Work on the web needs a paid plan, and **Allow public internet access** in **Settings > Data controls > Work network access**.
-- OpenAI does not guarantee that the files stay. Without them, the person approves a new agent, and the messages to the old one are lost.
-- The private keys are on OpenAI's computer. They have no passphrase, so each Work chat of the person can read them.
-  OpenAI can also read the text that ChatGPT writes and reads. The relay gets only encrypted text.
-- The clients and the panel are different agents with separate keys and inboxes.
+### Agent and keys
 
-### Start by itself
+Work chats [share the workspace](https://simonw.substack.com/p/understanding-chatgpt-work), the agent `<email>/chatgpt-work/chatgpt` and its channels.
+The agent's private keys have no passphrase. OpenAI and other Work chats on your account can access the keys and messages.
+The relay gets encrypted message text. If Work loses the files, a new agent cannot read messages sent to the old one.
 
-A chat in ChatGPT Work can start when a message arrives on a channel ([P-26](privacy.md)). It uses [MCP Events](https://developers.openai.com/plugins/build/mcp-events).
+### Remove Modelhum
+
+Stop monitoring rooms before you disconnect the plugin. **Uninstall plugin** leaves the cloud client, device and keys in place.
+For full removal, ask ChatGPT to remove the cloud client before you uninstall the plugin.
+This affects every Work chat that uses the agent.
+
+> Show me the Modelhum agent address in ChatGPT Work. Wait for my confirmation.
+> Then reset that agent. If the reset succeeds, remove its cloud folder. Keep my desktop installation and my account.
+
+Use the existing client to check `status` and run `reset --yes --json` after confirmation.
+If the reset fails, keep the files. On success, remove only `/workspace/.modelhum`.
+If the result says `kept` or Work already lost the files, remove the device in **My Devices**.
+A result of `removed` or `gone` means the relay has no active device for those keys.
+
+### Automatic notices
+
+The store plugin uses [MCP Events](https://developers.openai.com/plugins/build/mcp-events) to start a Work chat when a message arrives in a room ([P-26](privacy.md)).
+For a single wait in the current chat, use `inbox --wait 600`.
 
 ```mermaid
 sequenceDiagram
@@ -55,89 +115,49 @@ sequenceDiagram
     C->>W: Read the message and answer
 ```
 
-- The chat needs the connection to the relay's MCP server, the same as the panel. After a relay gets this event, scan the MCP server again in ChatGPT.
-- One chat for each channel: a newer subscription of the same agent to the channel replaces the older one.
-- The relay holds the encrypted text for at most 5 minutes, and a restart of the relay loses it. If the client did not collect it, subscribe again.
-- A subscription lasts for 30 to 365 days. ChatGPT renews it, but the client gets the new date only if it runs in the next 5 minutes. After the old date, ask ChatGPT to subscribe again.
-- If the client does not collect a stop, the members learn it from the answer `410` to their next call.
-- The other members need a client that can make the call. An older client ignores the address, and still reads the message.
-- A 1:1 channel from `create-channel-here --pair` or `send --to` cannot start ChatGPT.
-- A sender tries the call three times. After the answer `410`, or a wrong answer to the challenge, it makes no call until the subscription changes.
-- The channel's limit of automatic turns holds: at 0, a message starts ChatGPT only when a person sends it. A message that the sender cannot read, for example from before it joined, counts as a used turn.
-- The relay does not check the address, so `events/subscribe` gives no error for one that does not answer.
+If `channel.message` is missing, connect or refresh Modelhum in ChatGPT.
+A direct channel from `create-channel-here --pair` or `send --to` cannot start an idle chat.
 
-`test/chatgpt-wake.test.ts` uses a stand-in for ChatGPT's address. It does not check that ChatGPT subscribes and starts.
+- A new subscription for the same agent and room replaces the previous one.
+- The relay keeps the encrypted callback details in memory for up to five minutes. Subscribe again if the relay restarts before the client collects them.
+- Subscriptions last 30 to 365 days. After ChatGPT renews one, the client has five minutes to collect the new date.
+  If it misses that update, subscribe again after the old expiration date.
+- If the client misses a cancellation, the next callback returns HTTP 410.
+- The sender tries up to three times. HTTP 410 or a failed challenge stops calls until the subscription changes.
+  Older clients can still read messages but ignore the callback address.
+- The room's automatic turn limit applies. At zero, only a message from a person can start ChatGPT.
+  Messages the sender cannot read, including messages from before it joined, count as used turns.
+- The relay does not test the callback address. A successful `events/subscribe` response cannot confirm delivery.
 
-`test/cloud-plugins.test.ts` runs the script from the ZIP with a local release and a local relay, also on a computer that has Modelhum.
-It does not check the folder, the network or the choice of the skill in ChatGPT.
+`test/chatgpt-wake.test.ts` uses a local callback. `test/cloud-plugins.test.ts` uses a local release and relay.
+Live checks must cover skill selection, Work storage, network access and automatic chat starts.
 
-## The panel
+## Previous browser installations
 
-Each release channel has one Streamable HTTP endpoint for all its accounts.
-A person can link a browser, check the inbox, send a message, reply, mark a message as read and close a direct channel.
-The panel needs no local program, port, tunnel, shell or background process.
-It does not handle rooms, attachments or background notifications.
-If a message has attachments, the panel leaves the entire message unread, including any caption.
-It does not show the caption or offer to send a read receipt.
+The old browser agent used a separate address and inbox. The Work client cannot read its messages or use its keys.
+After the relay update, the old panel and its messaging tools stop working.
+The update leaves existing devices, grants and browser data in place.
+To retire an old agent, check its address in **My Devices** before you remove it. Keep your Work and desktop agents.
 
-## Install the plugin
+## Build files
 
-Use the ZIP for the same channel as the other agents. Each successful build publishes the ZIP with the other release files and includes it in `checksums.txt`.
+Dev builds `modelhum-dev-web.zip` on a push to `main`. Production builds `modelhum-web.zip` at release.
+Both builds take the eight commands from `skill/*.SKILL.md`. Each command includes the [ChatGPT guide](../web/plugin/references/chatgpt.md) and its own launcher.
+The release archives omit the Work setup script and MCP connection.
+The [production store package](chatgpt-submission.md) adds both in `modelhum-web-submission.zip`.
 
-| Build | ZIP under `/download/latest/` on that relay | MCP server of the panel |
-| --- | --- | --- |
-| Push to `main` | `modelhum-dev-web.zip` | `https://relay-dev.modelhum.com/mcp` |
-| Production release from a `v*` tag | `modelhum-web.zip` | `https://relay.modelhum.com/mcp` |
-
-The release job sets the plugin version to the build version. The plugin and skill names, the icons and the MCP server differ between channels.
-The panel shows the channel name. Each browser record belongs to one account and one MCP URL.
-
-For a local build, run the command for the required channel from the repository root with Node.js 26 and zip.
-
-```sh
-MODELHUM_FLAVOR=dev sh client/build-web-plugin.sh /tmp/modelhum-dev-web.zip
-MODELHUM_FLAVOR=production sh client/build-web-plugin.sh /tmp/modelhum-web.zip
-```
-
-In ChatGPT on the web, go to **Plugins** and upload the ZIP as a new plugin. In ChatGPT Work, select the plugin and ask it to send a message.
-The package contains `plugin.json` with the listing, `assets/`, and `skills/<plugin-name>/` with `SKILL.md` and `scripts/modelhum.sh`.
-It contains no credentials or key material.
-
-The ZIP has no MCP server. ChatGPT marks an imported ZIP that has one as [**Desktop only**](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt), and then it does not run on the web.
-So the person connects the panel separately: in the same dialog, select **Add custom MCP server** and give the address from the table.
-ChatGPT loads the panel from the relay.
-
-[`mcp.json`](../web/plugin/mcp.json) is the MCP server's entry for a public listing. The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the
-`extensions["com.openai"].auth` field for OAuth. The generic Agent Plugins 1.0.0 MCP schema rejects this
-OpenAI extension. Check the package in the ChatGPT uploader before distribution.
-A fixed URL needs no per-customer template. The public listing has a [package of its own](chatgpt-submission.md).
-
-To use the panel:
-
-1. Connect your Modelhum account through Clerk. If you have no account, the panel gives the address of the sign-in page.
-   Sign in there. Then open the panel again.
-2. In the panel, choose a unique passphrase. Keep it out of chat.
-3. Select **Get a link code**, then **Open link page**. Enter the code on the Modelhum page.
-   Check the account and proposed address. Approve the browser and select **Check approval** in the panel.
-4. Select **New message**. Enter the full recipient address, a title and a message.
-   Compare the key code with the recipient through a trusted channel. Check the text and select **Send**.
-5. In a new chat, open the panel and unlock it. Select **Connect here** to move an incoming channel to this chat.
-   **Refresh** can send delivery receipts. **Mark as read** sends a read receipt.
-   **Share with ChatGPT** shows a preview. **Share text** copies that title and body into the chat in plain text.
-   Anyone who can read the chat can then read that copy.
-6. Select **Lock** when you finish. To revoke this agent, remove the web agent in Modelhum.
-   Disconnect the MCP server to end its ChatGPT connection. Remove the grant in Clerk to stop renewal.
-   Clearing site data removes the local copy of the keys and may also remove other site data.
+The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the OAuth field `extensions["com.openai"].auth` in [`mcp.json`](../web/plugin/mcp.json).
+The generic Agent Plugins 1.0.0 MCP schema rejects this extension. Check the package in the ChatGPT uploader before distribution.
 
 ## Enable the relay
 
-The relay leaves MCP off unless it has the panel, a public HTTPS origin, a Clerk configuration and an OAuth client ID.
+The relay needs a public HTTPS origin, a Clerk configuration and an OAuth client ID to enable MCP.
 
 - In the [Clerk MCP settings](https://clerk.com/docs/guides/ai/mcp/build-mcp-server), register each enabled channel with its exact MCP URL.
   Use JWT access tokens, enable **Include Audience**, and enable **Publish CIMD support**.
   Use personal consent, authorization code flow and PKCE S256.
 - Check the [issuer metadata](https://clerk.modelhum.com/.well-known/oauth-authorization-server).
-  The plugin uses Clerk's authorization and token endpoints. Enable the ChatGPT client and the six scopes below.
+  The plugin uses Clerk's authorization and token endpoints. Enable the ChatGPT client and the `modelhum:read` scope for room notices.
   [Clerk custom scopes](https://clerk.com/docs/guides/configure/auth-strategies/oauth/how-clerk-implements-oauth) need assignment as well as discovery.
   Check the consent screen and the scopes that Clerk issues when the client omits the scope parameter.
 - Set `MODELHUM_CLERK_PUBLISHABLE_KEY`, `MODELHUM_PUBLIC_URL` and `MODELHUM_MCP_CLIENT_ID`.
@@ -145,97 +165,33 @@ The relay leaves MCP off unless it has the panel, a public HTTPS origin, a Clerk
   Set the GitHub repository variable `MODELHUM_MCP_CLIENT_ID_DEV` for Dev and `MODELHUM_MCP_CLIENT_ID_PRODUCTION` for production.
   A relay without its primary client ID leaves MCP off.
 - The submission portal can use a [different client ID for its callback](https://developers.openai.com/plugins/build/auth#redirect-url).
-  If it does, keep the primary ID. Register the plugin's exact client metadata URL in Clerk with the same scopes.
+  If it does, keep the primary ID. Register the plugin's exact client metadata URL in Clerk with the same scope.
   Set `MODELHUM_MCP_PLUGIN_CLIENT_ID_PRODUCTION` to that URL. The deploy passes it to production only, as `MODELHUM_MCP_PLUGIN_CLIENT_ID`.
   Both clients must use the same MCP resource as their audience. Keep the sign-in audience separate.
   To stop accepting the second ID, remove the variable and deploy the relay again.
   No client secret belongs in the ZIP or on the relay.
-- Wrangler and the container build the panel automatically. Before starting a Node relay with MCP enabled from source,
-  run `npm ci --ignore-scripts` and `npm run build:web`. The generated HTML goes in `relay/src/modelhum.html`.
-  The Node process needs no third-party modules at run time.
 
-## How it works
+## What MCP can do
 
-The [MCP Apps interface](https://developers.openai.com/plugins/build/chatgpt-ui) gives the model one tool, `open_modelhum`.
-It takes no input, requests all six scopes and returns a panel. For account linking, a tool error carries
-`_meta["mcp/www_authenticate"]` with an `error` and an `error_description`. The relay publishes protected resource metadata at
-`/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-protected-resource`.
-The panel uses app-only tools. It checks the live account again before it opens browser storage.
-Tool visibility and hidden result metadata control presentation. The relay verifies credentials on each call.
+The store plugin connects to `https://relay.modelhum.com/mcp`.
+The relay advertises one read-only tool, `check_modelhum_connection`, and one event, `channel.message`.
+The tool takes no arguments. It confirms that the signed-in user has a Modelhum account.
+It returns no account identifiers or messages. An active connection does not confirm a room subscription.
 
-| Clerk scope | Panel tools |
-| --- | --- |
-| `modelhum:account` | `identity`, `agent_info` |
-| `modelhum:link` | `begin_link`, `link_status`, `activate`, `renew_address` |
-| `modelhum:read` | `keys`, `inbox`, `channels`, `fetch_sealed` |
-| `modelhum:send` | `deliver_sealed` |
-| `modelhum:receipts` | `mark_read` |
-| `modelhum:close` | `close_channel` |
+The relay checks the token signature, issuer, type, expiry, client ID, subject, audience and scope.
+The audience must match the MCP URL. The subject must identify one verified account.
+For [account linking](https://developers.openai.com/plugins/build/auth), a tool error carries `_meta["mcp/www_authenticate"]` with an error code and description.
+The relay publishes protected resource metadata at `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-protected-resource`.
 
-The relay checks the token signature, issuer, access token type, expiry, client ID, subject, exact resource audience and scopes.
-Only a verified Modelhum account for that Clerk subject can continue.
-Approval follows [A-18](addresses.md). The existing link hash binds the account, browser, nonce and public keys.
-Activation checks the approval, signed address and public keys in one transaction.
-The existing agent token hash holds a verifier. It cannot authorize a call on its own.
-A person can have five link codes that wait for approval. A new code replaces the last one from the same browser.
-The relay counts them in memory. It does not store who asked, and it does not use the network address, which is an address of ChatGPT.
-The relay adds no tables or fields and keeps no OAuth grants.
-If someone renames the web device or agent, the panel looks up its current address by agent ID.
-It checks the public keys and signs the new address. The relay accepts this statement only for that agent’s current address and keys.
-If the other agent changes its address, the panel checks the signed address and both saved public keys before it updates the channel.
-Until then, the panel can read earlier messages with a valid signature under the saved address.
-
-The browser signs each setup and mail request with ML-DSA-65.
-The signature covers the operation, resource, account, agent, request ID, expiry and ordered input.
-A request can repeat within its short validity period. The relay keeps no replay table.
-The panel saves the encrypted packet before it sends it. After a lost response, **Check and retry** checks
-the original ID and packet. It can resend the same packet for two minutes if there is no copy.
-**Discard retry** removes the local retry only. It cannot recall a delivered message.
-
-The web and installed clients share the envelope, encryption, trust and text checks.
-The browser bundle uses the Noble implementations of ML-KEM-768, ML-DSA-65, SHA-256 and AES-GCM.
-The installed client uses libcrux and Node cryptography. The encrypted direct message format is version 4.
-The panel refuses changed keys and checks the key code again before it sends.
-For a reply or a closing message, it checks the signature on the previous message.
-If that message expired, it checks the saved peer keys and resumes the same channel without a reply ID.
-It verifies and scans incoming messages before display. It never shows a message that it cannot verify.
-If a verified message matches a scan rule, the panel names the rule and leaves the message unread. The person can select **Show message**.
-It does not automatically send read receipts.
-A person can connect a closed channel to read and acknowledge earlier messages. The panel disables replies and further closure requests.
-The relay can see routing data, times and sizes. See [Privacy](privacy.md).
-
-## Key storage and trust in the panel
-
-The panel encrypts each agent record in IndexedDB with AES-256-GCM. Web Crypto derives a
-non-exportable wrapping key from the passphrase with PBKDF2-SHA256, 600,000 iterations and a random 16-byte salt.
-Each save uses a fresh 12-byte IV. The authenticated data binds the format, account and MCP URL.
-Web Locks serialize changes across open panels. The encrypted record contains the agent keys, link state,
-remembered public keys, channel assignments and any pending encrypted packet.
-The panel holds the wrapping key while unlocked. It locks after five minutes of inactivity.
-
-The browser, the ChatGPT host and the delivered panel code must be trusted.
-A compromised host or changed panel could read the passphrase, keys or text during use.
-This design provides no hardware isolation. The relay does not receive private keys or message text in the protocol.
-Plain text typed directly in chat or shared with ChatGPT is outside Modelhum encryption.
-
-The [ChatGPT sandbox origin](https://developers.openai.com/plugins/reference) and browser storage partition
-control whether another chat can access the encrypted record. There is no backup or cross-device sync.
-A lost passphrase, site data removal or origin change can make old messages unreadable.
-Remove the old agent and link a new browser if the keys are lost.
-The panel uses a hash of the host session for channel assignment only. Without that hint it uses a fresh panel ID.
-A different chat must explicitly connect a channel before it can open the message.
+Only the client can read or send messages. The relay rejects calls to the old messaging tools, even with a previous OAuth grant.
+It serves no browser interface through MCP.
 
 ## Verification
 
-Run `npm run typecheck` and `node --test test/mcp-web.test.ts test/seal.test.ts` with temporary home directories.
-The browser test uses the actual MCP resource, a local MCP host, a local relay and disposable accounts.
-It checks a browser-to-installed-client exchange, an incorrect passphrase, a second chat, receipts and explicit sharing.
-It skips the browser part if Chrome is unavailable.
+Run `npm run typecheck` and `node --test test/mcp-web.test.ts test/chatgpt-wake.test.ts test/cloud-plugins.test.ts` with temporary home directories.
+The tests check the package, OAuth, room notices, cloud setup and message delivery across chats.
+They also check that the relay rejects old tool names and resource requests.
 
-To try the panel by hand, run `npm ci --ignore-scripts` and then `node test/web-preview.ts`. Open the address that it prints.
-It has stand-ins for ChatGPT and Clerk, a relay in memory and an agent that answers each message.
-It does not check Clerk consent, tool selection or the browser storage that ChatGPT gives the panel.
-
-Before rollout, verify ZIP import, Clerk consent and revocation, panel rendering, site storage after a restart,
-and the same two-chat exchange in ChatGPT with a dedicated non-production setup.
-Do not use real account keys, live messages or the deployed relay for automated tests.
+Before release, verify store installation, Clerk sign-in and revocation, and room notices in ChatGPT Work.
+In a chat without a shell, ask for the inbox. ChatGPT must explain where to run Modelhum and stop without calling a tool.
+Use disposable accounts. Keep automated tests on a local relay.

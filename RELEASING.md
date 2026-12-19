@@ -9,9 +9,9 @@ Modelhum has two flavors. `flavors.json` gives all the names of each flavor.
 
 Each flavor's relay answers `/download/latest` with the tag that its key on R2 names. An installed client updates to that tag with the relay's `install.sh`. So the key on R2 and the relay decide what each flavor has.
 
-Both workflows include a [ChatGPT web plugin](spec/chatgpt-web.md) in the release files and checksums.
+Both workflows build the [ChatGPT plugin](spec/chatgpt-web.md) and include its checksum.
 Dev builds `modelhum-dev-web.zip`. Production builds `modelhum-web.zip`.
-Each ZIP installs the client of its own flavor. The panel needs the matching Clerk OAuth configuration on the relay.
+These ZIPs support local use. Only the [production store package](spec/chatgpt-submission.md#zip) includes the Work setup script and MCP connection.
 
 Each build also includes the [Grok Bot plugin](spec/grok-bot.md) and its checksum.
 Dev builds `modelhum-dev-grok-bot.zip`. Production builds `modelhum-grok-bot.zip`.

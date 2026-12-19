@@ -34,7 +34,7 @@ function New-Release([string]$name, [string]$client, [string]$app) {
 function Install([string]$userHome, [string]$release, [hashtable]$more = @{}, [string[]]$arguments = @()) {
   $before = @{}
   # APPDATA holds the Start menu, so the app's entry goes in the throwaway home too.
-  $set = @{ USERPROFILE = $userHome; APPDATA = (Join-Path $userHome "AppData\Roaming"); MODELHUM_DOWNLOAD_BASE = $release; MODELHUM_HOME = $null; MODELHUM_NO_APP = $null; MODELHUM_SIGN_IN_RELAY = $null }
+  $set = @{ USERPROFILE = $userHome; APPDATA = (Join-Path $userHome "AppData\Roaming"); MODELHUM_DOWNLOAD_BASE = $release; MODELHUM_HOME = $null; MODELHUM_NO_APP = $null; MODELHUM_SIGN_IN_RELAY = $null; CODEX_APP_RUNTIME_CLI_PATH = $null; CODEX_INTERNAL_ORIGINATOR_OVERRIDE = $null }
   foreach ($name in $more.Keys) { $set[$name] = $more[$name] }
   foreach ($name in $set.Keys) { $before[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $set[$name]) }
   try {
@@ -68,6 +68,16 @@ try {
   Write-Output "ok: the client and the skills were installed for Claude Code, and none in .agents for Codex"
 
   if ($appFile) {
+    $desktop = New-Folder (Join-Path $work "desktop")
+    $localApp = Join-Path $desktop ".modelhum\Modelhum.exe"
+    $local = Install $desktop $release @{ CODEX_INTERNAL_ORIGINATOR_OVERRIDE = "Codex Desktop" }
+    if (-not $local.ok -or -not (Test-Path -LiteralPath (Join-Path $desktop ".modelhum\bin\modelhum.exe"))) { Fail "ChatGPT desktop did not install the command" }
+    if ((Test-Path -LiteralPath $localApp) -or $local.said -notmatch "app is optional") { Fail "ChatGPT desktop did not offer the app" }
+    $optIn = Install $desktop $release @{ CODEX_INTERNAL_ORIGINATOR_OVERRIDE = "Codex Desktop"; MODELHUM_NO_APP = "0" }
+    if (-not $optIn.ok -or -not (Test-Path -LiteralPath $localApp)) { Fail "ChatGPT desktop did not add the requested app" }
+    $again = Install $desktop $release @{ CODEX_APP_RUNTIME_CLI_PATH = "desktop" }
+    if (-not $again.ok -or -not (Test-Path -LiteralPath $localApp)) { Fail "ChatGPT desktop removed the installed app" }
+
     $there = Join-Path $home1 ".modelhum\Modelhum.exe"
     if (-not (Test-Path -LiteralPath $there)) { Fail "the app was not installed" }
     if ((Get-FileHash -LiteralPath $there).Hash -ne (Get-FileHash -LiteralPath $appFile).Hash) { Fail "the installed app is not the one of the release" }

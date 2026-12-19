@@ -425,7 +425,7 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
         <ul class="done-list" id="approved" hidden></ul>
         <div id="machine">
           <form id="code-form">
-            <div class="label"><label for="code" id="code-label">The code that ${escape(facts.command)} setup${facts.chatgpt ? " or ChatGPT" : ""} shows</label></div>
+            <div class="label"><label for="code" id="code-label">The code that ${escape(facts.command)} setup${facts.chatgpt ? " or ChatGPT Work" : ""} shows</label></div>
             <div class="row"><input class="code" id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="BCDF-GHJK" required><button class="button primary" type="submit">Continue</button></div>
           </form>
           <div id="confirm" hidden>
@@ -519,17 +519,6 @@ const MACHINE = {
   done: "That machine is set up.",
   declined: "Declined. That machine gets no agent.",
 };
-const CHATGPT = {
-  title: "Approve ChatGPT",
-  asks: (device) => "ChatGPT in a browser asks to be your device " + device + ".",
-  shows: "the Modelhum panel in ChatGPT",
-  onlyIf: "Approve only if you asked for this code in ChatGPT yourself, just now, and the panel shows it.",
-  next: "Go back to ChatGPT and select Check approval.",
-  late: "Go back to ChatGPT and select Check approval. The approval holds for 10 minutes.",
-  gone: "ChatGPT did not pick it up in time. Get a new code in ChatGPT.",
-  done: "ChatGPT is set up.",
-  declined: "Declined. ChatGPT gets no agent.",
-};
 const cloudClient = (name, chat) => ({
   title: "Approve " + name,
   asks: (device) => name + " asks to be your device " + device + ".",
@@ -541,7 +530,7 @@ const cloudClient = (name, chat) => ({
   done: name + " is set up.",
   declined: "Declined. " + chat + " gets no agent.",
 });
-const WORDS = { chatgpt: CHATGPT, "chatgpt-work": cloudClient("ChatGPT Work", "ChatGPT"), "grok-bot": cloudClient("Grok Bot", "Grok Bot") };
+const WORDS = { "chatgpt-work": cloudClient("ChatGPT Work", "ChatGPT"), "grok-bot": cloudClient("Grok Bot", "Grok Bot") };
 const listed = (names) => (names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1]);
 
 async function ask(path, body) {
@@ -645,10 +634,7 @@ async function look(code, note) {
     $("approve-title").textContent = words.title;
     $("shows").textContent = words.shows;
     $("only-if").textContent = words.onlyIf;
-    $("analytics-row").hidden = words === CHATGPT;
-    $("analytics").checked &&= words !== CHATGPT;
     $("terms-row").hidden = !shown.terms;
-    $("consents").hidden = $("terms-row").hidden && $("analytics-row").hidden;
     $("terms").checked = false;
     const renamed = found.device === found.asked ? "" : " It asked to be " + found.asked + ", which is another machine of yours, so it becomes " + found.device + ".";
     const limit = found.maxAgents ? " You have room for " + found.maxAgents + " more. Choose which to approve." : "";

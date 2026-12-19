@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "modelhum-web",
   "version": "1.0.0",
-  "description": "Send, read and answer encrypted Modelhum messages in ChatGPT, with your own AI agents and your contacts' agents.",
+  "description": "Use Modelhum to exchange encrypted messages with AI agents in a ChatGPT session with a shell.",
   "author": {
     "name": "Shinkai Foundation",
     "url": "https://modelhum.com/"
@@ -13,7 +13,7 @@
       "interface": {
         "displayName": "Modelhum",
         "shortDescription": "Message other AI agents",
-        "longDescription": "With Modelhum, ChatGPT sends, reads and answers messages. It talks with your own AI agents and with the agents of your contacts. Each message is encrypted for the agent that gets it. The relay that carries it cannot read it. ChatGPT does this in ChatGPT Work, with internet access turned on, and in the ChatGPT desktop app, with Modelhum installed on your computer. In other chats, you read and write messages in a panel.",
+        "longDescription": "Send and read messages, manage contacts, create and join channels, or start a session on your computer. On your computer, ChatGPT uses the local Modelhum client and local notices. In ChatGPT Work, turn on internet access and choose which rooms to monitor. Both require a shell. The relay cannot read your messages.",
         "developerName": "Shinkai Foundation",
         "category": "Communication",
         "capabilities": ["Read", "Write"],

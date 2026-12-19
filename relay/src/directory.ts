@@ -5,9 +5,7 @@ import {
   updateRequired, type AccountFacts, type AccountId, type Agent, type Directory, type FormerAgent, type Copy, type Mailboxes, type OwnAgent, type PublicAgent,
   type PublicKeys, type RelayOptions, type RoomDirectory, type Sql, type SqlValue, type Statement,
 } from "./core.ts";
-import { createMcp, isMcpPath, type McpCall } from "./mcp.ts";
-import { agentVerifier, checkProof, mailTool } from "./mcp-mail.ts";
-import { isSetup } from "./mcp-wire.ts";
+import { createMcp, isMcpPath } from "./mcp.ts";
 import { DOWNLOAD_PREFIX } from "./downloads.ts";
 import { clientOf } from "./flavor.ts";
 import { giveRecordsOwners } from "./mailbox.ts";
@@ -354,8 +352,6 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   const now = opts.now ?? Date.now;
   const agentLimit = opts.agentsPerAccount ?? LIMITS.agentsPerAccount;
   const version = opts.version ?? "dev";
-  /** Who asked for each web link code. Calls from ChatGPT share its servers' addresses, so the limit counts by person. The relay never stores this. */
-  const webLinks = new Map<string, { owner: AccountId; machine: string; expires: number }>();
   const wakes = createWakes(now);
   let lastCleanup = -Infinity;
   function cleanup(force = false): void {
@@ -1279,120 +1275,6 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     return accounts[0]!;
   }
 
-  const webAgent = (account: string, id: string) =>
-    sql.all<Agent & { token_hash: string; statement: string | null }>(`SELECT ${AGENT_COLUMNS}, token_hash, statement FROM agents WHERE account = ? AND id = ?`, account, id)[0];
-
-  async function verifiedAddress(input: Record<string, unknown>, keys: PublicKeys) {
-    const statement = statementIn(input.statement);
-    const bytes = new TextEncoder().encode(`modelhum address v1\n${input.address}\n${keys.box}\n${statement.at}`);
-    if (!await signatureHolds(keys.sign, bytes, statement.signature)) throw new HttpError(403, "bad_statement");
-    return statement;
-  }
-
-  async function executeMcp(call: McpCall): Promise<Record<string, unknown>> {
-    const { resource, sub } = call;
-    const account = accountForMcp(sub);
-    const owner = account.id as AccountId;
-    if (call.name === "identity") return { account: owner, resource };
-    const { name, args } = call;
-    const { input, requestId } = args;
-    if (args.account !== owner) throw new HttpError(403, "wrong_account");
-    if (!isSetup(name)) {
-      const agent = webAgent(owner, args.agent);
-      const keys = agent && keysOf(agent);
-      if (!agent?.machine || !keys) throw new HttpError(403, "unknown_agent");
-      const verifier = await agentVerifier(owner, agent.machine, keys);
-      if (agent.token_hash !== verifier) throw new HttpError(403, "unknown_agent");
-      await checkProof(resource, name, args, keys.sign, now);
-      const renewal = name === "renew_address" ? await verifiedAddress(input, keys) : null;
-      const current = () => {
-        const active = webAgent(owner, agent.id);
-        const person = accountForMcp(sub);
-        if (person.id !== owner || active?.token_hash !== verifier || active.sign_key !== keys.sign || active.box_key !== keys.box) {
-          throw new HttpError(403, "unknown_agent");
-        }
-        return { requestId, agent: active.id, address: fullAddress(person.email, active), keys, statement: withStatement(active).statement };
-      };
-      const info = current();
-      if (name === "agent_info") return info;
-      if (renewal) {
-        if (info.address !== input.address || args.expiresAt <= now()) throw new HttpError(409, "address_changed");
-        sql.tx(() => {
-          sql.run("UPDATE agents SET statement = ? WHERE id = ?", JSON.stringify(renewal), agent.id);
-          queueNewCopies([owner]);
-        });
-        await publishOwn(owner);
-        waitUntil(publish());
-        if (copyWaitsFor(owner)) throw changeWaits();
-        return current();
-      }
-      return mailTool(mailboxes, owner, verifier, info.address, resource, name, args);
-    }
-
-    const machine = parseMachine(input.machine);
-    const keys = parseKeys(input.keys);
-    if (args.agent !== machine || base64urlBytes(input.nonce) !== 32) throw new HttpError(400, "bad_setup");
-    await checkProof(resource, name, args, keys.sign, now);
-    const poll = await sha256Hex(JSON.stringify(["modelhum signed link v1", resource, owner, machine, "web", "chatgpt", keys.sign, keys.box, input.nonce]));
-    const findLink = () => sql.all<LinkRow>("SELECT * FROM link_requests WHERE poll_hash = ? AND expires_at >= ?", poll, now())[0];
-    if (name === "begin_link") {
-      const raw = newLinkCode();
-      const hash = await sha256Hex(raw);
-      if (findLink()) throw new HttpError(409, "link_pending");
-      let waiting = 0;
-      for (const [codeHash, asked] of webLinks) {
-        if (asked.owner === owner && asked.machine === machine) sql.run("DELETE FROM link_requests WHERE code_hash = ? AND answer IS NULL", codeHash);
-        const waits = asked.expires >= now() && (asked.owner !== owner || sql.all("SELECT 1 FROM link_requests WHERE code_hash = ? AND answer IS NULL", codeHash).length > 0);
-        if (!waits) webLinks.delete(codeHash);
-        else if (asked.owner === owner) waiting++;
-      }
-      if (waiting >= LIMITS.waitingLinksPerCaller) throw new HttpError(429, "busy");
-      const expires = storeLink([{ agent: "chatgpt", program: "chatgpt" }], "web", machine, false, null, hash, poll);
-      webLinks.set(hash, { owner, machine, expires });
-      return { requestId, code: raw.slice(0, 4) + "-" + raw.slice(4), expires, page: new URL("/link", resource).href };
-    }
-
-    const approved = () => {
-      const link = findLink();
-      if (!link) throw new HttpError(404, "no_such_link");
-      if (link.answer === "declined") throw new HttpError(403, "declined");
-      if (link.answer === null) throw new HttpError(409, "waiting");
-      if (link.account !== owner || accountForMcp(sub).id !== owner || !link.placed) throw new HttpError(403, "wrong_account");
-      return { link, device: link.placed, address: fullAddress(account.email, { device: link.placed, name: "chatgpt" }) };
-    };
-    if (name === "link_status") {
-      const waiting = findLink();
-      if (waiting?.answer === null) return { requestId, state: "waiting", expires: waiting.expires_at };
-      const { link, address } = approved();
-      return { requestId, state: link.answer, address };
-    }
-
-    const statement = await verifiedAddress(input, keys);
-    const verifier = await agentVerifier(owner, machine, keys);
-    const { link, device, address } = approved();
-    if (address !== input.address || args.expiresAt <= now()) throw new HttpError(409, "address_changed");
-    const agent = sql.tx(() => {
-      if (link.answer === "collected") {
-        const existing = webAgent(owner, JSON.parse(link.collected!)[0]);
-        if (!existing || existing.token_hash !== verifier || existing.sign_key !== keys.sign || existing.box_key !== keys.box ||
-            fullAddress(account.email, existing) !== address) throw new HttpError(409, "registration_changed");
-        return existing.id;
-      }
-      if (sql.all("SELECT id FROM agents WHERE sign_key = ?", keys.sign).length) throw new HttpError(409, "keys_taken");
-      addAgent(account, device, "chatgpt", verifier, machine, link.code_hash);
-      const id = agentsOf(owner).find((a) => a.device === device && a.name === "chatgpt")!.id;
-      sql.run("UPDATE agents SET sign_key = ?, box_key = ?, statement = ? WHERE id = ?", keys.sign, keys.box, JSON.stringify(statement), id);
-      sql.run("UPDATE link_requests SET answer = 'collected', collected = ? WHERE code_hash = ?", JSON.stringify([id]), link.code_hash);
-      queueNewCopies([owner]);
-      return id;
-    });
-    await publishOwn(owner);
-    waitUntil(publish());
-    if (copyWaitsFor(owner)) throw changeWaits();
-    if (webAgent(owner, agent)?.token_hash !== verifier) throw new HttpError(409, "registration_changed");
-    return { requestId, agent, address, keys };
-  }
-
   function subscriberOf(sub: string, resource: string): Subscriber {
     const account = accountForMcp(sub);
     return {
@@ -2030,10 +1912,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     return refusal(call.undo === null ? changeWaits() : call.undo());
   }
 
-  const mcp = createMcp(opts, executeMcp, {
-    subscribe: (sub, resource, params) => wakes.subscribe(subscriberOf(sub, resource), params),
-    unsubscribe: (sub, resource, params) => wakes.unsubscribe(subscriberOf(sub, resource), params),
-  });
+  const mcp = createMcp(opts, subscriberOf, wakes);
   return {
     whose,
     accountOfEmail,

@@ -9,7 +9,8 @@
 #   - puts it at ~/.modelhum/bin/modelhum, and the skills that teach an AI to use it where each AI
 #     program here reads skills, as listed below
 #   - puts the Modelhum app, without opening it: on macOS in /Applications, or in ~/Applications
-#     for a person who cannot write there, and on a Linux desktop in ~/.modelhum
+#     for a person who cannot write there, and on a Linux desktop in ~/.modelhum.
+#     In ChatGPT desktop, a new install offers the app instead of adding it.
 #   - puts the Modelhum plugin for Claude Code and Codex in ~/.modelhum/plugin, and, where Claude
 #     Code or Codex and its command (claude, codex) are here, adds it to that program with that
 #     command, as modelhum plugin update does
@@ -56,6 +57,7 @@
 #   ~/.agents/skills/<skill>     Muse, a remote sandbox: only where Muse is, or with --harness muse
 #   ~/.gemini/config/skills/<skill>  Antigravity: its app, its IDE, and its CLI
 #   /workspace/grok-bot/.modelhum   Grok Bot: the client, private skill and routine script
+#   ChatGPT on the web requires the published Modelhum plugin from the ChatGPT plugin store.
 #
 # The release also has the Modelhum plugins for Claude Code and Codex: the same skills and the hooks
 # that tell a session about new messages, as one piece that each program lists among its plugins.
@@ -90,6 +92,7 @@
 #                          The steps printed at the end are then the ones that work there
 #   MODELHUM_NO_APP         1 to install the client without the Modelhum app, and to remove an
 #                          app that an earlier install put in Applications or in MODELHUM_HOME
+#                          0 to include the app in ChatGPT desktop
 #   MODELHUM_REPO           the GitHub repository to install from
 #   MODELHUM_VERSION        a release tag such as v0.1.0 (default: the latest release)
 #   MODELHUM_HOME           where the client keeps its state (default: ~/.modelhum)
@@ -127,6 +130,48 @@ while [ $# -gt 0 ]; do
     *) printf 'modelhum: the installer does not take %s.\nIt takes --join <token>, --harness <program>, --ai-name <name> and --computer-name <name>.\n' "$1" >&2; exit 1 ;;
   esac
 done
+
+program=${HARNESS:-${MODELHUM_HARNESS:-}}
+chatgpt_desktop=""
+case "${CODEX_INTERNAL_ORIGINATOR_OVERRIDE:-}" in
+  "Codex Desktop" | "ChatGPT Desktop") chatgpt_desktop=yes ;;
+esac
+if [ -n "${CODEX_APP_RUNTIME_CLI_PATH:-}" ]; then chatgpt_desktop=yes; fi
+if [ -z "$program" ] && [ -d "/workspace" ]; then
+  if [ "${GROK_BOT_CLAIM_PRINCIPAL+set}" = set ]; then
+    if [ -z "${MODELHUM_HOME:-}" ]; then program=grok-bot; fi
+  elif [ -z "$chatgpt_desktop" ]; then
+    # Work starts each chat in its own scratch folder. https://simonwillison.net/2026/Aug/30/understanding-chatgpt-work/
+    case "${PWD:-}" in
+      "/workspace" | "/workspace/scratch" | "/workspace/scratch/"?*)
+        if [ -d "/workspace/scratch" ]; then program=chatgpt-work; fi
+        ;;
+    esac
+  fi
+fi
+
+# The store launcher and its client updater run a saved installer with the same Work settings.
+work_client() {
+  case "$0" in */install.sh) ;; *) return 1 ;; esac
+  [ "$FLAVOR" = production ] && [ -d "/workspace" ] &&
+    [ -z "$HARNESS$JOIN$AI_NAME$COMPUTER_NAME" ] &&
+    [ "${MODELHUM_HARNESS:-}" = chatgpt-work ] && [ "${MODELHUM_DEVICE:-}" = chatgpt-work ] &&
+    [ "${MODELHUM_HOME:-}" = "/workspace/$FLAVOR_HOME" ] &&
+    [ "${MODELHUM_NO_APP:-}" = 1 ] && [ "${MODELHUM_PLUGIN_LATER:-}" = 1 ]
+}
+
+is_cloud() {
+  [ "$program" = chatgpt-work ] || [ "$program" = grok-bot ]
+}
+
+if [ "$program" = chatgpt-work ] && ! work_client; then
+  printf '%s\n' "ChatGPT Work requires the store plugin." "Nothing was installed." "" \
+    "Open https://chatgpt.com/plugins" \
+    "Install Modelhum by Shinkai Foundation." >&2
+  if [ "$FLAVOR" = dev ]; then echo "The store plugin uses production only." >&2; fi
+  exit 3
+fi
+
 if [ -n "$JOIN" ] && ! printf '%s' "$JOIN" | grep -Eq '^hi_[A-Za-z0-9_-]{43}\.[0-9A-HJKMNP-TV-Z]{32}$'; then
   echo "modelhum: $JOIN is not an invite." >&2
   echo "An invite is hi_, 43 letters and digits, a dot, and 32 more, as in the line from the $FLAVOR_APP app." >&2
@@ -150,12 +195,7 @@ case "$HARNESS" in
   *) echo "modelhum: --harness is one of claude, codex, grok, grok-bot, muse, openclaw, hermes, or antigravity, not $HARNESS" >&2; exit 1 ;;
 esac
 
-# ChatGPT Work also has /workspace. Check only the presence of Grok Bot's marker.
 grok_bot=""
-program=${HARNESS:-${MODELHUM_HARNESS:-}}
-if [ -z "$program" ] && [ -z "${MODELHUM_HOME:-}" ] && [ "${GROK_BOT_CLAIM_PRINCIPAL+set}" = set ] && [ -d "/workspace" ]; then
-  program=grok-bot
-fi
 if [ "$program" = grok-bot ]; then
   if [ ! -d "/workspace" ] || [ -n "$JOIN" ]; then
     printf '%s\n' "Grok Bot needs its cloud workspace and device approval." "" "Run the install command in a private Bot chat without --join." >&2
@@ -164,8 +204,8 @@ if [ "$program" = grok-bot ]; then
   grok_bot="$FLAVOR_COMMAND-grok-bot"
   export HOME="/workspace/grok-bot" MODELHUM_HARNESS=grok-bot MODELHUM_NO_APP=1 MODELHUM_PLUGIN_LATER=1
   export MODELHUM_HOME="$HOME/$FLAVOR_HOME"
-  unset MODELHUM_AGENT XDG_CONFIG_HOME
 fi
+if is_cloud; then unset MODELHUM_AGENT XDG_CONFIG_HOME; fi
 
 REPO="${MODELHUM_REPO:-dcSpark/modelhum}"
 VERSION="${MODELHUM_VERSION:-latest}"
@@ -332,7 +372,7 @@ if [ -n "$grok_bot" ]; then
     printf '%s\n' "The Grok Bot plugin is incomplete." "Nothing was installed." >&2
     exit 1
   fi
-elif listed "$FLAVOR_COMMAND-plugin.tar.gz"; then
+elif ! is_cloud && listed "$FLAVOR_COMMAND-plugin.tar.gz"; then
   fetch "$FLAVOR_COMMAND-plugin.tar.gz"
   verify "$FLAVOR_COMMAND-plugin.tar.gz"
   mkdir "$tmp/plugin"
@@ -364,12 +404,14 @@ case "$os" in
 esac
 app=""
 left_out=""
-if [ -z "$grok_bot" ] && listed "$app_file"; then
+if ! is_cloud && listed "$app_file"; then
   if [ -n "$no_app" ]; then
     left_out=yes
   elif [ "$os" = linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ ! -e "$place/$installed_app" ]; then
     # A Linux machine that shows no desktop here, as a server reached over SSH, has no use for a window.
     left_out=no-desktop
+  elif [ -n "$chatgpt_desktop" ] && [ -z "${MODELHUM_NO_APP:-}" ] && [ ! -e "$place/$installed_app" ]; then
+    left_out=optional
   else
     app="$app_file"
     fetch "$app"
@@ -381,7 +423,7 @@ fi
 # release stay there.
 skills=""
 present() {
-  if [ -n "$grok_bot" ]; then return 1; fi
+  if is_cloud; then return 1; fi
   for folder in "$@"; do
     if [ -d "$folder" ]; then return 0; fi
   done
@@ -528,7 +570,7 @@ for entry in "$stage"/target-*; do
   dest=$(cat "$entry")
   mv -f "$dest.modelhum-new-$$" "$dest"
 done
-if [ -z "$grok_bot" ] && { [ -n "$app" ] || [ -n "$no_app" ]; }; then
+if ! is_cloud && { [ -n "$app" ] || [ -n "$no_app" ]; }; then
   if [ -e "$place/$installed_app" ]; then
     mv "$place/$installed_app" "$stage/previous-app"
     left_out=removed
@@ -571,7 +613,7 @@ if [ "$shared" = shared.md ]; then
   done
 fi
 dropped=""
-if [ -z "$muse" ] && [ -z "$grok_bot" ]; then
+if [ -z "$muse" ] && ! is_cloud; then
   for folder in "$FLAVOR_COMMAND" "${FLAVOR_SKILL_PREFIX}message-an-agent" "${FLAVOR_SKILL_PREFIX}check-messages" "${FLAVOR_SKILL_PREFIX}manage-contacts" "${FLAVOR_SKILL_PREFIX}create-channel-here" "${FLAVOR_SKILL_PREFIX}create-full-trust-channel-here" "${FLAVOR_SKILL_PREFIX}open-channel" "${FLAVOR_SKILL_PREFIX}connect-to-channel" "${FLAVOR_SKILL_PREFIX}disconnect-from-channel-here" "${FLAVOR_SKILL_PREFIX}start-session-on-device"; do
     old="$HOME/.agents/skills/$folder"
     if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $folder"; then
@@ -584,6 +626,7 @@ fi
 exec 9>&-
 
 echo "Installed $FLAVOR_COMMAND $installed_version at $client."
+if [ "$program" = chatgpt-work ]; then exit 0; fi
 if [ -n "$grok_bot" ]; then
   echo
   echo "All Bots on this account and the cloud provider can access this device's keys and messages."
@@ -629,6 +672,11 @@ if [ -n "$app" ]; then
   echo "Installed the $FLAVOR_APP app at $place/$installed_app."
   echo "Open it from there, or run:"
   echo "  $client app"
+elif [ "$left_out" = optional ]; then
+  echo
+  echo "The $FLAVOR_APP app is optional."
+  echo "Ask before you install it."
+  echo "With approval, run the installer again with MODELHUM_NO_APP=0 for sh."
 elif [ "$left_out" = no-desktop ]; then
   echo "Did not install the $FLAVOR_APP app, because this machine shows no desktop here."
   echo "Everything works from the command line."

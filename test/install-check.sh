@@ -18,7 +18,7 @@ sha256() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi
 }
 
-unset XDG_CONFIG_HOME MODELHUM_HOME
+unset XDG_CONFIG_HOME MODELHUM_HOME CODEX_INTERNAL_ORIGINATOR_OVERRIDE CODEX_APP_RUNTIME_CLI_PATH
 export MODELHUM_SERVICE_DRY_RUN=1 MODELHUM_SENTRY_DSN=off MODELHUM_AUTO_UPDATE=off
 
 work=$(mktemp -d)

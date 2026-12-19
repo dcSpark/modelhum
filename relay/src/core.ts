@@ -19,7 +19,6 @@ export interface RelayOptions {
   mcpPluginClientId?: string;
   /** The text with which OpenAI checks that the publisher of a ChatGPT plugin controls this relay's domain. It is public. */
   openaiAppsChallenge?: string;
-  mcpUi?: string;
   /** The signing secret of the Clerk webhook that tells the relay of a deleted sign-in. When set, the relay takes Clerk's calls at /clerk/webhook. */
   clerkWebhookSecret?: string;
   publicUrl?: string;
@@ -215,7 +214,6 @@ const SEALED_TEXT_BYTES = 40 + 1 + 120 * 4 + 1 + TEXT_BYTES + ATTACHMENT_METADAT
 export const LIMITS = {
   signalBytes: 16 * 1024,
   requestBytes: Math.ceil((SEALED_TEXT_BYTES * 4) / 3) + 16 * 1024,
-  mcpBytes: Math.ceil((SEALED_TEXT_BYTES * 4) / 3) + 48 * 1024,
   bodyBytes: TEXT_BYTES,
   sealedBytes: SEALED_TEXT_BYTES,
   roomMembers: 20,
@@ -824,7 +822,7 @@ const ROOM_MODES = new Set<string>(["direct", "mention", "coordinator", "pipelin
 const ROOM_ROLES = new Set<string>(["admin", "coordinator", "member"]);
 const ROOM_ACTIONS = new Set<string>(["create", "promote", "join", "leave", "remove", "policy", "close"]);
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+export const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isSeatWire = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 64 && !/[\r\n#]/.test(v);
 
 function isFullAddressWire(raw: unknown): raw is string {

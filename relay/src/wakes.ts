@@ -1,6 +1,5 @@
 import { callbackKey, callbackUrl } from "./callback.ts";
-import { canonicalJson, DAY, fromBase64Url, sha256Base64Url, THREAD_ID, toBase64Url } from "./core.ts";
-import { isObject } from "./mcp-wire.ts";
+import { canonicalJson, DAY, fromBase64Url, isObj, sha256Base64Url, THREAD_ID, toBase64Url } from "./core.ts";
 
 // MCP Events: https://developers.openai.com/plugins/build/mcp-events
 //
@@ -105,12 +104,12 @@ export function createWakes(now: () => number) {
   };
 
   async function read(by: Subscriber, params: unknown) {
-    if (!isObject(params) || params.name !== WAKE_EVENT) throw invalid("Unknown event.");
+    if (!isObj(params) || params.name !== WAKE_EVENT) throw invalid("Unknown event.");
     const { arguments: args, delivery } = params;
-    if (!isObject(args) || Object.keys(args).length !== 2 || typeof args.agent !== "string" || typeof args.channel !== "string" || !THREAD_ID.test(args.channel)) {
+    if (!isObj(args) || Object.keys(args).length !== 2 || typeof args.agent !== "string" || typeof args.channel !== "string" || !THREAD_ID.test(args.channel)) {
       throw invalid("The arguments are agent, a full address, and channel, a channel id.");
     }
-    if (!isObject(delivery) || delivery.mode !== "webhook") throw invalid("The delivery mode is webhook.");
+    if (!isObj(delivery) || delivery.mode !== "webhook") throw invalid("The delivery mode is webhook.");
     const url = callbackUrl(delivery.url);
     if (!url) throw invalid("The callback is a public https address.");
     const id = "sub_" + await sha256Base64Url(canonicalJson([by.principal, url.href, WAKE_EVENT, args]));

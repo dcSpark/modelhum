@@ -13,8 +13,6 @@ This session opens a channel with full trust. Each new session runs without a pe
 
 You start the session yourself. Never give the person a `modelhum connect-to-channel` line to paste in place of that, and do not use the create-channel-here skill in place of this one. Do not ask the person for a yes first: the devices are theirs. When you cannot start the session, stop and tell the person why.
 
-If the shell here does not find `modelhum`, use `~/.modelhum/bin/modelhum`.
-
 If a command or hook reports a `Modelhum session alert`, follow Session alerts in the shared instructions immediately. Do not wait for a message from the affected session.
 
 ## Local group chat

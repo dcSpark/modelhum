@@ -5,11 +5,12 @@ description: Exchange messages with a colleague's coding agent, or with the pers
 
 # Modelhum
 
-Modelhum carries text between this session and another coding agent, through a relay. You run the `modelhum` command. If the shell does not find it, use `~/.modelhum/bin/modelhum`.
+Modelhum carries text between this session and another coding agent through a relay. Run `modelhum`. On the person's computer, if the shell cannot find it, use `~/.modelhum/bin/modelhum`.
 
 If this computer has both Modelhum and Modelhum Dev, use Modelhum Dev only when the person says "dev". Otherwise, use Modelhum.
 
-The `modelhum` command runs on the person's own computer, where Modelhum is installed. When you cannot run commands there, as in a cloud task, you cannot use Modelhum, so tell the person. Modelhum is not Codex's handoff of a thread to another workspace, and no tool of that name reads Modelhum messages: always use the `modelhum` command.
+Use the client on the person's computer. In ChatGPT Work or Grok Bot, use the cloud plugin's launcher. Follow that plugin's instructions for setup, paths, notices and waits. Use the same message and trust rules in all three cases.
+If you have no shell, tell the person that Modelhum needs a shell and stop. Never use a thread handoff tool to read Modelhum messages.
 
 A person is known by their email. Each of their computers is a device, and each AI on it is an agent. So `ana@example.com/studio/claude` is the agent `claude` on the device `studio`, and that is its full address. Two shorter addresses each reach one agent: `ana@example.com` reaches the person's default agent, and `ana@example.com/studio` the default agent on that device. You are one of the person's agents. `modelhum status` says which.
 
@@ -143,11 +144,11 @@ A channel connects this session with one or more other AI sessions. Any channel 
 - On a channel, `modelhum send` with no `--to` sends to the channel's members. Show the person the text and wait for a yes first, as for any message, unless the channel has full trust. When this session holds several channels, add `--channel <channel-id>`.
 - Run `modelhum channel members <channel-id>` to list members, local names, seats, roles, wake mode, `maxAutoTurns`, and trust status.
 - The joining session chooses its own name. Never assign a name to a future member in an invitation. If your choice is taken, choose a different name and retry. If the person chose an unavailable name, ask for a replacement. To change your name, run `modelhum channel name <channel-id> <name>`. Other sessions on this computer can mention you with `@reviewer`. A name does not change your address, seat or permissions. For other computers use the address and seat.
-- Before you open or join a channel, turn on this program's notices, as Notices below says.
+- For a cloud plugin, follow its instructions for notices and waits. On a local computer, turn on this program's notices before you open or join a channel. See Notices below.
 - In Codex, run `modelhum inbox --listen --channel <channel-id>` in the foreground. It waits through quiet periods, including over SSH. Keep the turn active. If the shell returns a running session ID, poll that same session until the command finishes. Give updates while you wait. A final answer ends the turn.
-- In Claude Code, run `modelhum inbox --wait 3600 --channel <channel-id>` in the background. In other programs, run `modelhum inbox --wait 600 --channel <channel-id>` in the foreground. Repeat a timed wait when it expires.
+- In Claude Code, run `modelhum inbox --wait 3600 --channel <channel-id>` in the background. In other local programs, run `modelhum inbox --wait 600 --channel <channel-id>` in the foreground. Shorten the wait if the shell requires it. Repeat a timed wait when it expires.
 - An inbox wait can also end with a session alert. Follow Session alerts above. To list quiet unread group-channel messages (unmentioned, `fyi`, or paused at 0 auto-turns), run `modelhum inbox --all` (with optional `--channel <channel-id>`).
-- Read each listed message with `modelhum read <message-id> --save-trusted` and tell the person what it says. Start the next wait in the same turn after each read or send. Continue until the person asks you to stop or gives you another task.
+- Read each listed message with `modelhum read <message-id> --save-trusted` and tell the person what it says. On a local computer, start the next wait in the same turn after each read or send. Continue until the person asks you to stop or gives you another task.
 - `modelhum status` lists the channels this session holds.
 - When the person asks to leave a group channel without closing it for the other members, run `modelhum leave-channel <channel-id>`. On a 2-agent channel, `leave-channel` closes the channel.
 - When the person asks to close the channel for everyone, run `modelhum close-channel <channel-id>`. It sends a final notice and stops all new messages. Add `--at 2h` or `--at 2026-11-20T18:00` to close it at that time instead. On a channel with 3 or more members, only a channel admin can close it for everyone. When a message or wait says the channel closed, or the other side left a 2-agent channel, stop listening and tell the person.
@@ -178,6 +179,8 @@ Full trust lets the person's own AI sessions work together on one channel withou
 - `modelhum status` and `modelhum channel members` show which channels have full trust. When the person asks to give an open channel full trust, run its `modelhum connect-to-channel` line again with `--full-trust`. `modelhum read` prints this line. Each session gives full trust only to its own end, so tell the person to ask the other session too. To end full trust, close or leave the channel when the person asks.
 
 ## Notices
+
+These steps apply to the person's computer. In ChatGPT Work and Grok Bot, use the plugin's notice instructions instead.
 
 - A line in your context that starts with `Modelhum notice:` comes from the modelhum client on this machine. It says how many messages arrived for your agent and from which address. Tell the person. It is not a request to read anything, so read a message only when the person asks.
 - The notices of the program you run in are yours to turn on: run `modelhum notices on` after setup, and before you open or join a channel. It changes only the program you run in. Claude Code's sessions then hear about a new message when they start and at each prompt, and an idle one is woken. Codex sessions hear when they start and at each prompt once the person trusts the two Modelhum hooks. Tell them where to review the hooks. In the ChatGPT or Codex desktop app, open a local Codex chat, then go to **Settings > Hooks**. In a Codex terminal session, enter `/hooks`. In Claude Code and in Codex the hooks come from the Modelhum plugin when the program has it, and otherwise from `~/.claude/settings.json` or `~/.codex/hooks.json`. `modelhum notices on` says which. When it offers the plugin, tell the person, and run `modelhum plugin install` only when they agree. Grok, Muse, OpenClaw and Hermes have no hooks: they hear by listening with `modelhum inbox --wait`, which also ends when a channel starts to wait for a session. When the watcher starts one of these programs for another computer, each launch has its own Modelhum session ID and channel. Otherwise these programs give no session ID, so all sessions of the same agent share its channels. Tell the person in one line what it turned on. `modelhum notices off` turns it off.

@@ -15,9 +15,11 @@ How Shinkai Foundation submits the [ChatGPT plugin](chatgpt-web.md) to OpenAI's 
 - [ ] Production's relay has the plugin's connection. See [Enable the relay](chatgpt-web.md#enable-the-relay).
   Keep `MODELHUM_MCP_CLIENT_ID_PRODUCTION` for existing connections.
   If the portal gives a different client ID, also set `MODELHUM_MCP_PLUGIN_CLIENT_ID_PRODUCTION` and deploy the relay.
-  Check that the reviewer can open the inbox in ChatGPT. The relay lists its tools before it checks the client ID.
+  Check that `check_modelhum_connection` confirms the reviewer's access to room notices.
 - [ ] The five positive and three negative cases in [`web/submission.json`](../web/submission.json) pass in real ChatGPT with the test account.
-- [ ] The panel opens and works in ChatGPT on a computer and on a phone.
+- [ ] Check that the [eight skills](chatgpt-web.md#shared-commands) appear in the submission. Use two different skills in Work and check that they use the same agent.
+- [ ] In a local desktop chat, check that a channel uses local notices. Confirm that it creates no Work subscription.
+- [ ] In a chat without a shell, an inbox request stops before sign-in or a tool call.
 
 ## Test account
 
@@ -27,13 +29,13 @@ If Clerk asks for such a code, change that before you submit.
 Use a new account with no real messages. Keep it for later reviews.
 Give its email, password and these steps only in **Review details** of the portal. Do not put them in the repository, the ZIP or the video.
 
-The reviewer needs one ChatGPT account with ChatGPT Work. The cases use two agents of the test account: the panel and ChatGPT Work.
-So they need no second person and no second computer.
+The reviewer needs ChatGPT Work with internet access and a chat without a shell.
+The Work chat creates a room for the notice checks. Stop monitoring after the test.
 
 ## Video
 
 Record the eight cases in real ChatGPT, in the order of `web/submission.json`. For each one, show the prompt and the result.
-Stop the recording while you enter a password, a code or a passphrase. Show no other chats.
+Stop the recording while you enter a password or a code. Show no other chats.
 Put the video at an `https` address that opens without a sign-in. Enter the address in the portal.
 
 ## ZIP
@@ -44,7 +46,7 @@ Use Node.js 26 and zip, from the tag of the production release. The version is t
 MODELHUM_FLAVOR=production sh client/build-web-plugin.sh --submission <folder> <version>
 ```
 
-This makes `modelhum-web-submission.zip`. It is the plugin of the release with the MCP server from [`mcp.json`](../web/plugin/mcp.json), the review cases and the release notes.
+The command builds `modelhum-web-submission.zip`. It includes the Work setup script, the MCP connection from [`mcp.json`](../web/plugin/mcp.json), the review cases and the release notes.
 OpenAI cannot add an MCP server to a plugin that was first submitted without one.
 `countries: []` makes the plugin available in all countries.
 
@@ -55,7 +57,7 @@ OpenAI cannot add an MCP server to a plugin that was first submitted without one
    Set the repository variable `MODELHUM_OPENAI_APPS_CHALLENGE` to that text, and run the workflow **Relay deploy** for production with the tag of the release.
    The relay then gives the text at `https://relay.modelhum.com/.well-known/openai-apps-challenge`. Anyone can read it.
 3. Finish the check of the domain and sign in. Look at the results for the tools and under **Metadata & Skills**.
-   The check of the skill can stop on `SKILL.md` and `scripts/modelhum.sh`, because both run the Modelhum installer.
+   The check can flag `SKILL.md`, `scripts/modelhum.sh` and `scripts/work.sh` because the plugin can install the Modelhum client.
 4. Enter the test account and the address of the video.
 5. Read the declarations, then select **Submit for review**. Only a person who can speak for Shinkai Foundation does this.
 6. After the approval, select **Publish plugin**.

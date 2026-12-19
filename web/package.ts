@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { renamed } from "../client/plugin-names.ts";
-import { FLAVOR as flavor, flavorNamed } from "../client/src/flavor.ts";
+import { dirname, join, resolve } from "node:path";
+import { renamed, skill } from "../client/plugin-names.ts";
+import { FLAVOR as flavor, flavorNamed, SKILLS } from "../client/src/flavor.ts";
 import grok from "./grok-bot/plugin.json" with { type: "json" };
 import chatgpt from "./plugin/plugin.json" with { type: "json" };
 import listing from "./submission.json" with { type: "json" };
@@ -39,16 +39,39 @@ try {
     copyFileSync(new URL(`../app/src-tauri/${flavor.icons}/${size}.png`, import.meta.url), join(folder, file));
     files.push(file);
   }
-  const path = "skills/" + name;
-  mkdirSync(join(folder, path, "scripts"), { recursive: true });
-  const skill = "skills/" + manifest.name + "/";
-  for (const file of ["SKILL.md", "scripts/modelhum.sh"]) {
-    writeFileSync(join(folder, path, file), named(source(skill + file).replace("name: " + manifest.name, "name: " + name)));
-    files.push(path + "/" + file);
+  function add(path: string, content: string) {
+    const file = join(folder, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, content);
+    files.push(path);
   }
+
   if (isGrok) {
-    writeFileSync(join(folder, "README.md"), named(source("README.md")));
-    files.push("README.md");
+    const from = "skills/" + grok.name + "/";
+    const to = "skills/" + name + "/";
+    add(to + "SKILL.md", named(source(from + "SKILL.md").replace("name: " + grok.name, "name: " + name)));
+    add(to + "scripts/modelhum.sh", named(source(from + "scripts/modelhum.sh")));
+    add("README.md", named(source("README.md")));
+  } else {
+    const instructions = named(source("references/chatgpt.md"));
+    const launcher = named(source("scripts/modelhum.sh"));
+    const work = submission ? source("scripts/work.sh") : undefined;
+    const entry = named(source("entry.md")).trim();
+    const shared = "../modelhum/shared.md";
+    for (const { name: command, file } of SKILLS) {
+      if (file === "SKILL.md") continue;
+      const text = skill(readFileSync(new URL("../skill/" + file, import.meta.url), "utf8"));
+      if (!text.includes(shared)) throw new Error(file + " must link to the shared instructions.");
+      const path = "skills/" + command + "/";
+      const instructionsForCommand = text
+        .replaceAll("/" + flavor.command + ":", "/" + name + ":")
+        .replace(shared, "references/chatgpt.md")
+        .replace(/^# .+$/m, "$&\n\n" + entry);
+      add(path + "SKILL.md", instructionsForCommand);
+      add(path + "references/chatgpt.md", instructions);
+      add(path + "scripts/modelhum.sh", launcher);
+      if (work) add(path + "scripts/work.sh", work);
+    }
   }
   if (submission) {
     copyFileSync(new URL("./plugin/mcp.json", import.meta.url), join(folder, "mcp.json"));

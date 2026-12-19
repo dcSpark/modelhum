@@ -38,7 +38,7 @@ export const renamed = (text: string) =>
 const intro = FLAVOR.name === production.name ? "" : `${FLAVOR.app}, the test version of ${production.app}. `;
 
 /** A skill of the flavor. In the plugin it keeps its name, and the plugin's name tells the flavors apart. */
-function skill(text: string, name?: string): string {
+export function skill(text: string, name?: string): string {
   const head = /^---\nname: ([^\n]+)\ndescription: /.exec(text);
   if (!head) throw new Error("a skill starts with its name and its description");
   return `---\nname: ${name ?? head[1]}\ndescription: ${intro}${renamed(text.slice(head[0].length))}`;
