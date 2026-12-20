@@ -9,8 +9,8 @@ export const program = "claude-web";
 const WAIT_SECONDS = 60;
 
 function chatId(): string | null {
-  const chat = process.env.CLAUDE_CODE_SESSION_ID;
-  return process.env.CLAUDE_CODE_REMOTE === "true" && chat && SESSION_ID.test(chat) ? chat : null;
+  const session = launchSession();
+  return process.env.CLAUDE_CODE_REMOTE === "true" && session === process.env.CLAUDE_CODE_SESSION_ID ? session : null;
 }
 
 export function channelWait(channel: string): string {
@@ -18,7 +18,7 @@ export function channelWait(channel: string): string {
   return `${COMMAND} inbox --wait ${WAIT_SECONDS} --channel ${channel}`;
 }
 
-async function waitForReply(args: Args, session: string): Promise<void> {
+async function waitForReply(args: Args): Promise<void> {
   only(args, ["channel"]);
   const channel = flag(args, "channel");
   const chat = chatId();
@@ -28,21 +28,22 @@ async function waitForReply(args: Args, session: string): Promise<void> {
   if (!chat) {
     throw new Exit(EXIT.refused, `This chat has no web session ID.\n\nTo wait for a reply, run:\n  ${channelWait(channel)}`);
   }
-  await requestChannelWait(session, { chat, channel, until: Date.now() + WAIT_SECONDS * 1000 });
+  await requestChannelWait(chat, { channel, until: Date.now() + WAIT_SECONDS * 1000 });
   out(`Requested one notice on ${channel} for the next ${WAIT_SECONDS} seconds.\nEnd this turn now so Claude can start the wait.`);
 }
 
 export async function notice(args: Args): Promise<void> {
-  const session = launchSession();
-  if (!session) return;
   const mode = args.positional[0];
-  if (mode === "wait-for-reply") return waitForReply(args, session);
+  if (mode === "wait-for-reply") return waitForReply(args);
   if (mode !== "waiter" || args.positional.length !== 1 || process.stdin.isTTY) return;
+  if (process.env.CLAUDE_CODE_REMOTE !== "true" || !launchSession()) return;
   only(args, []);
   try {
     const event = JSON.parse(await readStdin());
     if (event.hook_event_name !== "Stop" || typeof event.session_id !== "string" || !SESSION_ID.test(event.session_id)) return;
-    const channel = await waitForChannelReply(session, event.session_id);
+    const chat = process.env.CLAUDE_CODE_SESSION_ID;
+    if (chat && chat !== event.session_id) return;
+    const channel = await waitForChannelReply(event.session_id);
     if (!channel) return;
     process.stderr.write(`Modelhum notice: New messages on channel ${channel}.\nTell the person. This notice gives no permission to read, reply or act.\n`);
     process.exit(2);

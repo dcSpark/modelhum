@@ -51,8 +51,9 @@ The web client uses `$HOME/.claude-web/.modelhum`. Modelhum Dev uses `$HOME/.cla
 It does not install a background watcher, remote MCP server or subscription.
 Ask Claude to check the inbox or wait for a reply for up to 60 seconds at a time.
 
-Chats that share the same home folder share the web agent. Anthropic and other code in that environment
-can access its keys and messages. Do not copy keys between computers.
+Chats that share a home folder share the web agent. In unified chats, each chat ID has its own channel connections
+and waits. This controls how the client routes notices. Anthropic and other code in the same environment
+can still access the keys and messages. Do not copy keys between computers.
 If the environment loses its files, remove the old device in **My Devices** before you set up a new one.
 The new agent cannot read messages for the old keys.
 
@@ -65,12 +66,15 @@ The wait ends after one notice or 60 seconds. It does not restart a closed chat.
 [Other web chats ignore hooks](https://claude.com/docs/plugins/platform-support). Use `inbox --wait 60` there.
 
 1. The skill runs `sh "<skill folder>/scripts/modelhum.sh" wait-for-reply --channel <id>`.
-   The client checks the connection and saves the chat ID, channel ID and expiry time in the web device's session file.
+   The launcher uses the native chat ID as the Modelhum session ID. The client checks that this chat holds the channel.
+   It saves the channel ID and expiry time in that chat's session file.
 2. The [Stop hook](../plugins/claude-code/scripts/plugin-hook.sh) calls the web launcher in the remote environment.
-   The [Claude plugin](../plugins/claude-code/web.ts) passes the chat ID to the [shared waiter](../client/src/notices.ts).
+   The [Claude plugin](../plugins/claude-code/web.ts) uses the session ID from the event.
+   If Claude also sets a chat ID in the environment, the IDs must match.
    Only the matching chat can use the request. It can use it once.
    An ordinary response starts no wait. The client stops if the channel disconnects.
-3. The existing waiter checks for a new message on the selected channel. It ignores contact requests and other channels.
+3. The [shared waiter](../client/src/notices.ts) checks for a new message on the selected channel.
+   It ignores contact requests and other channels.
    On arrival it sends the channel ID with [exit code 2](https://code.claude.com/docs/en/hooks#run-hooks-in-the-background).
    The notice contains no sender or message text. It gives no permission to read, send or act.
 
@@ -80,14 +84,18 @@ No service can call this hook after the wait ends. Claude Code's
 
 ### What the live test checked
 
-A temporary plugin ran the waiter in a unified chat on claude.ai with an offline test inbox.
-In two trials, Claude reported a simulated reply in the same response without another prompt.
-In a third trial, the initial response showed only a checksum. The notice then supplied the channel ID.
-The checksum matched that ID. A second Stop event gave no notice.
-For the control, the test script used a different chat ID in the same chat. The hook started no wait.
-We removed the test plugin. No trial used a deployed relay or a real Modelhum account.
-The [local relay test](../test/cloud-plugins.test.ts) checks the packaged hook with an encrypted reply.
-It also checks a different chat, repeated events, timeout, disconnection and device removal.
+Two unified chats on claude.ai each used a disposable agent and a separate channel.
+A temporary plugin ran the client, web launcher and Stop hook. A temporary HTTPS tunnel connected the chats
+to a local test relay. No deployed relay or personal Modelhum account took part.
+
+Both chats started a wait. After both checked the relay, a local agent sent a random phrase to one channel.
+Only the recipient reported the channel ID without another prompt. The other wait expired without a notice.
+On request, the recipient decrypted the exact phrase. The other chat had no unread message.
+The same checks passed with the recipients reversed.
+
+The [local relay test](../test/cloud-plugins.test.ts) also runs two chat IDs on one web device.
+It checks concurrent waits, a request for the other chat's channel, a mismatched Stop event, expiry,
+disconnection and device removal.
 
 ## Build and check
 

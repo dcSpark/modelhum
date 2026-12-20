@@ -73,7 +73,6 @@ interface WatchState {
 }
 
 interface ChannelWait {
-  chat: string;
   channel: string;
   until: number;
 }
@@ -554,8 +553,7 @@ function loadSession(id: string): SessionState {
   const raw = readJson<Partial<SessionState>>(sessionFile(id));
   const wait = raw?.channelWait;
   return {
-    ...(wait && typeof wait.chat === "string" && SESSION_ID.test(wait.chat) &&
-      typeof wait.channel === "string" && THREAD_ID.test(wait.channel) &&
+    ...(wait && typeof wait.channel === "string" && THREAD_ID.test(wait.channel) &&
       Number.isFinite(wait.until) && wait.until > Date.now() ? { channelWait: wait } : {}),
     heard: Array.isArray(raw?.heard) ? raw.heard.filter((x): x is string => typeof x === "string") : [],
     requestsHeard: Number(raw?.requestsHeard) || 0,
@@ -752,10 +750,9 @@ export async function requestChannelWait(session: string, wait: ChannelWait): Pr
   await updateSession(session, (state) => { state.channelWait = wait; });
 }
 
-export async function waitForChannelReply(session: string, chat: string): Promise<string | void> {
-  if (loadSession(session).channelWait?.chat !== chat) return;
+export async function waitForChannelReply(session: string): Promise<string | void> {
+  if (!loadSession(session).channelWait) return;
   const wait = await updateSession(session, (state) => {
-    if (state.channelWait?.chat !== chat) return;
     const pending = state.channelWait;
     delete state.channelWait;
     return pending;
