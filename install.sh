@@ -160,8 +160,9 @@ work_client() {
     [ "${MODELHUM_NO_APP:-}" = 1 ] && [ "${MODELHUM_PLUGIN_LATER:-}" = 1 ]
 }
 
+bundled_plugin=${MODELHUM_BUNDLED_PLUGIN:-}
 is_cloud() {
-  [ "$program" = chatgpt-work ] || [ "$program" = grok-bot ] || [ "$program" = claude-web ]
+  [ "$program" = chatgpt-work ] || [ "$program" = grok-bot ] || [ -n "$bundled_plugin" ]
 }
 
 if [ "$program" = chatgpt-work ] && ! work_client; then
@@ -315,8 +316,8 @@ listed() {
   awk -v name="$1" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$tmp/checksums.txt"
 }
 
-if [ "$program" = claude-web ] && ! listed "$FLAVOR_COMMAND-claude.zip"; then
-  printf '%s\n' "This release does not support Claude web." "Nothing was installed." "" "Use a release that includes the Claude plugin." >&2
+if [ -n "$bundled_plugin" ] && ! listed "$bundled_plugin"; then
+  printf '%s\n' "This release does not include $bundled_plugin." "Nothing was installed." "" "Use the release that includes your plugin." >&2
   exit 3
 fi
 
@@ -349,7 +350,7 @@ verify "$asset"
 command_skills=""
 opener=create-channel-here
 shared=SKILL.md
-if [ "$program" != claude-web ]; then
+if [ -z "$bundled_plugin" ]; then
   fetch "${FLAVOR_SKILL_PREFIX}SKILL.md"
   verify "${FLAVOR_SKILL_PREFIX}SKILL.md"
   if ! listed "${FLAVOR_SKILL_PREFIX}create-channel-here.SKILL.md" && listed "${FLAVOR_SKILL_PREFIX}open-channel.SKILL.md"; then opener=open-channel; fi
@@ -573,7 +574,7 @@ fi
 # A release has each flavor's skills under the flavor's skill prefix, and the flavor's folder keeps
 # them under production's names. In a program's skills folder, which both flavors share, the shared
 # folder has the command's name, and each other one has the skill prefix.
-if [ "$program" != claude-web ]; then stage_skill "$tmp/${FLAVOR_SKILL_PREFIX}SKILL.md" "$DIR/SKILL.md"; fi
+if [ -z "$bundled_plugin" ]; then stage_skill "$tmp/${FLAVOR_SKILL_PREFIX}SKILL.md" "$DIR/SKILL.md"; fi
 if [ -n "$grok_bot" ]; then
   grok_skills="$DIR/grok-bot/skills"
   for name in $skill_names; do
@@ -653,7 +654,7 @@ fi
 exec 9>&-
 
 echo "Installed $FLAVOR_COMMAND $installed_version at $client."
-if [ "$program" = chatgpt-work ] || [ "$program" = claude-web ]; then exit 0; fi
+if [ "$program" = chatgpt-work ] || [ -n "$bundled_plugin" ]; then exit 0; fi
 if [ -n "$grok_bot" ]; then
   echo
   echo "All Bots on this account and the cloud provider can access this device's keys and messages."

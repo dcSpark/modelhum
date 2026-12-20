@@ -5,13 +5,12 @@
 // writes false, and removing it takes the key out of both files and keeps the marketplace.
 // A copy of a skill in ~/.claude/skills would show next to the plugin's /modelhum:<skill>, and take
 // its short name /<skill>.
-// This file imports nothing of the client but codex.ts, so that lib.ts and notices.ts can both use it.
 
 import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { MARKETPLACE, onPath, PLUGIN, runCodex as runProgram } from "./codex.ts";
-import { COMMAND_SKILLS, FLAVOR, SKILLS, skillFolder } from "./flavor.ts";
+import { MARKETPLACE, onPath, PLUGIN, runProgram } from "../commands.ts";
+import { COMMAND_SKILLS, FLAVOR, SKILLS, skillFolder } from "../../client/src/flavor.ts";
 
 export const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 // The profile that CLAUDE_CONFIG_DIR selects has its own skills, so another profile's stay as they are.

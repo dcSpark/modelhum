@@ -9,7 +9,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } fr
 import { homedir, platform } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { atTerminal, connectLine, endFor, loadEnds, pendingJoins, sessionHere, updateEnds } from "./channels.ts";
-import { findCommand } from "./codex.ts";
+import { findCommand } from "../../plugins/commands.ts";
 import { listInbox } from "./inbox.ts";
 import { currentPins, decided, keysAt, openAndUpdatePins, receivedOf, THREAD_ID, type FullMessage } from "./keys.ts";
 import {

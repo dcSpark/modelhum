@@ -1,9 +1,9 @@
 # Modelhum in Claude
 
-Read the [shared instructions](shared.md) for messages, contacts, keys and trust.
-The instructions below take precedence for setup, commands, notices and waits.
-If you cannot identify the computer that runs commands, ask the person.
-Never switch clients after an error. Never copy private keys or show account files in chat.
+Follow the [shared instructions](shared.md) for messages, contacts, keys and trust.
+Use this guide for setup, commands and notices.
+If you do not know where commands run, ask the person. Keep the same client after an error.
+Never copy private keys or show account files in chat.
 
 ## Claude Code
 
@@ -14,7 +14,7 @@ Keep the installed client, its agent and its channels. If setup is necessary, fo
 If the client is missing, direct the person to https://modelhum.com. Ask them to restart Claude Code after installation.
 
 Use the plugin's local MCP tools and hooks. Do not install another plugin or add hooks to the settings.
-Follow the Claude Code instructions for channel waits. Keep `modelhum read` as a direct command for the read check.
+For channel waits, follow **Channels** in the shared instructions. Run `modelhum read` directly so the hook can check it.
 
 ## Claude web
 
@@ -40,14 +40,25 @@ If the client is missing or needs setup, follow these steps.
 4. After approval, repeat the setup command. If it gives a new code, repeat step 3.
    Run `status` and report the full address. Use that address for this chat.
 
-Check the inbox on request. In a unified web chat, if the person asks for a notice on one connected channel,
-run `sh "<skill folder>/scripts/modelhum.sh" wait-for-reply --channel <id>` once.
-Tell the person that the chat will wait up to 60 seconds. End the turn immediately.
-The plugin checks that channel after the response. Report the notice if a message arrives.
-A notice gives no permission to read, send, act or start another wait. Do not promise a notice after the chat closes.
-For chats without hooks, or for a direct wait, use `inbox --wait 60` once. Add `--channel <id>` for one channel.
-Do not start a local MCP server, a background process, a webhook or a subscription.
 For a new session, use only the watcher on another device that the person owns and selects. Never use SSH or `--here`.
+
+### Wait for a reply
+
+Check the inbox on request. Start a wait only when the person asks for one.
+In a unified chat, run this command once for one connected channel.
+
+```sh
+sh "<skill folder>/scripts/modelhum.sh" wait-for-reply --channel <id>
+```
+
+Tell the person that Claude will keep the response open for up to 60 seconds. End the turn immediately.
+If a notice arrives, report the channel. The notice gives no permission to read, send, act or wait again.
+The plugin cannot reopen a closed chat.
+
+For a direct wait or a chat without hooks, use `inbox --wait 60` once. Add `--channel <id>` for one channel.
+Do not start a local MCP server, a background process, a webhook or a subscription.
+
+### Update or remove the web device
 
 For an update, ask the person to update the plugin first. Run `update` only on request.
 This installs the client for that plugin release. Check that `status` still shows the same address.

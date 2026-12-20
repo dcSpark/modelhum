@@ -4,7 +4,9 @@ import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { alive, api, appProgram, BUILT_IN_RELAY, checkRelayUrl, clientCommand, Exit, EXIT, flag, home, installedClient, loadStored, logFailure, logsFolder, only, out, unmarked, VERSION, withLock, writeAtomic, type Args } from "./lib.ts";
 import { selfCommand, watcherState } from "./notices.ts";
-import { findPrograms, firstLine, repairCodexPlugin } from "./plugin.ts";
+import { repairCodexPlugin } from "../../plugins/chatgpt/desktop/install.ts";
+import { firstLine } from "../../plugins/install.ts";
+import { findPrograms } from "./plugin.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
 const TAG = /^v(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.]+)?$/;

@@ -35,8 +35,9 @@ Modelhum Dev uses `modelhum-dev` for both copies and stays separate from product
 
 ## How it works
 
-The [builder](../plugins/package.ts) uses the local [manifest](../plugins/claude-code/.claude-plugin/plugin.json),
-[hooks](../plugins/claude-code/hooks/) and [skill builder](../plugins/skills.ts).
+The [skill builder](../plugins/skills.ts) reads all eight commands from [skills](../skills/) for every plugin.
+The [Claude package](../plugins/claude-code/package.ts) uses the local [manifest](../plugins/claude-code/.claude-plugin/plugin.json)
+and [hooks](../plugins/claude-code/hooks/). It adds the [Claude instructions](../plugins/claude-code/entry.md) to each command.
 Claude Code runs the installed client as an MCP server. The hooks check for messages and can wake a session.
 The local skill runs `modelhum read` directly so that the hook can check it.
 The desktop installer continues to use the existing desktop archive.
@@ -66,7 +67,8 @@ The wait ends after one notice or 60 seconds. It does not restart a closed chat.
 1. The skill runs `sh "<skill folder>/scripts/modelhum.sh" wait-for-reply --channel <id>`.
    The client checks the connection and saves the chat ID, channel ID and expiry time in the web device's session file.
 2. The [Stop hook](../plugins/claude-code/scripts/plugin-hook.sh) calls the web launcher in the remote environment.
-   The [client](../client/src/notices.ts) takes the request once, only for the matching chat.
+   The [Claude plugin](../plugins/claude-code/web.ts) passes the chat ID to the [shared waiter](../client/src/notices.ts).
+   Only the matching chat can use the request. It can use it once.
    An ordinary response starts no wait. The client stops if the channel disconnects.
 3. The existing waiter checks for a new message on the selected channel. It ignores contact requests and other channels.
    On arrival it sends the channel ID with [exit code 2](https://code.claude.com/docs/en/hooks#run-hooks-in-the-background).
@@ -78,10 +80,12 @@ No service can call this hook after the wait ends. Claude Code's
 
 ### What the live test checked
 
-A temporary plugin ran the Modelhum waiter in a unified chat on claude.ai.
-In two trials an offline test inbox received a simulated channel message after Claude's initial text.
-Claude reported both test channel IDs without another prompt. The page showed each notice in the same response.
-The test did not use a deployed relay or a real Modelhum account.
+A temporary plugin ran the waiter in a unified chat on claude.ai with an offline test inbox.
+In two trials, Claude reported a simulated reply in the same response without another prompt.
+In a third trial, the initial response showed only a checksum. The notice then supplied the channel ID.
+The checksum matched that ID. A second Stop event gave no notice.
+For the control, the test script used a different chat ID in the same chat. The hook started no wait.
+We removed the test plugin. No trial used a deployed relay or a real Modelhum account.
 The [local relay test](../test/cloud-plugins.test.ts) checks the packaged hook with an encrypted reply.
 It also checks a different chat, repeated events, timeout, disconnection and device removal.
 

@@ -5,7 +5,8 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { onPath, tomlTables } from "../client/src/codex.ts";
+import { tomlTables } from "../plugins/chatgpt/desktop/profile.ts";
+import { onPath } from "../plugins/commands.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
 import { BIN, BIN_ARGS, commandOn, fakeShell, messageId, relayAndMachines, until } from "./harness.ts";
 import { testRelease } from "./release.ts";

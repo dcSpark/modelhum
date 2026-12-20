@@ -98,7 +98,6 @@ test("the ChatGPT packages use the eight desktop commands and the correct local 
     ].sort());
 
     const { home, installFrom } = flavorNamed(flavor);
-    const entry = readFileSync(new URL("../plugins/chatgpt/store/entry.md", import.meta.url), "utf8").trim();
     for (const id of commands) {
       const path = "skills/" + id + "/";
       const skill = read(path + "SKILL.md");
@@ -106,11 +105,6 @@ test("the ChatGPT packages use the eight desktop commands and the correct local 
       assert.match(skill, /If the chat has no shell, stop/);
       assert.match(skill, /\(references\/chatgpt\.md\)/);
       assert.doesNotMatch(skill, /\.\.\/modelhum\/shared\.md|open_modelhum|panel/i);
-      if (flavor === "production") {
-        const local = readFileSync(new URL(id + "/SKILL.md", skills), "utf8");
-        const body = skill.replace(entry + "\n\n", "").replace("references/chatgpt.md", "../modelhum/shared.md");
-        assert.equal(body.replaceAll("/modelhum-web:", "/modelhum:"), local, id);
-      }
       const guide = read(path + "references/chatgpt.md");
       const starter = read(path + "scripts/modelhum.sh");
       assert.match(guide, /check_modelhum_connection/);

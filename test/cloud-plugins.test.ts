@@ -303,7 +303,6 @@ test("Grok Bot packages the same eight commands as the other plugins with its ow
     const store = join(REPO, "plugins/grok-bot");
     assert.deepEqual(readdirSync(join(folder, "skills")).sort(), commands);
     const instructions = readFileSync(join(skill, "references/grok-bot.md"), "utf8");
-    const entry = readFileSync(join(REPO, "plugins/grok-bot/entry.md"), "utf8").trim();
     for (const id of commands) {
       const path = join(folder, "skills", id);
       const text = readFileSync(join(path, "SKILL.md"), "utf8");
@@ -314,10 +313,6 @@ test("Grok Bot packages the same eight commands as the other plugins with its ow
       assert.equal(readFileSync(join(path, "references/grok-bot.md"), "utf8"), instructions);
       assert.deepEqual(readFileSync(join(path, "scripts/modelhum.sh")), readFileSync(script));
       if (flavor === "production") {
-        const body = text.replace(entry + "\n\n", "")
-          .replace("references/grok-bot.md", "../modelhum/shared.md")
-          .replaceAll("/modelhum-grok-bot:", "/modelhum:");
-        assert.equal(body, readFileSync(join(REPO, "skills", id, "SKILL.md"), "utf8"), id);
         for (const file of ["references/grok-bot.md", "scripts/modelhum.sh"]) {
           assert.deepEqual(readFileSync(join(store, file)), readFileSync(join(path, file)), id + "/" + file);
         }
@@ -551,7 +546,6 @@ test("the Claude ZIP keeps the local plugin identity, hooks, MCP server and eigh
       assert.equal(read("hooks/local.sh"), readFileSync(join(local, "hooks/claude.sh"), "utf8"));
     }
     assert.deepEqual(readdirSync(join(folder, "skills")).sort(), [...COMMAND_SKILLS].sort());
-    const entry = readFileSync(join(local, "entry.md"), "utf8").trim();
     for (const id of COMMAND_SKILLS) {
       const skill = (file: string) => read("skills/" + id + "/" + file);
       const commandText = skill("SKILL.md");
@@ -561,13 +555,9 @@ test("the Claude ZIP keeps the local plugin identity, hooks, MCP server and eigh
       const script = skill("scripts/modelhum.sh");
       assert.ok(script.includes('MODELHUM_RELAY="' + relay + '"'));
       assert.ok(script.includes('/download/v' + version + '"'));
+      assert.ok(script.includes('MODELHUM_BUNDLED_PLUGIN="' + command + '-claude.zip"'));
       assert.ok(script.includes('MODELHUM_HOME="$HOME/' + home + '"'));
       assert.ok(script.includes('/bin/' + command + '"'));
-      if (flavor === "production") {
-        const body = commandText.replace(entry + "\n\n", "").replace("references/claude.md", "../modelhum/shared.md");
-        assert.equal(body, readFileSync(join(REPO, "skills", id, "SKILL.md"), "utf8"));
-        assert.equal(skill("references/shared.md"), readFileSync(join(REPO, "skills/modelhum/shared.md"), "utf8"));
-      }
     }
   }
 });
@@ -618,7 +608,7 @@ test("Claude web uses one approved device across skills and exchanges messages w
   const sums = "v" + version + "/checksums.txt";
   const published = downloads[sums]!;
   downloads[sums] = readFileSync(join(release(), "checksums.txt"));
-  assert.match((await manage(["setup"])).stderr, /does not support Claude web/);
+  assert.match((await manage(["setup"])).stderr, /does not include modelhum-claude\.zip/);
   assert.ok(!existsSync(join(state, "bin/modelhum")));
   downloads[sums] = published;
 
@@ -666,7 +656,7 @@ test("Claude web uses one approved device across skills and exchanges messages w
   assert.equal((await wait(channel)).code, 0);
   const session = join(state, "sessions/claude-web.json");
   const expired = JSON.parse(readFileSync(session, "utf8"));
-  expired.webWait.until = Date.now() - 1;
+  expired.channelWait.until = Date.now() - 1;
   writeFileSync(session, JSON.stringify(expired));
   assert.deepEqual(await stop(), quiet, "the chat cannot start an expired wait");
   assert.equal((await wait(channel)).code, 0);

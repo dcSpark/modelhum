@@ -5,8 +5,9 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFil
 import { homedir, hostname, platform, userInfo } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { isBoxKey, isBoxSeed, isSignKey, isSignSeed, newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type PublicKeys, type Statement } from "./seal.ts";
-import { claudePluginOn, claudeSkillFiles, claudeSkills } from "./claude.ts";
-import { codexPluginOn } from "./codex.ts";
+import { CLOUD_PROGRAMS, cloudProgram } from "../../plugins/cloud.ts";
+import { claudePluginOn, claudeSkillFiles, claudeSkills } from "../../plugins/claude-code/profile.ts";
+import { codexPluginOn } from "../../plugins/chatgpt/desktop/profile.ts";
 import { report, timed, type Failure } from "./telemetry.ts";
 import { COMMAND, FLAVOR, SKILLS as SKILL_FILES, skillFolder } from "./flavor.ts";
 
@@ -217,11 +218,9 @@ export function deviceName(): string {
   return fitDeviceName(hostname().split(".")[0] ?? "");
 }
 
-const CLOUD_PROGRAMS = { "chatgpt-work": "ChatGPT Work", "grok-bot": "Grok Bot", "claude-web": "Claude web" };
-
 export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes", antigravity: "Antigravity", ...CLOUD_PROGRAMS };
 
-export const cloudProgram = (program: string | null) => program !== null && Object.hasOwn(CLOUD_PROGRAMS, program);
+export { cloudProgram };
 
 /** The folders that show that a program is on this machine: any one of them. */
 function foldersOf(program: string): string[] {
@@ -272,7 +271,7 @@ export function agentForProgram(stored: Stored, program: string): string | null 
   const bound = (name: string) => stored.agents[name]!.for;
   const own = names.find((name) => bound(name) === program) ??
     names.find((name) => name === program && bound(name) === undefined);
-  if (own !== undefined || program === "gemini" || program === "grok-bot" || program === "claude-web") return own ?? null;
+  if (own !== undefined || program === "gemini" || (cloudProgram(program) && program !== "chatgpt-work")) return own ?? null;
   return names.find((name) => bound(name) === undefined && !(name in PROGRAMS)) ?? null;
 }
 

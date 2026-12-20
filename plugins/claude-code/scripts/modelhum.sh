@@ -30,7 +30,7 @@ case "${1:-}" in
     fi
     if [ "$1" = update ] || [ ! -x "$client" ]; then
       echo "Installing Modelhum in Claude web." >&2
-      MODELHUM_DOWNLOAD_BASE="$MODELHUM_RELAY/download/@release@" sh "$(dirname "$0")/install.sh" >&2
+      MODELHUM_BUNDLED_PLUGIN="@archive@" MODELHUM_DOWNLOAD_BASE="$MODELHUM_RELAY/download/@release@" sh "$(dirname "$0")/install.sh" >&2
     fi
     if [ "$1" = update ]; then exec "$client" version; fi
     exec "$client" setup --agent claude --wait 0 --no-browser ;;

@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
-import { onPath } from "../client/src/codex.ts";
+import { onPath } from "../plugins/commands.ts";
 import { relayAndMachines, threadId } from "./harness.ts";
 
 // On macOS, run MODELHUM_HEADLESS_TESTS=1 node --test test/headless-alerts.test.ts

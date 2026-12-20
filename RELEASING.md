@@ -25,7 +25,9 @@ To submit a release to Anthropic, follow the [directory instructions](spec/claud
 ## Update the plugins
 
 Edit the eight commands in [skills](skills/) and the shared instructions in [skills/modelhum/shared.md](skills/modelhum/shared.md). The client and the [plugin builder](plugins/skills.ts) use the same [command list](client/src/flavor.ts).
-Keep setup and notice instructions in the folder for each platform.
+Keep each plugin's guide, launcher and package rules in its own folder.
+The [ZIP builder](plugins/package.ts) adds the same commands to each package.
+The [package test](test/plugin-flavors.test.ts) compares every command with its desktop copy in both builds.
 
 - [ChatGPT desktop](plugins/chatgpt/desktop/) and [Claude Code](plugins/claude-code/) use local hooks.
 - [ChatGPT store](plugins/chatgpt/store/), [Grok Bot](plugins/grok-bot/) and the [Claude directory plugin](plugins/claude-code/) include a guide and a launcher with each command.

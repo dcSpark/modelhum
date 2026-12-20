@@ -8,9 +8,10 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { platform } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { CLAUDE_SYNCED, claudeDir, claudeInstalledVersion, claudeMarketplace, claudePlugin, claudeSkillFiles, claudeSkills, runsShHooks } from "./claude.ts";
+import { CLAUDE_SYNCED, claudeDir, claudeInstalledVersion, claudeMarketplace, claudePlugin, claudeSkillFiles, claudeSkills, runsShHooks } from "../../plugins/claude-code/profile.ts";
 import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
-import { cachedVersions, codexHome, codexMarketplace, codexPlugin, findCommand, onPath, PLUGIN_KEY, samePath } from "./codex.ts";
+import { cachedVersions, codexHome, codexMarketplace, codexPlugin } from "../../plugins/chatgpt/desktop/profile.ts";
+import { findCommand, onPath, PLUGIN_KEY, samePath } from "../../plugins/commands.ts";
 import {
   api,
   BUILT_IN_RELAY,
@@ -44,7 +45,8 @@ import { standingOf, type Standing } from "./keys.ts";
 import { AGENT_VARIABLE, appProcesses, installedApp } from "./logs.ts";
 import { opensAtLogin } from "./menu.ts";
 import { hooksState, selfCommand, watcherState } from "./notices.ts";
-import { firstLine, pluginCopy, pluginReview, versionOf } from "./plugin.ts";
+import { pluginReview } from "../../plugins/chatgpt/desktop/install.ts";
+import { firstLine, pluginCopy, versionOf } from "../../plugins/install.ts";
 import { clientVersion, interrupted, isNewer, isRelease, lookNow, NoReleases, type ClientVersion } from "./update.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
