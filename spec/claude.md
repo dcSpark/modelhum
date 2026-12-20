@@ -64,28 +64,34 @@ Claude can keep a response open for notices on one connected channel.
 
 - "Tell me when the next reply arrives on this channel." The wait ends after one notice or 60 seconds.
 - "Watch this channel for ten minutes and tell me when messages arrive." The watch continues after each notice.
-  A quiet minute does not start a new turn. A notice does not extend the watch.
+  A notice does not extend the watch. A new prompt cancels it.
+- "Watch this channel until I tell you to stop." The watch renews after 55 quiet minutes.
+  Each renewal uses a Claude turn and can show a status. A new prompt pauses this watch while Claude answers.
 
-The watch stops when time runs out, you send a new prompt in that chat, or the channel disconnects.
-Claude can end the response early. The plugin cannot restart a closed chat.
+Press **Stop** or tell Claude "Stop watching" in the same chat. Disconnecting the channel also stops the watch.
+Claude can end the response early. Renewal requires a running session. The plugin cannot restart a closed chat.
 [Other web chats ignore hooks](https://claude.com/docs/plugins/platform-support). Use `inbox --wait 60` there.
 
 1. The skill runs `sh "<skill folder>/scripts/modelhum.sh" wait-for-reply --channel <id>`.
    For a timed watch, the skill adds `--watch <seconds>`. The client accepts 1 to 3,500 seconds.
-   This uses the existing waiter limit and leaves 100 seconds before the [hook timeout](../plugins/claude-code/hooks/claude.json).
+   For automatic renewal, the skill adds `--watch until-stopped`.
    The launcher uses the native chat ID as the Modelhum session ID. The client checks that this chat holds the channel.
-   It saves the channel ID, expiry time and choice of one or repeated notices in that chat's session file.
+   It saves the channel and wait mode in that chat's session file.
 2. The [Stop hook](../plugins/claude-code/scripts/plugin-hook.sh) calls the web launcher in the remote environment.
    The [Claude plugin](../plugins/claude-code/web.ts) uses the session ID from the event.
    If Claude also sets a chat ID in the environment, the IDs must match.
-   Only the matching chat can use the request. One Stop event takes the request.
-   A new prompt cancels the request and any active wait in this chat.
+   Only the matching chat can use the request. Only one wait can run at a time in that chat.
 3. The [shared waiter](../client/src/notices.ts) checks for a new message on the selected channel.
    It ignores contact requests and other channels.
-   When a message arrives during a watch, it saves the same request for the next Stop event.
-   It keeps the original deadline and records which messages triggered the notice.
+   When a message arrives, it records which messages triggered the notice.
    It sends the channel ID with [exit code 2](https://code.claude.com/docs/en/hooks#run-hooks-in-the-background).
    The notice contains no sender or message text. It gives no permission to read, send or act.
+4. For automatic renewal, the plugin sets a fresh deadline on each Stop event.
+   After 55 quiet minutes, the hook sends a renewal with exit code 2. This leaves five minutes before the
+   [one-hour timeout](../plugins/claude-code/hooks/claude.json). A renewal contains no message notice.
+   Claude ends the turn and the next Stop event starts the next wait.
+5. The `stop-watching` command and the [Interrupt hook](https://code.claude.com/docs/en/hooks#interrupt)
+   clear the request and cancel the active wait. A failed response also stops the watch.
 
 This differs from the [ChatGPT Work subscription](../client/src/wake.ts) and the [Grok Bot webhook](grok-bot.md).
 No service can call this hook after the wait ends.
@@ -107,11 +113,17 @@ The same checks passed with the recipients reversed.
 In a separate live chat, a temporary plugin used an offline sample inbox for a 115-second watch.
 The first sample arrived after 70 seconds. The next arrived after 87 seconds.
 The hook sent notices after 73 and 91 seconds. Claude reported both in one response without another prompt.
-The next hook finished without a notice. We removed the test plugins.
+The next hook finished without a notice.
+
+For a live renewal test, we shortened the interval to 16 seconds. The hook renewed the watch with an empty inbox.
+The test added a sample message only after renewal. Claude reported the correct channel without another prompt.
+Pressing **Stop** triggered the Interrupt hook and cleared the watch. The stop command confirmed it was off.
+We removed the test plugins.
 
 The [local relay test](../test/cloud-plugins.test.ts) also runs two chat IDs on one web device.
 It checks concurrent waits, two encrypted replies in one watch, a request for the other chat's channel,
 a mismatched Stop event, cancellation, expiry, disconnection and device removal.
+It advances a test clock through two 55-minute intervals and checks an encrypted reply after both renewals.
 
 ## Build and check
 
@@ -141,6 +153,8 @@ Before submission, use a test account and sample messages to check both Claude c
   An ordinary prompt must finish without a wait.
 - [ ] Ask for a three-minute watch. Send two replies more than a minute after the watch starts.
   Check that both notices appear in the same response. Send a new prompt to stop the watch.
+- [ ] Ask Claude to watch until stopped. Leave the inbox empty for 55 minutes.
+  Send a reply after renewal. Check the notice, press Stop and check that the watch stays off.
 - [ ] Update the web client. Check that it keeps its key code and channel.
   Remove the web device. Check that the local key code and address are unchanged.
 

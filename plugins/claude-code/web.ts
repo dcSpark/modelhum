@@ -7,6 +7,8 @@ import { cancelChannelWait, requestChannelWait, waitForChannelReply, WAITER_SECO
 export const program = "claude-web";
 // A unified Claude chat keeps the response open while the Stop hook runs.
 const WAIT_SECONDS = 60;
+// Leave five minutes before the Stop hook's one-hour timeout.
+const RENEW_AFTER_SECONDS = 55 * 60;
 
 function chatId(): string | null {
   const session = launchSession();
@@ -26,12 +28,18 @@ async function waitForReply(args: Args): Promise<void> {
     throw new Exit(EXIT.usage, "Give one channel ID with --channel.");
   }
   const watch = flag(args, "watch");
-  const seconds = watch === undefined ? WAIT_SECONDS : Number(watch);
-  if (watch !== undefined && (args.flags.get("watch")?.length !== 1 || !/^\d+$/.test(watch) || seconds < 1 || seconds > WAITER_SECONDS)) {
-    throw new Exit(EXIT.usage, `Give --watch a whole number of seconds from 1 to ${WAITER_SECONDS}.`);
-  }
+  if ((args.flags.get("watch")?.length ?? 0) > 1) throw new Exit(EXIT.usage, "Give --watch only once.");
   if (!chat) {
     throw new Exit(EXIT.refused, `This chat has no web session ID.\n\nTo wait for a reply, run:\n  ${channelWait(channel)}`);
+  }
+  if (watch === "until-stopped") {
+    await requestChannelWait(chat, { channel, until: "stopped" });
+    out(`Requested notices on ${channel} until you stop the watch.\nEach renewal uses a Claude turn.\n\nEnd this turn now so Claude can start the wait.`);
+    return;
+  }
+  const seconds = watch === undefined ? WAIT_SECONDS : Number(watch);
+  if (watch !== undefined && (!/^\d+$/.test(watch) || seconds < 1 || seconds > WAITER_SECONDS)) {
+    throw new Exit(EXIT.usage, `Give --watch a whole number of seconds from 1 to ${WAITER_SECONDS} or until-stopped.`);
   }
   const repeat = watch !== undefined;
   await requestChannelWait(chat, { channel, until: Date.now() + seconds * 1000, repeat });
@@ -41,6 +49,15 @@ async function waitForReply(args: Args): Promise<void> {
 export async function notice(args: Args): Promise<void> {
   const mode = args.positional[0];
   if (mode === "wait-for-reply") return waitForReply(args);
+  if (mode === "stop-watching") {
+    only(args, []);
+    if (args.positional.length !== 1) throw new Exit(EXIT.usage, "Run stop-watching without arguments.");
+    const chat = chatId();
+    if (!chat) throw new Exit(EXIT.refused, "This chat has no web session ID.");
+    await cancelChannelWait(chat, "stop");
+    out("The watch in this chat is off.");
+    return;
+  }
   if (mode !== "waiter" || args.positional.length !== 1 || process.stdin.isTTY) return;
   if (process.env.CLAUDE_CODE_REMOTE !== "true" || !launchSession()) return;
   only(args, []);
@@ -49,11 +66,16 @@ export async function notice(args: Args): Promise<void> {
     if (typeof event.session_id !== "string" || !SESSION_ID.test(event.session_id)) return;
     const chat = process.env.CLAUDE_CODE_SESSION_ID;
     if (chat && chat !== event.session_id) return;
-    if (event.hook_event_name === "UserPromptSubmit") return await cancelChannelWait(event.session_id);
+    if (event.hook_event_name === "UserPromptSubmit") return await cancelChannelWait(event.session_id, "prompt");
+    if (event.hook_event_name === "Interrupt" || event.hook_event_name === "StopFailure") return await cancelChannelWait(event.session_id, "stop");
     if (event.hook_event_name !== "Stop") return;
-    const channel = await waitForChannelReply(event.session_id);
-    if (!channel) return;
-    process.stderr.write(`Modelhum notice: New messages on channel ${channel}.\nTell the person. This notice gives no permission to read, reply or act.\n`);
+    const wake = await waitForChannelReply(event.session_id, RENEW_AFTER_SECONDS);
+    if (!wake) return;
+    if (wake === "renew") {
+      process.stderr.write("Modelhum watch renewal.\nThe timer expired.\nDo not report a message or take any action.\nEnd this turn now so the hook can continue the watch.\n");
+    } else {
+      process.stderr.write(`Modelhum notice: New messages on channel ${wake.channel}.\nTell the person. This notice gives no permission to read, reply or act.\n`);
+    }
     process.exit(2);
   } catch (error) {
     logFailure("notice waiter", 0, error);

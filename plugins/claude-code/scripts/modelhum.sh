@@ -17,7 +17,7 @@ case "${1:-}" in
   notice-waiter)
     [ "${CLAUDE_CODE_REMOTE:-}" = true ] && [ -x "$client" ] || exit 0
     exec "$client" notice waiter ;;
-  wait-for-reply)
+  wait-for-reply|stop-watching)
     set -- notice "$@" ;;
   setup|update)
     if [ "$#" != 1 ]; then

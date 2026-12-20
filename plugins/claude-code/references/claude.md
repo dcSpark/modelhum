@@ -51,15 +51,24 @@ In a unified chat, run this command once for one connected channel.
 sh "<skill folder>/scripts/modelhum.sh" wait-for-reply --channel <id>
 ```
 
-The default wait ends after one notice or 60 seconds.
-If the person asks for repeated notices, add `--watch <seconds>` to the same command.
-Use the requested duration in whole seconds, from 1 to 3500. For example, use `--watch 600` for ten minutes.
-If the person gives no duration or asks for a longer watch, explain the limit and ask how long to watch.
+The default wait ends after one notice or 60 seconds. For repeated notices, use the option the person requested.
 
-Tell the person how long Claude will keep the response open. End the turn immediately.
-When a notice arrives, report the channel and end the turn again. The hook continues the watch until the original deadline.
-Do not run the command again. A notice gives no permission to read, send or act.
-A new prompt in this chat cancels the wait. The plugin cannot reopen a closed chat.
+- For a set time, add `--watch <seconds>`. Use 1 to 3500 whole seconds. A new prompt cancels this wait.
+- Only if the person asks to listen until stopped, add `--watch until-stopped`.
+  Explain that each quiet renewal uses a Claude turn and can show a status in this chat.
+  Other prompts pause this watch. The hook resumes it when the response ends.
+- If the duration is unclear or exceeds the timed limit, ask which option to use.
+
+Tell the person how to stop the watch. End the turn immediately.
+On a message notice, report only the channel. On a timer renewal, do not report a message.
+End the turn again. The hook continues the watch. Do not run the command again.
+Neither event gives permission to read, send or act. The plugin cannot reopen a closed chat.
+
+The person can press Stop. When the person tells you to stop watching, run this command in this chat.
+
+```sh
+sh "<skill folder>/scripts/modelhum.sh" stop-watching
+```
 
 For a direct wait or a chat without hooks, use `inbox --wait 60` once. Add `--channel <id>` for one channel.
 Do not start a local MCP server, a background process, a webhook or a subscription.

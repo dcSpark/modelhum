@@ -28,7 +28,13 @@ export function build({ common, versioned, add, source, icon, resources }: Packa
     network: { hosts: [host] },
   };
   add(".claude-plugin/plugin.json", renamed(JSON.stringify(plugin, null, 2)) + "\n");
-  add("hooks/claude.json", renamed(source("hooks/claude.json")));
+  const hooks = JSON.parse(source("hooks/claude.json"));
+  hooks.hooks.Interrupt = [{ hooks: [{
+    type: "command",
+    command: '[ "${CLAUDE_CODE_REMOTE:-}" != true ] || sh "${CLAUDE_PLUGIN_ROOT}/hooks/claude.sh" interrupt',
+    timeout: 5,
+  }] }];
+  add("hooks/claude.json", renamed(JSON.stringify(hooks, null, 2)) + "\n");
   add("hooks/local.sh", renamed(source("hooks/claude.sh")), 0o755);
   add("hooks/claude.sh", renamed(source("scripts/plugin-hook.sh")), 0o755);
   add("assets/logo.png", icon("128x128@2x"));

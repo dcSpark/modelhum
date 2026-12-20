@@ -72,11 +72,9 @@ interface WatchState {
   agents: Record<string, AgentWatch>;
 }
 
-interface ChannelWait {
-  channel: string;
-  repeat?: boolean;
-  until: number;
-}
+type TimedWait = { channel: string; until: number; repeat: boolean };
+type ChannelWait = TimedWait | { channel: string; until: "stopped" };
+type ChannelWake = { channel: string } | "renew";
 
 interface SessionState {
   heard: string[];
@@ -555,7 +553,7 @@ function loadSession(id: string): SessionState {
   const wait = raw?.channelWait;
   return {
     ...(wait && typeof wait.channel === "string" && THREAD_ID.test(wait.channel) &&
-      Number.isFinite(wait.until) && wait.until > Date.now() ? { channelWait: wait } : {}),
+      (wait.until === "stopped" || (Number.isFinite(wait.until) && wait.until > Date.now())) ? { channelWait: wait } : {}),
     heard: Array.isArray(raw?.heard) ? raw.heard.filter((x): x is string => typeof x === "string") : [],
     requestsHeard: Number(raw?.requestsHeard) || 0,
     woken: raw?.woken === true,
@@ -754,31 +752,48 @@ export async function requestChannelWait(session: string, wait: ChannelWait): Pr
   });
 }
 
-export async function cancelChannelWait(session: string): Promise<void> {
+export async function cancelChannelWait(session: string, reason: "prompt" | "stop"): Promise<void> {
   if (!loadSession(session).channelWait && !existsSync(waiterFile(session))) return;
   await updateSession(session, (state) => {
-    delete state.channelWait;
+    if (reason === "stop" || state.channelWait?.until !== "stopped") delete state.channelWait;
     rmSync(waiterFile(session), { force: true });
   });
 }
 
-export async function waitForChannelReply(session: string): Promise<string | void> {
+export async function waitForChannelReply(session: string, renewAfterSeconds: number): Promise<ChannelWake | void> {
   if (!loadSession(session).channelWait) return;
   const config = await loadConfig();
   if (!config) return;
   const wait = await updateSession(session, (state) => {
     const pending = state.channelWait;
     if (!pending) return;
+    const owner = Number(readText(waiterFile(session)));
+    if (owner > 0 && alive(owner)) return;
     writeAtomic(waiterFile(session), String(process.pid));
-    delete state.channelWait;
+    if (pending.until !== "stopped") delete state.channelWait;
     return pending;
   });
   if (!wait) return;
+  const window = wait.until === "stopped"
+    ? { channel: wait.channel, until: Date.now() + renewAfterSeconds * 1000, repeat: false }
+    : wait;
+  let wake: ChannelWake | void = undefined;
   try {
-    return await hookWaiter(config, session, wait);
+    const channel = await hookWaiter(config, session, window);
+    if (channel) wake = { channel };
+    else if (wait.until === "stopped" && Date.now() >= window.until && connectedChannels(loadEnds(), config, session).has(wait.channel)) {
+      wake = "renew";
+    }
   } finally {
-    if (readText(waiterFile(session)) === String(process.pid)) rmSync(waiterFile(session), { force: true });
+    const owned = existsSync(waiterFile(session)) && await updateSession(session, (state) => {
+      if (readText(waiterFile(session)) !== String(process.pid)) return false;
+      rmSync(waiterFile(session), { force: true });
+      if (!wake && wait.until === "stopped") delete state.channelWait;
+      return true;
+    });
+    if (!owned) wake = undefined;
   }
+  return wake;
 }
 
 // A background hook cannot start a Codex turn. Queued text is user input, so only
@@ -797,7 +812,7 @@ function queueNotice(program: string, session: string, channels: string[]): bool
  * (https://github.com/anthropics/claude-code/issues/102635). From the first prompt on, the waiters
  * of the later events keep the session open for a wake.
  */
-async function hookWaiter(config: Config, session: string, target?: { codex: string } | ChannelWait): Promise<string | void> {
+async function hookWaiter(config: Config, session: string, target?: { codex: string } | TimedWait): Promise<string | void> {
   const codex = target && "codex" in target ? target.codex : undefined;
   const scope = target && "channel" in target ? target : undefined;
   if (!scope) {

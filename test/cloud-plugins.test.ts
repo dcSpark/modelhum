@@ -542,7 +542,10 @@ test("the Claude ZIP keeps the local plugin identity, hooks, MCP server and eigh
     assert.deepEqual(readFileSync(join(folder, plugin.icon)), readFileSync(join(REPO, "app/src-tauri", icons, "128x128@2x.png")));
     assert.ok(statSync(join(folder, "hooks/claude.sh")).mode & 0o100);
     if (flavor === "production") {
-      assert.equal(read("hooks/claude.json"), readFileSync(join(local, "hooks/claude.json"), "utf8"));
+      const web = JSON.parse(read("hooks/claude.json"));
+      const { Interrupt, ...shared } = web.hooks;
+      assert.deepEqual(shared, JSON.parse(readFileSync(join(local, "hooks/claude.json"), "utf8")).hooks);
+      assert.match(Interrupt[0].hooks[0].command, /CLAUDE_CODE_REMOTE.*claude\.sh" interrupt$/);
       assert.equal(read("hooks/local.sh"), readFileSync(join(local, "hooks/claude.sh"), "utf8"));
     }
     assert.deepEqual(readdirSync(join(folder, "skills")).sort(), [...COMMAND_SKILLS].sort());
@@ -656,7 +659,7 @@ test("Claude web uses one approved device across skills and exchanges messages w
   const wait = (id: string, chat = remote, ...options: string[]) =>
     check(["wait-for-reply", "--channel", id, ...options], undefined, chat);
   const stop = (chat = remote, event = "Stop", session = chat.CLAUDE_CODE_SESSION_ID) =>
-    run(["sh", join(folder, "hooks/claude.sh"), "waiter"], chat, JSON.stringify({ hook_event_name: event, session_id: session }));
+    run(["sh", join(folder, "hooks/claude.sh"), event === "Interrupt" ? "interrupt" : "waiter"], chat, JSON.stringify({ hook_event_name: event, session_id: session }));
   const quiet = { code: 0, stdout: "", stderr: "" };
   assert.deepEqual(await stop(), quiet, "an ordinary turn starts no wait");
   const fallback = await check(["wait-for-reply", "--channel", channel]);
@@ -729,8 +732,44 @@ test("Claude web uses one approved device across skills and exchanges messages w
   assert.deepEqual(await interrupted, quiet);
   assert.deepEqual(await stop(), quiet, "a cancelled watch stays off");
 
+  const keepWatching = () => wait(channel, remote, "--watch", "until-stopped");
+  assert.equal((await keepWatching()).code, 0);
+  const clock = join(folder, "clock.cjs");
+  const advance = join(folder, "advance");
+  writeFileSync(clock, `const now = Date.now;
+    const { existsSync } = require("node:fs");
+    Date.now = () => now() + (existsSync(${JSON.stringify(advance)}) ? 55 * 60_000 : 0);`);
+  const fast = { ...remote, NODE_OPTIONS: "--require=" + JSON.stringify(clock) };
+  for (let cycle = 0; cycle < 2; cycle++) {
+    const renewing = stop(fast);
+    await until(() => existsSync(waiter), "the quiet watch");
+    assert.deepEqual(await stop(), quiet, "a duplicate Stop cannot start a second watch");
+    writeFileSync(advance, "");
+    const tick = await renewing;
+    rmSync(advance);
+    assert.equal(tick.code, 2, tick.stderr);
+    assert.match(tick.stderr, /watch renewal/);
+    assert.doesNotMatch(tick.stderr, /New messages|thr_|msg_/);
+  }
+  assert.deepEqual(await stop(remote, "UserPromptSubmit"), quiet);
+  const next = stop();
+  await until(() => existsSync(waiter), "the renewed watch");
+  assert.equal((await check(["stop-watching"], undefined, second)).code, 0);
+  await local.ok(["send", "--channel", channel], "after renewal", code);
+  assert.deepEqual(await next, woke, "a new reply after renewal gives one real notice");
+  const active = stop();
+  await until(() => existsSync(waiter), "the watch after the notice");
+  assert.equal((await check(["stop-watching"], undefined, remote)).code, 0);
+  assert.deepEqual(await active, quiet);
+  assert.deepEqual(await stop(), quiet, "an explicit stop also cancels renewal");
+  for (const event of ["Interrupt", "StopFailure"]) {
+    assert.equal((await keepWatching()).code, 0);
+    assert.deepEqual(await stop(remote, event), quiet);
+    assert.deepEqual(await stop(), quiet, event + " stops the watch");
+  }
+
   const roomId = threadId(room.stdout);
-  assert.equal((await wait(roomId, remote, "--watch", "120")).code, 0);
+  assert.equal((await wait(roomId, remote, "--watch", "until-stopped")).code, 0);
   const disconnected = stop();
   await until(() => existsSync(waiter), "the room wait");
   const other = messageId(await local.ok(["send", "--channel", channel], "another channel", code));
