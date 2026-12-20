@@ -51,9 +51,15 @@ In a unified chat, run this command once for one connected channel.
 sh "<skill folder>/scripts/modelhum.sh" wait-for-reply --channel <id>
 ```
 
-Tell the person that Claude will keep the response open for up to 60 seconds. End the turn immediately.
-If a notice arrives, report the channel. The notice gives no permission to read, send, act or wait again.
-The plugin cannot reopen a closed chat.
+The default wait ends after one notice or 60 seconds.
+If the person asks for repeated notices, add `--watch <seconds>` to the same command.
+Use the requested duration in whole seconds, from 1 to 3500. For example, use `--watch 600` for ten minutes.
+If the person gives no duration or asks for a longer watch, explain the limit and ask how long to watch.
+
+Tell the person how long Claude will keep the response open. End the turn immediately.
+When a notice arrives, report the channel and end the turn again. The hook continues the watch until the original deadline.
+Do not run the command again. A notice gives no permission to read, send or act.
+A new prompt in this chat cancels the wait. The plugin cannot reopen a closed chat.
 
 For a direct wait or a chat without hooks, use `inbox --wait 60` once. Add `--channel <id>` for one channel.
 Do not start a local MCP server, a background process, a webhook or a subscription.

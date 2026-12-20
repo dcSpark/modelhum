@@ -24,9 +24,11 @@ Approve the device and tell Claude you approved it.
 
 The web agent has its own keys and inbox. Anthropic and other code in the same environment can access them.
 Ask Claude to check your inbox or say "Tell me when the next reply arrives on this channel."
-In a unified web chat, Claude keeps its response open for up to 60 seconds.
-If a message arrives, Claude reports the channel in the chat that requested the notice.
-The wait ends after one notice. The plugin cannot reopen a closed chat.
+In a unified web chat, Claude keeps its response open for one notice or 60 seconds.
+For repeated notices, say "Watch this channel for ten minutes and tell me when messages arrive."
+Claude reports the channel in this chat and continues to wait until the time is up.
+A watch lasts up to 3,500 seconds. Send a new prompt in this chat to stop it early.
+The watch ends if Claude ends the response. The plugin cannot reopen a closed chat.
 If Claude loses the files, remove the old device in **My Devices**. A new agent cannot open its messages.
 Removing the plugin does not remove the device.
 

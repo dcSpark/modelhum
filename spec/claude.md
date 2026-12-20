@@ -49,7 +49,7 @@ Only setup and an explicit update can install a client. The installer downloads 
 Claude web reads all instructions from the plugin.
 The web client uses `$HOME/.claude-web/.modelhum`. Modelhum Dev uses `$HOME/.claude-web/.modelhum-dev`.
 It does not install a background watcher, remote MCP server or subscription.
-Ask Claude to check the inbox or wait for a reply for up to 60 seconds at a time.
+Ask Claude to check the inbox, wait for one reply or watch a channel for a set time.
 
 Chats that share a home folder share the web agent. In unified chats, each chat ID has its own channel connections
 and waits. This controls how the client routes notices. Anthropic and other code in the same environment
@@ -60,26 +60,37 @@ The new agent cannot read messages for the old keys.
 ## Can a message wake Claude web?
 
 In a [unified Claude chat](https://support.claude.com/en/articles/16761823-claude-cowork-and-chat-are-one-claude),
-ask "Tell me when the next reply arrives on this channel."
-Claude keeps the response open. A notice can continue the response without another prompt.
-The wait ends after one notice or 60 seconds. It does not restart a closed chat.
+Claude can keep a response open for notices on one connected channel.
+
+- "Tell me when the next reply arrives on this channel." The wait ends after one notice or 60 seconds.
+- "Watch this channel for ten minutes and tell me when messages arrive." The watch continues after each notice.
+  A quiet minute does not start a new turn. A notice does not extend the watch.
+
+The watch stops when time runs out, you send a new prompt in that chat, or the channel disconnects.
+Claude can end the response early. The plugin cannot restart a closed chat.
 [Other web chats ignore hooks](https://claude.com/docs/plugins/platform-support). Use `inbox --wait 60` there.
 
 1. The skill runs `sh "<skill folder>/scripts/modelhum.sh" wait-for-reply --channel <id>`.
+   For a timed watch, the skill adds `--watch <seconds>`. The client accepts 1 to 3,500 seconds.
+   This uses the existing waiter limit and leaves 100 seconds before the [hook timeout](../plugins/claude-code/hooks/claude.json).
    The launcher uses the native chat ID as the Modelhum session ID. The client checks that this chat holds the channel.
-   It saves the channel ID and expiry time in that chat's session file.
+   It saves the channel ID, expiry time and choice of one or repeated notices in that chat's session file.
 2. The [Stop hook](../plugins/claude-code/scripts/plugin-hook.sh) calls the web launcher in the remote environment.
    The [Claude plugin](../plugins/claude-code/web.ts) uses the session ID from the event.
    If Claude also sets a chat ID in the environment, the IDs must match.
-   Only the matching chat can use the request. It can use it once.
-   An ordinary response starts no wait. The client stops if the channel disconnects.
+   Only the matching chat can use the request. One Stop event takes the request.
+   A new prompt cancels the request and any active wait in this chat.
 3. The [shared waiter](../client/src/notices.ts) checks for a new message on the selected channel.
    It ignores contact requests and other channels.
-   On arrival it sends the channel ID with [exit code 2](https://code.claude.com/docs/en/hooks#run-hooks-in-the-background).
+   When a message arrives during a watch, it saves the same request for the next Stop event.
+   It keeps the original deadline and records which messages triggered the notice.
+   It sends the channel ID with [exit code 2](https://code.claude.com/docs/en/hooks#run-hooks-in-the-background).
    The notice contains no sender or message text. It gives no permission to read, send or act.
 
 This differs from the [ChatGPT Work subscription](../client/src/wake.ts) and the [Grok Bot webhook](grok-bot.md).
-No service can call this hook after the wait ends. Claude Code's
+No service can call this hook after the wait ends.
+[Scheduled tasks in Claude](https://support.claude.com/en/articles/13854387-schedule-recurring-tasks-in-claude-cowork)
+run in their own sessions. Claude Code's
 [API trigger](https://code.claude.com/docs/en/routines#add-an-api-trigger) starts a new Code session.
 
 ### What the live test checked
@@ -93,9 +104,14 @@ Only the recipient reported the channel ID without another prompt. The other wai
 On request, the recipient decrypted the exact phrase. The other chat had no unread message.
 The same checks passed with the recipients reversed.
 
+In a separate live chat, a temporary plugin used an offline sample inbox for a 115-second watch.
+The first sample arrived after 70 seconds. The next arrived after 87 seconds.
+The hook sent notices after 73 and 91 seconds. Claude reported both in one response without another prompt.
+The next hook finished without a notice. We removed the test plugins.
+
 The [local relay test](../test/cloud-plugins.test.ts) also runs two chat IDs on one web device.
-It checks concurrent waits, a request for the other chat's channel, a mismatched Stop event, expiry,
-disconnection and device removal.
+It checks concurrent waits, two encrypted replies in one watch, a request for the other chat's channel,
+a mismatched Stop event, cancellation, expiry, disconnection and device removal.
 
 ## Build and check
 
@@ -123,6 +139,8 @@ Before submission, use a test account and sample messages to check both Claude c
   Connect to the channel there. Reply and check the reply in Claude web.
 - [ ] In a unified chat, ask for one notice on that channel. Check that the reply gives one notice.
   An ordinary prompt must finish without a wait.
+- [ ] Ask for a three-minute watch. Send two replies more than a minute after the watch starts.
+  Check that both notices appear in the same response. Send a new prompt to stop the watch.
 - [ ] Update the web client. Check that it keeps its key code and channel.
   Remove the web device. Check that the local key code and address are unchanged.
 

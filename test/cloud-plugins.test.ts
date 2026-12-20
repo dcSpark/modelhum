@@ -653,7 +653,8 @@ test("Claude web uses one approved device across skills and exchanges messages w
   assert.ok(room.stdout.includes("wait-for-reply --channel " + threadId(room.stdout)));
   assert.equal((await manage(["update"])).code, 0);
   assert.deepEqual(await check(["status", "--key"]), webKey);
-  const wait = (id: string, chat = remote) => check(["wait-for-reply", "--channel", id], undefined, chat);
+  const wait = (id: string, chat = remote, ...options: string[]) =>
+    check(["wait-for-reply", "--channel", id, ...options], undefined, chat);
   const stop = (chat = remote, event = "Stop", session = chat.CLAUDE_CODE_SESSION_ID) =>
     run(["sh", join(folder, "hooks/claude.sh"), "waiter"], chat, JSON.stringify({ hook_event_name: event, session_id: session }));
   const quiet = { code: 0, stdout: "", stderr: "" };
@@ -674,6 +675,8 @@ test("Claude web uses one approved device across skills and exchanges messages w
   assert.equal((await wait(otherChannel, second)).code, 0);
   assert.deepEqual(await stop(remote, "Stop", "second-chat"), quiet, "a mismatched hook cannot take the second wait");
   assert.deepEqual(await stop(remote, "UserPromptSubmit"), quiet);
+  assert.deepEqual(await stop(), quiet, "a new prompt cancels a pending wait");
+  assert.equal((await wait(channel)).code, 0);
   const waiter = join(state, "sessions/test-chat.waiter");
   const otherWaiter = join(state, "sessions/second-chat.waiter");
   const notice = stop();
@@ -698,8 +701,36 @@ test("Claude web uses one approved device across skills and exchanges messages w
   const list = await check(["inbox", "--wait", "5", "--channel", channel], undefined, remote);
   assert.equal(messageId(list.stdout), messageId(reply));
   assert.equal(wrapped((await check(["read", messageId(reply)], undefined, remote)).stdout), "from Claude Code");
+
+  for (const invalid of ["0", "3.5", "3501", "forever"]) {
+    assert.equal((await wait(channel, remote, "--watch", invalid)).code, 1);
+  }
+  assert.equal((await wait(channel, remote, "--watch", "10", "--watch", "30")).code, 1);
+  assert.equal((await wait(channel, second, "--watch", "120")).code, 3);
+  assert.equal((await wait(channel, remote, "--watch", "1")).code, 0);
+  assert.deepEqual(await stop(), quiet, "a quiet watch ends without another turn");
+  assert.deepEqual(await stop(), quiet, "an expired watch stays off");
+  assert.equal((await wait(channel, remote, "--watch", "120")).code, 0);
+  const deadline = JSON.parse(readFileSync(session, "utf8")).channelWait.until;
+  for (const body of ["first reply", "second reply"]) {
+    const listening = stop();
+    await until(() => existsSync(waiter), "the next wait in the same chat");
+    assert.deepEqual(await stop(second, "UserPromptSubmit"), quiet);
+    assert.ok(existsSync(waiter));
+    await local.ok(["send", "--channel", channel], body, code);
+    const result = await listening;
+    assert.equal(result.code, 2, result.stderr);
+    assert.equal(result.stderr, woke.stderr);
+    assert.equal(JSON.parse(readFileSync(session, "utf8")).channelWait.until, deadline);
+  }
+  const interrupted = stop();
+  await until(() => existsSync(waiter), "the last wait");
+  assert.deepEqual(await stop(remote, "UserPromptSubmit"), quiet);
+  assert.deepEqual(await interrupted, quiet);
+  assert.deepEqual(await stop(), quiet, "a cancelled watch stays off");
+
   const roomId = threadId(room.stdout);
-  assert.equal((await wait(roomId)).code, 0);
+  assert.equal((await wait(roomId, remote, "--watch", "120")).code, 0);
   const disconnected = stop();
   await until(() => existsSync(waiter), "the room wait");
   const other = messageId(await local.ok(["send", "--channel", channel], "another channel", code));
@@ -707,6 +738,7 @@ test("Claude web uses one approved device across skills and exchanges messages w
   const leave = await check(["leave-channel", roomId], undefined, remote);
   assert.equal(leave.code, 0, leave.stderr);
   assert.deepEqual(await disconnected, quiet, "leaving the channel ends the wait");
+  assert.deepEqual(await stop(), quiet, "the disconnected channel stays off");
   assert.ok(!existsSync(waiter));
   assert.deepEqual(readdirSync(web), [".modelhum"], "no watcher or desktop skills");
   assert.equal((await wait(channel)).code, 0);
