@@ -96,7 +96,7 @@ import {
   type RoomPayload,
   type SealedV5,
 } from "./seal.ts";
-import { collectWakes, hasWake, learnWakes, myWake, toldWake, wakeMembers } from "./wake.ts";
+import { collectWakes, flushChatGPTWakes, wakeTarget, learnWakes, myWake, toldWake, wakeMembers } from "./wake.ts";
 import { sessionName } from "./sessions.ts";
 import { decideSend } from "./trust.ts";
 import { folderHere } from "./sessions.ts";
@@ -232,7 +232,7 @@ export interface SentRoomMessage {
   /** The messages for this agent that came before this one and were unread. The send marked them read. */
   missed: OpenedRoomMessage[];
   /** The members whose AI this machine called, and what went wrong. */
-  woken: { address: string; failure: string | null; grok?: boolean }[];
+  woken: { address: string; failure: string | null; grok?: boolean; retryAt?: number }[];
 }
 
 export type JoinRoomResult =
@@ -1602,7 +1602,18 @@ async function unreadBefore(config: Config, roomId: string, end: ChannelEnd | un
   }
 }
 
-/** Starts the members that gave a wake and that the message `seq` is to wake. A member with no automatic turns left is not started. */
+export async function retryRoomWakes(): Promise<void> {
+  await flushChatGPTWakes(async (config, channel, seq, recipient) => {
+    const synced = await syncRoomEvents(config, channel, undefined, seq - 1);
+    if (synced.closesAt !== null && synced.closesAt <= Date.now()) return null;
+    const sender = keyHash(config.keys.sign.public);
+    const { members } = synced.verified.current;
+    if (!members.some((m) => m.sign === config.keys.sign.public)) return null;
+    if (!synced.messages.some((msg) => msg.seq === seq && msg.envelope.fromSign === sender)) return null;
+    return members.find((m) => keyHash(m.sign) === recipient)?.sign ?? null;
+  });
+}
+
 async function startMembers(
   config: Config,
   verified: VerifiedRoom,
@@ -1611,9 +1622,13 @@ async function startMembers(
 ): Promise<SentRoomMessage["woken"]> {
   const { room } = verified.raw;
   const { policy, members } = verified.current;
-  const able = members.filter((m) => m.sign !== config.keys.sign.public && hasWake(config, room, m.sign));
+  const limit = wakeLimit();
+  const able = members.flatMap((m) => {
+    const target = m.sign === config.keys.sign.public ? null : wakeTarget(config, room, m.sign);
+    return target ? [{ ...m, useChannelLimit: target === "grok" || limit.mode === "channel" }] : [];
+  });
   if (able.length === 0) return [];
-  const history = await fetchAllRoomEvents(config, room, 0).catch(() => null);
+  const history = able.some((m) => m.useChannelLimit) ? await fetchAllRoomEvents(config, room, 0).catch(() => null) : null;
   const earlier = history?.events.filter((e) => e.seq < seq) ?? [];
   const gone = seq - 1 - (earlier.at(-1)?.seq ?? 0);
   const first = verified.byEpoch.get(1)?.body.policy.maxAutoTurns ?? policy.maxAutoTurns;
@@ -1625,10 +1640,11 @@ async function startMembers(
       members,
       viewerAddress: m.address,
       viewerSeat: m.seat,
-      autoTurnsRemaining: history ? replayTurns(config, verified, earlier, m, first).turns - gone : 0,
+      useChannelLimit: m.useChannelLimit,
+      autoTurnsRemaining: m.useChannelLimit && history ? replayTurns(config, verified, earlier, m, first).turns - gone : 0,
     }),
   }));
-  const called = await wakeMembers(config, room, decided.filter((m) => m.wake).map((m) => m.sign));
+  const called = await wakeMembers(config, room, decided.filter((m) => m.wake).map((m) => m.sign), undefined, { seq, human: sent.human === true, limit });
   return [
     ...called.map(({ sign, ...result }) => ({ address: able.find((m) => m.sign === sign)!.address, ...result })),
     ...decided.filter((m) => m.reason === "turn_limit").map(({ address }) => ({ address, failure: "was not made, because the limit of automatic turns holds until a person sends a message" })),

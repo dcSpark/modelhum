@@ -683,8 +683,9 @@ function printRoomSent(sent: SentRoomMessage): void {
   if (sent.kind === "fyi") out("Marked as fyi (no wake).");
   if (sent.mentions.length > 0) out(`Mentions: ${sent.mentions.join(", ")}.`);
   if (sent.next !== undefined) out(`Next stage: ${sent.next}.`);
-  for (const { address, failure, grok } of sent.woken) {
-    if (grok && failure === null) out(`Grok Bot accepted the request to start the routine for ${address}.`);
+  for (const { address, failure, grok, retryAt } of sent.woken) {
+    if (retryAt !== undefined) out(`The wake for ${address} is queued.\nThe watcher can start it at ${iso(retryAt)}.\nDo not send the message again.`);
+    else if (grok && failure === null) out(`Grok Bot accepted the request to start the routine for ${address}.`);
     else if (grok) out(`The call to Grok Bot for ${address} ${failure}.\n\nCheck the routine and the inbox.\nDo not send the message again.`);
     else if (failure === null) out(`The AI at ${address} starts now to read it.`);
     else out(`The call that starts the AI at ${address} ${failure}.\nThat AI reads the message when it runs again. Do not send the message again.`);
@@ -2581,7 +2582,7 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      tool runs a ${COMMAND} command as the program, never as the
                                      person
   ${COMMAND} wake-limit [channel | unlimited | rolling [<burst> <seconds>]]
-                                     show or change the limit for automatic wakes on this computer
+                                     set the limit for local wakes and calls to start ChatGPT Work
                                      rolling allows 20 wakes and restores one every 10 seconds by default
   ${COMMAND} analytics [on|off]         whether Modelhum sends error reports, timings and log lines
                                      from this computer to its makers. Alone, it says which. Only

@@ -12,7 +12,7 @@ import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { deviceSignalResponder } from "./device-commands.ts";
 import { endsOf, heldBy, launchSession, learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
-import { syncRoomEvents, type ChannelsResponse } from "./room-client.ts";
+import { retryRoomWakes, syncRoomEvents, type ChannelsResponse } from "./room-client.ts";
 import { watcherAtLogin } from "./startup.ts";
 import { updateItself, updateNews } from "./update.ts";
 import { COMMAND, commandWord, FLAVOR } from "./flavor.ts";
@@ -408,8 +408,21 @@ async function runWatcher(once: boolean): Promise<void> {
     await Promise.all(Object.entries(stored.agents).map(([agent, entry]) => follow(agent, entry.token)));
     await Promise.all(notifying);
     await reportRemoteSessionAlerts();
+    await retryRoomWakes();
     return;
   }
+  async function followWakes(): Promise<void> {
+    for (;;) {
+      try {
+        await retryRoomWakes();
+      } catch (e) {
+        logFailure("retry channel wakes", 0, e);
+        await sleep(9000);
+      }
+      await sleep(1000);
+    }
+  }
+  void followWakes();
   const following = new Map<string, Promise<void>>();
   for (;;) {
     void updateItself("due");
