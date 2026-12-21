@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
+import { wakeLimit } from "./wake-limit.ts";
 import { isDeepStrictEqual } from "node:util";
 import { api, appProgram, cloudProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, ready, readyAsMachine, RelayError, VERSION, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
@@ -197,7 +198,7 @@ async function seenWithRooms(
       : Math.max(end.room?.readSeq ?? 0, Math.max(0, ref.lastSeq - ref.unread));
     if (ref.lastSeq <= afterSeq) continue;
     try {
-      const synced = await syncRoomEvents(config, ref.thread, end, afterSeq, source === "hook" ? RELAY_CHECK_TIMEOUT_MS : undefined);
+      const synced = await syncRoomEvents(config, ref.thread, end, afterSeq, { timeoutMs: source === "hook" ? RELAY_CHECK_TIMEOUT_MS : undefined });
       for (const msg of synced.messages) {
         if (!msg.wake || end.sent.includes(msg.id) || existingIds.has(msg.id)) continue;
         existingIds.add(msg.id);
@@ -788,7 +789,9 @@ async function hookWaiter(config: Config, session: string, codex?: string): Prom
         return null;
       }
       freshSince ||= Date.now();
-      if (Date.now() - freshSince < HEARD_GRACE_MS || Date.now() - state.lastWake < (onChannels ? CHANNEL_WAKE_EVERY_MS : WAKE_EVERY_MS)) return null;
+      if (Date.now() - freshSince < HEARD_GRACE_MS) return null;
+      const interval = onChannels ? (wakeLimit().mode === "unlimited" ? 0 : CHANNEL_WAKE_EVERY_MS) : WAKE_EVERY_MS;
+      if (Date.now() - state.lastWake < interval) return null;
       const unheard = takeUnheard(state, mine);
       if (!onChannels) {
         state.woken = true;

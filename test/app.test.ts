@@ -1238,6 +1238,41 @@ test("settings: automatic updates are off until the person turns the switch on, 
   assert.deepEqual([(await press(ana, anaToken(), "auto-update", "off")).autoUpdate, choice()], [false, false]);
 });
 
+test("Settings saves custom, unlimited and channel wake limits through the client", { skip: onlyWithPictures }, async () => {
+  const who = machine("wake");
+  const token = person("wake@acme.test", "Wake");
+  await setUp(who, token, "claude");
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).page(environment(who, token), "settings", ["show"]), { width: 740, height: 640 });
+  const select = 'document.querySelector("#wake-limit")';
+  const save = 'document.querySelector(".wake-limit button")';
+  try {
+    await eventually(() => page.run<boolean>(`${select}?.value === "rolling"`).catch(() => false), "the rolling default", 60_000);
+    assert.deepEqual(await page.run(`Array.from(document.querySelectorAll(".wake-limit input"), field => field.value)`), ["20", "10"]);
+    for (const mode of ["rolling", "unlimited", "channel"]) {
+      await page.run(`(() => {
+        const picker = ${select};
+        picker.value = "${mode}";
+        picker.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      if (mode === "rolling") {
+        await page.run(`document.querySelectorAll(".wake-limit input").forEach((field, i) => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, ["17", "9"][i]);
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        })`);
+      }
+      await page.run(`${save}.click()`);
+      await eventually(() => page.run<boolean>(`${select}?.value === "${mode}" && !${save}`), `saving ${mode}`);
+      const status = JSON.parse(await who.ok(["status", "--json"]));
+      assert.deepEqual(status.wakeLimit, mode === "rolling" ? { mode, burst: 17, seconds: 9 } : { mode });
+    }
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
+});
+
 test("Settings has a switch for automatic updates, and none when the client is too old for it", { skip: onlyWithPictures }, async () => {
   browser ??= launch(chrome!);
   served ??= windowServer();

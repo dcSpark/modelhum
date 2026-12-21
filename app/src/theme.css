@@ -402,6 +402,19 @@ select:focus-visible,
   border-radius: calc(var(--radius) * 1.4);
 }
 
+.wake-limit {
+  gap: 12px;
+}
+
+.wake-limit .field {
+  margin-left: auto;
+  flex: 0 0 6em;
+}
+
+.wake-limit .button {
+  align-self: flex-start;
+}
+
 .card.rows {
   gap: 0;
   padding: 0;
