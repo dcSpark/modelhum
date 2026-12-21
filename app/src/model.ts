@@ -51,6 +51,7 @@ import {
   type RelayConfig,
   type Side,
   type WaitingCode,
+  type WakeLimit,
 } from "./types.ts";
 import { COMMAND, FLAVOR, flavorNamed, type Flavor } from "../../client/src/flavor.ts";
 
@@ -2726,6 +2727,11 @@ export class AppModel {
       this.set({ problem: complaint(result, this.platform) });
     }
     await this.refresh();
+  }
+
+  setWakeLimit(limit: WakeLimit): Promise<void> {
+    const values = limit.mode === "rolling" ? [String(limit.burst), String(limit.seconds)] : [];
+    return this.runClient(["wake-limit", limit.mode, ...values]);
   }
 
   setAnalytics(on: boolean): Promise<void> {

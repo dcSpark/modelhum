@@ -1,5 +1,6 @@
 import { platform } from "node:os";
 import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, hintOwnAgent, home, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, PROGRAMS, programsHere, ready, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
+import { wakeLimit, type WakeLimit } from "./wake-limit.ts";
 import { analyticsState } from "./telemetry.ts";
 import { connectLine, fullTrust, heldBy, loadEnds, sessionHere, withInstallHint } from "./channels.ts";
 import { listChannelsAndRooms, tryFetchVerifiedRoom, type ChannelsResponse } from "./room-client.ts";
@@ -66,6 +67,7 @@ interface Status {
    * sends: on, and this build of Modelhum has an address for Sentry, so it sends them.
    */
   analytics: { on: boolean; sends: boolean };
+  wakeLimit: WakeLimit;
   /** The person turned automatic updates on for this computer. */
   autoUpdate: boolean;
   /** on: the person's other devices can start AI sessions on this computer. modes: they can ask for a wider mode. */
@@ -100,6 +102,7 @@ async function gather(): Promise<Status> {
     watcher: { running: watcher.running, service: watcher.service },
     menu: { available: appProgram() !== null, atLogin: opensAtLogin() },
     analytics: { on: analytics !== "off", sends: analytics === "sends" },
+    wakeLimit: wakeLimit(),
     autoUpdate: automaticUpdates(),
     remoteSessions: { ...remoteSessions(), running: runningSessions().length },
   };

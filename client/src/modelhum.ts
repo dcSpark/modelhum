@@ -2,6 +2,8 @@
 
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
+import { isDeepStrictEqual } from "node:util";
+import { wakeLimit, wakeLimitCommand, type WakeLimit } from "./wake-limit.ts";
 import { atTerminal, connectLine, fullTrust, fullTrustLine, offerLine, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, launchSession, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { prepareFiles, readFileOffer, withFileNotice, type Save, type Upload } from "./files.ts";
@@ -124,6 +126,8 @@ import { deviceCommand } from "./device-commands.ts";
 import { checkSessionDevices } from "./session-check.ts";
 
 interface RoomInboxInfo {
+  limit: WakeLimit;
+  retryAt?: number;
   waking: OpenedRoomMessage[];
   allUnread: OpenedRoomMessage[];
   quietCount: number;
@@ -161,9 +165,7 @@ async function printInbox(
   if (rooms && !rooms.showAll && rooms.info.quietCount > 0) {
     out(`\n${plural(rooms.info.quietCount, "quiet unread message")} on group channels.\nTo list all unread messages, run:\n  ${COMMAND} inbox --all${rooms.channel ? ` --channel ${rooms.channel}` : ""}`);
   }
-  if (rooms && rooms.info.turnLimitedRooms.length > 0) {
-    out(`\nAuto-turns reached 0 in ${rooms.info.turnLimitedRooms.join(", ")}.\nAutonomous wakes are paused until a person sends a message.`);
-  }
+  if (rooms) printWakeDelay(rooms.info);
   if (rooms && rooms.info.pendingJoins > 0) {
     out(`\n${plural(rooms.info.pendingJoins, "channel join request")} waiting.\nTo see them, run:\n  ${COMMAND} channel joins`);
   }
@@ -1886,7 +1888,17 @@ function closedChannel(channel: string, closedAt: number): Exit {
   return new Exit(EXIT.refused, `the channel ${channel} was closed at ${iso(closedAt)}.\nStop listening on it, and tell the person.`);
 }
 
+function printWakeDelay(info: RoomInboxInfo): void {
+  if (info.turnLimitedRooms.length > 0) {
+    out(`\nAuto-turns reached 0 in ${info.turnLimitedRooms.join(", ")}.\nAutonomous wakes are paused until a person sends a message.`);
+  }
+  if (info.retryAt !== undefined) {
+    out(`\nThe next automatic wake is due at ${iso(info.retryAt)}.`);
+  }
+}
+
 const emptyRoomInbox = (): RoomInboxInfo => ({
+  limit: wakeLimit(),
   waking: [],
   allUnread: [],
   quietCount: 0,
@@ -1938,10 +1950,11 @@ async function collectRoomInbox(
       continue;
     }
 
-    const synced = await syncRoomEvents(config, ref.thread, end, afterSeq);
+    const synced = await syncRoomEvents(config, ref.thread, end, afterSeq, { limit: info.limit });
     if (channelFilter !== undefined && synced.closesAt !== null && synced.closesAt <= Date.now()) {
       info.closedRoomAt = synced.closesAt;
     }
+    if (synced.retryAt !== undefined) info.retryAt = Math.min(info.retryAt ?? Infinity, synced.retryAt);
     if (synced.turnLimited) info.turnLimitedRooms.push(ref.thread);
 
     for (const msg of synced.messages) {
@@ -2024,12 +2037,16 @@ async function inbox(args: Args): Promise<void> {
       const effectiveClosed = roomInfo.closedRoomAt ?? (listeningChannel !== undefined ? closedAt : null);
       if (channel !== undefined && effectiveClosed !== null) throw closedChannel(channel, effectiveClosed);
       if (Date.now() < deadline) {
-        const until = watching ? Math.min(deadline, Date.now() + 2000) : deadline;
+        const paused = roomInfo.retryAt !== undefined || roomInfo.turnLimitedRooms.length > 0;
+        const until = Math.min(deadline, roomInfo.retryAt ?? Infinity, watching || paused ? Date.now() + 2000 : Infinity);
         const waited = await mail.next({ unread: result.messages.length, requests: result.requests, revision: result.revision }, until);
-        if (waited.kind !== "listed" && Date.now() < deadline && watching) continue;
+        if (waited.kind === "quiet" && until < deadline && Date.now() < (roomInfo.retryAt ?? Infinity)
+            && (!paused || isDeepStrictEqual(roomInfo.limit, wakeLimit()))) continue;
         if (waited.kind === "listed") {
           previousRequests = result.requests;
           result = waited.listing;
+        }
+        if (waited.kind === "listed" || until < deadline) {
           roomInfo = await collectRoomInbox(config, channel, result.revision);
           continue;
         }
@@ -2045,9 +2062,7 @@ async function inbox(args: Args): Promise<void> {
     mail.close();
   }
   out(`Nothing new after ${seconds} seconds.`);
-  if (roomInfo.turnLimitedRooms.length > 0) {
-    out(`\nAuto-turns reached 0 in ${roomInfo.turnLimitedRooms.join(", ")}.\nAutonomous wakes are paused until a person sends a message.`);
-  }
+  printWakeDelay(roomInfo);
 }
 
 /** What this agent sent, and whether it arrived. */
@@ -2565,6 +2580,9 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   ${COMMAND} mcp --harness <program>    an MCP server on stdin and stdout for that AI program. Each
                                      tool runs a ${COMMAND} command as the program, never as the
                                      person
+  ${COMMAND} wake-limit [channel | unlimited | rolling [<burst> <seconds>]]
+                                     show or change the limit for automatic wakes on this computer
+                                     rolling allows 20 wakes and restores one every 10 seconds by default
   ${COMMAND} analytics [on|off]         whether Modelhum sends error reports, timings and log lines
                                      from this computer to its makers. Alone, it says which. Only
                                      the person turns it on
@@ -2627,6 +2645,7 @@ async function main(argv: string[]): Promise<void> {
     case "update": return update(args);
     case "logs": return logs(args);
     case "mcp": return mcp(args);
+    case "wake-limit": return wakeLimitCommand(args);
     case "analytics": return analytics(args);
     case "account": return accountPage();
     case "reset": return reset(args);

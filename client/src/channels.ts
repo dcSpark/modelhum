@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isWakeBucket, type WakeBucket } from "./wake-bucket.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { idTime, isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./seal.ts";
 import { AGENT_NAME, Exit, EXIT, FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
@@ -45,6 +46,7 @@ export interface ChannelEnd {
   closingIds?: string[];
   seat?: string;
   room?: RoomState;
+  wakeBucket?: WakeBucket;
 }
 
 const SENT_KEPT_MS = 31 * 24 * 60 * 60 * 1000;
@@ -157,6 +159,7 @@ export function loadEnds(): ChannelEnd[] {
     children: Array.isArray(end.children) ? end.children.filter((child) => typeof child?.program === "string" &&
       (child.pid === undefined || (Number.isSafeInteger(child.pid) && child.pid > 0))) : undefined,
     localName: typeof end.localName === "string" && AGENT_NAME.test(end.localName) ? end.localName : undefined,
+    wakeBucket: isWakeBucket(end.wakeBucket) ? end.wakeBucket : undefined,
     peerKeys: isPublicKeys(end.peerKeys) ? end.peerKeys : undefined,
     sent: ids(end.sent),
     closingIds: end.closingIds ? ids(end.closingIds) : undefined,

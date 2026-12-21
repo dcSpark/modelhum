@@ -162,6 +162,7 @@ test("a send lists the messages that arrived before it and were not read, becaus
 
 test("turn cap stops autonomous wakes at 0 and a human terminal send resets the budget", async () => {
   const m = await setupThreeOwnAgents("turns");
+  await m.ok(["wake-limit", "channel"]);
   const a1 = claude("t-claude");
   const a2 = codex("t-codex");
 
@@ -207,6 +208,97 @@ test("turn cap stops autonomous wakes at 0 and a human terminal send resets the 
   assert.match(await m.ok(["send", "--channel", channel, "--mention", "claude"], "Another answer before the read", a2), /arrived before yours/);
   const m5 = messageId(await m.ok(["send", "--channel", channel, "--mention", "codex"], "Autonomous after the person", a1));
   assert.match(await m.ok(["inbox", "--wait", "2", "--channel", channel], undefined, a2), new RegExp(m5), "a person's message that a send skipped resets the turns");
+});
+
+test("the default allows a ninth automatic wake without a human message", async () => {
+  const m = await setupThreeOwnAgents("nine");
+  const sender = claude("nine-sender");
+  const reader = codex("nine-reader");
+  const { address, channel, seed } = parseJoinLine(await m.ok(["create-channel-here"], undefined, sender));
+  await m.ok(["connect-to-channel", address, channel, "--join", seed], undefined, reader);
+  for (let turn = 1; turn <= 9; turn++) {
+    const id = messageId(await m.ok(["send", "--channel", channel], "Update " + turn, sender));
+    assert.match(await m.ok(["inbox", "--channel", channel], undefined, reader), new RegExp(id));
+    await m.ok(["read", id], undefined, reader);
+  }
+});
+
+test("a rolling wake limit releases a batch without another send", async () => {
+  const m = await setupThreeOwnAgents("rolling");
+  const sender = claude("rolling-sender");
+  const reader = codex("rolling-reader");
+  const { address, channel, seed } = parseJoinLine(await m.ok(["create-channel-here", "--max-turns", "1"], undefined, sender));
+  await m.ok(["connect-to-channel", address, channel, "--join", seed], undefined, reader);
+  await m.ok(["wake-limit", "rolling", "1", "5"]);
+  const send = async (text: string) => messageId(await m.ok(["send", "--channel", channel, "--mention", "codex"], text, sender));
+  const inbox = (...args: string[]) => m.ok(["inbox", "--channel", channel, ...args], undefined, reader);
+
+  const first = await send("First request");
+  assert.match(await inbox(), new RegExp(first));
+  await m.ok(["read", first], undefined, reader);
+  const second = await send("Second request");
+  const third = await send("More information");
+  const quiet = await inbox("--all");
+  assert.match(quiet, new RegExp(second + ".*rate_limit"));
+  assert.match(quiet, new RegExp(third + ".*rate_limit"));
+  assert.doesNotMatch(quiet, /until a person/);
+  const resumed = await inbox("--wait", "10");
+  assert.match(resumed, new RegExp(second));
+  assert.match(resumed, new RegExp(third));
+});
+
+test("a Claude waiter wakes for a deferred batch without a new relay event", { timeout: 20000 }, async (t) => {
+  const m = await setupThreeOwnAgents("refill");
+  const sender = codex("refill-sender");
+  const reader = claude("refill-reader");
+  const { address, channel, seed } = parseJoinLine(await m.ok(["create-channel-here"], undefined, sender));
+  await m.ok(["connect-to-channel", address, channel, "--join", seed], undefined, reader);
+  await m.ok(["wake-limit", "rolling", "1", "4"]);
+  const send = async () => messageId(await m.ok(["send", "--channel", channel], "Check the build", sender));
+  const first = await send();
+  await m.ok(["inbox"], undefined, reader);
+  await m.ok(["read", first], undefined, reader);
+  await send();
+  await m.ok(["watch", "--once"]);
+  const hook = await m.ok(["notice", "hook", "--harness", "claude"], hookInput("refill-reader", "UserPromptSubmit"));
+  assert.equal(hook, "");
+  const waiter = m.start(["notice", "waiter", "--harness", "claude"], hookInput("refill-reader", "Stop"), {
+    MODELHUM_WAITER_POLL_MS: "200", MODELHUM_HEARD_GRACE_MS: "0",
+  });
+  t.after(async () => { await waiter.stop(); });
+  await until(() => waiter.ended(), "Claude to wake after refill", 10000);
+  const result = await waiter.done;
+  assert.equal(result.code, 2);
+  assert.match(result.stderr, new RegExp("1 new message.*" + channel));
+});
+
+test("unlimited wakes release a paused channel and preserve mention and FYI rules", async (t) => {
+  const m = await setupThreeOwnAgents("unlimited");
+  await m.ok(["wake-limit", "channel"]);
+  const sender = codex("unlimited-sender");
+  const reader = claude("unlimited-reader");
+  const { address, channel, seed } = parseJoinLine(await m.ok(["create-channel-here", "--max-turns", "0"], undefined, sender));
+  await m.ok(["connect-to-channel", address, channel, "--join", seed], undefined, reader);
+  const send = async (...args: string[]) => messageId(await m.ok(["send", "--channel", channel, ...args], "Update", sender));
+  const other = await send();
+  const fyi = await send("--fyi");
+  const wanted = await send("--mention", "claude");
+  assert.match(await m.ok(["inbox"], undefined, reader), /Auto-turns reached 0/);
+  const waiting = m.start(["inbox", "--wait", "10", "--channel", channel], undefined, reader);
+  t.after(async () => { await waiting.stop(); });
+  if (relay.sockets() !== null) await until(() => (relay.sockets() ?? 0) > 0, "the paused listener");
+  await m.ok(["wake-limit", "unlimited"]);
+  const resumed = (await waiting.done).stdout;
+  assert.match(resumed, new RegExp(wanted));
+  assert.doesNotMatch(resumed, new RegExp(other + "|" + fyi));
+  await m.ok(["read", wanted], undefined, reader);
+  const next = await send("--mention", "claude");
+  await m.ok(["watch", "--once"]);
+  const notice = await m.ok(["notice", "hook", "--harness", "claude"], hookInput("unlimited-reader", "UserPromptSubmit"));
+  assert.match(notice, /Modelhum notice: 1 new message/);
+  const inbox = await m.ok(["inbox"], undefined, reader);
+  assert.match(inbox, new RegExp(next));
+  assert.doesNotMatch(inbox, new RegExp(other + "|" + fyi + "|Auto-turns reached"));
 });
 
 test("coordinator mode routes unmentioned messages to coordinator/admin, and pipeline mode routes via --next", async () => {

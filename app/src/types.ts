@@ -150,6 +150,15 @@ export interface Asking {
   expires: number;
 }
 
+export type WakeLimit = { mode: "channel" } | { mode: "unlimited" } | { mode: "rolling"; burst: number; seconds: number };
+
+const wakeLimit: Reader<WakeLimit> = (value, path) => {
+  const { mode } = shape({ mode: text })(value, path);
+  if (mode === "channel" || mode === "unlimited") return { mode };
+  if (mode !== "rolling") throw wrongKind(`${path}.mode`);
+  return { mode, ...shape({ burst: count, seconds: count })(value, path) };
+};
+
 export interface ClientStatus {
   version: string;
   /** Whether this computer has an agent. */
@@ -168,6 +177,7 @@ export interface ClientStatus {
   incoming: Person[];
   outgoing: Person[];
   hooks: Hook[];
+  wakeLimit?: WakeLimit;
   /** The AI programs on this computer, whether or not they have an agent. Null from a client before 0.5.3. */
   programs: string[] | null;
   /** What the person still has to do in Codex after the Modelhum plugin changed, until the app has shown it. Null from a client before 0.12.0. */
@@ -201,6 +211,7 @@ export const clientStatus = shape<ClientStatus>({
   contacts: list(person),
   incoming: list(person),
   outgoing: list(person),
+  wakeLimit: optional(wakeLimit),
   hooks: list(shape<Hook>({ program: text, name: text, present: flag, on: flag })),
   programs: maybe(list(text)),
   pluginReview: maybe(text),
