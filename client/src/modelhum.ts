@@ -2,6 +2,7 @@
 
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { wakeLimit, wakeLimitCommand, type WakeLimit } from "./wake-limit.ts";
 import { atTerminal, connectLine, fullTrust, fullTrustLine, offerLine, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, launchSession, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
@@ -65,6 +66,7 @@ import {
   size,
   TITLE_CHARS,
   trust,
+  Unreachable,
   updateStored,
   VERSION,
   who,
@@ -1988,8 +1990,29 @@ async function inbox(args: Args): Promise<void> {
     return listSent(config);
   }
   if (listen && channel === undefined) throw new Exit(EXIT.usage, "Use --listen with --channel <id>.");
+  const seconds = raw === undefined ? CHANNEL_WAIT_SECONDS : Number(raw);
+  if (!Number.isFinite(seconds) || seconds < 1 || seconds > 3600) throw new Exit(EXIT.usage, "--wait is a number of seconds between 1 and 3600");
+  const wait = listen || raw !== undefined ? { seconds, expires: listen ? Infinity : Date.now() + seconds * 1000 } : undefined;
+  let delay = 250;
+  for (;;) {
+    if (channel !== undefined) requireHeldChannel(config, channel);
+    const started = Date.now();
+    try {
+      return await checkInbox(config, channel, showAll, wait);
+    } catch (error) {
+      if (!wait || process.env.CODEX_SANDBOX_NETWORK_DISABLED === "1") throw error;
+      if (!(error instanceof Unreachable || (error instanceof RelayError && error.status >= 500))) throw error;
+      if (Date.now() - started >= 30_000) delay = 250;
+      if (Date.now() + delay >= wait.expires) throw error;
+      await sleep(delay);
+      delay = Math.min(delay * 2, 30_000);
+    }
+  }
+}
+
+async function checkInbox(config: Config, channel: string | undefined, showAll: boolean, wait?: { seconds: number; expires: number }): Promise<void> {
+  const listen = wait?.expires === Infinity;
   const listeningChannel = listen ? channel : undefined;
-  if (channel !== undefined) requireHeldChannel(config, channel);
   const shown = (listing: InboxListing): InboxListing => (channel === undefined ? listing : { ...listing, messages: listing.messages.filter((m) => m.thread === channel), requests: 0 });
   let closedAt = listeningChannel === undefined ? null : await channelClosedAt(config, listeningChannel);
   let result = await listInbox(config.relay, config.token);
@@ -2000,7 +2023,7 @@ async function inbox(args: Args): Promise<void> {
     if (closed !== null) throw closedChannel(channel, closed);
   }
   const health = () => atTerminal() ? { alerts: [], watching: false } : checkSessions(config, sessionHere(), channel);
-  if (!listen && raw === undefined) {
+  if (!wait) {
     const seen = await seenHere(config, result.messages);
     for (const alert of (await health()).alerts) out(alert);
     return printInbox(shown(result), seen, config, {
@@ -2011,9 +2034,8 @@ async function inbox(args: Args): Promise<void> {
     });
   }
 
-  const seconds = raw === undefined ? CHANNEL_WAIT_SECONDS : Number(raw);
-  if (!Number.isFinite(seconds) || seconds < 1 || seconds > 3600) throw new Exit(EXIT.usage, "--wait is a number of seconds between 1 and 3600");
-  let deadline = Date.now() + seconds * 1000;
+  const { seconds, expires } = wait;
+  let deadline = listen ? Date.now() + seconds * 1000 : expires;
   const mail = watchInbox(config.relay, config.token);
   try {
     let previousRequests = result.requests;
