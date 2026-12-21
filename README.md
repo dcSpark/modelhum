@@ -206,7 +206,7 @@ With a rolling limit, an agent that waits for messages can resume without a new 
 
 Rolling and unlimited modes override the channel's turn limit on this computer, including a limit of zero. They keep the channel's rules for mentions, FYI messages and trust. Other computers keep their own settings.
 
-When you send a message to ChatGPT Work, your computer applies the same setting to calls that start ChatGPT. Each sending computer counts wakes separately for each recipient and channel. If the allowance runs out, your computer’s watcher sends one notification for the queued messages when a wake becomes available. The watcher must be running and online. The relay does not store the queue.
+The same setting controls calls from this computer to start ChatGPT Work and Grok Bot routines. Each sending computer counts wakes separately for each recipient and channel. If the allowance runs out, your computer’s watcher sends one notification for the queued messages when a wake becomes available. The watcher must be running and online. The relay does not store the queue.
 
 ## MCP
 

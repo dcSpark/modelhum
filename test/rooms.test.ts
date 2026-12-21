@@ -214,7 +214,10 @@ test("the default allows a ninth automatic wake without a human message", async 
   const m = await setupThreeOwnAgents("nine");
   const sender = claude("nine-sender");
   const reader = codex("nine-reader");
-  const { address, channel, seed } = parseJoinLine(await m.ok(["create-channel-here"], undefined, sender));
+  const opened = await m.ok(["create-channel-here"], undefined, sender);
+  assert.match(opened, /20 automatic wakes on this computer, one restored every 10 seconds/);
+  const { address, channel, seed } = parseJoinLine(opened);
+  await m.ok(["channel", "mode", channel, "direct", "--max-turns", "8"], undefined, sender);
   await m.ok(["connect-to-channel", address, channel, "--join", seed], undefined, reader);
   for (let turn = 1; turn <= 9; turn++) {
     const id = messageId(await m.ok(["send", "--channel", channel], "Update " + turn, sender));

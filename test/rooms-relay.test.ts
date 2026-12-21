@@ -369,7 +369,7 @@ test("own-account self-join with ephemeral invite key auto-upgrades 2->3 to ment
     epoch: 3,
     prevHash: membershipHash(e2Body),
     members: [...e2Body.members, asMember(anaLaptop, "member")],
-    policy: { mode: "direct", maxAutoTurns: 8, whoCanInvite: "admins" },
+    policy: e2Body.policy,
     actor: anaLaptop.address,
     actorSign: anaLaptop.keys.sign.public,
     action: "join",
@@ -384,7 +384,7 @@ test("own-account self-join with ephemeral invite key auto-upgrades 2->3 to ment
   const carolSelfJoin: MembershipBody = {
     ...badDirect,
     members: [...e2Body.members, asMember(carol, "member")],
-    policy: { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" },
+    policy: defaultPolicy(3),
     actor: carol.address,
     actorSign: carol.keys.sign.public,
   };
@@ -395,7 +395,7 @@ test("own-account self-join with ephemeral invite key auto-upgrades 2->3 to ment
 
   const e3Body: MembershipBody = {
     ...badDirect,
-    policy: { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" },
+    policy: defaultPolicy(3),
   };
   const e3 = signMembership(e3Body, anaLaptop.keys, inv.seed);
   const joined = await ok<{ epoch: number; seq: number; membersCount: number; mode: string }>(
@@ -521,7 +521,7 @@ test("external join request wakes admin WebSocket, supports approve, decline, an
     epoch: 3,
     prevHash: membershipHash(e2Body),
     members: [...e2Body.members, asMember(carol, "member", { introducedBy: ana.address })],
-    policy: { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" },
+    policy: defaultPolicy(3),
     actor: ana.address,
     actorSign: ana.keys.sign.public,
     action: "join",
@@ -819,7 +819,7 @@ test("long-poll wakes on room message, policy/remove/succession work, and cleanu
     epoch: 3,
     prevHash: membershipHash(e2Body),
     members: [...e2Body.members, asMember(anaLaptop, "member")],
-    policy: { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" },
+    policy: defaultPolicy(3),
     actor: anaLaptop.address,
     actorSign: anaLaptop.keys.sign.public,
     action: "join",

@@ -139,7 +139,7 @@ export function membershipHash(body: MembershipBody): string {
 export function defaultPolicy(memberCount: number, requestedMode?: RoomMode): RoomPolicy {
   return {
     mode: requestedMode ?? (memberCount <= 2 ? "direct" : "mention"),
-    maxAutoTurns: 8,
+    maxAutoTurns: 20,
     whoCanInvite: "admins",
   };
 }
