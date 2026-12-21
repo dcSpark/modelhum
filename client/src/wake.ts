@@ -2,7 +2,9 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { callbackKey, callbackUrl } from "../../relay/src/callback.ts";
-import { api, Exit, EXIT, harness, home, RelayError, withLock, writeAtomic, type Config } from "./lib.ts";
+import { api, Exit, EXIT, harness, home, identities, settle, RelayError, withLock, writeAtomic, type Config } from "./lib.ts";
+import { admitBatch, type WakeBucket } from "./wake-bucket.ts";
+import { wakeLimit, type WakeLimit } from "./wake-limit.ts";
 import { postPublic, type Post } from "./public-post.ts";
 import { keyHash, openWake, type KeyHash, type RoomEnvelope, type RoomPayload, type Wake } from "./seal.ts";
 
@@ -26,6 +28,8 @@ interface Peer {
   verified?: string;
   /** Whether a call showed that this wake does not work. Each message of the member carries it again, so it stays off until it changes. */
   gone?: boolean;
+  bucket?: WakeBucket;
+  pending?: { owner: KeyHash; seq: number };
 }
 
 /** Only the local sender can set a Grok routine. Never accept its key or address from a room message. */
@@ -51,12 +55,13 @@ function load(): Stored {
   return existsSync(file()) ? { ...empty, ...(JSON.parse(readFileSync(file(), "utf8")) as Partial<Stored>) } : empty;
 }
 
-const change = (work: (stored: Stored) => void): Promise<void> =>
+const change = <T>(work: (stored: Stored) => T): Promise<T> =>
   withLock(join(home(), "wake.lock"), () => {
     const stored = load();
-    work(stored);
+    const result = work(stored);
     writeAtomic(file(), `${JSON.stringify(stored, null, 2)}\n`);
-  });
+    return result;
+  }, true);
 
 const same = (a: Wake | null | undefined, b: Wake | null) => JSON.stringify(a) === JSON.stringify(b);
 const ownerOf = (config: Config) => keyHash(config.keys.sign.public);
@@ -127,7 +132,11 @@ export async function learnWakes(config: Config, channel: string, opened: readon
   await change((stored) => {
     for (const { sign, seq, wake } of newer(stored)) {
       const known = peerIn(stored, channel, sign);
-      stored.peers = [...stored.peers.filter((p) => p !== known), { channel, sign, seq, wake, verified: known?.verified, gone: known?.gone && same(known.wake, wake) }];
+      if (known && same(known.wake, wake)) {
+        known.seq = seq;
+      } else {
+        stored.peers = [...stored.peers.filter((p) => p !== known), { channel, sign, seq, wake, verified: known?.verified, bucket: known?.bucket }];
+      }
     }
   });
 }
@@ -195,10 +204,80 @@ async function start({ channel, wake, verified }: Peer & { wake: Wake }, post: P
 
 const works = (peer: Peer | undefined): peer is Peer & { wake: Wake } => !!peer?.wake && !peer.gone && peer.wake.until > Date.now();
 
-export function hasWake(config: Config, channel: string, sign: string): boolean {
+export function wakeTarget(config: Config, channel: string, sign: string): "grok" | "chatgpt" | null {
   const stored = load();
   const hash = keyHash(sign);
-  return !!grokIn(stored, config, channel, hash) || works(peerIn(stored, channel, hash));
+  if (grokIn(stored, config, channel, hash)) return "grok";
+  return works(peerIn(stored, channel, hash)) ? "chatgpt" : null;
+}
+
+export const hasWake = (config: Config, channel: string, sign: string) => wakeTarget(config, channel, sign) !== null;
+
+type WakeRequest = { seq: number; human: boolean; limit: WakeLimit; retry?: boolean };
+type WakeResult = { sign: string; failure: string | null; grok?: boolean; retryAt?: number };
+
+function reserve(config: Config, peer: Peer, request: WakeRequest) {
+  return change((stored) => {
+    const current = peerIn(stored, peer.channel, peer.sign);
+    if (!works(current) || !same(current.wake, peer.wake)) return null;
+    const { seq, human, limit, retry } = request;
+    const owner = ownerOf(config);
+    if (retry && (current.pending?.seq !== seq || current.pending.owner !== owner)) return null;
+    if (limit.mode === "rolling") {
+      if (!human && seq <= (current.bucket?.through ?? 0)) return null;
+      const last = Math.max(seq, current.pending?.seq ?? 0);
+      const { bucket, retryAt } = admitBatch(limit, current.bucket, last, human ? last : 0, Date.now());
+      current.bucket = bucket;
+      if (retryAt !== undefined) {
+        if (!current.pending || seq >= current.pending.seq) current.pending = { owner, seq };
+        return { retryAt };
+      }
+    } else {
+      delete current.bucket;
+    }
+    delete current.pending;
+    return { peer: current };
+  });
+}
+
+export async function flushChatGPTWakes(
+  verify: (config: Config, channel: string, seq: number, sign: KeyHash) => Promise<string | null>,
+): Promise<void> {
+  const stored = load();
+  const peers = stored.peers;
+  if (!peers.some((p) => p.pending && works(p))) return;
+  const limit = wakeLimit();
+  const due = peers.flatMap((peer) => {
+    const pending = peer.pending;
+    if (!pending || !works(peer)) return [];
+    if (limit.mode === "rolling" && admitBatch(limit, peer.bucket, pending.seq, 0, Date.now()).retryAt !== undefined) return [];
+    return [{ peer, pending }];
+  });
+  if (due.length === 0) return;
+  const machine = await settle();
+  if (!machine) return;
+  const configs = identities(machine);
+  const results = await Promise.allSettled(due.map(async ({ peer, pending }) => {
+    const config = configs.find((c) => ownerOf(c) === pending.owner);
+    let sign: string | null = null;
+    if (config && limit.mode !== "channel" && !grokIn(stored, config, peer.channel, peer.sign)) {
+      try {
+        sign = await verify(config, peer.channel, pending.seq, peer.sign);
+      } catch (error) {
+        if (!(error instanceof RelayError && [403, 404, 410].includes(error.status))) throw error;
+      }
+    }
+    if (!config || !sign) {
+      await change((stored) => {
+        const current = peerIn(stored, peer.channel, peer.sign);
+        if (current?.pending?.seq === pending.seq && current.pending.owner === pending.owner) delete current.pending;
+      });
+      return;
+    }
+    await wakeMembers(config, peer.channel, [sign], undefined, { limit, seq: pending.seq, human: false, retry: true });
+  }));
+  const failed = results.find((r) => r.status === "rejected");
+  if (failed) throw failed.reason;
 }
 
 async function startGrok(routine: GrokRoutine, post: Post): Promise<string | null> {
@@ -210,16 +289,20 @@ async function startGrok(routine: GrokRoutine, post: Post): Promise<string | nul
 }
 
 /** Starts the members that gave a wake on this channel. `signs` are the sign keys of the members that the message is to wake. */
-export async function wakeMembers(config: Config, channel: string, signs: readonly string[], post: Post = process.env.MODELHUM_WAKE_LOG ? loggedPost : postPublic): Promise<{ sign: string; failure: string | null; grok?: boolean }[]> {
+export async function wakeMembers(config: Config, channel: string, signs: readonly string[], post: Post = process.env.MODELHUM_WAKE_LOG ? loggedPost : postPublic, request?: WakeRequest): Promise<WakeResult[]> {
   const stored = load();
   const called = await Promise.all(
     [...new Set(signs)].map(async (sign) => {
       const hash = keyHash(sign);
       const routine = grokIn(stored, config, channel, hash);
-      if (routine) return { sign, grok: true, failure: await startGrok(routine, post) };
+      if (routine) return request?.retry ? null : { sign, grok: true, failure: await startGrok(routine, post) };
       const peer = peerIn(stored, channel, hash);
       if (!works(peer)) return null;
-      return { sign, wake: peer.wake, known: peer.verified, ...(await start(peer, post)) };
+      const admission = request ? await reserve(config, peer, request) : { peer };
+      if (!admission) return null;
+      if ("retryAt" in admission) return { sign, failure: null, retryAt: admission.retryAt };
+      const target = admission.peer;
+      return { sign, wake: target.wake, known: target.verified, ...(await start(target, post)) };
     }),
   );
   const made = called.filter((c) => c !== null);
@@ -230,10 +313,15 @@ export async function wakeMembers(config: Config, channel: string, signs: readon
         const peer = peerIn(now, channel, keyHash(sign));
         // Another process can learn a newer subscription, with the same address, while a call runs.
         if (!peer || !same(peer.wake, wake)) continue;
-        if (gone) peer.gone = true;
-        else peer.verified = wake.url;
+        if (gone) {
+          peer.gone = true;
+          delete peer.pending;
+        } else peer.verified = wake.url;
       }
     });
   }
-  return made.map(({ sign, failure, grok }) => grok ? { sign, failure, grok } : { sign, failure });
+  return made.map(({ sign, failure, grok, retryAt }) => {
+    if (retryAt !== undefined) return { sign, failure, retryAt };
+    return grok ? { sign, failure, grok } : { sign, failure };
+  });
 }

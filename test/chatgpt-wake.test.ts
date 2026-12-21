@@ -142,26 +142,31 @@ test("a message starts ChatGPT by a call from the sender's machine, and the rela
     assert.equal(calls().length, 4, "this machine verified the address before");
 
     assert.match(await mac.ok(["send", "--channel", channel], "the sixth turn", claude), /starts now to read it/);
-    const paused = await mac.ok(["send", "--channel", channel], "the seventh turn", claude);
+    assert.match(await mac.ok(["send", "--channel", channel], "the seventh turn", claude), /starts now to read it/, "the default keeps going past the fixed channel limit");
+    const beforePause = calls().length;
+    assert.equal(beforePause, 6);
+    await mac.ok(["wake-limit", "channel"]);
+    const paused = await mac.ok(["send", "--channel", channel], "the eighth turn", claude);
     assert.match(paused, /\nThe call that starts the AI at ana@acme\.test\/cloud\/chatgpt was not made, because the limit of automatic turns holds until a person sends a message\.\n/);
-    assert.equal(calls().length, 5);
+    assert.equal(calls().length, beforePause);
     sql.run("CREATE TABLE kept AS SELECT * FROM room_events");
     sql.run("DELETE FROM room_events WHERE kind = 'message'");
     assert.match(await mac.ok(["send", "--channel", channel], "the relay deleted the old messages", claude), /was not made, because the limit of automatic turns holds/);
     sql.run("INSERT OR IGNORE INTO room_events SELECT * FROM kept");
     sql.run("DROP TABLE kept");
-    assert.equal(calls().length, 5);
+    assert.equal(calls().length, beforePause);
     assert.match(await mac.ok(["send", "--channel", channel], "a person writes", { MODELHUM_WAKE_LOG: log }), /starts now to read it/);
     assert.match(await mac.ok(["send", "--channel", channel], "automatic again", claude), /starts now to read it/);
-    assert.equal(calls().length, 7);
+    assert.equal(calls().length, beforePause + 2);
 
     for (let turn = 2; turn <= 6; turn++) await mac.ok(["send", "--channel", channel], `turn ${turn} of 6`, claude);
-    assert.equal(calls().length, 12);
+    assert.equal(calls().length, beforePause + 7);
     const invited = await cloud.ok(["channel", "invite", channel], undefined, work);
     const late = machine("late");
     const lateLog = join(relay.root, "late-wake.log");
     const newcomer = { CLAUDECODE: "1", MODELHUM_WAKE_LOG: lateLog };
     await join1(late, "claude", newcomer);
+    await late.ok(["wake-limit", "channel"]);
     await late.ok(["connect-to-channel", chat, channel, "--join", /--join (\S+)/.exec(invited)![1]!, "--name", "late"], undefined, newcomer);
     await cloud.ok(["send", "--channel", channel, "--fyi"], "this carries the subscription", work);
     await late.ok(["inbox", "--all", "--channel", channel], undefined, newcomer);
@@ -175,11 +180,42 @@ test("a message starts ChatGPT by a call from the sender's machine, and the rela
       assert.match(await mac.ok(["send", "--channel", channel, "--mention", chat], text, claude), /was not made, because the limit of automatic turns holds/, "deleted messages can have used the turns");
     }
 
+    const send = (text: string) => mac.ok(["send", "--channel", channel, "--mention", chat], text, claude);
+    const watch = () => mac.ok(["watch", "--once"], undefined, { MODELHUM_WAKE_LOG: log });
+    const beforeRolling = calls().length;
+    await mac.ok(["wake-limit", "rolling", "1", "4"]);
+    assert.match(await send("first wake"), /starts now to read it/);
+    for (const text of ["second request", "more information"]) {
+      const deferred = await send(text);
+      assert.match(deferred, /queued/);
+      assert.doesNotMatch(deferred, /starts now/);
+    }
+    await watch();
+    assert.equal(calls().length, beforeRolling + 1, "no early call");
+    const watcher = mac.start(["watch"], undefined, { MODELHUM_WAKE_LOG: log });
+    try {
+      await until(() => calls().length > beforeRolling + 1, "a queued ChatGPT callback without another send", 12000);
+    } finally {
+      await watcher.stop();
+    }
+    assert.equal(calls().length, beforeRolling + 2, "one call for both requests without another send");
+    checkSignature(calls().at(-1)!);
+    await watch();
+    assert.equal(calls().length, beforeRolling + 2, "the watcher does not start ChatGPT twice");
+    await mac.ok(["wake-limit", "unlimited"]);
+    assert.match(await send("no limit"), /starts now to read it/);
+    assert.equal(calls().length, beforeRolling + 3);
+
+    await mac.ok(["wake-limit", "rolling", "1", "5"]);
+    assert.match(await send("before cancellation"), /starts now to read it/);
+    assert.match(await send("pending during cancellation"), /queued/);
+    const beforeCancel = calls().length;
     assert.deepEqual((await rpc("events/unsubscribe", { name: "channel.message", arguments: { channel, agent: chat }, delivery: { mode: "webhook", url: CALLBACK } })).result, {});
     assert.match(await cloud.ok(["wake", channel], undefined, work), /^ChatGPT does not start by itself/);
-    await mac.ok(["inbox", "--channel", channel], undefined, claude);
+    await mac.ok(["wake-limit", "unlimited"]);
+    await watch();
     await mac.ok(["send", "--channel", channel], "off again", claude);
-    assert.equal(calls().length, 12, "no call after ChatGPT stopped the subscription");
+    assert.equal(calls().length, beforeCancel, "no call after ChatGPT stopped the subscription");
     holdsNothingReadable(everything(sql));
   } finally {
     sql.close();

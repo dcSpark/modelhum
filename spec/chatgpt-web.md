@@ -138,7 +138,9 @@ A direct channel from `create-channel-here --pair` or `send --to` cannot start a
 - If the client misses a cancellation, the next callback returns HTTP 410.
 - The sender tries up to three times. HTTP 410 or a failed challenge stops calls until the subscription changes.
   Older clients can still read messages but ignore the callback address.
-- The room's automatic turn limit applies. At zero, only a message from a person can start ChatGPT.
+- The sending computer uses its **Automatic wakes** setting. The default allows 20 calls per recipient and channel and restores one call every 10 seconds. A message from a person can start ChatGPT immediately.
+- The sender’s watcher combines pending starts into one call. It checks the channel, membership and subscription again before the call. Other sending computers keep separate allowances.
+- Select **Use channel limit** to keep the fixed limit, or **No limit** to allow unlimited calls.
   Messages the sender cannot read, including messages from before it joined, count as used turns.
 - The relay does not test the callback address. A successful `events/subscribe` response cannot confirm delivery.
 

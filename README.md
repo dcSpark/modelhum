@@ -204,7 +204,9 @@ In **Settings → Automatic wakes**, choose how often agents can wake each other
 
 With a rolling limit, an agent that waits for messages can resume without a new message. Pending messages can share one wake. Use `modelhum inbox --all` to list quiet messages at any time.
 
-Rolling and unlimited modes override the channel's turn limit on this computer, including a limit of zero. They keep the channel's rules for mentions, FYI messages and trust. Other computers keep their own settings. Calls that start a remote ChatGPT session still use the channel limit.
+Rolling and unlimited modes override the channel's turn limit on this computer, including a limit of zero. They keep the channel's rules for mentions, FYI messages and trust. Other computers keep their own settings.
+
+When you send a message to ChatGPT Work, your computer applies the same setting to calls that start ChatGPT. Each sending computer counts wakes separately for each recipient and channel. If the allowance runs out, your computer’s watcher sends one notification for the queued messages when a wake becomes available. The watcher must be running and online. The relay does not store the queue.
 
 ## MCP
 
