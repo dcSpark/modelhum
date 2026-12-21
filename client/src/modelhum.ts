@@ -953,6 +953,13 @@ function parseMaxUsesFlag(raw: string | undefined, usage: string): number | unde
   return n;
 }
 
+function automaticWakes(channelLimit: number): string {
+  const limit = wakeLimit();
+  if (limit.mode === "channel") return `max auto turns: ${channelLimit}`;
+  if (limit.mode === "unlimited") return "unlimited automatic wakes on this computer";
+  return `up to ${plural(limit.burst, "automatic wake")} on this computer, one restored every ${plural(limit.seconds, "second")}`;
+}
+
 async function createChannelHere(args: Args): Promise<void> {
   only(args, ["name", "pair", "full-trust", "mode", "max-turns"]);
   const usage = `usage: ${COMMAND} create-channel-here [--name <local-name>] [--full-trust] [--pair] [--mode mention|coordinator|pipeline] [--max-turns <n>]`;
@@ -986,7 +993,7 @@ async function createChannelHere(args: Args): Promise<void> {
   const chosenMode = mode ?? (maxTurns === undefined ? "direct" : "mention");
   const verified = await openRoomHere(config, channel, { mode: chosenMode, maxTurns, fullTrust: full, localName });
   const invited = await inviteToRoom(config, channel, { fullTrust: full });
-  out(`Opened the channel ${channel} for ${me} (mode: ${verified.current.policy.mode}, max auto turns: ${verified.current.policy.maxAutoTurns}).`);
+  out(`Opened the channel ${channel} for ${me} (mode: ${verified.current.policy.mode}, ${automaticWakes(verified.current.policy.maxAutoTurns)}).`);
   out(`${holding(config.agent, session)}${full ? "\nThis end has full trust." : ""}\n`);
   if (localName) out(`Your name on this computer for this channel is @${localName}.\n`);
   printInvitation(invited);
@@ -1176,7 +1183,7 @@ async function channelCmd(args: Args): Promise<void> {
       members: membersWithLocalNames(verified.current),
     };
     if (flag(args, "json") === "true") return out(JSON.stringify(output, null, 2));
-    out(`Channel ${roomId} (${plural(verified.current.members.length, "member")}, mode: ${verified.current.policy.mode}, max auto turns: ${verified.current.policy.maxAutoTurns}):`);
+    out(`Channel ${roomId} (${plural(verified.current.members.length, "member")}, mode: ${verified.current.policy.mode}, ${automaticWakes(verified.current.policy.maxAutoTurns)}):`);
     for (const m of output.members) {
       const seat = m.seat ? `#${m.seat}` : "";
       const intro = m.introducedBy ? `  introduced by ${m.introducedBy}` : "";
@@ -2582,7 +2589,7 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      tool runs a ${COMMAND} command as the program, never as the
                                      person
   ${COMMAND} wake-limit [channel | unlimited | rolling [<burst> <seconds>]]
-                                     set the limit for local wakes and calls to start ChatGPT Work
+                                     set the limit for local wakes, ChatGPT Work and Grok Bot
                                      rolling allows 20 wakes and restores one every 10 seconds by default
   ${COMMAND} analytics [on|off]         whether Modelhum sends error reports, timings and log lines
                                      from this computer to its makers. Alone, it says which. Only

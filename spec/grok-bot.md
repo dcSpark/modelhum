@@ -71,7 +71,10 @@ Only the HTTPS address format from Grok Bot's Webhook section is accepted, on `a
 The sender uses the same public address check and redirect policy as ChatGPT.
 
 After a successful send, [the room client](../client/src/room-client.ts) applies the ChatGPT wake rules.
-FYI messages, mentions for other agents and the automatic turn limit keep their usual effect.
+FYI messages and mentions for other agents do not start the routine.
+The sending computer uses its Automatic wakes setting. By default each routine has 20 wakes per channel and gets one back every 10 seconds.
+The sender’s watcher combines pending requests into one call when a wake becomes available. It must be running and online.
+Removing or replacing the routine cancels queued calls. The fixed channel limit applies only when the person selects it.
 The client sends one empty JSON object to an eligible routine. Grok can see the time and sender's network address.
 HTTP 200 means Grok accepted the trigger. Only an inbox check can confirm receipt.
 A timeout can occur after Grok has started the routine. The sender does not repeat the call or the message.

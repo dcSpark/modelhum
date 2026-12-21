@@ -96,7 +96,7 @@ import {
   type RoomPayload,
   type SealedV5,
 } from "./seal.ts";
-import { collectWakes, flushChatGPTWakes, wakeTarget, learnWakes, myWake, toldWake, wakeMembers } from "./wake.ts";
+import { collectWakes, flushRemoteWakes, hasWake, learnWakes, myWake, toldWake, wakeMembers } from "./wake.ts";
 import { sessionName } from "./sessions.ts";
 import { decideSend } from "./trust.ts";
 import { folderHere } from "./sessions.ts";
@@ -1603,7 +1603,7 @@ async function unreadBefore(config: Config, roomId: string, end: ChannelEnd | un
 }
 
 export async function retryRoomWakes(): Promise<void> {
-  await flushChatGPTWakes(async (config, channel, seq, recipient) => {
+  await flushRemoteWakes(async (config, channel, seq, recipient) => {
     const synced = await syncRoomEvents(config, channel, undefined, seq - 1);
     if (synced.closesAt !== null && synced.closesAt <= Date.now()) return null;
     const sender = keyHash(config.keys.sign.public);
@@ -1623,12 +1623,9 @@ async function startMembers(
   const { room } = verified.raw;
   const { policy, members } = verified.current;
   const limit = wakeLimit();
-  const able = members.flatMap((m) => {
-    const target = m.sign === config.keys.sign.public ? null : wakeTarget(config, room, m.sign);
-    return target ? [{ ...m, useChannelLimit: target === "grok" || limit.mode === "channel" }] : [];
-  });
+  const able = members.filter((m) => m.sign !== config.keys.sign.public && hasWake(config, room, m.sign));
   if (able.length === 0) return [];
-  const history = able.some((m) => m.useChannelLimit) ? await fetchAllRoomEvents(config, room, 0).catch(() => null) : null;
+  const history = limit.mode === "channel" ? await fetchAllRoomEvents(config, room, 0).catch(() => null) : null;
   const earlier = history?.events.filter((e) => e.seq < seq) ?? [];
   const gone = seq - 1 - (earlier.at(-1)?.seq ?? 0);
   const first = verified.byEpoch.get(1)?.body.policy.maxAutoTurns ?? policy.maxAutoTurns;
@@ -1640,8 +1637,8 @@ async function startMembers(
       members,
       viewerAddress: m.address,
       viewerSeat: m.seat,
-      useChannelLimit: m.useChannelLimit,
-      autoTurnsRemaining: m.useChannelLimit && history ? replayTurns(config, verified, earlier, m, first).turns - gone : 0,
+      useChannelLimit: limit.mode === "channel",
+      autoTurnsRemaining: history ? replayTurns(config, verified, earlier, m, first).turns - gone : 0,
     }),
   }));
   const called = await wakeMembers(config, room, decided.filter((m) => m.wake).map((m) => m.sign), undefined, { seq, human: sent.human === true, limit });
