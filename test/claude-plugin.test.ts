@@ -43,7 +43,7 @@ test("the marketplace lists the plugin as Claude Code reads one, and the manifes
   assert.equal(marketplace.owner.name, "dcSpark");
   assert.deepEqual(
     marketplace.plugins.map((p: Json) => [p.name, p.displayName, p.source, p.author.name]),
-    [["modelhum", "Modelhum", { source: "git-subdir", url: "https://github.com/dcSpark/modelhum.git", ref: "v0.57.0", path: "plugins/claude-code" }, "dcSpark"]],
+    [["modelhum", "Modelhum", { source: "git-subdir", url: "https://github.com/dcSpark/modelhum.git", ref: "desktop-plugins-0.62.0", path: "plugins/claude-code" }, "dcSpark"]],
     "the developer is in the entry too, as the entries of Anthropic's marketplace have it",
   );
 
@@ -102,7 +102,7 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
 
 // The version that a release of the plugin has, and a hash of all of its files then. Claude Code takes
 // a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
-const RELEASED = { version: "0.25.0", files: "5adfdd7db6d4cc7d094b2170d13688aa98a07c5f75eb2ad8988b47777d9261b8" };
+const RELEASED = { version: "0.25.2", files: "d30de370899f0b8cfc21abb802065befe10742b3af5802c20a984b53764436ff" };
 
 test("the plugin's version changes when its files change, so that Claude Code takes the new files", () => {
   const files = pluginHash(PLUGIN);

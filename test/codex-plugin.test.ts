@@ -30,7 +30,7 @@ const PLUGIN = join(unpacked, "plugins/modelhum");
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.25.0", files: "295e1ded949a601e129b9287e8efef5d080be3fc9f48dbccc2817cf4b131600b" };
+const RELEASED = { version: "0.25.2", files: "ba788af4cb42726f5d6fb4444f6767d33769778e703a9a0040a6dab0563eea15" };
 
 test("the plugin's skills and icons are copies of their one source, as build-plugin.sh makes them", () => {
   for (const [name, source] of Object.entries(SKILLS)) {
@@ -48,7 +48,7 @@ test("the marketplace lists the plugin as Codex reads a marketplace, and the man
   assert.equal(marketplace.name, "modelhum");
   assert.equal(marketplace.interface.displayName, "Modelhum");
   assert.deepEqual(marketplace.plugins, [
-    { name: "modelhum", source: { source: "git-subdir", url: "https://github.com/dcSpark/modelhum.git", ref: "v0.57.0", path: "./plugins/modelhum" }, policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" }, category: "Productivity" },
+    { name: "modelhum", source: { source: "git-subdir", url: "https://github.com/dcSpark/modelhum.git", ref: "desktop-plugins-0.62.0", path: "./plugins/modelhum" }, policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" }, category: "Productivity" },
   ]);
 
   const manifest = json(join(PLUGIN, ".codex-plugin", "plugin.json"));

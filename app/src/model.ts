@@ -11,6 +11,7 @@
 // the tests run this file as it is, in Node, with a stand-in for that program.
 
 import { displayName } from "../../client/src/display-name.ts";
+import { isNewerBuild } from "../../client/src/version.ts";
 import { CODEX_HOOK_REVIEW } from "../../client/src/codex-hook-review.ts";
 import type { AppEvent, Backend, Launch, Output, Platform, Tray, TrayDot, TrayRow } from "./backend.ts";
 import { ClerkSignIn } from "./signin.ts";
@@ -50,6 +51,7 @@ import {
   type RelayConfig,
   type Side,
   type WaitingCode,
+  type WakeLimit,
 } from "./types.ts";
 import { COMMAND, FLAVOR, flavorNamed, type Flavor } from "../../client/src/flavor.ts";
 
@@ -1235,7 +1237,7 @@ export class AppModel {
   /** Whether this run showed the person what this computer asks for without their press. It does so one time, so a request that they decline stays declined. */
   private showedSetUpUnasked = false;
   private pluginReviewShown = false;
-  /** Whether this app opened the installed one, after it saw that the client was updated. */
+  private clientAtStart: string | null = null;
   private reopening = false;
   /** Whether the relay deleted the person's account in this run, so that no request as the person makes a new one there. */
   private accountGone = false;
@@ -1824,16 +1826,11 @@ export class AppModel {
     }
   }
 
-  /**
-   * After the client updated itself, this app is older than it. The installer puts the new app in
-   * place before the new client, so this app opens the installed one, as after its own update.
-   */
   private async followClient(client: string): Promise<void> {
-    if (this.reopening || !isOlder(this.launch.version, client)) return;
     if (this.launch.mode !== "window" && this.launch.mode !== "background") return;
-    this.reopening = true;
-    this.set({ update: { kind: "installed", latest: client } });
-    await this.backend.reopen();
+    this.clientAtStart ??= client;
+    if (!isNewerBuild(client, this.clientAtStart) || !isNewerBuild(client, this.launch.version)) return;
+    await this.reopenAfterUpdate(client);
   }
 
   /** Closes the notice. One about the plugin is then not shown again. */
@@ -2732,6 +2729,11 @@ export class AppModel {
     await this.refresh();
   }
 
+  setWakeLimit(limit: WakeLimit): Promise<void> {
+    const values = limit.mode === "rolling" ? [String(limit.burst), String(limit.seconds)] : [];
+    return this.runClient(["wake-limit", limit.mode, ...values]);
+  }
+
   setAnalytics(on: boolean): Promise<void> {
     return this.runClient(["analytics", on ? "on" : "off"]);
   }
@@ -2786,9 +2788,15 @@ export class AppModel {
     this.set({ update: { kind: "installing", latest } });
     const result = await this.backend.client(["update"]);
     if (result.code !== 0) return this.set({ update: { kind: "failed", why: complaint(result, this.platform) } });
+    await this.reopenAfterUpdate(latest);
+  }
+
+  private async reopenAfterUpdate(latest: string): Promise<void> {
+    if (this.reopening) return;
     this.set({ update: { kind: "installed", latest } });
-    // A run for a test stops here.
-    if (this.launch.mode === "window" || this.launch.mode === "background") await this.backend.reopen();
+    if (this.launch.mode !== "window" && this.launch.mode !== "background") return;
+    this.reopening = true;
+    await this.backend.reopen();
   }
 
   // ---- plumbing ----

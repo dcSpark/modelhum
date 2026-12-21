@@ -8,40 +8,14 @@ import { repairCodexPlugin } from "../../plugins/chatgpt/desktop/install.ts";
 import { firstLine } from "../../plugins/install.ts";
 import { findPrograms } from "./plugin.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
+import { isNewer, TAG } from "./version.ts";
 
-const TAG = /^v(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.]+)?$/;
+export { isNewer } from "./version.ts";
+
 const INSTALL_MINUTES = 15;
 const LOOK_EVERY_MS = 6 * 60 * 60 * 1000;
 const MIN_LOOK_INTERVAL_MS = 60_000;
 const USAGE = `usage: ${COMMAND} update [--check] [--json]\n       ${COMMAND} update --auto on|off`;
-
-export function isNewer(latest: string, current: string): boolean {
-  const there = TAG.exec(latest);
-  const here = TAG.exec(current.startsWith("v") ? current : `v${current}`);
-  if (!there) return false;
-  if (!here) return true;
-  for (const part of [1, 2, 3]) {
-    const difference = Number(there[part]) - Number(here[part]);
-    if (difference !== 0) return difference > 0;
-  }
-  if (there[4] === undefined || here[4] === undefined) return there[4] === undefined && here[4] !== undefined;
-  return laterPrerelease(there[4].slice(1), here[4].slice(1));
-}
-
-/** Semantic Versioning's order of two prerelease parts, such as dev.10 after dev.9: https://semver.org/#spec-item-11 */
-function laterPrerelease(there: string, here: string): boolean {
-  const a = there.split("."), b = here.split(".");
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const x = a[i], y = b[i];
-    if (x === undefined || y === undefined) return y === undefined;
-    if (x === y) continue;
-    const xNumber = /^\d+$/.test(x), yNumber = /^\d+$/.test(y);
-    if (xNumber && yNumber) return Number(x) > Number(y);
-    if (xNumber || yNumber) return yNumber;
-    return x > y;
-  }
-  return false;
-}
 
 async function text(url: string, what: string): Promise<string> {
   let response: Response;

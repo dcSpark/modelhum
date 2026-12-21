@@ -555,7 +555,7 @@ function Facts({ facts }: { facts: Fact[] }) {
 
 function ChannelDetail(props: ChannelActions & { messages: Message[] }) {
   const { channel, messages } = props;
-  const { model } = useModel();
+  const { model, state } = useModel();
   const [details, setDetails] = useState(false);
   const [inviteLine, setInviteLine] = useState<string | null>(null);
   const now = Date.now();
@@ -570,10 +570,18 @@ function ChannelDetail(props: ChannelActions & { messages: Message[] }) {
   if (showGroupHeader) {
     facts.push({ label: "Members", value: memberCountLabel(channel.members.length) });
     if (channel.mode !== null) facts.push({ label: "Mode", value: channel.mode });
-    if (channel.maxAutoTurns !== null) {
+  }
+  const local = state.status?.wakeLimit;
+  const override = local && local.mode !== "channel";
+  if (channel.maxAutoTurns !== null && (showGroupHeader || override)) {
+    facts.push({
+      label: override ? "Channel default" : "Auto-turn limit",
+      value: channel.maxAutoTurns === 0 ? "0 (manual only)" : `${channel.maxAutoTurns} ${channel.maxAutoTurns === 1 ? "turn" : "turns"}`,
+    });
+    if (override) {
       facts.push({
-        label: "Auto-turn limit",
-        value: channel.maxAutoTurns === 0 ? "0 (manual only)" : `${channel.maxAutoTurns} ${channel.maxAutoTurns === 1 ? "turn" : "turns"}`,
+        label: "Wakes on this computer",
+        value: local.mode === "unlimited" ? "No limit" : `Up to ${local.burst}, restore 1 every ${local.seconds} s`,
       });
     }
   }

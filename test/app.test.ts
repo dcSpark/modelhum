@@ -960,34 +960,108 @@ test("P-23: each computer shows the version of Modelhum that its newest message 
   );
 });
 
-test("after the client updated itself, an older app opens the installed app, once", async () => {
-  const base = standIn(environment(machine("una"), ""), { mode: "background", section: null, action: null });
-  let reopened = 0;
+async function appDuringUpdate(name: string, version: string) {
+  const base = standIn(environment(machine(name), ""), { mode: "window", section: null, action: null });
+  const status = await base.client(["status", "--json"]);
+  const initial = JSON.parse(status.out);
+  const update = { version, reopened: 0 };
   const backend: typeof base = {
     ...base,
     async client(args, options) {
-      const answer = await base.client(args, options);
-      if (args[0] !== "status" || answer.code !== 0) return answer;
-      return { ...answer, out: JSON.stringify({ ...JSON.parse(answer.out), version: "9.9.9" }) };
+      if (args[0] === "status") return { ...status, out: JSON.stringify({ ...initial, version: update.version }) };
+      if (args[0] === "update") return { ...status, out: JSON.stringify({ current: update.version, latest: update.version, available: false }) };
+      return base.client(args, options);
     },
     async reopen() {
-      reopened++;
+      update.reopened++;
     },
   };
+  return { backend, update };
+}
+
+test("an app that starts with a newer client stays open on startup and on refresh", async () => {
+  const { backend, update } = await appDuringUpdate("mismatch", "0.58.0-dev.46");
+  for (const mode of ["window", "background"] as const) {
+    const model = new AppModel({
+      ...backend,
+      async launch() {
+        return { ...(await backend.launch()), mode, version: "0.57.0-dev.44" };
+      },
+    });
+    try {
+      await model.start();
+      await model.refresh();
+      assert.equal(model.state.status?.version, update.version);
+      assert.equal(update.reopened, 0, mode);
+    } finally {
+      model.stop();
+    }
+  }
+});
+
+test("a later Dev build restarts the app once even when the client was newer at startup", async () => {
+  const { backend, update } = await appDuringUpdate("dev-build", "0.58.0-dev.46");
+  const model = new AppModel(backend);
+  model.launch = { ...model.launch, version: "0.57.0-dev.44", mode: "window" };
+  await model.refresh();
+  assert.equal(update.reopened, 0);
+  update.version = "0.58.0-dev.47";
+  await model.refresh();
+  await model.refresh();
+  assert.equal(update.reopened, 1);
+  assert.deepEqual(model.state.update, { kind: "installed", latest: update.version });
+});
+
+test("Dev builds use numeric order for restarts and leave source builds open", async () => {
+  const { backend, update } = await appDuringUpdate("dev-order", "0.58.0-dev.9");
+  const app = new AppModel(backend);
+  app.launch = { ...app.launch, version: update.version, mode: "background" };
+  const source = new AppModel(backend);
+  source.launch = { ...source.launch, version: "dev", mode: "window" };
+  await app.refresh();
+  await source.refresh();
+  update.version = "0.58.0-dev.8";
+  await app.refresh();
+  assert.equal(update.reopened, 0);
+  update.version = "0.58.0-dev.10";
+  await source.refresh();
+  assert.equal(update.reopened, 0);
+  await app.refresh();
+  assert.equal(update.reopened, 1);
+});
+
+test("after the client updates while the app runs, only an older app opens the installed app once", async () => {
+  const { backend, update } = await appDuringUpdate("una", "0.13.2");
   const older = new AppModel(backend);
   older.launch = { ...older.launch, version: "0.13.2", mode: "background" };
-  await older.refresh();
-  await older.refresh();
-  assert.equal(reopened, 1);
-  assert.deepEqual(older.state.update, { kind: "installed", latest: "9.9.9" });
-
   const same = new AppModel(backend);
   same.launch = { ...same.launch, version: "9.9.9", mode: "background" };
-  await same.refresh();
   const action = new AppModel(backend);
   action.launch = { ...action.launch, version: "0.13.2", mode: "do" };
+  for (const app of [older, same, action]) await app.refresh();
+  assert.equal(update.reopened, 0);
+
+  update.version = "9.9.9";
+  await same.refresh();
   await action.refresh();
-  assert.equal(reopened, 1, "an app as new as the client, and a run for one action, open nothing");
+  assert.equal(update.reopened, 0, "an app as new as the client, and a run for one action, open nothing");
+  await older.refresh();
+  await older.refresh();
+  assert.equal(update.reopened, 1);
+  assert.deepEqual(older.state.update, { kind: "installed", latest: "9.9.9" });
+});
+
+test("a status check after a manual update does not open the app a second time", async () => {
+  const { backend, update } = await appDuringUpdate("manual", "0.13.2");
+  const model = new AppModel(backend);
+  model.launch = { ...model.launch, version: update.version, mode: "window" };
+  await model.refresh();
+  model.set({ update: { kind: "available", latest: "9.9.9" } });
+  update.version = "9.9.9";
+  await model.installUpdate();
+  assert.equal(update.reopened, 1);
+  await model.refresh();
+  assert.equal(update.reopened, 1);
 });
 
 test("the tray's menu: each channel that is not closed has a row with its dot and a grey row, in the order of Channels, at most three, and each computer that asks to join has a row", () => {
@@ -1162,6 +1236,41 @@ test("settings: automatic updates are off until the person turns the switch on, 
   assert.equal((await press(ana, anaToken(), "show")).autoUpdate, false, "off until the person turns them on");
   assert.deepEqual([(await press(ana, anaToken(), "auto-update", "on")).autoUpdate, choice()], [true, true]);
   assert.deepEqual([(await press(ana, anaToken(), "auto-update", "off")).autoUpdate, choice()], [false, false]);
+});
+
+test("Settings saves custom, unlimited and channel wake limits through the client", { skip: onlyWithPictures }, async () => {
+  const who = machine("wake");
+  const token = person("wake@acme.test", "Wake");
+  await setUp(who, token, "claude");
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).page(environment(who, token), "settings", ["show"]), { width: 740, height: 640 });
+  const select = 'document.querySelector("#wake-limit")';
+  const save = 'document.querySelector(".wake-limit button")';
+  try {
+    await eventually(() => page.run<boolean>(`${select}?.value === "rolling"`).catch(() => false), "the rolling default", 60_000);
+    assert.deepEqual(await page.run(`Array.from(document.querySelectorAll(".wake-limit input"), field => field.value)`), ["20", "10"]);
+    for (const mode of ["rolling", "unlimited", "channel"]) {
+      await page.run(`(() => {
+        const picker = ${select};
+        picker.value = "${mode}";
+        picker.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      if (mode === "rolling") {
+        await page.run(`document.querySelectorAll(".wake-limit input").forEach((field, i) => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, ["17", "9"][i]);
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        })`);
+      }
+      await page.run(`${save}.click()`);
+      await eventually(() => page.run<boolean>(`${select}?.value === "${mode}" && !${save}`), `saving ${mode}`);
+      const status = JSON.parse(await who.ok(["status", "--json"]));
+      assert.deepEqual(status.wakeLimit, mode === "rolling" ? { mode, burst: 17, seconds: 9 } : { mode });
+    }
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
 });
 
 test("Settings has a switch for automatic updates, and none when the client is too old for it", { skip: onlyWithPictures }, async () => {

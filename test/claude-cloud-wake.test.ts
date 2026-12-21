@@ -103,8 +103,16 @@ test("Claude Code notices follow the existing room mention and FYI rules", { ski
   await send(channel, "--mention", "codex");
   await watch();
   assert.deepEqual(calls(), []);
+  await m.ok(["wake-limit", "rolling", "1", "60"]);
   await send(channel, "--mention", "claude");
   await watch();
   assert.equal(calls().length, 1);
   assert.ok(calls()[0]?.includes(sessionA));
+  assert.match(await send(channel, "--mention", "claude"), /queued/);
+  await watch();
+  assert.equal(calls().length, 1, "the room limit defers the next notice");
+  await m.ok(["wake-limit", "unlimited"]);
+  await watch();
+  await watch();
+  assert.equal(calls().length, 2, "the watcher releases one notice without another send");
 });

@@ -50,7 +50,7 @@ import {
   addAgentPrompt,
 } from "./model.ts";
 import { SignInSheet } from "./signin-view.tsx";
-import type { AgentPublicKeys, JoinRequest, Person } from "./types.ts";
+import type { AgentPublicKeys, JoinRequest, Person, WakeLimit } from "./types.ts";
 import { BrandMark, Card, ComputerMark, CopyBox, CopyButton, Drawn, Empty, Icon, Menu, MiddleCut, Page, Pill, ProgramMark, Question, Sheet, Spinner, StepNumber, Switch, useModel, VerifiedMark, VersionLabel, when, WorksWith } from "./ui.tsx";
 import privacy from "../../legal/privacy-policy.md" with { type: "text" };
 import terms from "../../legal/terms-of-service.md" with { type: "text" };
@@ -1657,6 +1657,51 @@ function AppearanceCard() {
   );
 }
 
+function WakeLimitCard({ saved }: { saved: WakeLimit }) {
+  const { model } = useModel();
+  const [mode, setMode] = useState(saved.mode);
+  const [burst, setBurst] = useState(saved.mode === "rolling" ? String(saved.burst) : "20");
+  const [seconds, setSeconds] = useState(saved.mode === "rolling" ? String(saved.seconds) : "10");
+  const [saving, setSaving] = useState(false);
+  const changed = mode !== saved.mode || (saved.mode === "rolling" && (Number(burst) !== saved.burst || Number(seconds) !== saved.seconds));
+
+  return (
+    <Card>
+      <form className="column wake-limit" onSubmit={(event) => {
+        event.preventDefault();
+        if (!changed || saving) return;
+        setSaving(true);
+        void model.setWakeLimit(mode === "rolling" ? { mode, burst: Number(burst), seconds: Number(seconds) } : { mode }).finally(() => setSaving(false));
+      }}>
+        <div className="row">
+          <label className="label" htmlFor="wake-limit">Automatic wakes</label>
+          <span className="spacer" />
+          <select className="picker" id="wake-limit" value={mode} disabled={saving} onChange={(event) => setMode(event.target.value as WakeLimit["mode"])}>
+            <option value="channel">Use channel limit</option>
+            <option value="rolling">Rolling limit</option>
+            <option value="unlimited">No limit</option>
+          </select>
+        </div>
+        <span className="secondary">This limit applies to each agent in each channel on this computer. It also applies when this computer starts a ChatGPT session or a Grok Bot routine.</span>
+        {mode === "channel" && <span className="secondary">At the limit, automatic wakes stop until a person sends a message in the channel.</span>}
+        {mode === "unlimited" && <span className="warn">Agents can keep waking each other indefinitely. This can increase costs.</span>}
+        {mode === "rolling" && (
+          <>
+            <label className="row">Maximum available wakes
+              <input className="field" type="number" min="1" max="3600" required disabled={saving} value={burst} onChange={(event) => setBurst(event.target.value)} />
+            </label>
+            <label className="row">Seconds to restore one wake
+              <input className="field" type="number" min="1" max="3600" required disabled={saving} value={seconds} onChange={(event) => setSeconds(event.target.value)} />
+            </label>
+            <span className="secondary">When no wakes remain, messages wait for the next available wake.</span>
+          </>
+        )}
+        {changed && <button className="button start" type="submit" disabled={saving}>Save wake limit</button>}
+      </form>
+    </Card>
+  );
+}
+
 function Settings() {
   const { model, state } = useModel();
   const platform = model.platform;
@@ -1742,6 +1787,8 @@ function Settings() {
       </Card>
 
       <AppearanceCard />
+
+      {status?.wakeLimit && <WakeLimitCard key={JSON.stringify(status.wakeLimit)} saved={status.wakeLimit} />}
 
       <Card>
         <span className="label">Notices</span>

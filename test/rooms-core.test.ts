@@ -293,10 +293,10 @@ test("sortMembers, memberKey, membersHash, membershipHash, and defaultPolicy are
   assert.notEqual(membersHash([m2]), membersHash([m3]));
   assert.notEqual(membersHash([m1]), membersHash([{ ...m1, box: eve.keys.box.public }]));
 
-  assert.deepEqual(defaultPolicy(1), { mode: "direct", maxAutoTurns: 8, whoCanInvite: "admins" });
-  assert.deepEqual(defaultPolicy(2), { mode: "direct", maxAutoTurns: 8, whoCanInvite: "admins" });
-  assert.deepEqual(defaultPolicy(3), { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" });
-  assert.deepEqual(defaultPolicy(2, "pipeline"), { mode: "pipeline", maxAutoTurns: 8, whoCanInvite: "admins" });
+  assert.deepEqual(defaultPolicy(1), { mode: "direct", maxAutoTurns: 20, whoCanInvite: "admins" });
+  assert.deepEqual(defaultPolicy(2), { mode: "direct", maxAutoTurns: 20, whoCanInvite: "admins" });
+  assert.deepEqual(defaultPolicy(3), { mode: "mention", maxAutoTurns: 20, whoCanInvite: "admins" });
+  assert.deepEqual(defaultPolicy(2, "pipeline"), { mode: "pipeline", maxAutoTurns: 20, whoCanInvite: "admins" });
 });
 
 test("invite grants and room join requests enforce authorization and dual signatures", () => {
@@ -418,7 +418,7 @@ test("verifyMembershipChain accepts valid create, promote, admin join, 2->3 auto
     epoch: 2,
     prevHash: membershipHash(e1Body),
     members: [memberOf(ana, "admin"), memberOf(bob, "member"), memberOf(anaLaptop, "member")],
-    policy: { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" },
+    policy: defaultPolicy(3),
     actor: anaLaptop.address,
     actorSign: anaLaptop.keys.sign.public,
     action: "join",
@@ -644,7 +644,7 @@ test("verifyMembershipChain rejects every authorization, integrity, and policy a
     epoch: 2,
     prevHash: membershipHash(base1Body),
     members: [...base1Body.members, memberOf(carol, "member")],
-    policy: { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" },
+    policy: defaultPolicy(3),
     actor: ana.address,
     actorSign: ana.keys.sign.public,
     action: "join",
@@ -654,8 +654,8 @@ test("verifyMembershipChain rejects every authorization, integrity, and policy a
   assert.equal(verifyMembershipChain([base1, signMembership({ ...goodJoinBody, epoch: 3 }, ana.keys)]).ok, false, "skipped epoch");
   assert.equal(verifyMembershipChain([base1, signMembership({ ...goodJoinBody, room: newId("thr") }, ana.keys)]).ok, false, "room mismatch");
   assert.equal(verifyMembershipChain([base1, signMembership({ ...goodJoinBody, prevHash: flip(goodJoinBody.prevHash!) }, ana.keys)]).ok, false, "wrong prevHash");
-  assert.equal(verifyMembershipChain([base1, signMembership({ ...goodJoinBody, policy: { mode: "direct", maxAutoTurns: 8, whoCanInvite: "admins" } }, ana.keys)]).ok, false, "keeping direct at 3 members");
-  assert.equal(verifyMembershipChain([base1, signMembership({ ...goodJoinBody, policy: { mode: "coordinator", maxAutoTurns: 8, whoCanInvite: "admins" } }, ana.keys)]).ok, false, "join changing mode to coordinator");
+  assert.equal(verifyMembershipChain([base1, signMembership({ ...goodJoinBody, policy: { ...goodJoinBody.policy, mode: "direct" } }, ana.keys)]).ok, false, "keeping direct at 3 members");
+  assert.equal(verifyMembershipChain([base1, signMembership({ ...goodJoinBody, policy: { ...goodJoinBody.policy, mode: "coordinator" } }, ana.keys)]).ok, false, "join changing mode to coordinator");
   assert.equal(verifyMembershipChain([base1, signMembership({ ...goodJoinBody, members: [...base1Body.members, memberOf(carol, "member"), memberOf(anaLaptop, "member")] }, ana.keys)]).ok, false, "join adding 2 members");
   assert.equal(verifyMembershipChain([base1, signMembership({ ...goodJoinBody, members: [memberOf(ana, "admin"), memberOf(bob, "admin"), memberOf(carol, "member")] }, ana.keys)]).ok, false, "join mutating existing member role");
 
@@ -1297,7 +1297,7 @@ test("verifyPromotionAgainstPeer, verifyNoRollback, and validateEventStreamOrder
     epoch: 2,
     prevHash: membershipHash(validPromote),
     members: [memberOf(ana, "admin"), memberOf(bob, "member"), memberOf(carol, "member")],
-    policy: { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" },
+    policy: defaultPolicy(3),
     action: "join",
     at: T2,
   };

@@ -543,7 +543,8 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
 
     assert.match(initial.detailText, /Members\s+3 members/);
     assert.match(initial.detailText, /Mode\s+mention/);
-    assert.match(initial.detailText, /Auto-turn limit\s+8 turns/);
+    assert.match(initial.detailText, /Channel default\s+20 turns/);
+    assert.match(initial.detailText, /Wakes on this computer\s+Up to 20, restore 1 every 10 s/);
     assert.match(initial.detailText, /admin/);
     assert.match(initial.detailText, /member/);
     assert.match(initial.detailText, /Grok @reviewer/);

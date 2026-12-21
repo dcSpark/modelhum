@@ -92,6 +92,7 @@ export type WakeReason =
   | "sender"
   | "fyi"
   | "turn_limit"
+  | "rate_limit"
   | "direct"
   | "mentioned"
   | "not_mentioned"
@@ -138,7 +139,7 @@ export function membershipHash(body: MembershipBody): string {
 export function defaultPolicy(memberCount: number, requestedMode?: RoomMode): RoomPolicy {
   return {
     mode: requestedMode ?? (memberCount <= 2 ? "direct" : "mention"),
-    maxAutoTurns: 8,
+    maxAutoTurns: 20,
     whoCanInvite: "admins",
   };
 }
@@ -737,6 +738,7 @@ export function shouldWake(params: {
   viewerAddress: string;
   viewerSeat?: string;
   autoTurnsRemaining: number;
+  useChannelLimit?: boolean;
 }): { wake: boolean; nextAutoTurns: number; reason: WakeReason } {
   const isHuman = params.human === true;
   const staysAt = isHuman ? params.policy.maxAutoTurns : Math.max(0, params.autoTurnsRemaining);
@@ -751,6 +753,7 @@ export function shouldWake(params: {
 
   const tryWake = (reason: "direct" | "mentioned" | "coordinator" | "pipeline"): { wake: boolean; nextAutoTurns: number; reason: WakeReason } => {
     if (isHuman) return { wake: true, nextAutoTurns: params.policy.maxAutoTurns, reason };
+    if (params.useChannelLimit === false) return { wake: true, nextAutoTurns: staysAt, reason };
     if (params.autoTurnsRemaining <= 0) return { wake: false, nextAutoTurns: 0, reason: "turn_limit" };
     return { wake: true, nextAutoTurns: params.autoTurnsRemaining - 1, reason };
   };

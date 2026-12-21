@@ -2,6 +2,9 @@
 
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
+import { wakeLimit, wakeLimitCommand, type WakeLimit } from "./wake-limit.ts";
 import { atTerminal, connectLine, fullTrust, fullTrustLine, offerLine, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, requireHeldChannel, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, launchSession, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { prepareFiles, readFileOffer, withFileNotice, type Save, type Upload } from "./files.ts";
@@ -63,6 +66,7 @@ import {
   size,
   TITLE_CHARS,
   trust,
+  Unreachable,
   updateStored,
   VERSION,
   who,
@@ -82,7 +86,7 @@ import { claudeWake } from "../../plugins/claude-code/cloud.ts";
 import * as claudeWeb from "../../plugins/claude-code/web.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
-import { collectWakes, learnWakes, myWake, queueClaudeNotices, setGrokRoutine } from "./wake.ts";
+import { collectWakes, learnWakes, myWake, queueClaudeNotice, setGrokRoutine } from "./wake.ts";
 import { atOf, isSealedV5, keyCode, keyHash, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
 import {
   approveRoomJoin,
@@ -126,6 +130,8 @@ import { deviceCommand } from "./device-commands.ts";
 import { checkSessionDevices } from "./session-check.ts";
 
 interface RoomInboxInfo {
+  limit: WakeLimit;
+  retryAt?: number;
   waking: OpenedRoomMessage[];
   allUnread: OpenedRoomMessage[];
   quietCount: number;
@@ -163,9 +169,7 @@ async function printInbox(
   if (rooms && !rooms.showAll && rooms.info.quietCount > 0) {
     out(`\n${plural(rooms.info.quietCount, "quiet unread message")} on group channels.\nTo list all unread messages, run:\n  ${COMMAND} inbox --all${rooms.channel ? ` --channel ${rooms.channel}` : ""}`);
   }
-  if (rooms && rooms.info.turnLimitedRooms.length > 0) {
-    out(`\nAuto-turns reached 0 in ${rooms.info.turnLimitedRooms.join(", ")}.\nAutonomous wakes are paused until a person sends a message.`);
-  }
+  if (rooms) printWakeDelay(rooms.info);
   if (rooms && rooms.info.pendingJoins > 0) {
     out(`\n${plural(rooms.info.pendingJoins, "channel join request")} waiting.\nTo see them, run:\n  ${COMMAND} channel joins`);
   }
@@ -683,8 +687,9 @@ function printRoomSent(sent: SentRoomMessage): void {
   if (sent.kind === "fyi") out("Marked as fyi (no wake).");
   if (sent.mentions.length > 0) out(`Mentions: ${sent.mentions.join(", ")}.`);
   if (sent.next !== undefined) out(`Next stage: ${sent.next}.`);
-  for (const { address, failure, grok } of sent.woken) {
-    if (grok && failure === null) out(`Grok Bot accepted the request to start the routine for ${address}.`);
+  for (const { address, failure, grok, retryAt } of sent.woken) {
+    if (retryAt !== undefined) out(`The wake for ${address} is queued.\nThe watcher can start it at ${iso(retryAt)}.\nDo not send the message again.`);
+    else if (grok && failure === null) out(`Grok Bot accepted the request to start the routine for ${address}.`);
     else if (grok) out(`The call to Grok Bot for ${address} ${failure}.\n\nCheck the routine and the inbox.\nDo not send the message again.`);
     else if (failure === null) out(`The AI at ${address} starts now to read it.`);
     else out(`The call that starts the AI at ${address} ${failure}.\nThat AI reads the message when it runs again. Do not send the message again.`);
@@ -770,7 +775,7 @@ async function send(args: Args): Promise<void> {
   const alsoHeld = holds ? heldBy(loadEnds(), config, session).filter((e) => e.peer === sent.to) : [];
   if (holds) await updateEnds((ends) => void ends.push({ channel: sent.thread, owner: config.keys.sign.public, session, folder: folderHere(), peer: null, last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
   await noteSent(config, session, sent);
-  if (end) await queueClaudeNotices(config, sent.thread, [{ address: sent.to, sign: sent.peerKeys.sign }]);
+  if (end) await queueClaudeNotice(config, sent.thread, sent.to, sent.peerKeys.sign);
   if (!holds) await noteOpened(config, sent);
   out(`Sent message ${sent.id} to ${sent.to} on the channel ${sent.thread}.`);
   if (opens) {
@@ -954,6 +959,13 @@ function parseMaxUsesFlag(raw: string | undefined, usage: string): number | unde
   return n;
 }
 
+function automaticWakes(channelLimit: number): string {
+  const limit = wakeLimit();
+  if (limit.mode === "channel") return `max auto turns: ${channelLimit}`;
+  if (limit.mode === "unlimited") return "unlimited automatic wakes on this computer";
+  return `up to ${plural(limit.burst, "automatic wake")} on this computer, one restored every ${plural(limit.seconds, "second")}`;
+}
+
 async function createChannelHere(args: Args): Promise<void> {
   only(args, ["name", "pair", "full-trust", "mode", "max-turns"]);
   const usage = `usage: ${COMMAND} create-channel-here [--name <local-name>] [--full-trust] [--pair] [--mode mention|coordinator|pipeline] [--max-turns <n>]`;
@@ -987,7 +999,7 @@ async function createChannelHere(args: Args): Promise<void> {
   const chosenMode = mode ?? (maxTurns === undefined ? "direct" : "mention");
   const verified = await openRoomHere(config, channel, { mode: chosenMode, maxTurns, fullTrust: full, localName });
   const invited = await inviteToRoom(config, channel, { fullTrust: full });
-  out(`Opened the channel ${channel} for ${me} (mode: ${verified.current.policy.mode}, max auto turns: ${verified.current.policy.maxAutoTurns}).`);
+  out(`Opened the channel ${channel} for ${me} (mode: ${verified.current.policy.mode}, ${automaticWakes(verified.current.policy.maxAutoTurns)}).`);
   out(`${holding(config.agent, session)}${full ? "\nThis end has full trust." : ""}\n`);
   if (localName) out(`Your name on this computer for this channel is @${localName}.\n`);
   printInvitation(invited);
@@ -1177,7 +1189,7 @@ async function channelCmd(args: Args): Promise<void> {
       members: membersWithLocalNames(verified.current),
     };
     if (flag(args, "json") === "true") return out(JSON.stringify(output, null, 2));
-    out(`Channel ${roomId} (${plural(verified.current.members.length, "member")}, mode: ${verified.current.policy.mode}, max auto turns: ${verified.current.policy.maxAutoTurns}):`);
+    out(`Channel ${roomId} (${plural(verified.current.members.length, "member")}, mode: ${verified.current.policy.mode}, ${automaticWakes(verified.current.policy.maxAutoTurns)}):`);
     for (const m of output.members) {
       const seat = m.seat ? `#${m.seat}` : "";
       const intro = m.introducedBy ? `  introduced by ${m.introducedBy}` : "";
@@ -1885,7 +1897,17 @@ function closedChannel(channel: string, closedAt: number): Exit {
   return new Exit(EXIT.refused, `the channel ${channel} was closed at ${iso(closedAt)}.\nStop listening on it, and tell the person.`);
 }
 
+function printWakeDelay(info: RoomInboxInfo): void {
+  if (info.turnLimitedRooms.length > 0) {
+    out(`\nAuto-turns reached 0 in ${info.turnLimitedRooms.join(", ")}.\nAutonomous wakes are paused until a person sends a message.`);
+  }
+  if (info.retryAt !== undefined) {
+    out(`\nThe next automatic wake is due at ${iso(info.retryAt)}.`);
+  }
+}
+
 const emptyRoomInbox = (): RoomInboxInfo => ({
+  limit: wakeLimit(),
   waking: [],
   allUnread: [],
   quietCount: 0,
@@ -1937,10 +1959,11 @@ async function collectRoomInbox(
       continue;
     }
 
-    const synced = await syncRoomEvents(config, ref.thread, end, afterSeq);
+    const synced = await syncRoomEvents(config, ref.thread, end, afterSeq, { limit: info.limit });
     if (channelFilter !== undefined && synced.closesAt !== null && synced.closesAt <= Date.now()) {
       info.closedRoomAt = synced.closesAt;
     }
+    if (synced.retryAt !== undefined) info.retryAt = Math.min(info.retryAt ?? Infinity, synced.retryAt);
     if (synced.turnLimited) info.turnLimitedRooms.push(ref.thread);
 
     for (const msg of synced.messages) {
@@ -1966,8 +1989,29 @@ async function inbox(args: Args): Promise<void> {
     return listSent(config);
   }
   if (listen && channel === undefined) throw new Exit(EXIT.usage, "Use --listen with --channel <id>.");
+  const seconds = raw === undefined ? CHANNEL_WAIT_SECONDS : Number(raw);
+  if (!Number.isFinite(seconds) || seconds < 1 || seconds > 3600) throw new Exit(EXIT.usage, "--wait is a number of seconds between 1 and 3600");
+  const wait = listen || raw !== undefined ? { seconds, expires: listen ? Infinity : Date.now() + seconds * 1000 } : undefined;
+  let delay = 250;
+  for (;;) {
+    if (channel !== undefined) requireHeldChannel(config, channel);
+    const started = Date.now();
+    try {
+      return await checkInbox(config, channel, showAll, wait);
+    } catch (error) {
+      if (!wait || process.env.CODEX_SANDBOX_NETWORK_DISABLED === "1") throw error;
+      if (!(error instanceof Unreachable || (error instanceof RelayError && error.status >= 500))) throw error;
+      if (Date.now() - started >= 30_000) delay = 250;
+      if (Date.now() + delay >= wait.expires) throw error;
+      await sleep(delay);
+      delay = Math.min(delay * 2, 30_000);
+    }
+  }
+}
+
+async function checkInbox(config: Config, channel: string | undefined, showAll: boolean, wait?: { seconds: number; expires: number }): Promise<void> {
+  const listen = wait?.expires === Infinity;
   const listeningChannel = listen ? channel : undefined;
-  if (channel !== undefined) requireHeldChannel(config, channel);
   const shown = (listing: InboxListing): InboxListing => (channel === undefined ? listing : { ...listing, messages: listing.messages.filter((m) => m.thread === channel), requests: 0 });
   let closedAt = listeningChannel === undefined ? null : await channelClosedAt(config, listeningChannel);
   let result = await listInbox(config.relay, config.token);
@@ -1978,7 +2022,7 @@ async function inbox(args: Args): Promise<void> {
     if (closed !== null) throw closedChannel(channel, closed);
   }
   const health = () => atTerminal() ? { alerts: [], watching: false } : checkSessions(config, sessionHere(), channel);
-  if (!listen && raw === undefined) {
+  if (!wait) {
     const seen = await seenHere(config, result.messages);
     for (const alert of (await health()).alerts) out(alert);
     return printInbox(shown(result), seen, config, {
@@ -1989,9 +2033,8 @@ async function inbox(args: Args): Promise<void> {
     });
   }
 
-  const seconds = raw === undefined ? CHANNEL_WAIT_SECONDS : Number(raw);
-  if (!Number.isFinite(seconds) || seconds < 1 || seconds > 3600) throw new Exit(EXIT.usage, "--wait is a number of seconds between 1 and 3600");
-  let deadline = Date.now() + seconds * 1000;
+  const { seconds, expires } = wait;
+  let deadline = listen ? Date.now() + seconds * 1000 : expires;
   const mail = watchInbox(config.relay, config.token);
   try {
     let previousRequests = result.requests;
@@ -2023,12 +2066,16 @@ async function inbox(args: Args): Promise<void> {
       const effectiveClosed = roomInfo.closedRoomAt ?? (listeningChannel !== undefined ? closedAt : null);
       if (channel !== undefined && effectiveClosed !== null) throw closedChannel(channel, effectiveClosed);
       if (Date.now() < deadline) {
-        const until = watching ? Math.min(deadline, Date.now() + 2000) : deadline;
+        const paused = roomInfo.retryAt !== undefined || roomInfo.turnLimitedRooms.length > 0;
+        const until = Math.min(deadline, roomInfo.retryAt ?? Infinity, watching || paused ? Date.now() + 2000 : Infinity);
         const waited = await mail.next({ unread: result.messages.length, requests: result.requests, revision: result.revision }, until);
-        if (waited.kind !== "listed" && Date.now() < deadline && watching) continue;
+        if (waited.kind === "quiet" && until < deadline && Date.now() < (roomInfo.retryAt ?? Infinity)
+            && (!paused || isDeepStrictEqual(roomInfo.limit, wakeLimit()))) continue;
         if (waited.kind === "listed") {
           previousRequests = result.requests;
           result = waited.listing;
+        }
+        if (waited.kind === "listed" || until < deadline) {
           roomInfo = await collectRoomInbox(config, channel, result.revision);
           continue;
         }
@@ -2044,9 +2091,7 @@ async function inbox(args: Args): Promise<void> {
     mail.close();
   }
   out(`Nothing new after ${seconds} seconds.`);
-  if (roomInfo.turnLimitedRooms.length > 0) {
-    out(`\nAuto-turns reached 0 in ${roomInfo.turnLimitedRooms.join(", ")}.\nAutonomous wakes are paused until a person sends a message.`);
-  }
+  printWakeDelay(roomInfo);
 }
 
 /** What this agent sent, and whether it arrived. */
@@ -2566,6 +2611,9 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   ${COMMAND} mcp --harness <program>    an MCP server on stdin and stdout for that AI program. Each
                                      tool runs a ${COMMAND} command as the program, never as the
                                      person
+  ${COMMAND} wake-limit [channel | unlimited | rolling [<burst> <seconds>]]
+                                     set the limit for local wakes, ChatGPT Work and Grok Bot
+                                     rolling allows 20 wakes and restores one every 10 seconds by default
   ${COMMAND} analytics [on|off]         whether Modelhum sends error reports, timings and log lines
                                      from this computer to its makers. Alone, it says which. Only
                                      the person turns it on
@@ -2630,6 +2678,7 @@ async function main(argv: string[]): Promise<void> {
     case "update": return update(args);
     case "logs": return logs(args);
     case "mcp": return mcp(args);
+    case "wake-limit": return wakeLimitCommand(args);
     case "analytics": return analytics(args);
     case "account": return accountPage();
     case "reset": return reset(args);

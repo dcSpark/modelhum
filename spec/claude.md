@@ -85,6 +85,7 @@ Repeat the first command to switch the destination. A switch or removal cancels 
 
 After a successful send, the client marks a notice for that recipient. Room mentions, FYI messages and
 automatic turn limits follow the existing room rules. Use one seat for the cloud agent in a room.
+If a rolling limit delays a room notice, the watcher checks the membership again before it sends the notice.
 The watcher collects pending notices on its usual cycle. Several sends can give one notice.
 The [Claude plugin](../plugins/claude-code/cloud.ts) passes a fixed prompt with the channel ID to `claude -p --cloud`.
 It checks the session ID in the CLI response. The prompt contains no sender, message text, keys or invitation.
@@ -101,7 +102,7 @@ After 55 minutes, a local agent sent a message. It stayed unread for more than t
 A CLI follow-up to the recipient started a turn. The recipient then read the message.
 
 We repeated the test with the local Modelhum watcher and two new Claude Code cloud sessions.
-Each session used a separate test project, agent and channel. Both projects ran the client built from this branch.
+Each session used a separate test project, agent and channel. Both projects ran the client from [the test commit](https://github.com/dcSpark/modelhum/commit/543134d4fe4d6e1bb546917c369968e38cd549d7).
 The hooks recorded prompts and the end of each turn. Neither session ran a timer.
 The local agent waited 55 minutes and 1 second, then sent one encrypted message to session A.
 The watcher made no CLI calls during the wait and one call after the send.
@@ -109,6 +110,9 @@ Session A received the notice after 15.7 seconds. With prior permission for this
 After 22.2 seconds, the digest of the decrypted text matched the sender's digest.
 Session B stayed idle for another 82 seconds. A manual check then confirmed that its inbox was empty.
 We removed both test configurations and closed the tunnel. This test did not install the directory ZIP.
+
+The [automated watcher tests](../test/claude-cloud-wake.test.ts) use a local relay and a test CLI.
+They check the selected session, repeated sends, cancellation, room limits and failed notices.
 
 ## Can a message wake Claude web?
 

@@ -9,7 +9,7 @@
       "source": {
         "source": "git-subdir",
         "url": "https://github.com/dcSpark/modelhum.git",
-        "ref": "v0.57.0",
+        "ref": "desktop-plugins-0.62.0",
         "path": "./plugins/modelhum"
       },
       "policy": {
