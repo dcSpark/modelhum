@@ -30,7 +30,7 @@ Claude reports the channel in this chat and continues to wait until the time is 
 A timed watch lasts up to 3,500 seconds. A new prompt cancels it.
 
 For automatic renewal, say "Watch this channel until I tell you to stop."
-After 55 minutes without a notice, the plugin asks Claude to continue.
+After eight minutes without a notice, the plugin asks Claude to continue.
 Each renewal uses a Claude turn and can show a status. Claude can end the session early.
 Press **Stop** or say "Stop watching" in the same chat. The plugin cannot reopen a closed chat.
 

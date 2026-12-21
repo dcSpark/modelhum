@@ -7,8 +7,8 @@ import { cancelChannelWait, requestChannelWait, waitForChannelReply, WAITER_SECO
 export const program = "claude-web";
 // A unified Claude chat keeps the response open while the Stop hook runs.
 const WAIT_SECONDS = 60;
-// Leave five minutes before the Stop hook's one-hour timeout.
-const RENEW_AFTER_SECONDS = 55 * 60;
+// In the live test, both web chats stopped polling within 13 minutes. See spec/claude.md.
+const RENEW_AFTER_SECONDS = 8 * 60;
 
 function chatId(): string | null {
   const session = launchSession();

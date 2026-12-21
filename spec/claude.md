@@ -65,7 +65,7 @@ Claude can keep a response open for notices on one connected channel.
 - "Tell me when the next reply arrives on this channel." The wait ends after one notice or 60 seconds.
 - "Watch this channel for ten minutes and tell me when messages arrive." The watch continues after each notice.
   A notice does not extend the watch. A new prompt cancels it.
-- "Watch this channel until I tell you to stop." The watch renews after 55 quiet minutes.
+- "Watch this channel until I tell you to stop." The watch renews after eight minutes without a notice.
   Each renewal uses a Claude turn and can show a status. A new prompt pauses this watch while Claude answers.
 
 Press **Stop** or tell Claude "Stop watching" in the same chat. Disconnecting the channel also stops the watch.
@@ -87,9 +87,9 @@ Claude can end the response early. Renewal requires a running session. The plugi
    It sends the channel ID with [exit code 2](https://code.claude.com/docs/en/hooks#run-hooks-in-the-background).
    The notice contains no sender or message text. It gives no permission to read, send or act.
 4. For automatic renewal, the plugin sets a fresh deadline on each Stop event.
-   After 55 quiet minutes, the hook sends a renewal with exit code 2. This leaves five minutes before the
-   [one-hour timeout](../plugins/claude-code/hooks/claude.json). A renewal contains no message notice.
+   After eight minutes without a notice, the hook requests another turn with exit code 2.
    Claude ends the turn and the next Stop event starts the next wait.
+   The [one-hour hook timeout](../plugins/claude-code/hooks/claude.json) does not guarantee that the chat stays active.
 5. The `stop-watching` command and the [Interrupt hook](https://code.claude.com/docs/en/hooks#interrupt)
    clear the request and cancel the active wait. A failed response also stops the watch.
 
@@ -120,10 +120,21 @@ The test added a sample message only after renewal. Claude reported the correct 
 Pressing **Stop** triggered the Interrupt hook and cleared the watch. The stop command confirmed it was off.
 We removed the test plugins.
 
+With a 55-minute renewal interval, two web chats stopped checking the relay after 11 minutes 42 seconds
+and 12 minutes 53 seconds. Neither hook recorded a renewal. We sent one encrypted reply after 55 minutes.
+It stayed in the queue until we prompted both chats. Only the recipient reported its channel.
+In a separate local test, both hooks requested renewal after exactly 3,300 seconds.
+
+We repeated the web test with an eight-minute interval. Both chats renewed six times without a prompt.
+After 55 minutes, the local agent sent one encrypted message. Within ten seconds, only the recipient
+reported the correct channel ID. The other chat kept checking for more than a minute without a message notice.
+We stopped both watches. On request, the recipient decrypted the exact test phrase.
+The other chat had no unread message.
+
 The [local relay test](../test/cloud-plugins.test.ts) also runs two chat IDs on one web device.
 It checks concurrent waits, two encrypted replies in one watch, a request for the other chat's channel,
 a mismatched Stop event, cancellation, expiry, disconnection and device removal.
-It advances a test clock through two 55-minute intervals and checks an encrypted reply after both renewals.
+It advances a test clock through two eight-minute intervals and checks an encrypted reply after both renewals.
 
 ## Build and check
 
@@ -153,8 +164,9 @@ Before submission, use a test account and sample messages to check both Claude c
   An ordinary prompt must finish without a wait.
 - [ ] Ask for a three-minute watch. Send two replies more than a minute after the watch starts.
   Check that both notices appear in the same response. Send a new prompt to stop the watch.
-- [ ] Ask Claude to watch until stopped. Leave the inbox empty for 55 minutes.
-  Send a reply after renewal. Check the notice, press Stop and check that the watch stays off.
+- [ ] Ask two chats to watch separate channels until stopped. Wait 55 minutes without a prompt.
+  Check that both watches renewed. Send a reply to one channel. Only its chat must report a notice.
+  Press Stop in each chat and check that both watches stay off.
 - [ ] Update the web client. Check that it keeps its key code and channel.
   Remove the web device. Check that the local key code and address are unchanged.
 

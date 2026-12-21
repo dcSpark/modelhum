@@ -738,7 +738,8 @@ test("Claude web uses one approved device across skills and exchanges messages w
   const advance = join(folder, "advance");
   writeFileSync(clock, `const now = Date.now;
     const { existsSync } = require("node:fs");
-    Date.now = () => now() + (existsSync(${JSON.stringify(advance)}) ? 55 * 60_000 : 0);`);
+    Date.now = () => now() + (existsSync(${JSON.stringify(advance)}) ? 8 * 60_000 : 0);
+    setTimeout(() => { throw new Error("No renewal after eight quiet minutes"); }, 8000).unref();`);
   const fast = { ...remote, NODE_OPTIONS: "--require=" + JSON.stringify(clock) };
   for (let cycle = 0; cycle < 2; cycle++) {
     const renewing = stop(fast);

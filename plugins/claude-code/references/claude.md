@@ -55,7 +55,8 @@ The default wait ends after one notice or 60 seconds. For repeated notices, use 
 
 - For a set time, add `--watch <seconds>`. Use 1 to 3500 whole seconds. A new prompt cancels this wait.
 - Only if the person asks to listen until stopped, add `--watch until-stopped`.
-  Explain that each quiet renewal uses a Claude turn and can show a status in this chat.
+  Explain that the watch renews after eight minutes without a notice.
+  Each renewal uses a Claude turn and can show a status in this chat. Claude can stop the response early.
   Other prompts pause this watch. The hook resumes it when the response ends.
 - If the duration is unclear or exceeds the timed limit, ask which option to use.
 
