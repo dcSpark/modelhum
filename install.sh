@@ -494,6 +494,7 @@ recover_stage() {
   candidate="$DIR/bin/.modelhum-new-$pid"
   if [ -f "$stage/publishing" ] && [ -e "$candidate" ]; then
     for entry in "$stage"/target-*; do
+      [ -f "$entry" ] || continue
       dest=$(cat "$entry")
       next="$dest.modelhum-new-$pid"
       old="$dest.modelhum-old-$pid"

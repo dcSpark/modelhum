@@ -98,12 +98,21 @@ export async function findCommand(name: string): Promise<string | null> {
   return onPath(name) ?? ((await takeShellPath()) ? onPath(name) : null);
 }
 
-// Windows runs a .cmd, as npm installs, only through cmd.
-export function runProgram(program: string, words: string[], timeout = 120_000): { ok: boolean; output: string } {
-  const batch = platform() === "win32" && /\.(?:cmd|bat)$/i.test(program);
+// npm installs .cmd wrappers on Windows. Only cmd.exe can run them.
+export function programCommand(program: string, words: string[], system: string = platform()) {
+  if (system !== "win32" || !/\.(?:cmd|bat)$/i.test(program)) {
+    return { file: program, args: words, windowsVerbatimArguments: false };
+  }
   const quoted = (word: string) => (/^[A-Za-z0-9_.:@/\\-]+$/.test(word) ? word : `"${word}"`);
-  const run = batch
-    ? spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${[program, ...words].map(quoted).join(" ")}"`], { encoding: "utf8", timeout, windowsHide: true, windowsVerbatimArguments: true })
-    : spawnSync(program, words, { encoding: "utf8", timeout, windowsHide: true });
+  return {
+    file: process.env.ComSpec || "cmd.exe",
+    args: ["/d", "/s", "/c", `"${[program, ...words].map(quoted).join(" ")}"`],
+    windowsVerbatimArguments: true,
+  };
+}
+
+export function runProgram(program: string, words: string[], timeout = 120_000): { ok: boolean; output: string } {
+  const { file, args, windowsVerbatimArguments } = programCommand(program, words);
+  const run = spawnSync(file, args, { encoding: "utf8", timeout, windowsHide: true, windowsVerbatimArguments });
   return { ok: run.status === 0, output: `${run.stdout ?? ""}${run.stderr ?? ""}${run.error ? String(run.error.message) : ""}`.trim() };
 }

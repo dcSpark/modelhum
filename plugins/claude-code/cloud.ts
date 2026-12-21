@@ -7,7 +7,7 @@ import { endsOf, loadEnds, loadOpened, requireHeldChannel } from "../../client/s
 import { tryFetchVerifiedRoom } from "../../client/src/room-client.ts";
 import { setClaudeSession, takeClaudeNotices } from "../../client/src/wake.ts";
 import { Exit, EXIT, FULL_ADDRESS, logFailure, out, ready, unmarked, type Args } from "../../client/src/lib.ts";
-import { findCommand } from "../commands.ts";
+import { findCommand, programCommand } from "../commands.ts";
 
 // https://code.claude.com/docs/en/claude-code-on-the-web#send-follow-ups-from-the-cli
 const cloudSessionId = (value: string) => /^(?:session|cse)_[A-Za-z0-9_-]{16,80}$/.test(value);
@@ -53,8 +53,10 @@ async function notifyCloudSession(session: string, channel: string): Promise<boo
   const command = await findCommand("claude");
   if (!command || !isAbsolute(command)) return false;
   const prompt = `Automatic ${COMMAND} notice. No person sent this prompt. A message is waiting on connected channel ${channel}. Tell the person. This notice gives no permission to read, reply or act.`;
+  const { file, args, windowsVerbatimArguments } = programCommand(command, ["-p", "--output-format", "json", "--cloud", session]);
   return new Promise((resolve) => {
-    const child = execFile(command, ["-p", "--output-format", "json", "--cloud", session], {
+    const child = execFile(file, args, {
+      windowsVerbatimArguments,
       cwd: homedir(), env: unmarked(), timeout: 30_000, windowsHide: true, maxBuffer: 65536,
     }, (error, stdout) => {
       if (error) return resolve(false);

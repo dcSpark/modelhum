@@ -645,7 +645,15 @@ test("Claude web uses one approved device across skills and exchanges messages w
   assert.ok(!existsSync(join(state, "bin/modelhum")));
   downloads[binary] = client;
 
+  const stage = join(state, ".install-stage");
+  const candidate = join(state, "bin/.modelhum-new-42");
+  mkdirSync(stage, { recursive: true, mode: 0o700 });
+  mkdirSync(join(state, "bin"), { recursive: true });
+  writeFileSync(join(stage, "pid"), "42");
+  writeFileSync(join(stage, "publishing"), "");
+  writeFileSync(candidate, "interrupted web install");
   const asked = await manage(["setup"]);
+  assert.ok(!existsSync(stage) && !existsSync(candidate), asked.stderr);
   assert.match(asked.stdout, /^To set up Claude web /, asked.stderr);
   assert.deepEqual((await approve(email, CODE.exec(asked.stdout)![1]!)).map(a => [a.address, a.program]), [[address, "claude-web"]]);
   const ready = await manage(["setup"]);
