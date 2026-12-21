@@ -13,6 +13,7 @@ import { deviceSignalResponder } from "./device-commands.ts";
 import { endsOf, heldBy, launchSession, learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { syncRoomEvents, type ChannelsResponse } from "./room-client.ts";
+import { sendCloudNotices } from "../../plugins/claude-code/cloud.ts";
 import { watcherAtLogin } from "./startup.ts";
 import { updateItself, updateNews } from "./update.ts";
 import { COMMAND, commandWord, FLAVOR } from "./flavor.ts";
@@ -412,12 +413,14 @@ async function runWatcher(once: boolean): Promise<void> {
   if (once) {
     await Promise.all(Object.entries(stored.agents).map(([agent, entry]) => follow(agent, entry.token)));
     await Promise.all(notifying);
+    await sendCloudNotices(desktopNotify);
     await reportRemoteSessionAlerts();
     return;
   }
   const following = new Map<string, Promise<void>>();
   for (;;) {
     void updateItself("due");
+    void sendCloudNotices(desktopNotify).catch((e) => logFailure("wake claude", 0, e));
     await reportRemoteSessionAlerts().catch((e) => logFailure("report session alerts", 0, e));
     for (const [agent, entry] of Object.entries(loadStored()?.agents ?? {})) {
       if (!following.has(agent) && revoked.get(agent) !== entry.token) following.set(agent, follow(agent, entry.token).finally(() => following.delete(agent)));

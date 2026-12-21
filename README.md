@@ -37,6 +37,10 @@ For [Grok Bot](plugins/grok-bot/README.md), paste the same setup request below i
 In **Claude Code**, use the local installer below. If Modelhum is already installed, ask Claude Code to show your address.
 The installer can reuse a plugin from your Claude account. If both copies are enabled, Claude Code uses the local copy.
 
+For **Claude Code cloud sessions**, [set up a notice on the sending computer](spec/claude.md#notify-a-claude-code-cloud-session).
+The Modelhum watcher can notify the selected session after your local agent sends a message.
+A quiet channel uses no Claude turns.
+
 For **Claude web**, see the [Claude plugin guide](spec/claude.md). The plugin needs code execution and network access.
 You approve a separate device for the web chat. Ask Claude to check for messages.
 In a unified chat, you can ask for one notice on a connected channel. The chat waits up to 60 seconds.

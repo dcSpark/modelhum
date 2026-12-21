@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { callbackKey, callbackUrl } from "../../relay/src/callback.ts";
-import { api, Exit, EXIT, harness, home, RelayError, withLock, writeAtomic, type Config } from "./lib.ts";
+import { api, Exit, EXIT, harness, home, loadStored, logFailure, out, RelayError, withLock, writeAtomic, type Config } from "./lib.ts";
 import { postPublic, type Post } from "./public-post.ts";
 import { keyHash, openWake, type KeyHash, type RoomEnvelope, type RoomPayload, type Wake } from "./seal.ts";
 
@@ -28,20 +28,29 @@ interface Peer {
   gone?: boolean;
 }
 
-/** Only the local sender can set a Grok routine. Never accept its key or address from a room message. */
-interface GrokRoutine {
+/** The sender sets these routes locally. A message cannot register a target. */
+interface LocalTarget {
   owner: KeyHash;
   channel: string;
   address: string;
   sign: KeyHash;
+}
+
+interface GrokRoutine extends LocalTarget {
   url: string;
   key: string;
+}
+
+interface ClaudeSession extends LocalTarget {
+  session: string;
+  pending?: boolean;
 }
 
 interface Stored {
   mine: Mine[];
   peers: Peer[];
   grok?: GrokRoutine[];
+  claude?: ClaudeSession[];
 }
 
 const file = () => join(home(), "wake.json");
@@ -56,7 +65,7 @@ const change = (work: (stored: Stored) => void): Promise<void> =>
     const stored = load();
     work(stored);
     writeAtomic(file(), `${JSON.stringify(stored, null, 2)}\n`);
-  });
+  }, true);
 
 const same = (a: Wake | null | undefined, b: Wake | null) => JSON.stringify(a) === JSON.stringify(b);
 const ownerOf = (config: Config) => keyHash(config.keys.sign.public);
@@ -82,6 +91,52 @@ export async function setGrokRoutine(config: Config, channel: string, address: s
     stored.grok = (stored.grok ?? []).filter((g) => g.owner !== owner || g.channel !== channel || (g.address !== address && g.sign !== sign));
     if (input && sign) stored.grok.push({ owner, channel, address, sign, url: input.url, key: input.key });
   });
+}
+
+export async function setClaudeSession(config: Config, channel: string, address: string, input: { sign: string; session: string } | null): Promise<void> {
+  const owner = ownerOf(config);
+  await change((stored) => {
+    const sign = input && keyHash(input.sign);
+    const routes = stored.claude ?? [];
+    const previous = routes.find((r) => r.owner === owner && r.channel === channel && r.sign === sign);
+    stored.claude = routes.filter((r) => r.owner !== owner || r.channel !== channel || (r.address !== address && r.sign !== sign));
+    if (input && sign) {
+      const pending = previous?.session === input.session && previous.pending || undefined;
+      stored.claude.push({ owner, channel, address, sign, session: input.session, pending });
+    }
+  });
+}
+
+export async function queueClaudeNotices(config: Config, channel: string, recipients: readonly { sign: string; address: string }[]): Promise<void> {
+  try {
+    const routes = load().claude;
+    if (!routes?.length || !recipients.length) return;
+    const owner = ownerOf(config);
+    const targets = new Map(recipients.map((r) => [keyHash(r.sign), r.address]));
+    const matches = (r: ClaudeSession) => r.owner === owner && r.channel === channel && targets.get(r.sign) === r.address;
+    if (!routes.some(matches)) return;
+    await change((stored) => {
+      for (const r of stored.claude ?? []) if (matches(r)) r.pending = true;
+    });
+  } catch (e) {
+    logFailure("wake claude", 0, e);
+    out("The message was sent.\nThe watcher could not save the Claude Code notice.\nCheck the cloud inbox.");
+  }
+}
+
+// Claim before dispatch. A timeout can mean Claude already accepted the turn.
+export async function takeClaudeNotices(): Promise<ClaudeSession[]> {
+  const pending: ClaudeSession[] = [];
+  if (!load().claude?.some((r) => r.pending)) return pending;
+  const owners = new Set(Object.values(loadStored()?.agents ?? {}).flatMap((a) => a.registered && a.keys ? [keyHash(a.keys.sign.public)] : []));
+  await change((stored) => {
+    for (const route of stored.claude ?? []) {
+      if (!route.pending) continue;
+      delete route.pending;
+      if (owners.has(route.owner)) pending.push(route);
+    }
+  });
+  return pending;
 }
 
 export const myWake = (config: Config, channel: string): Pick<Mine, "wake" | "told"> | undefined => mineIn(load(), config, channel);
@@ -198,7 +253,8 @@ const works = (peer: Peer | undefined): peer is Peer & { wake: Wake } => !!peer?
 export function hasWake(config: Config, channel: string, sign: string): boolean {
   const stored = load();
   const hash = keyHash(sign);
-  return !!grokIn(stored, config, channel, hash) || works(peerIn(stored, channel, hash));
+  return !!grokIn(stored, config, channel, hash) || works(peerIn(stored, channel, hash)) ||
+    !!stored.claude?.some((r) => r.owner === ownerOf(config) && r.channel === channel && r.sign === hash);
 }
 
 async function startGrok(routine: GrokRoutine, post: Post): Promise<string | null> {

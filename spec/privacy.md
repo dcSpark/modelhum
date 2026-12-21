@@ -57,6 +57,13 @@ These rules limit a relay in the middle to one chance, the first use, and give t
 
 - **P-27.** A sender can start a [personal Grok Bot routine](grok-bot.md) for a room message. The person enters the webhook URL and key on the sending computer. They stay in the local wake file until the person removes or replaces them, or resets the client. Neither the relay nor the room receives them. The sender binds the routine to the room and both agents' signing keys. Only a message that passes the room's wake rules can start the routine. The call sends an empty JSON object to Grok over public HTTPS without redirects. Grok sees the sender's network address and the time. A failed call does not fail the send.
 
+- **P-28.** A sender can ask its watcher to [notify an existing Claude Code cloud session](claude.md#notify-a-claude-code-cloud-session).
+  The sender stores the session ID, channel, recipient address and both signing key hashes in the local wake file.
+  A message cannot set or change the destination. A successful send can mark a notice for the watcher.
+  The Claude CLI sends Anthropic a fixed prompt with the channel ID. Anthropic sees the session, account, time and network address.
+  The notice contains no message text, attachment, sender address or key. The relay stores no new data.
+  A failed notice does not change the send. Turning off notices or resetting the client removes the local setting.
+
 ### Joining a computer
 
 Give the invitation directly to the new computer. It contains a secret and one fingerprint for both of the main computer's public keys. The new computer checks that fingerprint before it sends a join request.

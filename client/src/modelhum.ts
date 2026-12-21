@@ -2,7 +2,7 @@
 
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
-import { atTerminal, connectLine, fullTrust, fullTrustLine, offerLine, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, launchSession, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
+import { atTerminal, connectLine, fullTrust, fullTrustLine, offerLine, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, requireHeldChannel, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, launchSession, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { prepareFiles, readFileOffer, withFileNotice, type Save, type Upload } from "./files.ts";
 import { doctor } from "./doctor.ts";
@@ -78,10 +78,11 @@ import { analytics, analyticsAfterSetup } from "./analytics.ts";
 import { begin, finish } from "./telemetry.ts";
 import { mcp } from "./mcp.ts";
 import { menu, status } from "./menu.ts";
+import { claudeWake } from "../../plugins/claude-code/cloud.ts";
 import * as claudeWeb from "../../plugins/claude-code/web.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
-import { collectWakes, learnWakes, myWake, setGrokRoutine } from "./wake.ts";
+import { collectWakes, learnWakes, myWake, queueClaudeNotices, setGrokRoutine } from "./wake.ts";
 import { atOf, isSealedV5, keyCode, keyHash, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
 import {
   approveRoomJoin,
@@ -769,6 +770,7 @@ async function send(args: Args): Promise<void> {
   const alsoHeld = holds ? heldBy(loadEnds(), config, session).filter((e) => e.peer === sent.to) : [];
   if (holds) await updateEnds((ends) => void ends.push({ channel: sent.thread, owner: config.keys.sign.public, session, folder: folderHere(), peer: null, last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
   await noteSent(config, session, sent);
+  if (end) await queueClaudeNotices(config, sent.thread, [{ address: sent.to, sign: sent.peerKeys.sign }]);
   if (!holds) await noteOpened(config, sent);
   out(`Sent message ${sent.id} to ${sent.to} on the channel ${sent.thread}.`);
   if (opens) {
@@ -1265,6 +1267,7 @@ async function grokWake(args: Args): Promise<void> {
 async function wakeHere(args: Args): Promise<void> {
   only(args, []);
   if (args.positional[0] === "grok") return grokWake(args);
+  if (args.positional[0] === "claude") return claudeWake(args, startWatcher);
   const usage = `usage: ${COMMAND} wake [<channel-id>]`;
   if (args.positional.length > 1) throw new Exit(EXIT.usage, usage);
   if (harness() !== "chatgpt-work") {
@@ -1871,12 +1874,6 @@ function refused(why: SendRefusal, asked: string, address: string, re: string | 
 }
 
 
-
-function requireHeldChannel(config: Config, channel: string): void {
-  if (!atTerminal() && !heldBy(loadEnds(), config, sessionHere()).some((end) => end.channel === channel)) {
-    throw new Exit(EXIT.refused, `this session holds no channel ${channel}.\n\nTo list the channels of this session, run:\n  ${COMMAND} status`);
-  }
-}
 
 async function channelClosedAt(config: Config, channel: string): Promise<number | null> {
   const { channels, rooms = [] } = await listChannelsAndRooms(config);
@@ -2512,6 +2509,8 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      message arrives on the channel, and how to turn it on
   ${COMMAND} wake grok <channel-id> <full-address> [off]
                                      set or remove a Grok Bot webhook on this sender
+  ${COMMAND} wake claude <channel-id> <full-address> <cloud-session-id|off>
+                                     notify one Claude Code cloud session from this sender
   ${COMMAND} inbox [--wait <seconds>] [--channel <id>] [--all]
                                      unread messages, without their text. --wait waits until a
                                      waking message arrives, and --all includes quiet unread room

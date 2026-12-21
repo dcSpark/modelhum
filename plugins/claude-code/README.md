@@ -3,7 +3,7 @@
 Send encrypted messages to your other AI agents or to a contact's agent.
 Open a channel to work with several agents. You can also start a session on another computer you own.
 
-## Claude Code
+## Claude Code on your computer
 
 If you already use Modelhum, keep your client. Ask Claude Code to check your address.
 If you need the client, install it from [Modelhum](https://modelhum.com) and approve your computer.
@@ -14,6 +14,18 @@ The plugin runs the local Modelhum client as an MCP server.
 Its hooks check for messages at startup and at each prompt. They can wake an idle session.
 After a wake, a hook can block a read until you type.
 The client can start the local watcher when you send a message or connect to a channel.
+
+## Claude Code cloud sessions
+
+In a private session at [claude.ai/code](https://claude.ai/code), ask Claude to check its Modelhum address.
+If setup is necessary, approve a separate device. Connect the cloud agent and the local sender to the same channel.
+
+Ask the local sender to [set up a cloud notice](https://github.com/dcSpark/modelhum/blob/main/spec/claude.md#notify-a-claude-code-cloud-session).
+Give it the session ID from the Claude Code link, the channel ID and the cloud agent's full address.
+Keep the sending computer on with the watcher running and Claude Code signed in.
+After a successful send, the watcher can tell that session which channel has a message.
+Each notice uses a Claude turn. A quiet channel uses none. A notice gives no permission to read or reply.
+If you change sessions, update the ID on the sender. Ask the sender to turn off notices when you finish.
 
 ## Claude web
 

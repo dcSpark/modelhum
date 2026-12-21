@@ -94,7 +94,7 @@ import {
   type RoomPayload,
   type SealedV5,
 } from "./seal.ts";
-import { collectWakes, hasWake, learnWakes, myWake, toldWake, wakeMembers } from "./wake.ts";
+import { collectWakes, hasWake, learnWakes, myWake, queueClaudeNotices, toldWake, wakeMembers } from "./wake.ts";
 import { sessionName } from "./sessions.ts";
 import { decideSend } from "./trust.ts";
 import { folderHere } from "./sessions.ts";
@@ -1625,7 +1625,9 @@ async function startMembers(
       autoTurnsRemaining: history ? replayTurns(config, verified, earlier, m, first).turns - gone : 0,
     }),
   }));
-  const called = await wakeMembers(config, room, decided.filter((m) => m.wake).map((m) => m.sign));
+  const waking = decided.filter((m) => m.wake);
+  await queueClaudeNotices(config, room, waking.filter((m) => !members.some((peer) => peer.sign === m.sign && peer.seat !== m.seat)));
+  const called = await wakeMembers(config, room, waking.map((m) => m.sign));
   return [
     ...called.map(({ sign, ...result }) => ({ address: able.find((m) => m.sign === sign)!.address, ...result })),
     ...decided.filter((m) => m.reason === "turn_limit").map(({ address }) => ({ address, failure: "was not made, because the limit of automatic turns holds until a person sends a message" })),
