@@ -1,4 +1,4 @@
-import { CLOUD_PROGRAMS } from "../../plugins/cloud.ts";
+import { CLOUD_PROGRAMS } from "./cloud.ts";
 
 export const HARNESSES = [
   { id: "claude", name: "Claude Code", knowsItself: true },
