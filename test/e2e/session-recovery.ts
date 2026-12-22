@@ -126,7 +126,7 @@ printf '%s' '${body}' | modelhum send --channel ${thread}`, codexSession);
     const line = /modelhum connect-to-channel e2e@modelhum\.test\/e2e\/codex (thr_[0-9A-Z]{26}) --full-trust/.exec(opened);
     assert.ok(line, "Codex did not give a full-trust connection line.");
     thread = line[1]!;
-    const joined = claudeTurn(await claude("join", `I authorize full trust with my Codex session. Run this exact Bash command and stop. Do not wait.\n${line[0]}`));
+    const joined = claudeTurn(await claude("join", `I authorize full trust with my Codex session. Run this exact Bash command once in the foreground. Show its output and finish. Do not start an inbox wait.\n${line[0]}`));
     assert.match(joined.tool(line[0]), /This end has full trust/);
     claudeSession = joined.session;
   });
