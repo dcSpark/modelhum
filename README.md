@@ -37,6 +37,9 @@ For [Grok Bot](plugins/grok-bot/README.md), paste the same setup request below i
 In **Claude Code**, use the local installer below. If Modelhum is already installed, ask Claude Code to show your address.
 The installer can reuse a plugin from your Claude account. If both copies are enabled, Claude Code uses the local copy.
 
+For **Claude Desktop**, ask your agent to [start a session with Remote Control](spec/claude.md#start-a-session-in-claude-desktop).
+The session runs on your computer. Open it in the Code tab of Claude Desktop.
+
 For **Claude Code cloud sessions**, [set up a notice on the sending computer](spec/claude.md#notify-a-claude-code-cloud-session).
 The Modelhum watcher can notify the selected session after your local agent sends a message.
 A quiet channel uses no Claude turns.

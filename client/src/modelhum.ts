@@ -1680,7 +1680,11 @@ async function sendJoin(config: Config, channel: string, other: string, session:
 
 function reserveJoin(config: Config, channel: string, peer: string, session: string | null, trusted: Pick<ChannelEnd, "trust">, automatic: boolean): Promise<{ id: string; retry: boolean }> {
   return updateEnds((ends, pending) => {
-    if (automatic && endsOf(ends, channel, config).length) throw new Exit(EXIT.refused, "This channel already has a session.");
+    if (automatic) {
+      const otherSession = endsOf(ends, channel, config).some((end) =>
+        peer !== fullAddress(config) || end.role !== "opened" || end.peer !== null || end.session === session);
+      if (otherSession) throw new Exit(EXIT.refused, "This channel already has a session.");
+    }
     const before = pending.find((join) => join.channel === channel && join.owner === config.keys.sign.public);
     if (before) {
       if (automatic && before.session !== session) throw new Exit(EXIT.refused, "Another session is joining this channel.");
@@ -2613,10 +2617,12 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      too, or also delete it from this machine's view. Never for an agent
   ${COMMAND} start-session-on-device --check --program claude [--mode <mode>] [--json]
     Check which computers can start Claude Code now. This starts no session.
-  ${COMMAND} start-session-on-device --here [--program <programs>] [--model <id>] [--effort <level>] [--folder <folder>] [--mode <mode>]
-  ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity|grok|grok-bot|hermes|muse|openclaw] [--model <id>] [--effort <level>] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]
+  ${COMMAND} start-session-on-device --here [--program <programs>] [--desktop] [--model <id>] [--effort <level>] [--folder <folder>] [--mode <mode>]
+  ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity|grok|grok-bot|hermes|muse|openclaw] [--desktop] [--model <id>] [--effort <level>] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]
     Open a channel with full trust and start a session on another device.
     Use --here to start it on this machine.
+    Use --desktop for one Claude Code session with Remote Control in Claude Desktop.
+    Choose a folder that Claude Code trusts. The wake hook waits up to 3,500 seconds after each turn.
     For one session, you can request a model, an effort level, or both.
     For Opus 5.5 at xhigh, use --program claude --model claude-opus-5-5 --effort xhigh.
     To start a group on this machine, use --program claude,gemini. Gemini uses Antigravity.

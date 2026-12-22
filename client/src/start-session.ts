@@ -9,6 +9,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } fr
 import { homedir, platform } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { atTerminal, connectLine, endFor, loadEnds, pendingJoins, sessionHere, updateEnds } from "./channels.ts";
+import { claudeStartup, desktopLaunch, desktopName, desktopPrompt, stopDesktop, terminal } from "../../plugins/claude-code/desktop.ts";
 import { findCommand } from "../../plugins/commands.ts";
 import { listInbox } from "./inbox.ts";
 import { currentPins, decided, keysAt, openAndUpdatePins, receivedOf, THREAD_ID, type FullMessage } from "./keys.ts";
@@ -24,7 +25,8 @@ import { alive, describeIssue, sessionIssue, sessionLog, stopMonitoring } from "
 import { COMMAND } from "./flavor.ts";
 import { selfCommand, shellQuote } from "./notices.ts";
 
-interface ModelOptions {
+interface SessionOptions {
+  desktop?: true;
   model?: string;
   effort?: string;
 }
@@ -41,7 +43,7 @@ interface Starter {
 }
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
-const modelFlags = ({ model, effort }: ModelOptions) => [...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])];
+const modelFlags = ({ model, effort }: SessionOptions) => [...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])];
 
 const STARTERS: Record<string, Starter> = {
   claude: {
@@ -53,7 +55,10 @@ const STARTERS: Record<string, Starter> = {
       bypassPermissions: "It can change files and run commands without asking.",
     },
     promptOnStdin: true,
-    words: (request) => ["-p", ...modelFlags(request), ...(request.mode ? ["--permission-mode", request.mode] : []), "--allowedTools", `Bash(${COMMAND} *)`],
+    words: (request) => {
+      const mode = request.mode ?? (request.desktop ? "dontAsk" : null);
+      return [...(request.desktop ? [] : ["-p"]), ...modelFlags(request), ...(mode ? ["--permission-mode", mode] : []), "--allowedTools", `Bash(${COMMAND} *)`];
+    },
     can: "It can read files and run modelhum, and Claude Code refuses the rest.",
   },
   codex: {
@@ -139,14 +144,15 @@ const MOST_STARTS_AN_HOUR = 10;
 const HOUR = 60 * 60_000;
 const FOLDER_CHARS = 1024;
 
-interface StartRequest extends ModelOptions {
+interface StartRequest extends SessionOptions {
   channel: string;
   program: string;
   folder: string | null;
   mode: string | null;
 }
 
-function modelOptions(program: string, model: unknown, effort: unknown): ModelOptions | string {
+function sessionOptions(program: string, model: unknown, effort: unknown, desktop?: unknown): SessionOptions | string {
+  if (desktop !== undefined && (desktop !== true || program !== "claude")) return "Use --desktop only for one Claude Code session.";
   if (program === "claude" && typeof model === "string" && /^opus 5\.5$/i.test(model)) model = "claude-opus-5-5";
   if (model !== undefined && (typeof model !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]{0,127}$/.test(model))) {
     return "--model takes one model ID or alias of up to 128 characters.";
@@ -156,12 +162,12 @@ function modelOptions(program: string, model: unknown, effort: unknown): ModelOp
     const levels = STARTERS[program]!.efforts;
     if (typeof effort !== "string" || !levels.includes(effort)) return `For ${PROGRAMS[program]}, --effort takes one of these values: ${levels.join(", ")}.`;
   }
-  return { model, effort };
+  return { model, effort, desktop };
 }
 
-const requestVersion = ({ model, effort }: ModelOptions) => (model || effort ? 2 : 1);
+const requestVersion = ({ model, effort, desktop }: SessionOptions) => desktop ? 3 : model || effort ? 2 : 1;
 
-function requestedOptions({ model, effort }: ModelOptions): string {
+function requestedOptions({ model, effort }: SessionOptions): string {
   return [model && `model ${model}`, effort && `${effort} effort`].filter(Boolean).join(" and ");
 }
 
@@ -174,6 +180,7 @@ interface Started {
   from: string | null;
   at: number;
   alertId?: string;
+  desktop?: true;
   autoJoin?: { session: string; signer: string; owner: string };
 }
 
@@ -277,6 +284,7 @@ async function prepareLaunch(request: StartRequest) {
   if (request.mode !== null && !Object.hasOwn(starter.modes, request.mode)) {
     throw new NotStarted(`${PROGRAMS[request.program]} has no mode ${request.mode}.\nIts modes are: ${Object.keys(starter.modes).join(", ")}.`);
   }
+  if (request.desktop && !existsSync(terminal)) throw new NotStarted("Claude Desktop sessions require the script command in /usr/bin.");
   const folder = request.folder ?? homedir();
   if (!isAbsolute(folder) || !existsSync(folder) || !statSync(folder).isDirectory()) throw new NotStarted(`this machine has no folder ${folder}.`);
   const command = await findCommand(starter.command);
@@ -287,18 +295,12 @@ async function prepareLaunch(request: StartRequest) {
 
 type Launch = Awaited<ReturnType<typeof prepareLaunch>>;
 
-function autoJoinFor(remote: Asked, program: string): NonNullable<Started["autoJoin"]> {
+function autoJoinFor(signer: string, program: string): NonNullable<Started["autoJoin"]> {
   const stored = loadStored();
   const agent = stored && agentForProgram(stored, program);
   const entry = agent && stored?.agents[agent];
   if (!entry || !entry.registered || !entry.keys) throw new NotStarted(`${PROGRAMS[program]} has no registered agent on this computer.`);
-  return { session: randomUUID(), signer: remote.signer, owner: keyHash(entry.keys.sign.public) };
-}
-
-function claudeStartup(session: string) {
-  const command = shellQuote([...selfCommand(), "notice", "join", "--harness", "claude"]);
-  const startup = { matcher: "startup", hooks: [{ type: "command", command, timeout: 45 }] };
-  return ["--session-id", session, "--settings", JSON.stringify({ hooks: { SessionStart: [startup] } })];
+  return { session: randomUUID(), signer, owner: keyHash(entry.keys.sign.public) };
 }
 
 function verifiedOpener(child: Started, email: string) {
@@ -308,11 +310,17 @@ function verifiedOpener(child: Started, email: string) {
 }
 
 export function launchChannel(config: Config, program: string, session: string) {
-  if (!remoteSessions().on) return;
   const child = readSessions().started.find((s) => s.autoJoin?.session === session);
-  if (!child?.from || !child.autoJoin || child.program !== program || !THREAD_ID.test(child.channel)) return;
+  if (!child?.autoJoin || child.program !== program || !THREAD_ID.test(child.channel)) return;
   if (child.autoJoin.owner !== keyHash(config.keys.sign.public) || !alive(child.pid) || Math.abs(Date.now() - child.at) > REQUEST_FRESH_MS) return;
-  if (emailOf(child.from) !== config.email || child.from.split("/")[1] === config.device) return;
+  if (child.from === null && child.desktop) {
+    const opener = loadEnds().find((end) => end.channel === child.channel && end.role === "opened" && end.children?.some((c) => c.pid === child.pid));
+    if (!opener || opener.peer || keyHash(opener.owner) !== child.autoJoin.signer) return;
+    const peer = currentPins().find((pin) => pin.keys.sign === opener.owner && pin.comparison === "matched");
+    if (!peer?.address || peer.email !== config.email || peer.address.split("/")[1] !== config.device) return;
+    return { channel: child.channel, from: peer.address, keys: peer.keys };
+  }
+  if (!child.from || !remoteSessions().on || emailOf(child.from) !== config.email || child.from.split("/")[1] === config.device) return;
   const peer = verifiedOpener(child, config.email);
   if (!peer) return;
   return { channel: child.channel, from: child.from, keys: peer.keys };
@@ -322,16 +330,17 @@ async function startHere(launch: Launch, destination: { groupLine: string } | { 
   const { request, starter, folder, command } = launch;
   const group = "groupLine" in destination;
   const remote = "remote" in destination ? destination.remote : undefined;
-  const autoJoin = remote ? autoJoinFor(remote, request.program) : undefined;
+  const signer = remote?.signer ?? (request.desktop && "host" in destination ? keyHash(destination.host.keys.sign.public) : undefined);
+  const autoJoin = signer ? autoJoinFor(signer, request.program) : undefined;
   const fileId = group ? `${request.channel}-${request.program}` : request.channel;
   const line = group ? destination.groupLine
     : autoJoin ? null
     : connectLine(destination.opener, request.channel, { fullTrust: true });
-  const prompt = promptFor(line, request.channel, group);
+  const prompt = request.desktop ? desktopPrompt(request.channel) : promptFor(line, request.channel, group);
   mkdirSync(logsFolder(), { recursive: true, mode: 0o700 });
   const promptFile = join(logsFolder(), `session-${fileId}.prompt`);
   writeAtomic(promptFile, prompt);
-  const input = openSync(starter.promptOnStdin ? promptFile : "/dev/null", "r");
+  const input = openSync(starter.promptOnStdin && !request.desktop ? promptFile : "/dev/null", "r");
   const output = openSync(sessionLog(fileId), "a", 0o600);
   try {
     const env = unmarked();
@@ -340,17 +349,19 @@ async function startHere(launch: Launch, destination: { groupLine: string } | { 
     let beforeStart = "";
     if (autoJoin) {
       if (request.program === "claude") {
-        words.push(...claudeStartup(autoJoin.session));
+        words.push(...claudeStartup(autoJoin.session, request.desktop ? request.channel : undefined));
       } else {
         env.MODELHUM_LAUNCH = `${request.program}:${autoJoin.session}`;
         beforeStart = `${shellQuote([...selfCommand(), "notice", "join", "--harness", request.program])} </dev/null && `;
       }
     }
-    const gated = ["-c", `read -r go && ${beforeStart}exec "$@" <&3 3<&-`, "modelhum", command, ...words];
-    const child = spawn(remote ? "/bin/sh" : command, remote ? gated : words, {
+    const argv: [string, ...string[]] = request.desktop ? desktopLaunch(command, [...words, prompt], request.channel, env) : [command, ...words];
+    const gated: [string, ...string[]] = ["/bin/sh", "-c", `read -r go && ${beforeStart}exec "$@" <&3 3<&-`, "modelhum", ...argv];
+    const [file, ...args] = autoJoin ? gated : argv;
+    const child = spawn(file, args, {
       cwd: folder,
       detached: true,
-      stdio: remote ? ["pipe", output, output, input] : [input, output, output],
+      stdio: autoJoin ? ["pipe", output, output, input] : [input, output, output],
       env: { ...env, MODELHUM_HARNESS: request.program, PATH: [join(home(), "bin"), dirname(command), process.env.PATH ?? ""].join(delimiter) },
     });
     const pid = await new Promise<number>((resolve, reject) => {
@@ -364,7 +375,7 @@ async function startHere(launch: Launch, destination: { groupLine: string } | { 
       }
       const started: Started = {
         channel: request.channel, pid, program: request.program, folder, from: remote?.from ?? null,
-        at: Date.now(), alertId: remote ? newId("msg") : undefined, autoJoin,
+        at: Date.now(), desktop: request.desktop, alertId: remote ? newId("msg") : undefined, autoJoin,
       };
       await changeSessions((file) => {
         file.started.push(started);
@@ -387,7 +398,7 @@ async function startHere(launch: Launch, destination: { groupLine: string } | { 
       }
       return started;
     } catch (e) {
-      if (!remote) child.kill();
+      if (!autoJoin) child.kill();
       throw e;
     } finally {
       gate?.destroy();
@@ -409,7 +420,7 @@ function requestOf(content: Content): StartRequest | null {
   }
   const text = (value: unknown, most: number): value is string | null => value === null || (typeof value === "string" && value.length > 0 && value.length <= most);
   if (typeof raw?.channel !== "string" || !THREAD_ID.test(raw.channel) || typeof raw.program !== "string" || raw.program.length > 40 || !text(raw.folder, FOLDER_CHARS) || !text(raw.mode, 40)) return null;
-  const options = modelOptions(raw.program, raw.model, raw.effort);
+  const options = sessionOptions(raw.program, raw.model, raw.effort, raw.desktop);
   if (typeof options === "string" || raw.v !== requestVersion(options)) return null;
   return { channel: raw.channel, program: raw.program, folder: raw.folder, mode: raw.mode, ...options };
 }
@@ -419,7 +430,8 @@ export function sessionNotice(content: Content, thread: string, reply: boolean):
     const request = requestOf(content);
     if (!request || request.channel === thread || !Object.hasOwn(PROGRAMS, request.program)) return;
     const settings = requestedOptions(request);
-    return "Requested a new " + PROGRAMS[request.program] + " session" + (settings ? " with " + settings : "") +
+    const program = request.desktop ? "Claude Desktop" : PROGRAMS[request.program];
+    return "Requested a new " + program + " session" + (settings ? " with " + settings : "") +
       (request.folder ? " in " + request.folder : "") + (request.mode ? " (" + request.mode + ")" : "") + ".";
   }
   if (content.title !== RESULT_TITLE || !content.body) return;
@@ -442,9 +454,28 @@ async function sendSealed(config: Config, to: string, box: string, content: Cont
 
 const isMatched = (pins: Pins, email: string, keys: PublicKeys) => pins.some((pin) => pin.email === email && pin.comparison === "matched" && sameKeys(pin.keys, keys));
 
+async function checkDesktopSessions(started: Started[]): Promise<void> {
+  const active = started.filter((s) => s.desktop && alive(s.pid));
+  if (!active.length) return;
+  const machine = await settle();
+  const agent = machine && agentForProgram(machine, "claude");
+  if (!machine || !agent || !machine.agents[agent]?.registered) return;
+  const config = identity(machine, agent);
+  const owner = keyHash(config.keys.sign.public);
+  const { channels } = await listChannelsAndRooms(config);
+  for (const child of active) {
+    if (child.autoJoin?.owner !== owner) continue;
+    const channel = channels.find((c) => c.thread === child.channel);
+    const expired = channel ? channel.closesAt !== null && channel.closesAt <= Date.now() : Date.now() - child.at >= REQUEST_FRESH_MS;
+    if (expired) stopDesktop(child.pid, child.autoJoin.session);
+  }
+}
+
 /** The watcher can report on an existing pair even after the program that joined it has exited. */
 export async function reportRemoteSessionAlerts(): Promise<void> {
-  const pending = readSessions().started.filter((s) => s.alertId && s.from && THREAD_ID.test(s.channel));
+  const { started } = readSessions();
+  await checkDesktopSessions(started).catch((e) => logFailure("check Claude Desktop sessions", 0, e));
+  const pending = started.filter((s) => s.alertId && s.from && THREAD_ID.test(s.channel));
   if (!pending.length) return;
   const ends = loadEnds();
   for (const child of pending) {
@@ -714,8 +745,8 @@ async function startFor(request: StartRequest, asked: Asked, joinBot?: JoinBot):
 }
 
 const USAGE =
-  `usage: ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity|grok|grok-bot|hermes|muse|openclaw] [--model <id>] [--effort <level>] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]\n` +
-  `       ${COMMAND} start-session-on-device --here [--program claude|codex|antigravity|grok|hermes|muse|openclaw|gemini] [--model <id>] [--effort <level>] [--folder <folder>] [--mode <mode>]\n` +
+  `usage: ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity|grok|grok-bot|hermes|muse|openclaw] [--desktop] [--model <id>] [--effort <level>] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]\n` +
+  `       ${COMMAND} start-session-on-device --here [--program claude|codex|antigravity|grok|hermes|muse|openclaw|gemini] [--desktop] [--model <id>] [--effort <level>] [--folder <folder>] [--mode <mode>]\n` +
   `       ${COMMAND} start-session-on-device --here --program claude,gemini [--folder <folder>]`;
 
 async function startGroup(config: Config, addresses: Map<string, string>, folder: string | null): Promise<void> {
@@ -765,19 +796,21 @@ async function startGroup(config: Config, addresses: Map<string, string>, folder
 
 /** modelhum start-session-on-device: opens a channel with full trust that this session holds, and starts one or more sessions that connect to it. */
 export async function startSessionOnDevice(args: Args): Promise<void> {
-  only(args, ["here", "program", "folder", "mode", "wait", "model", "effort"]);
+  only(args, ["here", "program", "folder", "mode", "wait", "model", "effort", "desktop"]);
   const here = flag(args, "here") === "true";
   const device = args.positional[0];
   if (args.positional.length !== (here ? 0 : 1)) throw new Exit(EXIT.usage, USAGE);
   if (atTerminal()) {
     throw new Exit(EXIT.refused, `the channel that ${COMMAND} start-session-on-device opens is held by the AI session that runs it, and this command runs in none.\nAsk the AI to run /start-session-on-device in the session that is to talk with the new one.`);
   }
-  const current = harness();
+  const desktop = args.flags.has("desktop") ? true : undefined;
+  if (desktop && flag(args, "desktop") !== "true") throw new Exit(EXIT.usage, "Use --desktop without a value.");
+  const current = desktop ? "claude" : harness();
   const detect = async () => {
     const config = await ready();
     return { config, me: await whoAmI(config) };
   };
-  const account = !here && !args.flags.has("program") ? await detect() : null;
+  const account = !here && !desktop && !args.flags.has("program") ? await detect() : null;
   const hasBot = account?.me.agents.some((agent) => agent.device === device && !agent.old && agent.program === "grok-bot");
   const programs = (args.flags.get("program") ?? [hasBot ? "grok-bot" : current && Object.hasOwn(STARTERS, current) ? current : "claude"])
     .flatMap((value) => value.split(","))
@@ -792,10 +825,11 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
     throw new Exit(EXIT.usage, "Grok Bot connects its existing chat.\nOmit --folder, --mode, --model and --effort.");
   }
   const starter = STARTERS[program]!;
-  for (const name of ["model", "effort"]) {
+  for (const name of ["model", "effort", "desktop"]) {
     if ((args.flags.get(name)?.length ?? 0) > 1) throw new Exit(EXIT.usage, `Use --${name} only once.`);
   }
-  const options = modelOptions(program, flag(args, "model"), flag(args, "effort"));
+  if (desktop && programs.length > 1) throw new Exit(EXIT.usage, "Use --desktop only for one Claude Code session.");
+  const options = sessionOptions(program, flag(args, "model"), flag(args, "effort"), desktop);
   if (typeof options === "string") throw new Exit(EXIT.usage, options);
   if (programs.length > 1 && (options.model || options.effort)) throw new Exit(EXIT.usage, "Use --model and --effort only for a single session.");
   const mode = flag(args, "mode") ?? null;
@@ -845,6 +879,9 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
     });
   });
   const forget = () => updateEnds((ends) => void ends.splice(0, ends.length, ...ends.filter((end) => end.channel !== channel)));
+  const location = (path: string | null) => desktop
+    ? ` with Remote Control${path ? " in " + path : ""}.\nIn Claude Desktop, open "${desktopName(channel)}" in Code`
+    : `, with no person at it${path ? ", in " + path : ""}`;
   const listen = `To wait for its first message, run:\n  ${COMMAND} inbox --wait 120 --channel ${channel}`;
 
   if (target === null) {
@@ -856,7 +893,7 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
       if (e instanceof NotStarted) throw new Exit(EXIT.refused, `${e.message}\nNo session started, and no channel is open.`);
       throw e;
     }
-    out(`Started ${PROGRAMS[program]} on this machine, with no person at it, in ${started.folder}.\n${capabilities}`);
+    out(`Started ${PROGRAMS[program]} on this machine${location(started.folder)}.\n${capabilities}`);
     out(`It connects to the channel ${channel}, which has full trust and which this session holds.\nIts process is ${started.pid}, and its log is ${sessionLog(channel)}.\n`);
     out(`${listen}\nIf nothing arrives, read the log. When it says that the program is not signed in, tell the person to sign in to it at a terminal on this machine.`);
     return;
@@ -870,7 +907,7 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
     throw e;
   }
   if (bot) out(`Asked ${target.address} to connect its private Grok Bot chat.`);
-  else out(`Asked ${target.address} to start ${PROGRAMS[program]} on ${device}, with no person at it${folder ? `, in ${folder}` : ""}.\n${capabilities}`);
+  else out(`Asked ${target.address} to start ${PROGRAMS[program]} on ${device}${location(folder)}.\n${capabilities}`);
   out(`It connects to the channel ${channel}, which has full trust and which this session holds.\n`);
 
   const until = Date.now() + wait * 1000;
@@ -910,7 +947,8 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
   out(`${device} did not answer in ${plural(wait, "second")}.\nThe watcher may be unavailable, or the program may have failed to join.\nThe channel stays open.\n`);
   if (wait > 0) out(`Check session-${channel}.log in the Modelhum logs on ${device}.`);
   if (program === "claude" && wait > 0) out("Check that Claude Code can run SessionStart hooks on that computer.");
-  if (settings && wait > 0) out(`Older watchers cannot use a requested model or effort.\nTo update Modelhum on ${device}, run there:\n  ${COMMAND} update\n`);
+  if (desktop && wait > 0) out("Check that Claude Code trusts the folder and that Remote Control is available.");
+  if ((settings || desktop) && wait > 0) out(`Older watchers cannot use all session options.\nTo update Modelhum on ${device}, run there:\n  ${COMMAND} update\n`);
   out(`${listen}\nTo look at that machine, the person runs there:\n  ${COMMAND} status`);
 }
 
@@ -963,7 +1001,9 @@ export async function remoteSessionsCommand(args: Args): Promise<void> {
       for (const entry of file.started) if (entry.channel === second) delete entry.alertId;
     });
     for (const session of sessions) {
-      process.kill(session.pid, "SIGTERM");
+      if (session.desktop) {
+        if (!session.autoJoin || !stopDesktop(session.pid, session.autoJoin.session)) throw new Exit(EXIT.refused, "Could not verify the Claude Desktop process.\nCheck the session in Claude Desktop.");
+      } else process.kill(session.pid, "SIGTERM");
       out(`Stopped the ${PROGRAMS[session.program] ?? session.program} session of the channel ${session.channel} (process ${session.pid}).`);
     }
     return;
@@ -989,7 +1029,7 @@ export async function remoteSessionsCommand(args: Args): Promise<void> {
   const running = runningSessions();
   if (running.length > 0) {
     out(`\n${plural(running.length, "session")} that this machine started:`);
-    for (const s of running) out(`  ${s.channel}  ${PROGRAMS[s.program] ?? s.program}  process ${s.pid}  in ${s.folder}${s.from ? `  for ${s.from}` : ""}`);
+    for (const s of running) out(`  ${s.channel}  ${s.desktop ? "Claude Desktop" : PROGRAMS[s.program] ?? s.program}  process ${s.pid}  in ${s.folder}${s.from ? `  for ${s.from}` : ""}`);
     out(`\nTo end all sessions on a channel, close it or run:\n  ${COMMAND} remote-sessions stop <channel-id>`);
   }
   out(`\nTo turn this ${setting.on ? "off" : "on"}, run:\n  ${COMMAND} remote-sessions ${setting.on ? "off" : "on"}`);

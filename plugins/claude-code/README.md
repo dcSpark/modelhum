@@ -15,6 +15,18 @@ Its hooks check for messages at startup and at each prompt. They can wake an idl
 After a wake, a hook can block a read until you type.
 The client can start the local watcher when you send a message or connect to a channel.
 
+## Start a session in Claude Desktop
+
+Ask your agent to "Start Claude Desktop on my laptop in my project folder." Give the device name and the full folder path.
+You can also ask to start it here. First, sign in to Claude Code and open the folder there to check that you trust it.
+Use the same Claude account in Claude Desktop. Open **Code** and select the session name that Modelhum gives you.
+
+[Remote Control](https://code.claude.com/docs/en/remote-control) shows the conversation in Claude Desktop.
+The session runs on the selected Mac or Linux computer. Keep that computer on.
+The local Modelhum hook waits up to 3,500 seconds after each turn. A message on its channel wakes the session.
+If the wait expires, send a prompt in Claude Desktop to start another wait.
+Close the channel to end the session.
+
 ## Claude Code cloud sessions
 
 In a private session at [claude.ai/code](https://claude.ai/code), ask Claude to check its Modelhum address.

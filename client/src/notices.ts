@@ -185,7 +185,9 @@ async function seenWithRooms(
   session: string,
   snap: Snapshot,
   source: "hook" | "routine",
+  channel?: string,
 ): Promise<{ snap: Snapshot; held: Set<string> }> {
+  if (channel) snap = { unread: snap.unread.filter((item) => item.thread === channel), rooms: snap.rooms?.filter((room) => room.thread === channel), requests: 0 };
   const held = new Set<string>();
   const unread = snap.unread.filter((item) => {
     const view = sight(ends, config, item, { session });
@@ -671,15 +673,15 @@ async function routineNotice(session: string, joinBot?: JoinBot): Promise<void> 
   }
 }
 
-async function hookAnnounce(config: Config, session: string, input: HookInput): Promise<void> {
+async function hookAnnounce(config: Config, session: string, input: HookInput, channel?: string): Promise<void> {
   mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
   if (harness() === "codex") rmSync(waiterFile(session), { force: true });
-  writeAtomic(activeFile(), session);
+  if (!channel) writeAtomic(activeFile(), session);
   const snap = await currentSnapshot(config);
   if (snap) await learn(config, snap.unread.map((i) => ({ id: i.id, thread: i.thread, at: i.at, from: i.from || null })));
   for (const alert of (await checkSessions(config, session)).alerts) out(alert);
   const ends = loadEnds();
-  const seen = snap ? await seenWithRooms(ends, config, session, snap, "hook") : null;
+  const seen = snap ? await seenWithRooms(ends, config, session, snap, "hook", channel) : null;
   const restore = input.hook_event_name === "SessionStart" && (input.source === "compact" || input.source === "resume");
   const { unheard, blocked } = await updateSession(session, (state) => {
     // The person typing lifts the hold that a wake put on reading. A prompt event right after
@@ -853,9 +855,10 @@ function queueNotice(program: string, session: string, channels: string[]): bool
  * (https://github.com/anthropics/claude-code/issues/102635). From the first prompt on, the waiters
  * of the later events keep the session open for a wake.
  */
-async function hookWaiter(config: Config, session: string, target?: { codex: string } | TimedWait): Promise<string | void> {
+async function hookWaiter(config: Config, session: string, target?: { codex: string } | TimedWait | { channel: string }): Promise<string | void> {
+  const channel = target && "channel" in target ? target.channel : undefined;
   const codex = target && "codex" in target ? target.codex : undefined;
-  const scope = target && "channel" in target ? target : undefined;
+  const scope = target && "until" in target ? target : undefined;
   if (!scope) {
     mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
     writeAtomic(waiterFile(session), String(process.pid));
@@ -868,7 +871,7 @@ async function hookWaiter(config: Config, session: string, target?: { codex: str
     if (!current() || Date.now() >= deadline) return;
     const ends = loadEnds();
     const connected = target ? connectedChannels(ends, config, session) : undefined;
-    if (connected?.size === 0 || (scope && !connected?.has(scope.channel))) return;
+    if (connected?.size === 0 || (channel && !connected?.has(channel))) return;
     const alerts = target ? [] : (await checkSessions(config, session)).alerts;
     if (alerts.length) {
       rmSync(waiterFile(session), { force: true });
@@ -880,13 +883,13 @@ async function hookWaiter(config: Config, session: string, target?: { codex: str
     if (!snap) continue;
     const seen = await seenWithRooms(ends, config, session, snap, "hook");
     if (connected) {
-      for (const id of seen.held) if (!connected.has(id) || (scope && scope.channel !== id)) seen.held.delete(id);
+      for (const id of seen.held) if (!connected.has(id) || (channel && channel !== id)) seen.held.delete(id);
     }
     const last = !target && readText(activeFile()) === session;
     if (!last && seen.held.size === 0) continue;
     const news = await updateSession(session, (state) => {
       if (!current() || Date.now() >= deadline) return null;
-      if (scope && !connectedChannels(loadEnds(), config, session).has(scope.channel)) return null;
+      if (channel && !connectedChannels(loadEnds(), config, session).has(channel)) return null;
       const mine = last ? seen.snap : { unread: seen.snap.unread.filter((i) => seen.held.has(i.thread) || state.heard.includes(i.id)), requests: state.requestsHeard };
       const fresh = mine.unread.filter((i) => !state.heard.includes(i.id));
       const requests = mine.requests > state.requestsHeard;
@@ -950,7 +953,9 @@ function hookGate(session: string, input: HookInput): void {
 export async function notice(args: Args, joinBot?: JoinBot): Promise<void> {
   const mode = args.positional[0];
   const launched = launchSession();
-  only(args, joinBot ? ["sessions"] : []);
+  only(args, joinBot ? ["sessions"] : harness() === "claude" ? ["channel"] : []);
+  const channel = flag(args, "channel");
+  if (channel !== undefined && !THREAD_ID.test(channel)) throw new Exit(EXIT.usage, "Expected a channel ID.");
   if (args.positional.length !== 1 || !["hook", "waiter", "gate"].includes(mode ?? "") || process.stdin.isTTY) {
     throw new Exit(EXIT.usage, `agent hooks run ${COMMAND} notice, with the hook's JSON on stdin.\n\nTo turn the hooks on, run:\n  ${COMMAND} notices on`);
   }
@@ -977,8 +982,8 @@ export async function notice(args: Args, joinBot?: JoinBot): Promise<void> {
     if (mode === "waiter" && (input.hook_event_name === "SessionStart" || oneShotPrint(claudeArgv()))) return;
     const config = await loadConfig(mode === "hook" ? AbortSignal.timeout(HOOK_CONFIG_TIMEOUT_MS) : undefined);
     if (!config) return;
-    if (mode === "hook") await hookAnnounce(config, session, input);
-    else if (mode === "waiter") await hookWaiter(config, session);
+    if (mode === "hook") await hookAnnounce(config, session, input, channel);
+    else if (mode === "waiter") await hookWaiter(config, session, channel ? { channel } : undefined);
     else hookGate(session, input);
   } catch (e) {
     logFailure(`notice ${mode}`, 0, e);
@@ -1036,9 +1041,9 @@ function withoutOurs(map: HookMap): HookMap {
   return result;
 }
 
-function withOurs(map: HookMap, harness: Target["harness"]): HookMap {
+export function withNoticeHooks(map: HookMap, harness: Target["harness"], channel?: string): HookMap {
   const self = shellQuote(selfCommand());
-  const run = (mode: string) => `${self} notice ${mode} --harness ${harness}`;
+  const run = (mode: string) => `${self} notice ${mode} --harness ${harness}${channel ? " --channel " + channel : ""}`;
   const result: HookMap = { ...withoutOurs(map) };
   const add = (event: string, group: Group) => {
     result[event] = [...(result[event] ?? []), group];
@@ -1247,7 +1252,7 @@ export async function notices(args: Args): Promise<void> {
       continue;
     }
     const { doc, existed } = readHookFile(target.file);
-    writeHookFile(target.file, doc, withOurs(hookMapOf(doc), target.harness), existed);
+    writeHookFile(target.file, doc, withNoticeHooks(hookMapOf(doc), target.harness), existed);
     out(`${target.name}: notices are on in ${target.file}.`);
     out("Sessions hear about new messages when they start and at each prompt.");
     out(target.harness === "claude" ? "An idle session wakes when a message arrives.\n" : `\n${CODEX_HOOK_REVIEW_CLI}\n`);

@@ -58,6 +58,35 @@ can still access the keys and messages. Do not copy keys between computers.
 If the environment loses its files, remove the old device in **My Devices** before you set up a new one.
 The new agent cannot read messages for the old keys.
 
+## Start a session in Claude Desktop
+
+Use a current Modelhum client on both computers. On the selected Mac or Linux computer, sign in to Claude Code.
+Start Claude Code once in the project folder. Check the folder before you accept the trust prompt.
+Check that your account can use [Remote Control](https://code.claude.com/docs/en/remote-control).
+Linux needs the `script` command from util-linux. On a Mac, use the system copy.
+
+Ask an agent to run one of these commands. Replace the device name and folder with your own.
+
+```sh
+modelhum start-session-on-device --here --program claude --desktop
+modelhum start-session-on-device laptop --program claude --desktop --folder /path/to/project
+```
+
+Sign in to Claude Desktop with the same Claude account as the selected computer.
+Open **Code** and select the name that Modelhum prints. The channel connection confirms the Modelhum startup hook.
+Check the session in Desktop to confirm Remote Control. Keep the selected computer on.
+
+The [launcher](../plugins/claude-code/desktop.ts) gives Claude Code a private terminal.
+It supplies one set of Modelhum hooks for this session and excludes other settings and MCP servers.
+The startup hook connects the verified channel. The Stop hook waits up to 3,500 seconds after each turn.
+Only a message on this channel can wake the session. A quiet wait uses no Claude turns.
+If the wait expires, send a prompt in Desktop to start another wait.
+The session runs on the selected computer with the same Modelhum agent and keys.
+The watcher stops it when the channel closes. To stop it directly, run `modelhum remote-sessions stop <channel-id>` on that computer.
+
+Without `--desktop`, Modelhum continues to start Claude Code in print mode.
+The Desktop option applies to one Claude Code session. An older watcher ignores this request.
+
 ## Notify a Claude Code cloud session
 
 The watcher on the sending computer can send a [follow-up to an existing Claude Code session](https://code.claude.com/docs/en/claude-code-on-the-web#send-follow-ups-from-the-cli).
