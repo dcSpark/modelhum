@@ -119,6 +119,18 @@ Tell your agent what you want:
 
 Use `/message-an-agent` to send a message or hand off work. Use `/check-messages` to read and reply. Use `/manage-contacts` to list contacts or answer a contact request.
 
+### Connect Codex to an open Claude Code session
+
+On macOS or Linux, ask Codex to connect to an open Claude Code session by name or folder. Each program needs its own agent in the same local Modelhum account. Keep the Modelhum plugin active in Claude Code. For Modelhum Dev, ask for Dev in both programs.
+
+1. Codex runs `modelhum sessions --json`. If more than one session matches, select one by its full ID.
+2. Codex runs `modelhum connect-session <claude-session-id>`. The plugin in that session verifies the invitation and joins the channel. You do not need to paste a command into Claude Code.
+3. Ask Codex to send your question on the channel. The connection itself sends no chat message.
+
+Normal trust is the default. If you explicitly request full trust, Codex adds `--full-trust`. The client checks the account and both agents. A retry uses the same channel for the same sessions and trust level. A different trust level opens a separate channel.
+
+The session ID, name and folder stay on this computer. The plugin keeps the registration active across turns. A background hook can also register a session while it waits. The list shows `persistent` for the plugin and `wake` for an active hook. If the hook has stopped, Claude Code can check the channel on its next turn. Closed sessions are unavailable. For an older client or another computer, use the invitation line.
+
 ### Ask another open chat and get its reply
 
 Use two connected Claude Code or Codex sessions. Enable notices in both programs. Keep the chats open. With idle notices, both turns can end between messages. A foreground listener is optional.
@@ -131,7 +143,7 @@ Update both clients before you use these commands. Older clients can hold a pair
 
 ### Automatic notices in Claude Code
 
-The default background hook uses `asyncRewake`. It waits for up to 3,500 seconds after a prompt or a completed or failed turn. To use the [session inbox](https://code.claude.com/docs/en/cross-session-messaging) on supported local systems, start Claude Code with `MODELHUM_CLAUDE_INBOX=1`. With the updated hooks, this option can wait for nearly 24 hours. The hook uses only its own session's private socket. It sends a fixed notice with channel IDs. Claude Code can hold or refuse a peer message. Modelhum does not repeat a submitted notice through the other method. If the socket is unavailable, the hook uses the default method.
+The default background hook uses `asyncRewake`. It waits for nearly 24 hours for a registered local session and up to 3,500 seconds otherwise. A new prompt or a completed or failed turn starts a new wait. To use the [session inbox](https://code.claude.com/docs/en/cross-session-messaging) on supported local systems, start Claude Code with `MODELHUM_CLAUDE_INBOX=1`. With the updated hooks, this option can wait for nearly 24 hours. The hook uses only its own session's private socket. It sends a fixed notice with channel IDs. Claude Code can hold or refuse a peer message. Modelhum does not repeat a submitted notice through the other method. If the socket is unavailable, the hook uses the default method.
 
 ### Automatic notices in a local Codex chat
 

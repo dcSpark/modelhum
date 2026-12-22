@@ -21,6 +21,25 @@ function privateSocket(path: string, uid: number) {
   }
 }
 
+export function claudeRegistration(session: string, pid: number, env: NodeJS.ProcessEnv = process.env) {
+  const uid = process.getuid?.();
+  if (uid === undefined || !Number.isSafeInteger(pid) || pid <= 0 || !session) return;
+  if (env.CLAUDE_CODE_SESSION_ID !== undefined && env.CLAUDE_CODE_SESSION_ID !== session) return;
+  if ([env.CLAUDE_CODE_REMOTE, env.CLAUDE_CODE_RESTRICTED].some((value) => value === "true" || value === "1")) return;
+  const profile = env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude");
+  if (!isAbsolute(profile)) return;
+  const file = join(profile, "sessions", `${pid}.json`);
+  try {
+    process.kill(pid, 0);
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.uid !== uid || (stat.mode & 0o022)) return;
+    const record: Record<string, unknown> = JSON.parse(readFileSync(file, "utf8"));
+    if (record?.pid === pid && record.sessionId === session) return record;
+  } catch {
+    return;
+  }
+}
+
 // Claude Code exports the inbox and token to its own hooks. /clear can change
 // the session that owns the same process while a hook waits.
 // https://code.claude.com/docs/en/cross-session-messaging#the-session%E2%80%99s-inbox-socket
@@ -30,24 +49,7 @@ export function claudeInbox(session: string, env: NodeJS.ProcessEnv = process.en
   const token = env.CLAUDE_CODE_MESSAGING_TOKEN;
   const pid = Number(env.CLAUDE_PID);
   if (uid === undefined || !path || !isAbsolute(path) || !token || !Number.isSafeInteger(pid) || pid <= 0) return;
-  if (!session || (env.CLAUDE_CODE_SESSION_ID !== undefined && env.CLAUDE_CODE_SESSION_ID !== session)) return;
-  if ([env.CLAUDE_CODE_REMOTE, env.CLAUDE_CODE_RESTRICTED].some((value) => value === "true" || value === "1")) return;
-
-  const profile = env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude");
-  if (!isAbsolute(profile)) return;
-  const file = join(profile, "sessions", `${pid}.json`);
-  function registration() {
-    try {
-      process.kill(pid, 0);
-      const stat = lstatSync(file);
-      if (!stat.isFile() || stat.uid !== uid || (stat.mode & 0o022)) return;
-      const record: Record<string, unknown> = JSON.parse(readFileSync(file, "utf8"));
-      if (record?.pid === pid && record.sessionId === session) return record;
-    } catch {
-      return;
-    }
-  }
-
+  const registration = () => claudeRegistration(session, pid, env);
   if (registration()?.messagingSocketPath !== path) return;
   const identity = privateSocket(path, uid);
   if (!identity) return;

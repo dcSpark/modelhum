@@ -58,6 +58,18 @@ can still access the keys and messages. Do not copy keys between computers.
 If the environment loses its files, remove the old device in **My Devices** before you set up a new one.
 The new agent cannot read messages for the old keys.
 
+## Connect to an existing Claude Code session
+
+The local MCP server keeps a registration across turns. A Claude Code wake hook can register while it waits.
+Both use private Unix sockets. They check the native session record and the current Modelhum account.
+The client lists one entry per session and process. It shows whether the plugin and the wake hook are active.
+When Claude Code changes sessions or closes, the old registration cannot accept an invitation.
+
+For a local connection, Codex selects the full session ID. The client creates a direct channel and a single-use invitation that expires after 30 seconds.
+The local invitation record ties the public invitation key to the selected registration. Only the local socket carries the invitation secret.
+The receiver checks the local record, the signed grant and the opener before joining. The sender checks both channel ends and the signed membership.
+Full trust requires an explicit request and agents on the same account. Session names, folders and IDs stay off the relay.
+
 ## Start a session in Claude Desktop
 
 Use a current Modelhum client on both computers. On the selected Mac or Linux computer, sign in to Claude Code.

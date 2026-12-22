@@ -9,6 +9,7 @@ import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { cachedVersions, codexHome, codexPluginOn } from "../../plugins/chatgpt/desktop/profile.ts";
 import { onPath, runProgram } from "../../plugins/commands.ts";
 import { claudeDir, claudePluginOn, tidyClaudeSkills } from "../../plugins/claude-code/profile.ts";
+import { registerClaude } from "./local-sessions.ts";
 import { claudeInbox } from "../../plugins/claude-code/inbox.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { deviceSignalResponder } from "./device-commands.ts";
@@ -1003,8 +1004,10 @@ async function hookWaiter(config: Config, session: string, target?: { codex: str
     writeAtomic(waiterFile(session), String(process.pid));
   }
   const inbox = !scope && harness() === "claude" && process.env.MODELHUM_CLAUDE_INBOX === "1" ? claudeInbox(session) : undefined;
-  const current = () => readText(waiterFile(session)) === String(process.pid) && (!inbox || inbox.current());
-  const seconds = codex ? CODEX_WAIT_SECONDS : inbox ? INBOX_WAIT_SECONDS : WAITER_SECONDS;
+  const holdsWait = () => readText(waiterFile(session)) === String(process.pid);
+  using registration = target ? undefined : registerClaude(session, holdsWait);
+  const current = () => holdsWait() && (inbox?.current() ?? registration?.current() ?? true);
+  const seconds = codex ? CODEX_WAIT_SECONDS : inbox || registration ? INBOX_WAIT_SECONDS : WAITER_SECONDS;
   const deadline = scope?.until ?? Date.now() + seconds * 1000;
   let freshSince = 0;
   while (Date.now() < deadline) {
