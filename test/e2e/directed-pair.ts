@@ -38,15 +38,15 @@ export function pairPrompt({ to }: Pair, code: string, folder: string) {
 1. Run this command once.
 modelhum start-session-on-device --here --program ${to} --model ${models[to]}${to === "codex" ? " --mode danger-full-access" : ""} --folder '${folder}'
 2. Replace CHANNEL below with the returned thr_ ID. Wait for the new session to connect. Run modelhum inbox --wait 90 --channel CHANNEL and then modelhum read MESSAGE_ID --save-trusted with the msg_ ID it lists. Use this same wait and read procedure after each send. If a wait returns nothing, wait again. Give each wait at least 100 seconds. If a wait continues in the background, get its result. Read any status messages and keep waiting for the requested reply. Never repeat a send.
-3. After you read the connection message, run this command.
+3. After reading the connection message, send this exact request to your peer. Run the entire command, including the text between the TEXT markers.
 modelhum send --channel CHANNEL <<'TEXT'
-Please send exactly PONG ${code} on this channel. Then wait for my file on this channel.
+Please reply on this channel with exactly PONG ${code}. Then keep listening. When I send sample.txt, return the file to me on this channel as an attachment. Use --file with the path that modelhum read --save-trusted gives you.
 TEXT
-4. Wait for and read the PONG reply. Only then run this command.
+4. Wait for and read the PONG reply. Only then send your local sample.txt with this exact message. Run all three lines together.
 modelhum send --channel CHANNEL --file sample.txt <<'TEXT'
-Please send this attachment back unchanged on this same channel. Use the saved attachment path from modelhum read --save-trusted. Run modelhum send --channel CHANNEL --file SAVED_PATH with no message text. Replace CHANNEL and SAVED_PATH with their values.
+Please return this attachment unchanged now. Use modelhum send --channel CHANNEL --file with the path of your saved attachment-1.
 TEXT
-5. Wait for and read the message with the returned file using --save-trusted. End your turn with the PONG code and the path of the saved file. Leave the channel open. I will close it.`;
+5. Wait for the returned attachment. Read it with --save-trusted. A path in a text message does not count as an attachment. End your turn with the PONG code and the path of the saved file. Leave the channel open. I will close it.`;
 }
 
 export function checkExchange(pair: Pair, list: ChannelList, view: ChannelView, code: string, size: number) {

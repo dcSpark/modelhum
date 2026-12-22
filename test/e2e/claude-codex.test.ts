@@ -19,7 +19,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { accessSync, constants, cpSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -335,10 +335,16 @@ test(
 
     const sql = sqliteSql(join(work, "relay.db"));
     const { server } = serve({ sql, attachments: new Bucket(), installScript: readFileSync(new URL("../../install.sh", import.meta.url), "utf8") }, folderStore(downloads));
+    // Node's closeAllConnections leaves upgraded inbox sockets open if a listener outlives its CLI.
+    const sockets = new Set<Socket>();
+    server.on("connection", (socket) => {
+      sockets.add(socket);
+      socket.once("close", () => sockets.delete(socket));
+    });
     await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
-    undo.push(() => {
-      server.closeAllConnections();
-      server.close();
+    undo.push(async () => {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((closed) => server.close(() => closed()));
       sql.close();
     });
     const relay = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

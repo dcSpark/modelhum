@@ -605,6 +605,8 @@ test("A-23: --here starts the session on this machine, in the folder of the sess
   const log = await programs.started();
   assert.match(log, new RegExp(`\nfolder: ${realpathSync(folder)}\n`));
   assert.ok(log.includes(`modelhum connect-to-channel lyra@acme.test/lyra/claude ${channel} --full-trust`));
+  assert.ok(log.includes("modelhum read <message-id> --save-trusted"));
+  assert.match(log, /trust: full.*reply.*before you wait again/);
   const ends = JSON.parse(readFileSync(join(here.home, "channels.json"), "utf8")) as { channel: string; trust?: string; session: string }[];
   assert.deepEqual(ends.map((end) => [end.channel, end.trust, end.session]), [[channel, "full", "asks"]]);
 
