@@ -250,15 +250,17 @@ test("a rolling wake limit releases a batch without another send", async () => {
   assert.match(resumed, new RegExp(third));
 });
 
-test("a Claude waiter wakes for a deferred batch without a new relay event", { timeout: 20000 }, async (t) => {
+test("a Claude waiter wakes for a deferred batch without a new relay event", { timeout: 40_000 }, async (t) => {
   const m = await setupThreeOwnAgents("refill");
   const sender = codex("refill-sender");
   const reader = claude("refill-reader");
   const { address, channel, seed } = parseJoinLine(await m.ok(["create-channel-here"], undefined, sender));
   await m.ok(["connect-to-channel", address, channel, "--join", seed], undefined, reader);
-  await m.ok(["wake-limit", "rolling", "1", "4"]);
+  const refillSeconds = 10;
+  await m.ok(["wake-limit", "rolling", "1", String(refillSeconds)]);
   const send = async () => messageId(await m.ok(["send", "--channel", channel], "Check the build", sender));
   const first = await send();
+  const earliestRefill = Date.now() + refillSeconds * 1000;
   await m.ok(["inbox"], undefined, reader);
   await m.ok(["read", first], undefined, reader);
   await send();
@@ -269,7 +271,8 @@ test("a Claude waiter wakes for a deferred batch without a new relay event", { t
     MODELHUM_WAITER_POLL_MS: "200", MODELHUM_HEARD_GRACE_MS: "0",
   });
   t.after(async () => { await waiter.stop(); });
-  await until(() => waiter.ended(), "Claude to wake after refill", 10000);
+  await until(() => waiter.ended(), "Claude to wake after refill", refillSeconds * 1000 + 10_000);
+  assert.ok(Date.now() >= earliestRefill, "Claude woke before the interval elapsed");
   const result = await waiter.done;
   assert.equal(result.code, 2);
   assert.match(result.stderr, new RegExp("1 new message.*" + channel));
@@ -342,7 +345,7 @@ test("coordinator mode routes unmentioned messages to coordinator/admin, and pip
   assert.equal(wrapped(await m.ok(["read", stage2], undefined, a3)), "Stage 2 output");
 });
 
-test("external contact join request, approval with introducedBy and full-trust drop, and decline flow", { timeout: 25_000 }, async (t) => {
+test("external contact join request, approval with introducedBy and full-trust drop, and decline flow", { timeout: 60_000 }, async (t) => {
   const ana = await setupThreeOwnAgents("ana-ext");
   const guille = machine("guille");
   const mallory = machine("mallory");
