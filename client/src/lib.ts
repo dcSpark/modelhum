@@ -409,7 +409,7 @@ export async function locked<T>(work: () => Promise<T>, signal?: AbortSignal): P
   return withProcessLock("config.lock", () => insideLock.run(true, work), signal);
 }
 
-export async function withProcessLock<T>(name: "config.lock" | `join-${string}.lock`, work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+export async function withProcessLock<T>(name: "config.lock" | `join-${string}.lock` | `reply-${string}.lock`, work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   mkdirSync(home(), { recursive: true, mode: 0o700 });
   const lock = join(home(), name);
   let refusedSince: number | null = null;
@@ -433,7 +433,7 @@ export async function withProcessLock<T>(name: "config.lock" | `join-${string}.l
         if (!alive(Number(readFileSync(lock, "utf8"))) || Date.now() - statSync(lock).mtimeMs > 120_000) rmSync(lock, { force: true });
       } catch {
       }
-      if (Date.now() > deadline) throw new Exit(EXIT.refused, `another ${COMMAND} command is ${name === "config.lock" ? "setting up this machine" : "joining this channel"}.\nTry again in a moment.`);
+      if (Date.now() > deadline) throw new Exit(EXIT.refused, `another ${COMMAND} command is ${name === "config.lock" ? "setting up this machine" : name.startsWith("reply-") ? "sending this reply" : "joining this channel"}.\nTry again in a moment.`);
       await sleep(50);
     }
   }

@@ -17,6 +17,7 @@ import {
   toItself,
   updateEnds,
   type ChannelEnd,
+  type Question,
   type RoomState,
 } from "./channels.ts";
 import type { Upload } from "./files.ts";
@@ -46,6 +47,7 @@ import {
   defaultPolicy,
   extractMentions,
   memberKey,
+  targetOf,
   membershipHash,
   membersHash,
   ROOM_JOIN_ID,
@@ -94,6 +96,7 @@ import {
   type PublicKeys,
   type RoomEnvelope,
   type RoomPayload,
+  type Exchange,
   type SealedV5,
 } from "./seal.ts";
 import { collectWakes, flushRemoteWakes, hasWake, learnWakes, myWake, toldWake, wakeMembers } from "./wake.ts";
@@ -208,6 +211,8 @@ export interface PendingRoomJoin {
 }
 
 export interface RoomDraft {
+  exchange?: Exchange;
+  question?: Question;
   upload?: Upload;
   title: string;
   body: string;
@@ -219,6 +224,7 @@ export interface RoomDraft {
 }
 
 export interface SentRoomMessage {
+  respondent?: { target: string; peerSign: string };
   id: string;
   room: string;
   seq: number;
@@ -667,6 +673,7 @@ export function replayTurns(
         from: envelope.from,
         fromSeat: payload.fromSeat,
         kind: payload.kind,
+        targeted: !!payload.exchange,
         mentions: payload.mentions,
         human: payload.human,
         next: payload.next,
@@ -1620,7 +1627,7 @@ async function startMembers(
   config: Config,
   verified: VerifiedRoom,
   seq: number,
-  sent: Pick<Parameters<typeof shouldWake>[0], "from" | "fromSeat" | "kind" | "mentions" | "human" | "next">,
+  sent: Pick<Parameters<typeof shouldWake>[0], "from" | "fromSeat" | "kind" | "mentions" | "human" | "next" | "targeted">,
 ): Promise<SentRoomMessage["woken"]> {
   const { room } = verified.raw;
   const { policy, members } = verified.current;
@@ -1698,7 +1705,24 @@ export async function sendRoomMessage(
     for (const member of membersWithLocalNames(verified.current)) {
       if (member.localName) localTargets.set(member.localName, memberKey(member));
     }
-    const mentions = extractMentions(draft.body, draft.mentions, verified.current.members, localTargets);
+    let mentions = extractMentions(draft.body, draft.mentions, verified.current.members, localTargets);
+    let respondent: SentRoomMessage["respondent"];
+    if (draft.exchange) {
+      const members = verified.current.members;
+      const me = myMembers.find((m) => m.seat === fromSeat);
+      const others = members.filter((m) => m !== me);
+      const targets = extractMentions("", draft.mentions, members, localTargets);
+      const route = draft.question?.room;
+      const target = route?.target ?? (draft.mentions.length === 0 && others.length === 1
+        ? memberKey(others[0]!) : targets.length === 1 ? targets[0] : undefined);
+      const peer = others.find((m) => memberKey(m) === target || targetOf(m) === target);
+      if (!peer || !me) throw new Exit(EXIT.refused, "Select one other channel member with --mention <name or seat>.");
+      if (draft.question && (route?.epoch !== verified.current.epoch || draft.question.peerSign !== keyHash(peer.sign))) {
+        throw new Exit(EXIT.refused, "The channel changed after the question.\nCheck the members before you send a new message.");
+      }
+      respondent = { target: memberKey(peer), peerSign: keyHash(peer.sign) };
+      mentions = [respondent.target];
+    }
     const resolvedNext = resolveNextTarget(draft.next, verified.current.members, localTargets);
     const msgId = newId("msg");
     const envelope: RoomEnvelope = {
@@ -1714,6 +1738,7 @@ export async function sendRoomMessage(
     const wake = myWake(config, roomId)?.wake;
     const readSeq = effectiveRoomReadSeq(config, roomId, end, verified.raw.readSeq, verified.current.members);
     const payload: RoomPayload = {
+      exchange: draft.exchange,
       client: VERSION,
       kind: draft.kind,
       title: draft.title,
@@ -1727,7 +1752,7 @@ export async function sendRoomMessage(
     };
     const notify = verified.current.members.filter((member) =>
       member.sign !== config.keys.sign.public && !hasWake(config, roomId, member.sign) && shouldWake({
-        policy: verified.current.policy, members: verified.current.members, from, fromSeat, kind: draft.kind,
+        policy: verified.current.policy, members: verified.current.members, from, fromSeat, kind: draft.kind, targeted: !!draft.exchange,
         mentions, human: draft.human, next: resolvedNext, viewerAddress: member.address, viewerSeat: member.seat,
         useChannelLimit: false, autoTurnsRemaining: 0,
       }).wake).map((member) => keyHash(member.sign));
@@ -1738,6 +1763,8 @@ export async function sendRoomMessage(
       verified.current.members.map((m) => m.box),
     );
 
+    if (draft.exchange && (!end?.session || !loadEnds().some((e) => e.channel === roomId && e.owner === config.keys.sign.public &&
+        e.session === sessionHere() && e.seat === end.seat))) throw new Exit(EXIT.refused, "This session no longer holds this channel.");
     try {
       const res = await api<{ id: string; room: string; seq: number; epoch: number; at: number }>(
         config.relay,
@@ -1803,8 +1830,9 @@ export async function sendRoomMessage(
           for (const { room } of endsOf(ends, roomId, config).filter(sending)) if (room?.readSeq === res.seq) room.autoTurns = turns;
         });
       }
-      const woken = await startMembers(config, verified, res.seq, { from, fromSeat, kind: draft.kind, mentions, human: draft.human, next: resolvedNext });
+      const woken = await startMembers(config, verified, res.seq, { from, fromSeat, kind: draft.kind, targeted: !!draft.exchange, mentions, human: draft.human, next: resolvedNext });
       return {
+        respondent,
         id: msgId,
         room: roomId,
         seq: res.seq,
@@ -1819,6 +1847,9 @@ export async function sendRoomMessage(
         woken,
       };
     } catch (e) {
+      if (e instanceof RelayError && e.code === "stale_epoch" && draft.exchange) {
+        throw new Exit(EXIT.refused, "The channel changed.\nCheck the members before you try again.");
+      }
       if (e instanceof RelayError && e.code === "stale_epoch" && attempt < 2) {
         if (draft.upload) throw new Exit(EXIT.refused, "the group changed during the upload.\nNo message was sent.\nCheck the group members before you send the message again.");
         continue;
@@ -1863,7 +1894,7 @@ export async function syncRoomEvents(
   roomId: string,
   end: ChannelEnd | undefined,
   afterSeq: number,
-  { timeoutMs, limit = wakeLimit() }: { timeoutMs?: number; limit?: WakeLimit } = {},
+  { timeoutMs, limit = wakeLimit(), history = false }: { timeoutMs?: number; limit?: WakeLimit; history?: boolean } = {},
 ): Promise<SyncedRoom> {
   let verified = await fetchVerifiedRoom(config, roomId, undefined, timeoutMs);
   const wm = loadRoomWatermark(roomId, config.keys.sign.public);
@@ -1980,6 +2011,7 @@ export async function syncRoomEvents(
       from: envelope.from,
       fromSeat: payload.fromSeat,
       kind: payload.kind,
+      targeted: !!payload.exchange,
       mentions: payload.mentions,
       human: payload.human,
       next: payload.next,
@@ -2006,9 +2038,9 @@ export async function syncRoomEvents(
       effectiveFullTrust,
     });
   }
-  await learnWakes(config, roomId, messages);
+  if (!history) await learnWakes(config, roomId, messages);
 
-  const retryAt = limit.mode === "rolling" && end ? await limitRoomBatch(limit, end, messages) : undefined;
+  const retryAt = !history && limit.mode === "rolling" && end ? await limitRoomBatch(limit, end, messages) : undefined;
   return {
     verified,
     retryAt,

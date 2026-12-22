@@ -212,6 +212,8 @@ export interface Envelope {
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
+export const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
+
 export function newId(prefix: "msg" | "thr" | "rjn", ms = Date.now()): string {
   let time = "";
   for (let t = ms, i = 0; i < 10; i++, t = Math.floor(t / 32)) time = CROCKFORD[t % 32] + time;
@@ -275,9 +277,20 @@ export function openFile(file: Attachment, sealed: Buffer): Buffer {
   return padded.subarray(0, bytes);
 }
 
-export type Content =
+export type Exchange = "question" | { answerTo: string };
+
+function exchangeOf(value: unknown): Exchange {
+  if (value === "question") return value;
+  if (typeof value === "object" && value !== null && "answerTo" in value &&
+      typeof value.answerTo === "string" && MESSAGE_ID.test(value.answerTo)) {
+    return { answerTo: value.answerTo };
+  }
+  throw new SealError("the question or reply is not valid");
+}
+
+export type Content = { exchange?: Exchange } & (
   | { title: string; body: string; attachments?: Attachment[] }
-  | { title: string; body?: never; attachments: Attachment[] };
+  | { title: string; body?: never; attachments: Attachment[] });
 
 function messageContent(title: string, body: unknown, files: unknown): Content {
   if (body !== undefined && typeof body !== "string") throw new SealError("the message body must be text");
@@ -321,15 +334,20 @@ const signedBytes = (e: Envelope, s: Omit<Sealed, "signature">, purpose: Purpose
 
 // The slash is outside CLIENT. A v4 reader without file support holds the message before it can print a key.
 const FILE_MARKER = "attachments/1";
+const EXCHANGE_MARKER = "exchange/1";
 
 function messageText(content: Content, client: string): Buffer {
   const { title, body, attachments } = messageContent(content.title, content.body, content.attachments);
   const head = attachments ? `${FILE_MARKER}\n${JSON.stringify({ attachments })}\n` : "";
   const text = body === undefined ? "" : `\n${body}`;
-  return Buffer.from(`${head}${client}\n${title}${text}`, "utf8");
+  const exchange = content.exchange ? `${EXCHANGE_MARKER}\n${content.exchange === "question" ? "question" : "answer"}\n` : "";
+  return Buffer.from(`${exchange}${head}${client}\n${title}${text}`, "utf8");
 }
 
 export function sealMessage(content: Content, envelope: Envelope, sender: AgentKeys, recipientBox: string, client: string, purpose: Purpose = "message"): Sealed {
+  if (typeof content.exchange === "object" && (content.exchange.answerTo !== envelope.re || !MESSAGE_ID.test(content.exchange.answerTo))) {
+    throw new SealError("the reply names another question");
+  }
   if (!isBoxKey(recipientBox) || keyHash(recipientBox) !== envelope.toBox) throw new SealError("the envelope names another box key");
   if (content.title.includes("\n")) throw new SealError("a title is one line");
   if (!CLIENT.test(client)) throw new SealError("a version of Modelhum is one line of at most 40 letters, digits and . + -");
@@ -364,6 +382,14 @@ export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: stri
   if (nonce.length !== 12) throw new SealError("it does not open with this key");
   const plain = decrypt("aes-256-gcm", key, nonce, aad, raw(sealed.text)).toString("utf8");
   const lines = plain.split("\n");
+  let exchange: Exchange | undefined;
+  if (lines[0] === EXCHANGE_MARKER) {
+    lines.shift();
+    const kind = lines.shift();
+    if (kind === "question") exchange = "question";
+    else if (kind === "answer" && envelope.re && MESSAGE_ID.test(envelope.re)) exchange = { answerTo: envelope.re };
+    else throw new SealError("the question or reply is not valid");
+  }
   let attachments: unknown;
   if (lines[0] === FILE_MARKER) {
     lines.shift();
@@ -375,7 +401,9 @@ export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: stri
   }
   const [client = "", title, ...body] = lines;
   if (!CLIENT.test(client) || title === undefined) throw new SealError("the message has no valid client version or title");
-  return { content: messageContent(title, body.join("\n"), attachments), client };
+  const content = messageContent(title, body.join("\n"), attachments);
+  if (exchange) content.exchange = exchange;
+  return { content, client };
 }
 
 export const MAX_ROOM_MEMBERS = 20;
@@ -489,6 +517,7 @@ function parseRoomPayload(value: unknown): RoomPayload {
   if (p.fromSeat !== undefined) clean.fromSeat = p.fromSeat;
   if (p.human !== undefined) clean.human = p.human;
   if (p.next !== undefined) clean.next = p.next;
+  if (p.exchange !== undefined) clean.exchange = exchangeOf(p.exchange);
   const wake = p.wake === null ? null : wakeIn(p.wake) ?? undefined;
   if (wake !== undefined) clean.wake = wake;
   return clean;

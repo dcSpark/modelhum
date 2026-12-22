@@ -8,6 +8,7 @@ import { grokKey, grokUrl } from "../../relay/src/callback.ts";
 import { wakeLimit, wakeLimitCommand, type WakeLimit } from "./wake-limit.ts";
 import { atTerminal, connectLine, fullTrust, fullTrustLine, offerLine, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, requireHeldChannel, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, launchSession, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
+import { findQuestion, follow, questionEnd, questionId, rememberQuestion } from "./questions.ts";
 import { prepareFiles, readFileOffer, withFileNotice, type Save, type Upload } from "./files.ts";
 import { doctor } from "./doctor.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
@@ -88,7 +89,7 @@ import * as claudeWeb from "../../plugins/claude-code/web.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
 import { collectWakes, learnWakes, myWake, queueClaudeNotice, setGrokRoutine } from "./wake.ts";
-import { atOf, isSealedV5, keyCode, keyHash, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
+import { atOf, isSealedV5, keyCode, keyHash, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, type Exchange, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
 import {
   approveRoomJoin,
   attachExistingRoomEnd,
@@ -116,7 +117,7 @@ import {
   updateRoomPolicy,
   type OpenedRoomMessage,
 } from "./room-client.ts";
-import { ROOM_JOIN_ID, roomFullTrust, validateEventStreamOrder, type MemberRole, type RoomMode } from "./rooms.ts";
+import { ROOM_JOIN_ID, roomFullTrust, memberKey, validateEventStreamOrder, type MemberRole, type RoomMode } from "./rooms.ts";
 import { update } from "./update.ts";
 import { logs } from "./logs.ts";
 import { forgetLink, openInBrowser, setupInBrowser } from "./link.ts";
@@ -683,7 +684,7 @@ async function answerRequest(email: string, action: "accept" | "decline" | "remo
   else out(`Removed the contact ${email.toLowerCase()}.\nYou cannot send messages to each other until one of you adds the other again.`);
 }
 
-function printRoomSent(sent: SentRoomMessage): void {
+function printRoomSent(sent: SentRoomMessage, exchange?: Exchange): void {
   out(`Sent message ${sent.id} to channel ${sent.room} (${plural(sent.membersCount, "member")}, mode: ${sent.mode}).`);
   if (sent.kind === "fyi") out("Marked as fyi (no wake).");
   if (sent.mentions.length > 0) out(`Mentions: ${sent.mentions.join(", ")}.`);
@@ -696,7 +697,7 @@ function printRoomSent(sent: SentRoomMessage): void {
     else out(`The call that starts the AI at ${address} ${failure}.\nThat AI reads the message when it runs again. Do not send the message again.`);
   }
   printMissed(sent);
-  if (!atTerminal() && harness() !== "grok-bot") out(`\nTo wait for replies, run:\n  ${channelWait(sent.room)}`);
+  if (!exchange && !atTerminal() && harness() !== "grok-bot") out(`\nTo wait for replies, run:\n  ${channelWait(sent.room)}`);
 }
 
 function printMissed({ missed, room }: SentRoomMessage): void {
@@ -705,21 +706,27 @@ function printMissed({ missed, room }: SentRoomMessage): void {
   for (const { id } of missed) out(`  ${COMMAND} read ${id} --channel ${room}`);
 }
 
-async function send(args: Args): Promise<void> {
-  if (args.flags.has("re")) {
+async function send(args: Args, exchange?: Exchange): Promise<void> {
+  if (!exchange && args.flags.has("re")) {
     throw new Exit(EXIT.usage, `${COMMAND} send has no --re now, because each conversation is a channel.\nTo answer on a channel, give the text on stdin to:\n  ${COMMAND} send --channel <channel-id>`);
   }
-  only(args, ["to", "title", "allow", "new-agent", "channel", "mention", "fyi", "next", "file"]);
+  only(args, exchange === "question" ? ["channel", "mention", "allow"] : exchange ? ["allow"] :
+    ["to", "title", "allow", "new-agent", "channel", "mention", "fyi", "next", "file"]);
   const config = await ready();
-  const usage =
+  const original = typeof exchange === "object" ? findQuestion(config, exchange.answerTo, "received") : undefined;
+  if (original?.question.replied) return out(`This session already sent reply ${original.question.replied} to question ${original.question.id}.`);
+  const usage = exchange ? (exchange === "question" ? `usage: ${COMMAND} ask --channel <channel-id> [--mention <name or seat>]\nGive the question on stdin.` :
+    `usage: ${COMMAND} reply <question-id>\nGive the reply on stdin.`) :
     `usage: ${COMMAND} send --to <address> [--file <path>]... [--title <one line>] [--new-agent]\n       ${COMMAND} send [--channel <channel-id>] [--file <path>]... [--title <one line>] [--mention <list>] [--fyi] [--next <target>]\nGive text on stdin, attach a file, or do both.\n--to opens a channel with its first message.\nWith no --to, the message goes on the channel that this session holds, or on --channel.`;
   const given = flag(args, "to");
-  const channel = flag(args, "channel");
+  const channel = original?.end.channel ?? flag(args, "channel");
   const rawMentions = (args.flags.get("mention") ?? []).flatMap((v) => v.split(",")).map((s) => s.trim()).filter(Boolean);
+  if (exchange === "question" && (!channel || args.flags.get("channel")?.length !== 1 ||
+      (args.flags.has("mention") && rawMentions.length !== 1))) throw new Exit(EXIT.usage, usage);
   const fyi = flag(args, "fyi") === "true";
   const next = flag(args, "next");
   const hasRoomOpts = rawMentions.length > 0 || fyi || next !== undefined;
-  if (args.positional.length > 0 || (channel !== undefined && given !== undefined)) throw new Exit(EXIT.usage, usage);
+  if ((!original && args.positional.length > 0) || (channel !== undefined && given !== undefined)) throw new Exit(EXIT.usage, usage);
   if (given !== undefined && hasRoomOpts) throw new Exit(EXIT.usage, "--mention, --fyi, and --next are for channels, not --to.");
   if (channel !== undefined && !THREAD_ID.test(channel)) throw new Exit(EXIT.usage, "--channel takes a channel id, which is thr_ and 26 letters and digits.");
   const title = flag(args, "title") ?? "";
@@ -731,9 +738,11 @@ async function send(args: Args): Promise<void> {
   if (Buffer.byteLength(body, "utf8") > BODY_BYTES) throw new Exit(EXIT.refused, `the message is larger than ${BODY_BYTES / 1024} KiB.\nMake it shorter.`);
 
   const upload = files.length ? await prepareFiles(config, files) : undefined;
-  const draft = { title, body, upload, allowed: new Set(args.flags.get("allow") ?? []) };
+  const held = exchange && channel ? questionEnd(config, channel) : undefined;
+  const draft = { title, body, upload, allowed: new Set(args.flags.get("allow") ?? []), exchange };
   const roomDraft = {
     ...draft,
+    question: original?.question,
     kind: (fyi ? "fyi" : "message") as MessageKind,
     mentions: rawMentions,
     ...(next !== undefined ? { next } : {}),
@@ -741,9 +750,19 @@ async function send(args: Args): Promise<void> {
   };
   const newAgent = flag(args, "new-agent") === "true";
   const target = given === undefined ? await channelToSend(config, channel, usage, hasRoomOpts) : null;
+  if (original && !!original.question.room !== (target?.kind === "room")) throw new Exit(EXIT.refused, "The channel changed after the question.");
+  async function record(id: string, peerSign: string, room?: { epoch: number; seq: number; target: string }) {
+    if (!held) return;
+    if (original) await rememberQuestion(held, { ...original.question, replied: id });
+    else {
+      await rememberQuestion(held, { id, direction: "sent", peerSign, room });
+      out(`\nTo check for a reply, run:\n  ${COMMAND} follow ${id}`);
+    }
+  }
   if (target?.kind === "room") {
     const sent = await sendRoomMessage(config, target.channel, target.end, roomDraft);
-    printRoomSent(sent);
+    printRoomSent(sent, exchange);
+    if (sent.respondent) await record(sent.id, sent.respondent.peerSign, { epoch: sent.epoch, seq: sent.seq, target: sent.respondent.target });
     return;
   }
   const end = target?.kind === "direct" ? target : null;
@@ -759,9 +778,13 @@ async function send(args: Args): Promise<void> {
   }
   let sent: { id: string; to: string; thread: string; peerKeys: PublicKeys };
   try {
-    sent = await deliver(config, draft, end ? { to: end.peer, re: end.last, thread: end.channel, channel: "resume", peerKeys: end.peerKeys, newAgent } : { to, re: null, newAgent, channel: "join" });
+    if (original && (!end?.peerKeys || original.question.peerSign !== keyHash(end.peerKeys.sign))) {
+      throw new Exit(EXIT.refused, "The other end of the channel changed after the question.");
+    }
+    sent = await deliver(config, draft, end ? { to: end.peer, re: original?.question.id ?? end.last, thread: end.channel, channel: "resume", peerKeys: end.peerKeys, newAgent } : { to, re: null, newAgent, channel: "join" });
   } catch (e) {
     if (end && e instanceof RelayError && e.code === "channel_promoted") {
+      if (exchange) throw new Exit(EXIT.refused, "The channel changed to a group.\nCheck the members before you send a new message.");
       if (upload) throw new Exit(EXIT.refused, "this channel is now a group.\nNo message was sent.\nCheck the group members before you send the message again.");
       const roomSent = await sendRoomMessage(config, end.channel, end.end, roomDraft, {
         peer: end.peer,
@@ -779,6 +802,7 @@ async function send(args: Args): Promise<void> {
   if (end) await queueClaudeNotice(config, sent.thread, sent.to, sent.peerKeys.sign);
   if (!holds) await noteOpened(config, sent);
   out(`Sent message ${sent.id} to ${sent.to} on the channel ${sent.thread}.`);
+  if (exchange) return record(sent.id, keyHash(sent.peerKeys.sign));
   if (opens) {
     if (!holds) out(`It opened the channel, which no AI session here holds, because this command runs in none.\nWhen the answer comes, the ${FLAVOR.app} app offers the channel to a session.`);
     else {
@@ -1792,6 +1816,7 @@ const addressGiven = (config: Config, given: string, usage: string): string =>
   given.includes("@") ? given.toLowerCase() : fullAddress({ email: config.email, ...ownAgent(given, config, usage) });
 
 interface Draft {
+  exchange?: Exchange;
   upload?: Upload;
   title: string;
   body: string;
@@ -1832,7 +1857,7 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
     try {
       reply = await replyTo(config, re, route.channel === "resume" ? undefined : route.to);
     } catch (e) {
-      if (!(e instanceof RelayError && e.code === "no_such_message" && route.channel === "resume" && route.thread && route.to)) throw e;
+      if (typeof draft.exchange === "object" || !(e instanceof RelayError && e.code === "no_such_message" && route.channel === "resume" && route.thread && route.to)) throw e;
       const peer = route.peerKeys && await keysOfKey(config, route.peerKeys.sign);
       if (!peer || peer.address.split("/")[0] !== route.to.split("/")[0]) {
         throw new Exit(
@@ -1855,9 +1880,10 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
     if (decision.do === "refuse") refused(decision.why, asked, decision.address, re);
     const attachments = await draft.upload?.();
     const envelope = { id: route.id ?? newId("msg"), thread, from, to: decision.to, toBox: keyHash(decision.keys.box), re, at: atOf(Date.now()) };
+    if (draft.exchange) questionEnd(config, thread);
     try {
       const receipt = await api<{ id: string; thread: string; to: { address: string } } | null>(config.relay, "POST", "/v1/messages", {
-        token: config.token, body: { envelope, sealed: sealMessage({ title, body, attachments }, envelope, config.keys, decision.keys.box, VERSION), channel: route.channel },
+        token: config.token, body: { envelope, sealed: sealMessage({ title, body, attachments, exchange: draft.exchange }, envelope, config.keys, decision.keys.box, VERSION), channel: route.channel },
       });
       if (receipt?.id !== envelope.id || receipt.thread !== thread || receipt.to?.address !== envelope.to) {
         throw new Exit(EXIT.network, `the relay did not confirm message ${envelope.id}.\nTo retry a channel connection, run the same command again.\n\nTo see whether it was sent, run:\n  ${COMMAND} inbox --sent`);
@@ -2276,7 +2302,8 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
         (m) => keyHash(m.sign) === envelope.fromSign && (payload.fromSeat === undefined || m.seat === payload.fromSeat),
       ) ?? matchingSenders.find((m) => payload.fromSeat === undefined || m.seat === payload.fromSeat);
 
-    out(`${COMMAND} message ${id} in channel ${roomId} (seq ${targetEvent.seq}, mode: ${verified.current.policy.mode})`);
+    const answer = typeof payload.exchange === "object" ? payload.exchange.answerTo : undefined;
+    out(`${COMMAND} message ${id} in channel ${roomId} (seq ${targetEvent.seq}, mode: ${verified.current.policy.mode})${answer ? `, in reply to ${answer}` : ""}`);
     if (incoming) {
       const seatTag = payload.fromSeat ? `#${payload.fromSeat}` : "";
       const intro = senderRecord?.introducedBy ? `, introduced by ${senderRecord.introducedBy}` : "";
@@ -2333,6 +2360,18 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
         });
       }
       if (session) await heardHere(session, [id]);
+      if (answer) return true;
+      if (payload.exchange === "question") {
+        if (session && !terminal && end?.session === session && payload.kind === "message" && payload.mentions.length === 1 &&
+            payload.mentions[0] === memberKey({ address: fullAddress(config), seat: viewerSeat })) {
+          await rememberQuestion(end, {
+            id, direction: "received", peerSign: envelope.fromSign,
+            room: { epoch: envelope.epoch, seq: targetEvent.seq, target: memberKey({ address: envelope.from, seat: payload.fromSeat }) },
+          });
+          out(`\nTo reply${effectiveFullTrust ? "" : " after the person agrees"}, give the text on stdin to:\n  ${COMMAND} reply ${id}`);
+        }
+        return true;
+      }
       const replyCmd =
         verified.current.policy.mode === "pipeline"
           ? `${COMMAND} send --channel ${roomId} --next <target>`
@@ -2441,7 +2480,7 @@ async function read(args: Args): Promise<void> {
   const lines = text.replace(INVISIBLE, "").split("\n").map((line) => (/^-----(?:BEGIN|END) MODELHUM/.test(line) ? `\\${line}` : line));
   const token = randomBytes(4).toString("hex");
 
-  out(`${COMMAND} message ${id} in thread ${shown.thread}${shown.re ? `, in reply to ${shown.re}` : ""}`);
+  out(`${COMMAND} message ${id} in thread ${shown.thread}${shown.re && content.exchange !== "question" ? `, in reply to ${shown.re}` : ""}`);
   if (incoming) {
     const since = m.contactSince !== null ? `, your contact since ${day(m.contactSince)}` : !own ? ", no longer a contact" : shown.from === fullAddress(config) ? (seen === "held" ? ", the other session on this channel" : ", a note to yourself") : ", another agent of the same person as you";
     const moved = opened.do === "show" && opened.nowAt ? `, now at ${opened.nowAt}` : "";
@@ -2475,7 +2514,10 @@ async function read(args: Args): Promise<void> {
     await api(config.relay, "POST", `/v1/messages/${encodeURIComponent(id)}/read`, { token: config.token });
     const session = sessionHere();
     if (session) await heardHere(session, [id]);
-    if (shown.from !== fullAddress(config) || seen === "held") {
+    if (opened.do === "show" && content.exchange === "question" && session && end?.session === session && opened.other && !atTerminal()) {
+      await rememberQuestion(end, { id, direction: "received", peerSign: keyHash(opened.other.keys.sign) });
+      out(`\nTo reply${trusted === "full" ? "" : " after the person agrees"}, give the text on stdin to:\n  ${COMMAND} reply ${id}`);
+    } else if (!content.exchange && (shown.from !== fullAddress(config) || seen === "held")) {
       const writer = opened.do === "show" ? (opened.other?.address ?? shown.from) : m.from.address;
       out(`\nTo reply${trusted === "full" ? "" : " after the person agrees"}, give the text on stdin to:\n  ${COMMAND} send --channel ${shown.thread}\nIt goes to the other end of the channel, ${writer}.`);
     }
@@ -2583,6 +2625,11 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      set or remove a Grok Bot webhook on this sender
   ${COMMAND} wake claude <channel-id> <full-address> <cloud-session-id|off>
                                      notify one Claude Code cloud session from this sender
+  ${COMMAND} ask --channel <id> [--mention <name or seat>]
+                                     send a question from stdin and get its ID
+  ${COMMAND} reply <question-id>        send a reply from stdin after you read the question
+  ${COMMAND} follow <question-id> [--wait <seconds>]
+                                     check for a reply without marking it as read
   ${COMMAND} inbox [--wait <seconds>] [--channel <id>] [--all]
                                      unread messages, without their text. --wait waits until a
                                      waking message arrives, and --all includes quiet unread room
@@ -2696,6 +2743,12 @@ async function main(argv: string[]): Promise<void> {
     case "contacts": return contacts(args);
     // These are how an AI talks on Modelhum, so each starts the watcher, which hears the answer.
     case "send": return send(args).then(startWatcher);
+    case "ask": return send(args, "question").then(startWatcher);
+    case "reply": {
+      const answerTo = questionId(args, "reply");
+      return withProcessLock(`reply-${answerTo}.lock`, () => send(args, { answerTo })).then(startWatcher);
+    }
+    case "follow": return follow(args);
     case "create-channel-here": return createChannelHere(args).then(startWatcher);
     case "connect-to-channel": return connectToChannel(args).then(() => offerFullTrust(args)).then(startWatcher);
     case "start-session-on-device": return args.flags.has("check") ? checkSessionDevices(args) : startSessionOnDevice(args).then(startWatcher);

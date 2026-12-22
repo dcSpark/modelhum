@@ -422,7 +422,7 @@ test("notices on adds hooks to the agents' settings without touching the rest, a
   }
   for (const event of ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure"]) {
     const waiters = (read(claudeFile).hooks![event] ?? []).flatMap((g) => g.hooks).filter((h) => / notice waiter --harness claude$/.test(h.command));
-    assert.deepEqual(waiters.map((h) => [h.asyncRewake, h.timeout]), [[true, 3600]], event);
+    assert.deepEqual(waiters.map((h) => [h.asyncRewake, h.timeout]), [[true, 86400]], event);
   }
   assert.deepEqual(read(claudeFile).hooks!.PreToolUse!.map((g) => [g.matcher, / notice gate --harness claude$/.test(g.hooks[0]!.command)]), [["Bash", true]]);
   assert.deepEqual(read(codexFile).hooks!.PostToolUse![0]!.hooks, [

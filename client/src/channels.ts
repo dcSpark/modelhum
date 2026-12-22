@@ -19,6 +19,16 @@ export interface RoomState {
   autoTurns: number;
 }
 
+export interface Question {
+  id: string;
+  direction: "sent" | "received";
+  session: string;
+  seat?: string;
+  peerSign: string;
+  room?: { epoch: number; seq: number; target: string };
+  replied?: string;
+}
+
 export interface ChannelEnd {
   channel: string;
   startRequestThread?: string;
@@ -42,6 +52,7 @@ export interface ChannelEnd {
   lastAt: number;
   at: number;
   sent: string[];
+  questions?: Question[];
   connectionId?: string;
   closingIds?: string[];
   seat?: string;
@@ -162,6 +173,12 @@ export function loadEnds(): ChannelEnd[] {
     wakeBucket: isWakeBucket(end.wakeBucket) ? end.wakeBucket : undefined,
     peerKeys: isPublicKeys(end.peerKeys) ? end.peerKeys : undefined,
     sent: ids(end.sent),
+    questions: Array.isArray(end.questions) ? end.questions.filter((q) =>
+      typeof q?.id === "string" && MESSAGE_ID.test(q.id) && typeof q.session === "string" && SESSION_ID.test(q.session) &&
+      (q.direction === "sent" || q.direction === "received") && isDigest(q.peerSign) &&
+      (q.replied === undefined || MESSAGE_ID.test(q.replied)) &&
+      (q.room === undefined || (Number.isSafeInteger(q.room?.epoch) && Number.isSafeInteger(q.room?.seq) && typeof q.room?.target === "string"))
+    ) : undefined,
     closingIds: end.closingIds ? ids(end.closingIds) : undefined,
   }));
 }
@@ -215,6 +232,7 @@ export function updateEnds<T>(change: (ends: ChannelEnd[], pending: PendingJoin[
     const oldest = Date.now() - SENT_KEPT_MS;
     for (const end of ends) {
       end.sent = end.sent.filter((id) => idTime(id) > oldest);
+      if (end.questions) end.questions = end.questions.filter((q) => idTime(q.id) > oldest && q.session === end.session && q.seat === end.seat);
       if (end.connectionId && !end.sent.includes(end.connectionId)) delete end.connectionId;
       if (end.closingIds) end.closingIds = end.closingIds.filter((id) => idTime(id) > oldest);
     }

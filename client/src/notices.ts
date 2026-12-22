@@ -9,6 +9,7 @@ import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { cachedVersions, codexHome, codexPluginOn } from "../../plugins/chatgpt/desktop/profile.ts";
 import { onPath, runProgram } from "../../plugins/commands.ts";
 import { claudeDir, claudePluginOn, tidyClaudeSkills } from "../../plugins/claude-code/profile.ts";
+import { claudeInbox } from "../../plugins/claude-code/inbox.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { deviceSignalResponder } from "./device-commands.ts";
 import { endsOf, heldBy, launchSession, learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
@@ -36,8 +37,9 @@ const WAKE_GRACE_MS = Number(process.env.MODELHUM_WAKE_GRACE_MS ?? 5000);
 const HEARD_GRACE_MS = Number(process.env.MODELHUM_HEARD_GRACE_MS ?? 3000);
 const WAITER_POLL_MS = Number(process.env.MODELHUM_WAITER_POLL_MS ?? 1500);
 export const WAITER_SECONDS = 3500;
-const WAITER_HOOK_TIMEOUT = 3600;
 const CODEX_WAIT_SECONDS = 24 * 60 * 60;
+const WAITER_HOOK_TIMEOUT = 24 * 60 * 60;
+const INBOX_WAIT_SECONDS = WAITER_HOOK_TIMEOUT - 100;
 const SESSION_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
 interface Item {
@@ -908,12 +910,12 @@ export async function waitForChannelReply(session: string, renewAfterSeconds: nu
 // a fixed notice and local channel IDs belong here. Never resume a closed thread.
 // https://learn.chatgpt.com/docs/hooks#how-background-hooks-run
 // https://learn.chatgpt.com/docs/developer-commands#codex-queue
-function codexNotice(channels: string[]): string {
-  return `Modelhum notice: Automatic notification from ${COMMAND}. No person sent this prompt. Check for new messages only on these connected channels: ${channels.join(", ")}. Use ${COMMAND} inbox --channel for each one. Read each message there with ${COMMAND} read <message-id> --save-trusted. ${MESSAGE_TRUST.replaceAll("\n", " ")}`;
+function channelNotice(channels: string[]): string {
+  return `Modelhum notice: Automatic notification from ${COMMAND}. Check for new messages only on these connected channels: ${channels.join(", ")}. Use ${COMMAND} inbox --channel for each one. Read each message there with ${COMMAND} read <message-id> --save-trusted. ${MESSAGE_TRUST.replaceAll("\n", " ")}`;
 }
 
 function queueNotice(program: string, session: string, channels: string[]): boolean {
-  return runProgram(program, ["queue", "--thread", session, "--message", codexNotice(channels)]).ok;
+  return runProgram(program, ["queue", "--thread", session, "--message", channelNotice(channels)]).ok;
 }
 
 const turnId = (input: HookInput) => typeof input.turn_id === "string" && SESSION_ID.test(input.turn_id) ? input.turn_id : "";
@@ -973,7 +975,16 @@ async function codexTool(session: string, input: HookInput): Promise<void> {
     state.heard.push(...mail.map((i) => i.id));
     return [...new Set(mail.map((i) => i.thread))];
   });
-  if (channels.length) out(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: codexNotice(channels) } }));
+  if (channels.length) out(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: channelNotice(channels) } }));
+}
+
+function stillHeld(config: Config, session: string, before: ChannelEnd[], items: Item[]): boolean {
+  const latest = loadEnds();
+  return items.every(({ thread }) => {
+    const end = before.find((e) => e.channel === thread && e.owner === config.keys.sign.public && e.session === session);
+    return THREAD_ID.test(thread) && end && latest.some((e) => e.channel === thread && e.owner === end.owner &&
+      e.session === session && e.seat === end.seat);
+  });
 }
 
 /**
@@ -991,8 +1002,10 @@ async function hookWaiter(config: Config, session: string, target?: { codex: str
     mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
     writeAtomic(waiterFile(session), String(process.pid));
   }
-  const current = () => readText(waiterFile(session)) === String(process.pid);
-  const deadline = scope?.until ?? Date.now() + (codex ? CODEX_WAIT_SECONDS : WAITER_SECONDS) * 1000;
+  const inbox = !scope && harness() === "claude" && process.env.MODELHUM_CLAUDE_INBOX === "1" ? claudeInbox(session) : undefined;
+  const current = () => readText(waiterFile(session)) === String(process.pid) && (!inbox || inbox.current());
+  const seconds = codex ? CODEX_WAIT_SECONDS : inbox ? INBOX_WAIT_SECONDS : WAITER_SECONDS;
+  const deadline = scope?.until ?? Date.now() + seconds * 1000;
   let freshSince = 0;
   while (Date.now() < deadline) {
     await sleep(WAITER_POLL_MS);
@@ -1024,6 +1037,7 @@ async function hookWaiter(config: Config, session: string, target?: { codex: str
       // The person connected this session to the other end of its channels, so a message there is
       // this session's to read. Anything else waits until the person types.
       const onChannels = !requests && fresh.length > 0 && fresh.every((i) => seen.held.has(i.thread));
+      if (onChannels && inbox && !stillHeld(config, session, ends, fresh)) return null;
       if (fresh.length === 0 && !requests) {
         freshSince = 0;
         return null;
@@ -1042,15 +1056,21 @@ async function hookWaiter(config: Config, session: string, target?: { codex: str
       return { ...unheard, onChannels };
     });
     if (!news) continue;
-    if (codex) {
-      const channels = [...new Set(news.items.map((i) => i.thread))];
-      const latest = connectedChannels(loadEnds(), config, session);
-      if (current() && channels.every((id) => THREAD_ID.test(id) && latest.has(id)) && queueNotice(codex, session, channels)) return;
-      const ids = new Set(news.items.map((i) => i.id));
-      await updateSession(session, (state) => { state.heard = state.heard.filter((id) => !ids.has(id)); });
-      return;
-    }
     if (scope) return scope.channel;
+    if (codex || (inbox && news.onChannels)) {
+      const channels = [...new Set(news.items.map((i) => i.thread))];
+      const eligible = () => current() && stillHeld(config, session, ends, news.items);
+      if (eligible()) {
+        if (codex && queueNotice(codex, session, channels)) return;
+        if (inbox && await inbox.send(channelNotice(channels), eligible)) return;
+      }
+      if (codex || !eligible()) {
+        const ids = new Set(news.items.map((i) => i.id));
+        await updateSession(session, (state) => { state.heard = state.heard.filter((id) => !ids.has(id)); });
+        return;
+      }
+    }
+    if (!current()) return;
     rmSync(waiterFile(session), { force: true });
     process.stderr.write(
       news.onChannels

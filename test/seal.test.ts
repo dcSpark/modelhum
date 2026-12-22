@@ -138,3 +138,13 @@ test("a chat message cannot authorize a device command with the same text", () =
   assert.throws(() => openMessage(command, envelope, ana.sign.public, bob.box, "to"), SealError);
   assert.deepEqual(openMessage(command, envelope, ana.sign.public, bob.box, "to", "device-command"), opens(text));
 });
+
+test("a pair answer must name the same question as the signed parent", () => {
+  const question = newId("msg");
+  const answer = { ...content, exchange: { answerTo: question } };
+  const linked = { ...envelope, re: question };
+  const sealed = sealMessage(answer, linked, ana, bob.box.public, client);
+  assert.deepEqual(openMessage(sealed, linked, ana.sign.public, bob.box, "to"), { content: answer, client });
+  assert.throws(() => sealMessage(answer, envelope, ana, bob.box.public, client), SealError);
+  assert.throws(() => sealMessage(answer, { ...linked, re: newId("msg") }, ana, bob.box.public, client), SealError);
+});
