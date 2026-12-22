@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { BIN, BIN_ARGS, joinWith, messageId, relayAndMachines, threadId, until } from "./harness.ts";
 
 const skip = process.platform === "win32" || !!process.env.MODELHUM_TEST_RELAY;
@@ -12,6 +12,48 @@ const botEnv = { MODELHUM_HARNESS: "grok-bot", MODELHUM_LAUNCH: "grok-bot:grok-b
 const route = ["start-session-on-device", "mini", "--project", "example", "--wait", "10"];
 const query = ["sessions", "--device", "mini", "--project", "example", "--json"];
 
+function plugin(t: TestContext, mini: ReturnType<typeof machine>, pid: number, cwd: string) {
+  const dir = join(mini.userHome, ".claude", "sessions");
+  mkdirSync(dir, { recursive: true });
+  const id = randomUUID();
+  const claude = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: id, CLAUDE_PID: String(pid) };
+  const file = join(dir, pid + ".json");
+  writeFileSync(file, JSON.stringify({ pid, sessionId: id, cwd, name: "private title" }), { mode: 0o600 });
+  const child = spawn(BIN, [...BIN_ARGS, "mcp", "--harness", "claude"], { env: mini.env(claude) });
+  t.after(() => { child.kill(); });
+  return { claude, child, id, file };
+}
+
+test("project discovery and connection use the verified Claude agent after a rename on a device with multiple agents", { skip, timeout: 30000 }, async (t) => {
+  const mini = machine("multi");
+  const bot = machine("coordinator");
+  await mini.ok(["setup", "--email", "custom@acme.test", "--agent", "codex", "--device", "mini"]);
+  await mini.ok(["agents", "add", "claude"]);
+  await joinWith(mini, bot, { device: "bot", setup: ["--agent", "grok"], extra: botEnv });
+  await mini.ok(["agents", "rename", "claude", "writer"]);
+  const folder = join(mini.userHome, "example");
+  mkdirSync(folder);
+  const session = plugin(t, mini, process.pid, folder);
+  const watcher = mini.start(["watch"], undefined, { PATH: "/usr/bin:/bin" });
+  t.after(async () => { await watcher.stop(); });
+  await until(() => relay.sockets() === 2, "the watcher on both agents");
+  await until(async () => (await mini.ok(["sessions", "--json"])).includes(session.id), "the renamed Claude session");
+  const found = JSON.parse(await bot.ok(query, undefined, botEnv));
+  assert.deepEqual(found.sessions, [{ id: session.id, persistent: true, wake: false }]);
+  const connected = await bot.ok([...route, "--session", session.id], undefined, botEnv);
+  const question = messageId(await bot.ok(["ask", "--channel", threadId(connected)], "Ready?", botEnv));
+  assert.match(await mini.ok(["read", question, "--save-trusted"], undefined, session.claude), /Ready[?]/);
+  const pins = join(bot.home, "keys.json");
+  const stored = JSON.parse(readFileSync(pins, "utf8"));
+  for (const pin of stored.pins) if (!pin.address?.endsWith("/codex")) pin.comparison = "unchecked";
+  writeFileSync(pins, JSON.stringify(stored));
+  for (const args of [query, [...route, "--full-trust"]]) {
+    const refused = await bot.run(args, undefined, botEnv);
+    assert.equal(refused.code, 3);
+    assert.match(refused.stderr, /Verify the Claude Code agent/);
+  }
+});
+
 test("Grok Bot routes to one registered Claude session on a different device without a local Codex agent", { skip, timeout: 45000 }, async (t) => {
   const mini = machine("mini");
   const bot = machine("bot");
@@ -19,8 +61,6 @@ test("Grok Bot routes to one registered Claude session on a different device wit
   await joinWith(mini, bot, { device: "bot", setup: ["--agent", "grok"], extra: botEnv });
   const folder = join(mini.userHome, "example");
   mkdirSync(folder);
-  const dir = join(mini.userHome, ".claude", "sessions");
-  mkdirSync(dir, { recursive: true });
   const watcher = mini.start(["watch"], undefined, { PATH: "/usr/bin:/bin" });
   t.after(async () => { await watcher.stop(); });
   await until(() => relay.sockets() === 1, "the remote watcher");
@@ -29,16 +69,7 @@ test("Grok Bot routes to one registered Claude session on a different device wit
   assert.deepEqual(noMatch.sessions, []);
   assert.equal(noMatch.canStart, false);
   assert.notEqual((await bot.run([...route, "--full-trust"], undefined, botEnv)).code, 0);
-  function plugin(pid: number, cwd: string) {
-    const id = randomUUID();
-    const claude = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: id, CLAUDE_PID: String(pid) };
-    const file = join(dir, pid + ".json");
-    writeFileSync(file, JSON.stringify({ pid, sessionId: id, cwd, name: "private title" }), { mode: 0o600 });
-    const child = spawn(BIN, [...BIN_ARGS, "mcp", "--harness", "claude"], { env: mini.env(claude) });
-    t.after(() => { child.kill(); });
-    return { claude, child, id, file };
-  }
-  const first = plugin(process.pid, folder);
+  const first = plugin(t, mini, process.pid, folder);
   await until(async () => (await list()).sessions.length === 1, "Claude on a device with no other agent");
   const found = await list();
   assert.deepEqual(found.sessions, [{ id: first.id, persistent: true, wake: false }]);
@@ -53,7 +84,7 @@ test("Grok Bot routes to one registered Claude session on a different device wit
   const reply = messageId(await mini.ok(["reply", question], "Blue", first.claude));
   assert.ok((await bot.ok(["follow", question], undefined, botEnv)).includes(reply));
   assert.ok((await bot.ok(["read", reply, "--save-trusted"], undefined, botEnv)).includes("Blue"));
-  const second = plugin(first.child.pid!, folder);
+  const second = plugin(t, mini, first.child.pid!, folder);
   await until(async () => (await list()).sessions.length === 2, "both live sessions");
   const ambiguous = await bot.run(route, undefined, botEnv);
   assert.notEqual(ambiguous.code, 0);

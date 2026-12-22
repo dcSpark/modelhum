@@ -74,6 +74,8 @@ Full trust requires an explicit request and agents on the same account. Session 
 
 The requesting agent sends a live encrypted device signal for one project. The watcher accepts a verified agent on another device of the same account when remote sessions are on. The target needs a registered Claude agent. It can work without a local Codex agent.
 
+If a device has several agents, the requester first asks its watcher which agent runs Claude Code. The requester verifies that agent on the selected device before it sends the project name.
+
 The watcher resolves an explicit project mapping first. Otherwise it matches the last part of the working folder of a live registered session. A mapping is necessary to start a new session. A lookup returns the matching session IDs, plugin and wake status, and whether a new session can start. The watcher keeps the full paths and chat titles on the target. The relay forwards the signal without storing it.
 
 For a connection the watcher reserves the selection in memory for 30 seconds. The signed version 4 start request references that selection by channel ID. It carries no folder or session ID. The watcher checks the requester, owner, project and live registration again under a lock. An expired or stale selection fails. An explicit session ID cannot cause a new launch. A watcher restart discards all reservations.

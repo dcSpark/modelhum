@@ -4,13 +4,14 @@ import { endFor, loadEnds, sessionHere } from "./channels.ts";
 import { ask, DEVICE_COMMAND, otherDevices, type Peer, type Target } from "./device-signals.ts";
 import { COMMAND } from "./flavor.ts";
 import { THREAD_ID } from "./keys.ts";
-import { AGENT_NAME, Exit, EXIT, flag, harness, home, markedBy, only, out, ready, whoAmI, withLock, writeAtomic, type Args, type Config } from "./lib.ts";
+import { agentForProgram, AGENT_NAME, Exit, EXIT, flag, harness, home, loadStored, markedBy, only, out, ready, whoAmI, withLock, writeAtomic, type AgentView, type Args, type Config } from "./lib.ts";
 import { registeredClaude, UUID } from "./local-sessions.ts";
 import { listChannelsAndRooms } from "./room-client.ts";
 import { keyHash, newId } from "./seal.ts";
 import { runningSessions } from "./start-session.ts";
 import { sameKeys } from "./trust.ts";
 
+const CLAUDE_AGENT = "claude-project-agent";
 const projectName = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/;
 const file = () => join(home(), "projects.json");
 
@@ -101,6 +102,10 @@ interface Pending extends Selection {
 const pending = new Map<string, Pending>();
 
 export async function projectSignal(config: Config, peer: Peer, body: string) {
+  if (body === CLAUDE_AGENT) {
+    const stored = loadStored();
+    return (stored && agentForProgram(stored, "claude")) ?? "-";
+  }
   if (!body.startsWith("{")) return;
   const query = JSON.parse(body);
   if (query?.op !== "claude-project" || typeof query.name !== "string" || !projectName.test(query.name) ||
@@ -162,6 +167,24 @@ const errors = {
 interface Summary { id: string; persistent: boolean; wake: boolean }
 interface Lookup { sessions: Summary[]; canStart: boolean; channel?: string; session?: string; existing?: boolean }
 
+async function projectPeer(config: Config, device: string, agents: AgentView[], deadline: number) {
+  const there = agents.filter((a) => !a.old && a.device === device);
+  const peer = (await otherDevices(config, there, deadline)).get(device);
+  if (!peer) throw new Exit(EXIT.refused, "No verified device matches this name on your account.");
+  if (there.length === 1) return peer;
+
+  const target: Target = { peer };
+  await ask(config, [target], DEVICE_COMMAND, CLAUDE_AGENT, deadline);
+  if (!target.reply) throw noReply(device);
+  const name = target.reply.body;
+  if (!AGENT_NAME.test(name)) throw new Exit(EXIT.refused, errors.unavailable);
+  const claude = (await otherDevices(config, there.filter((a) => a.agent === name), deadline)).get(device);
+  if (!claude) throw new Exit(EXIT.refused, "Verify the Claude Code agent on the other computer before you select a project.");
+  return claude;
+}
+
+const noReply = (device: string) => new Exit(EXIT.network, `No reply from ${device}.\nCheck its watcher, remote session settings and client version.`);
+
 export async function lookupProject(config: Config, device: string, args: Args, connect: boolean) {
   const name = flag(args, "project");
   const session = flag(args, "session");
@@ -174,11 +197,10 @@ export async function lookupProject(config: Config, device: string, args: Args, 
   }
   const me = await whoAmI(config);
   const deadline = Date.now() + seconds * 1000;
-  const peer = (await otherDevices(config, me.agents.filter((a) => a.device === device), deadline)).get(device);
-  if (!peer) throw new Exit(EXIT.refused, "No verified device matches this name on your account.");
+  const peer = await projectPeer(config, device, me.agents, deadline);
   const target: Target = { peer };
   await ask(config, [target], DEVICE_COMMAND, JSON.stringify({ op: "claude-project", name, connect, full, session }), deadline);
-  if (!target.reply) throw new Exit(EXIT.network, `No reply from ${device}.\nCheck its watcher, remote session settings and client version.`);
+  if (!target.reply) throw noReply(device);
   const invalid = () => new Exit(EXIT.refused, "The remote device did not confirm the project.");
   let value;
   try { value = JSON.parse(target.reply.body); } catch { throw invalid(); }
