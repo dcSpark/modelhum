@@ -681,14 +681,27 @@ if [ -n "$grok_bot" ]; then
     echo "  sh $DIR/bin/grok-bot.sh setup --agent grok --wait 0 --no-browser"
     echo "Give the person the link and code."
     echo "Repeat the setup command after approval."
+  else
+    echo
+    if ! sh "$DIR/bin/grok-bot.sh" wake grok status </dev/null; then
+      echo "The update is complete. Check the routine and the relay before you use idle notices."
+    fi
   fi
   echo
   echo "After device approval, use the ${FLAVOR_SKILL_PREFIX}check-messages skill to set up idle notices."
   echo "Use one personal webhook routine for notices only by default."
   echo "Check for an existing routine first."
   echo "Ask before you create, change or resume a routine."
-  echo "Show the setup command for each approved sender and room."
-  echo "Keep the webhook URL and key out of chat."
+  echo "Check the registration on the Bot after linking the device:"
+  echo "  sh $DIR/bin/grok-bot.sh wake grok status"
+  echo "Keep an existing registration. Keep a paused routine paused."
+  echo "If there is no registration, explain that the relay saves and uses the webhook for all senders."
+  echo "Ask separately before you allow full-trust connections from verified devices on this account."
+  echo "Ask for approval. Use secure secret cards for MODELHUM_GROK_WEBHOOK_URL and MODELHUM_GROK_WEBHOOK_KEY."
+  echo "Keep the URL and key out of chat. Never put them in a command."
+  echo "After approval, test and register the webhook once on the Bot:"
+  echo "  sh $DIR/bin/grok-bot.sh wake grok register"
+  echo "Check the registration again. Report any failure. Senders need no setup."
   exit 0
 fi
 if [ -n "$skills" ]; then

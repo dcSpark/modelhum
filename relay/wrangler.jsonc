@@ -35,10 +35,10 @@
       "invocation_logs": true,
       "persist": true
     },
+    // Outbound fetch spans include the private path of a Grok routine.
     "traces": {
-      "enabled": true,
-      "head_sampling_rate": 1,
-      "persist": true
+      "enabled": false,
+      "persist": false
     },
     "issues": {
       "enabled": true

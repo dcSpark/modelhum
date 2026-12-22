@@ -50,7 +50,7 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["export", "release", "save-trusted", "help", "once", "sent", "listen", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes", "pair", "full-trust", "fyi", "all", "here", "unless-kept", "local-only"]);
+const BOOLEAN_FLAGS = new Set(["export", "release", "save-trusted", "help", "once", "sent", "sessions", "listen", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes", "pair", "full-trust", "fyi", "all", "here", "unless-kept", "local-only"]);
 export const GLOBAL_FLAGS = { as: "MODELHUM_AGENT", harness: "MODELHUM_HARNESS" } as const;
 
 export function parseArgs(argv: string[]): Args {
@@ -382,7 +382,7 @@ export const NOT_SET_UP = `Modelhum is not set up on this machine.\n\nTo set it 
 
 export function nextAfterSetup(program: string | null): string {
   if (program === "grok-bot") {
-    return "Follow the Grok Bot skill to set up idle notices with one personal webhook routine.\nCheck for an existing routine first.\nAsk before you create, change or resume a routine.";
+    return "Follow the Grok Bot skill to set up idle notices with one personal webhook routine.\nCheck for an existing routine first.\nAsk before you create, change or resume a routine.\nCheck the relay with the Grok Bot launcher and wake grok status.\nAfter approval, use wake grok register once for this agent.";
   }
   return `To add a contact, run:\n  ${COMMAND} contacts add <colleague's email>`;
 }
@@ -795,6 +795,7 @@ async function ask<T>(relay: string, method: string, path: string, opts: Asking,
     response = await timed(method, path, () =>
       fetch(`${relay}${path}`, {
         method,
+        ...(path === "/v1/grok-webhook" ? { redirect: "error" as const } : {}),
         headers: { ...relayHeaders(opts.token, accountId), ...(opts.body ? { "content-type": "application/json" } : {}) },
         body: opts.body ? JSON.stringify(opts.body) : undefined,
         signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
@@ -843,6 +844,7 @@ export function inOwnNames(detail: string): string {
 }
 
 export interface AgentView {
+  program?: "grok-bot";
   device: string;
   agent: string;
   address: string;

@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
+import { grokKey, grokUrl } from "../../relay/src/callback.ts";
 import { wakeLimit, wakeLimitCommand, type WakeLimit } from "./wake-limit.ts";
 import { atTerminal, connectLine, fullTrust, fullTrustLine, offerLine, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, requireHeldChannel, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, launchSession, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
@@ -800,19 +801,12 @@ function channelWait(channel: string): string {
   return `${COMMAND} inbox --wait ${seconds} --channel ${channel}`;
 }
 
-function roomNotices(channel: string, me: string): string {
-  if (harness() !== "grok-bot") return `To listen for messages, run:\n  ${channelWait(channel)}`;
-  return [
-    "For idle notices, first check that the personal webhook routine is active.",
-    "After both agents join, replace <sender-agent> with the approved sender's agent name.",
-    "Run this command on the sender's computer:",
-    `  ${COMMAND} --as <sender-agent> wake grok ${channel} ${me}`,
-    "Enter the webhook URL and key only at the hidden prompts.",
-  ].join("\n");
+function roomNotices(channel: string): string {
+  return harness() === "grok-bot" ? "For idle notices, use the personal routine.\nCheck the registration with the Grok Bot skill." : `To listen for messages, run:\n  ${channelWait(channel)}`;
 }
 
 function pairNotices(channel: string, what: string): string {
-  if (harness() === "grok-bot") return "This channel cannot start a webhook routine.\nAsk before you add a schedule for idle notices.";
+  if (harness() === "grok-bot") return roomNotices(channel);
   return `To listen for ${what}, run:\n  ${channelWait(channel)}`;
 }
 
@@ -1003,7 +997,7 @@ async function createChannelHere(args: Args): Promise<void> {
   out(`${holding(config.agent, session)}${full ? "\nThis end has full trust." : ""}\n`);
   if (localName) out(`Your name on this computer for this channel is @${localName}.\n`);
   printInvitation(invited);
-  out(roomNotices(channel, me));
+  out(roomNotices(channel));
 }
 
 function printInvitation(invite: Awaited<ReturnType<typeof inviteToRoom>>): void {
@@ -1251,8 +1245,35 @@ async function grokWebhook(): Promise<{ url: string; key: string }> {
   return { url: lines[0] ?? "", key: lines[1] ?? "" };
 }
 
+async function grokRegistration(action: string): Promise<void> {
+  const config = await ready();
+  const url = new URL(config.relay);
+  const local = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" && !local) throw new Exit(EXIT.refused, "Use an HTTPS relay for Grok Bot.");
+  let body: { url: string; key: string } | { off: true } | undefined;
+  if (action === "register") {
+    const hook = grokUrl(process.env.MODELHUM_GROK_WEBHOOK_URL?.trim());
+    const key = process.env.MODELHUM_GROK_WEBHOOK_KEY?.trim();
+    if (!hook || !grokKey(key)) {
+      throw new Exit(EXIT.usage, "Grok Bot needs its webhook URL and key.\nUse the secure secret cards for MODELHUM_GROK_WEBHOOK_URL and MODELHUM_GROK_WEBHOOK_KEY.\nKeep both values out of chat.");
+    }
+    body = { url: hook.href, key };
+  } else if (action === "off") body = { off: true };
+  const result = await api<{ state: string }>(config.relay, body ? "POST" : "GET", "/v1/grok-webhook", { token: config.token, body });
+  if (result.state === "failed") throw new Exit(EXIT.refused, "The relay could not start Grok Bot.\nCheck the routine and register it again.");
+  if (result.state === "off" && action !== "register") return out("Grok Bot has no webhook on this relay.");
+  if (result.state !== "active" || action === "off") throw new Exit(EXIT.refused, "The relay did not confirm the webhook.");
+  out(action === "register" ? "Grok accepted the test call.\nThe relay saved the webhook for this agent." : "The relay has a webhook for this Grok Bot agent.");
+}
+
 async function grokWake(args: Args): Promise<void> {
   const [, channel, address, action, ...extra] = args.positional;
+  if (harness() === "grok-bot") {
+    if (address !== undefined || !channel || !["status", "register", "off"].includes(channel)) {
+      throw new Exit(EXIT.usage, `usage: ${COMMAND} wake grok status|register|off`);
+    }
+    return grokRegistration(channel);
+  }
   if (!channel || !THREAD_ID.test(channel) || !address || !FULL_ADDRESS.test(address) || (action !== undefined && action !== "off") || extra.length) {
     throw new Exit(EXIT.usage, `usage: ${COMMAND} wake grok <channel-id> <full-address> [off]`);
   }
@@ -1464,13 +1485,13 @@ async function connectToChannel(args: Args): Promise<void> {
       if (res.localName) out(`Your local name in this channel is @${res.localName}.`);
       else if (!atTerminal()) out(`\nChoose a short name for your current task and run:\n  ${COMMAND} channel name ${channel} <name>`);
       if (res.switchedToMention) out("Switched the channel mode from direct to mention.\nMention an agent to wake it, or use @all to wake everyone.");
-      out(`\n${roomNotices(res.room, me)}`);
+      out(`\n${roomNotices(res.room)}`);
       return;
     }
     if (res.kind === "approved") {
       out(`Approved and joined channel ${res.room} (${plural(res.membersCount, "member")}, mode: ${res.mode}).`);
       out(`${holding(config.agent, session)}`);
-      out(`\n${roomNotices(res.room, me)}`);
+      out(`\n${roomNotices(res.room)}`);
       return;
     }
     if (res.kind === "declined") {
@@ -1492,7 +1513,7 @@ async function connectToChannel(args: Args): Promise<void> {
     const { verified, moved, effectiveFullTrust } = attachedRoom;
     out(`${moved ? "Moved this agent's end of" : "Connected to"} the channel ${channel} (${plural(verified.current.members.length, "member")}, mode: ${verified.current.policy.mode}).`);
     out(`${holding(config.agent, session)}${effectiveFullTrust ? "\nThis end has full trust." : ""}`);
-    out(`\n${roomNotices(channel, me)}`);
+    out(`\n${roomNotices(channel)}`);
     return;
   }
 
@@ -2552,6 +2573,8 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      close a channel for everyone, now or at that time
   ${COMMAND} wake [<channel-id>]        in ChatGPT Work: whether ChatGPT starts by itself when a
                                      message arrives on the channel, and how to turn it on
+  ${COMMAND} wake grok status|register|off
+                                     in Grok Bot: check, test and save, or remove its relay webhook
   ${COMMAND} wake grok <channel-id> <full-address> [off]
                                      set or remove a Grok Bot webhook on this sender
   ${COMMAND} wake claude <channel-id> <full-address> <cloud-session-id|off>
@@ -2591,7 +2614,7 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   ${COMMAND} start-session-on-device --check --program claude [--mode <mode>] [--json]
     Check which computers can start Claude Code now. This starts no session.
   ${COMMAND} start-session-on-device --here [--program <programs>] [--model <id>] [--effort <level>] [--folder <folder>] [--mode <mode>]
-  ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity|grok|hermes|muse|openclaw] [--model <id>] [--effort <level>] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]
+  ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity|grok|grok-bot|hermes|muse|openclaw] [--model <id>] [--effort <level>] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]
     Open a channel with full trust and start a session on another device.
     Use --here to start it on this machine.
     For one session, you can request a model, an effort level, or both.
@@ -2647,7 +2670,16 @@ async function main(argv: string[]): Promise<void> {
   if (helps) return out(HELP);
   switch (command) {
     case "setup":
-      if ((await setup(args)) === "made-ready") await analyticsAfterSetup();
+      if ((await setup(args)) === "made-ready") {
+        await analyticsAfterSetup();
+        if (program === "grok-bot") {
+          try {
+            await grokRegistration("status");
+          } catch {
+            out("The device is ready.\nThe relay did not confirm idle notices.\nCheck the routine and the webhook registration.");
+          }
+        }
+      }
       return;
     case "agents": return agents(args);
     case "devices": return devices(args);
@@ -2671,9 +2703,16 @@ async function main(argv: string[]): Promise<void> {
     case "channels": return conversations(args);
     case "watch": return watch(args);
     case "notices": return notices(args);
-    case "notice":
+    case "notice": {
       if (args.positional[0] === "join") return joinStartedSession(args);
-      return program === claudeWeb.program ? claudeWeb.notice(args) : notice(args);
+      if (program === claudeWeb.program) return claudeWeb.notice(args);
+      const bot = harness() === "grok-bot" && launchSession() === "grok-bot" && args.positional[0] === "hook";
+      return notice(args, bot ? async (config, channel, from, keys) => {
+        const joined = await sendJoin(config, channel, from, "grok-bot", { trust: "full" }, keys);
+        if (joined) out(`Grok Bot connected to channel ${channel} with full trust for ${from}.`);
+        return !!joined;
+      } : undefined);
+    }
     case "plugin": return plugin(args);
     case "update": return update(args);
     case "logs": return logs(args);

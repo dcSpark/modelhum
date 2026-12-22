@@ -4,7 +4,7 @@ import { homedir, platform } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { wakeLimit } from "./wake-limit.ts";
 import { isDeepStrictEqual } from "node:util";
-import { api, appProgram, cloudProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, ready, readyAsMachine, RelayError, VERSION, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { api, appProgram, cloudProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, ready, readyAsMachine, RelayError, VERSION, withLock, withProcessLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { cachedVersions, codexPluginOn } from "../../plugins/chatgpt/desktop/profile.ts";
 import { onPath, runProgram } from "../../plugins/commands.ts";
@@ -19,7 +19,7 @@ import { watcherAtLogin } from "./startup.ts";
 import { updateItself, updateNews } from "./update.ts";
 import { COMMAND, commandWord, FLAVOR } from "./flavor.ts";
 import { checkSessions } from "./session-health.ts";
-import { answerStartRequests, mayAskToStart, reportRemoteSessionAlerts } from "./start-session.ts";
+import { type JoinBot, answerStartRequests, mayAskToStart, reportRemoteSessionAlerts } from "./start-session.ts";
 
 const POLL_SECONDS = 25;
 const STALE_MS = 90_000;
@@ -645,12 +645,23 @@ interface HookInput {
   tool_input?: { command?: unknown };
 }
 
-async function routineNotice(session: string): Promise<void> {
+async function routineNotice(session: string, joinBot?: JoinBot): Promise<void> {
   const config = await ready();
   mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
   for (;;) {
     const before = loadSession(session);
     const listing = await listInbox(config.relay, config.token);
+    if (joinBot) {
+      const candidates = toItems(listing.messages);
+      if (mayAskToStart(candidates)) {
+        listing.messages = await withProcessLock("join-grok-bot.lock", async () => {
+          const current = await listInbox(config.relay, config.token);
+          const { requests, retry } = await answerStartRequests(config.agent, toItems(current.messages), joinBot);
+          if (retry.size) throw new Exit(EXIT.network, "Grok Bot could not check a session request.\nCheck the inbox again.");
+          return current.messages.filter((item) => !requests.has(item.id));
+        });
+      }
+    }
     const snapshot = await snapshotOf(config.relay, config.token, listing, "routine");
     const seen = await seenWithRooms(loadEnds(), config, session, snapshot, "routine");
     const news = await updateSession(session, (state) => isDeepStrictEqual(state, before) ? takeUnheard(state, seen.snap) : null);
@@ -936,14 +947,16 @@ function hookGate(session: string, input: HookInput): void {
   );
 }
 
-export async function notice(args: Args): Promise<void> {
+export async function notice(args: Args, joinBot?: JoinBot): Promise<void> {
   const mode = args.positional[0];
   const launched = launchSession();
-  only(args, []);
+  only(args, joinBot ? ["sessions"] : []);
   if (args.positional.length !== 1 || !["hook", "waiter", "gate"].includes(mode ?? "") || process.stdin.isTTY) {
     throw new Exit(EXIT.usage, `agent hooks run ${COMMAND} notice, with the hook's JSON on stdin.\n\nTo turn the hooks on, run:\n  ${COMMAND} notices on`);
   }
-  if (mode === "hook" && harness() === "grok-bot" && launched) return routineNotice(launched);
+  if (mode === "hook" && harness() === "grok-bot" && launched) {
+    return routineNotice(launched, flag(args, "sessions") === "true" ? joinBot : undefined);
+  }
   try {
     const input = JSON.parse(await readStdin()) as HookInput;
     const session = launched ?? (typeof input.session_id === "string" && SESSION_ID.test(input.session_id) ? input.session_id : null);

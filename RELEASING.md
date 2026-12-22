@@ -111,6 +111,20 @@ The dev relay gets each push to main, so a fix on main reaches it with the next 
 
 ## Things a person does once
 
+### Enable Grok Bot notices
+
+Set `MODELHUM_GROK_STORAGE_KEY` once on each relay before enabling registration. Use a different random 32-byte key for each environment. The value must be 64 hexadecimal characters. With no valid key, the relay refuses registration. Message delivery still works.
+
+Check the Worker name with `node client/names.ts <flavor>`. Check the Worker secret names first. Only for a Worker that has no key, run this command from `relay/`.
+
+```sh
+openssl rand -hex 32 | npx wrangler secret put MODELHUM_GROK_STORAGE_KEY --name <worker>
+```
+
+Use the same variable in the secret manager for a self-hosted relay. Keep this key through upgrades. Replacing it requires each Bot to register again. Keep outbound URL tracing off because it can record private webhook paths.
+
+### Other services
+
 Do these steps before the first build of Modelhum Dev, which the first push to main after this change starts.
 
 ### Cloudflare

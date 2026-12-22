@@ -286,12 +286,12 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
     state: { seq: number; closesAt: number | null; membersCount: number; mode: string; promoted?: boolean },
     currentMembers: readonly RoomMemberWire[],
     targetEmails: Iterable<string>,
-    opts: { waiting: { count: number; latest: string | null }; readBy?: { account: AccountId; agent: string; seq: number } },
+    opts: { waiting: { count: number; latest: string | null }; notifySigns?: Set<string>; readBy?: { account: AccountId; agent: string; seq: number } },
   ): Promise<void> {
-    const byEmail = new Map<string, { agents: Set<string>; admins: Set<string> }>();
+    const byEmail = new Map<string, { agents: Set<string>; admins: Set<string>; notifySigns: string[] }>();
     for (const email of targetEmails) {
       const lower = email.toLowerCase();
-      if (!byEmail.has(lower)) byEmail.set(lower, { agents: new Set(), admins: new Set() });
+      if (!byEmail.has(lower)) byEmail.set(lower, { agents: new Set(), admins: new Set(), notifySigns: [] });
     }
     for (const m of currentMembers) {
       const email = emailOfAddress(m.address);
@@ -299,6 +299,7 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
       if (!entry) continue;
       const addr = m.address.toLowerCase();
       entry.agents.add(addr);
+      if (opts.notifySigns?.has(keyHash(m.sign))) entry.notifySigns.push(keyHash(m.sign));
       if (m.role === "admin") entry.admins.add(addr);
     }
 
@@ -314,6 +315,7 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
           membersCount: state.membersCount,
           mode: state.mode,
           agents: [...info.agents],
+          ...(info.notifySigns.length ? { notifySigns: info.notifySigns } : {}),
           admins: [...info.admins],
           ...(state.promoted ? { promoted: true } : {}),
           pendingJoins: hasAdmin ? opts.waiting.count : 0,
@@ -963,6 +965,7 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
         const stored = JSON.parse(existing.payload_json) as { envelope: RoomEnvelope; sealed: SealedV5 };
         if (stored.sealed.signature === sealed.signature && stored.envelope.fromSign === envelope.fromSign) {
           return {
+            duplicate: true,
             seq: existing.seq,
             epoch: existing.epoch,
             at: existing.created_at,
@@ -1008,12 +1011,18 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
     });
 
     const memberEmails = new Set(committed.members.map((m) => emailOfAddress(m.address)));
+    const requested = raw.notify === undefined ? null : new Set(Array.isArray(raw.notify) ? raw.notify : []);
     await wakeAccounts(
       roomId,
       { seq: committed.seq, closesAt: committed.closesAt, membersCount: committed.members.length, mode: committed.mode },
       committed.members,
       memberEmails,
-      { waiting: committed.waiting, readBy: { account: caller.account, agent: caller.agent, seq: committed.seq } },
+      {
+        waiting: committed.waiting, readBy: { account: caller.account, agent: caller.agent, seq: committed.seq },
+        notifySigns: committed.duplicate ? undefined : new Set(committed.members
+          .filter((m) => m.sign !== caller.sign && (!requested || requested.has(keyHash(m.sign))))
+          .map((m) => keyHash(m.sign))),
+      },
     );
 
     return json(201, {

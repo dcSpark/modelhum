@@ -180,7 +180,7 @@ interface Started {
 interface SessionsFile {
   started: Started[];
   /** The requests that this machine answered, so that the same one never starts a second session. */
-  answered: { id: string; at: number; launchingPid?: number }[];
+  answered: { id: string; at: number; launchingPid?: number; botChannel?: string }[];
 }
 
 const settingFile = () => join(home(), "remote-sessions.json");
@@ -218,13 +218,19 @@ function readSessions(): SessionsFile {
   }
 }
 
+function heldBotChannels(file: SessionsFile) {
+  if (!file.answered.some((a) => a.botChannel)) return new Set<string>();
+  return new Set(loadEnds().filter((e) => e.session === "grok-bot").map((e) => e.channel));
+}
+
 function changeSessions<T>(change: (file: SessionsFile) => T): Promise<T> {
   return withLock(join(home(), "started-sessions.lock"), () => {
     const file = readSessions();
     const result = change(file);
     const kept = Date.now() - 24 * HOUR;
     file.started = file.started.filter((s) => s.at > kept || alive(s.pid));
-    file.answered = file.answered.filter((a) => a.at > kept);
+    const held = heldBotChannels(file);
+    file.answered = file.answered.filter((a) => a.at > kept || (a.botChannel && held.has(a.botChannel)));
     writeAtomic(sessionsFile(), JSON.stringify(file));
     return result;
   }, true);
@@ -492,7 +498,9 @@ export function mayAskToStart(fresh: { from: string }[]): boolean {
   return stored !== null && remoteSessions().on && fresh.some((item) => emailOf(item.from).toLowerCase() === stored.email.toLowerCase() && item.from.split("/")[1] !== stored.device);
 }
 
-export async function answerStartRequests(agent: string, fresh: { id: string; from: string }[]): Promise<{ requests: Set<string>; retry: Set<string> }> {
+export type JoinBot = (config: Config, channel: string, from: string, keys: PublicKeys) => Promise<boolean>;
+
+export async function answerStartRequests(agent: string, fresh: { id: string; from: string }[], joinBot?: JoinBot): Promise<{ requests: Set<string>; retry: Set<string> }> {
   const requests = new Set<string>();
   const retry = new Set<string>();
   const setting = remoteSessions();
@@ -508,8 +516,8 @@ export async function answerStartRequests(agent: string, fresh: { id: string; fr
       const opened = decideOpen(pins, { address: fullAddress(config), keys: config.keys }, receivedOf(m, item.id), { plainAllowed: false });
       if (opened.do !== "show" || opened.signedBy === "this agent") continue;
       const request = requestOf(opened.content);
-      if (!request) continue;
-      const { channels } = await listChannelsAndRooms(config);
+      if (!request || (joinBot && request.program !== "grok-bot")) continue;
+      const { channels, rooms = [] } = await listChannelsAndRooms(config);
       if (channels.some((c) => c.thread === opened.envelope.thread && c.closesAt !== null)) {
         requests.add(item.id);
         await api(config.relay, "POST", `/v1/messages/${encodeURIComponent(item.id)}/read`, { token: config.token });
@@ -522,6 +530,9 @@ export async function answerStartRequests(agent: string, fresh: { id: string; fr
       const result = await startFor(request, {
         config,
         thread: opened.envelope.thread,
+        activeBotChannels: joinBot ? new Set([...channels, ...rooms]
+          .filter((c) => c.closesAt === null || c.closesAt > Date.now()).map((c) => c.thread)) : undefined,
+        keys: opened.signer,
         signer: keyHash(opened.signer.sign),
         id: item.id,
         from,
@@ -531,7 +542,7 @@ export async function answerStartRequests(agent: string, fresh: { id: string; fr
         samePerson: emailOf(from).toLowerCase() === machine.email.toLowerCase(),
         otherDevice: from.split("/")[1] !== machine.device,
         compared,
-      });
+      }, joinBot);
       if ("ignored" in result) continue;
       requests.add(item.id);
       if (result.refused !== null) {
@@ -569,12 +580,15 @@ export interface StartFacts {
 export type StartRefusal = "not compared" | "old" | "mode" | "answered" | "too many running" | "too many starts";
 export type StartDecision = { do: "start" } | { do: "ignore" } | { do: "refuse"; why: StartRefusal };
 
-function remoteLoad(file: SessionsFile) {
+function remoteLoad(file: SessionsFile, activeBotChannels?: Set<string>) {
   const remote = file.started.filter((s) => s.from !== null);
+  const bots = file.answered.filter((a) => a.botChannel);
+  const held = heldBotChannels(file);
+  const active = bots.filter(({ botChannel }) => botChannel && held.has(botChannel) && (!activeBotChannels || activeBotChannels.has(botChannel)));
   const pending = file.answered.filter((a) => a.launchingPid !== undefined && alive(a.launchingPid)).length;
   return {
-    running: pending + remote.filter((s) => alive(s.pid)).length,
-    startsLastHour: pending + remote.filter((s) => s.at > Date.now() - HOUR).length,
+    running: pending + active.length + remote.filter((s) => alive(s.pid)).length,
+    startsLastHour: pending + bots.filter((a) => a.at > Date.now() - HOUR).length + remote.filter((s) => s.at > Date.now() - HOUR).length,
   };
 }
 
@@ -650,17 +664,17 @@ const refusalLines = (why: StartRefusal, request: StartRequest, from: string): s
     "too many starts": `this machine started ${MOST_STARTS_AN_HOUR} sessions in the last hour, which is the most.`,
   })[why];
 
-type Asked = RemoteLaunch & { from: string; at: number } & Pick<StartFacts, "on" | "modesAllowed" | "samePerson" | "otherDevice" | "compared">;
+type Asked = RemoteLaunch & { from: string; at: number; keys: PublicKeys; activeBotChannels?: Set<string> } & Pick<StartFacts, "on" | "modesAllowed" | "samePerson" | "otherDevice" | "compared">;
 
 /** Starts the session that a request asks for, or gives the reason why not as lines for the person at the other device. */
-async function startFor(request: StartRequest, asked: Asked): Promise<{ ignored: true } | { refused: string | null }> {
+async function startFor(request: StartRequest, asked: Asked, joinBot?: JoinBot): Promise<{ ignored: true } | { refused: string | null }> {
   const decision = await changeSessions((file) => {
     const made = decideStart({
       ...asked,
       ageMs: Number.isFinite(asked.at) ? Math.abs(Date.now() - asked.at) : Infinity,
       wantsMode: request.mode !== null,
       answered: file.answered.some((a) => a.id === asked.id),
-      ...remoteLoad(file),
+      ...remoteLoad(file, asked.activeBotChannels),
     });
     if (made.do === "start") file.answered.push({ id: asked.id, at: Date.now(), launchingPid: process.pid });
     return made;
@@ -668,7 +682,24 @@ async function startFor(request: StartRequest, asked: Asked): Promise<{ ignored:
   if (decision.do === "ignore") return { ignored: true };
   if (decision.do === "refuse") return { refused: refusalLines(decision.why, request, asked.from) };
   try {
-    await startHere(await prepareLaunch(request), { opener: asked.from, remote: asked });
+    if (joinBot) {
+      if (request.program !== "grok-bot" || request.folder || request.mode || request.model || request.effort || request.channel === asked.thread) {
+        throw new NotStarted("Grok Bot can only connect its existing chat to a new channel.");
+      }
+      if (!isMatched(currentPins(), asked.config.email, asked.keys) || !remoteSessions().on ||
+          !await joinBot(asked.config, request.channel, asked.from, asked.keys)) {
+        throw new NotStarted("Grok Bot could not connect to the requested channel.");
+      }
+      await changeSessions((file) => {
+        const entry = file.answered.find((a) => a.id === asked.id);
+        if (entry) {
+          delete entry.launchingPid;
+          entry.botChannel = request.channel;
+        }
+      });
+    } else {
+      await startHere(await prepareLaunch(request), { opener: asked.from, remote: asked });
+    }
     return { refused: null };
   } catch (e) {
     await changeSessions((file) => {
@@ -683,7 +714,7 @@ async function startFor(request: StartRequest, asked: Asked): Promise<{ ignored:
 }
 
 const USAGE =
-  `usage: ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity|grok|hermes|muse|openclaw] [--model <id>] [--effort <level>] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]\n` +
+  `usage: ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity|grok|grok-bot|hermes|muse|openclaw] [--model <id>] [--effort <level>] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]\n` +
   `       ${COMMAND} start-session-on-device --here [--program claude|codex|antigravity|grok|hermes|muse|openclaw|gemini] [--model <id>] [--effort <level>] [--folder <folder>] [--mode <mode>]\n` +
   `       ${COMMAND} start-session-on-device --here --program claude,gemini [--folder <folder>]`;
 
@@ -742,14 +773,24 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
     throw new Exit(EXIT.refused, `the channel that ${COMMAND} start-session-on-device opens is held by the AI session that runs it, and this command runs in none.\nAsk the AI to run /start-session-on-device in the session that is to talk with the new one.`);
   }
   const current = harness();
-  const programs = (args.flags.get("program") ?? [current && Object.hasOwn(STARTERS, current) ? current : "claude"])
+  const detect = async () => {
+    const config = await ready();
+    return { config, me: await whoAmI(config) };
+  };
+  const account = !here && !args.flags.has("program") ? await detect() : null;
+  const hasBot = account?.me.agents.some((agent) => agent.device === device && !agent.old && agent.program === "grok-bot");
+  const programs = (args.flags.get("program") ?? [hasBot ? "grok-bot" : current && Object.hasOwn(STARTERS, current) ? current : "claude"])
     .flatMap((value) => value.split(","))
     .map((name) => name.trim())
     .map((name) => name === "gemini" || name === "agy" ? "antigravity" : name);
-  if (programs.some((name) => !Object.hasOwn(STARTERS, name))) throw new Exit(EXIT.usage, "--program takes claude, codex, antigravity, gemini, grok, hermes, muse or openclaw.");
+  if (programs.some((name) => !Object.hasOwn(STARTERS, name) && (here || name !== "grok-bot"))) throw new Exit(EXIT.usage, "--program takes claude, codex, antigravity, gemini, grok, hermes, muse or openclaw.\nFor a remote Grok Bot, use --program grok-bot.");
   if (programs.length > 1 && !here) throw new Exit(EXIT.usage, "To start a group on this machine, use --here instead of a device name.");
   if (new Set(programs).size !== programs.length) throw new Exit(EXIT.usage, "Select each program only once.\nGemini and Antigravity use the same program.");
   const program = programs[0]!;
+  const bot = program === "grok-bot";
+  if (bot && ["folder", "mode", "model", "effort"].some((flag) => args.flags.has(flag))) {
+    throw new Exit(EXIT.usage, "Grok Bot connects its existing chat.\nOmit --folder, --mode, --model and --effort.");
+  }
   const starter = STARTERS[program]!;
   for (const name of ["model", "effort"]) {
     if ((args.flags.get(name)?.length ?? 0) > 1) throw new Exit(EXIT.usage, `Use --${name} only once.`);
@@ -761,15 +802,14 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
   if (programs.length > 1 && mode !== null) throw new Exit(EXIT.usage, "A group uses the default permissions of each program.\nRun the command again without --mode.");
   if (mode !== null && !Object.hasOwn(starter.modes, mode)) throw new Exit(EXIT.usage, `${PROGRAMS[program]} has no mode ${mode}.\nIts modes are: ${Object.keys(starter.modes).join(", ")}.`);
   const settings = requestedOptions(options);
-  const capabilities = (mode === null ? starter.can : `Mode ${mode}. ${starter.modes[mode]}`) + (settings ? `\nRequested ${settings}.` : "");
+  const capabilities = bot ? "" : (mode === null ? starter.can : `Mode ${mode}. ${starter.modes[mode]}`) + (settings ? `\nRequested ${settings}.` : "");
   const waitRaw = flag(args, "wait");
   const wait = waitRaw === undefined ? 120 : Number(waitRaw);
   if (!Number.isInteger(wait) || wait < 0 || wait > 3600) throw new Exit(EXIT.usage, "--wait takes a number of seconds from 0 to 3600");
   const folder = flag(args, "folder") ?? null;
   if (folder !== null && (folder.length > FOLDER_CHARS || !isAbsolute(folder))) throw new Exit(EXIT.usage, "--folder takes the full path of a folder");
 
-  const config = await ready();
-  const me = await whoAmI(config);
+  const { config, me } = account ?? await detect();
   if (!here && device === me.device) throw new Exit(EXIT.usage, `${device} is this machine.\n\nTo start the session here, run:\n  ${COMMAND} start-session-on-device --here`);
   if (here) {
     const stored = loadStored();
@@ -829,7 +869,8 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
     await forget();
     throw e;
   }
-  out(`Asked ${target.address} to start ${PROGRAMS[program]} on ${device}, with no person at it${folder ? `, in ${folder}` : ""}.\n${capabilities}`);
+  if (bot) out(`Asked ${target.address} to connect its private Grok Bot chat.`);
+  else out(`Asked ${target.address} to start ${PROGRAMS[program]} on ${device}, with no person at it${folder ? `, in ${folder}` : ""}.\n${capabilities}`);
   out(`It connects to the channel ${channel}, which has full trust and which this session holds.\n`);
 
   const until = Date.now() + wait * 1000;
@@ -843,6 +884,7 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
       if (opened.do !== "show" || opened.envelope.thread !== channel || opened.signedBy === "this agent") continue;
       const from = opened.envelope.from;
       if (emailOf(from) !== config.email || from.split("/")[1] !== device) continue;
+      if (bot && (from !== target.address || opened.signer.box !== target.box || !isMatched(currentPins(), config.email, opened.signer))) continue;
       if (opened.content.title === ALERT_TITLE) {
         throw new Exit(EXIT.refused, `Modelhum session alert for ${PROGRAMS[program]} on ${device}.\nThe session could not start or stay connected to channel ${channel}.\n\nTo read the alert, run:\n  ${COMMAND} read ${item.id}`);
       }
@@ -861,6 +903,10 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
     if (Date.now() >= until) break;
     await new Promise((resolve) => setTimeout(resolve, Math.min(1500, Math.max(0, until - Date.now()))));
   }
+  if (bot) {
+    out(`${device} did not answer in ${plural(wait, "second")}.\nThe channel stays open.\nCheck the routine and automatic connections in the private Bot chat.\n\n${listen}`);
+    return;
+  }
   out(`${device} did not answer in ${plural(wait, "second")}.\nThe watcher may be unavailable, or the program may have failed to join.\nThe channel stays open.\n`);
   if (wait > 0) out(`Check session-${channel}.log in the Modelhum logs on ${device}.`);
   if (program === "claude" && wait > 0) out("Check that Claude Code can run SessionStart hooks on that computer.");
@@ -878,7 +924,10 @@ async function targetOn(config: Config, agents: AgentView[], device: string, pro
       `${config.email} has no device named ${device}.\n${devices.length > 0 ? `The other devices are:\n${devices.map((d) => `  ${d}`).join("\n")}` : "This machine is the only device."}\n\nTo add a computer, run:\n  ${COMMAND} agents invite`,
     );
   }
-  const ordered = [...there.filter((a) => a.agent === program), ...there.filter((a) => a.agent !== program)];
+  const ordered = program === "grok-bot"
+    ? there.filter((a) => a.program === "grok-bot")
+    : [...there.filter((a) => a.agent === program), ...there.filter((a) => a.agent !== program)];
+  if (!ordered.length) throw new Exit(EXIT.refused, `Grok Bot has no registered webhook on ${device}.\nSet up idle notices in the private Bot chat.`);
   for (const agent of ordered) {
     const answer = await keysAt(config, agent.address);
     const decision = await decided(config, (pins, incumbent) => decideSend(pins, agent.address, answer, { newAgent: false, incumbent }));

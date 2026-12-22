@@ -142,7 +142,7 @@ async function gather(): Promise<Status> {
     for (const remote of me.agents) {
       const here = status.agents.find((agent) => agent.device === remote.device && agent.name === remote.agent);
       if (here) Object.assign(here, { default: remote.default, deviceDefault: remote.deviceDefault });
-      else status.agents.push({ name: remote.agent, device: remote.device, address: remote.address, here: false, program: null, unread: null, default: remote.default, deviceDefault: remote.deviceDefault });
+      else status.agents.push({ name: remote.agent, device: remote.device, address: remote.address, here: false, program: remote.program ?? null, unread: null, default: remote.default, deviceDefault: remote.deviceDefault });
     }
     status.contacts = contacts.contacts.map((c) => ({
       email: c.email,
