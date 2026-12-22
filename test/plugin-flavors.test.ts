@@ -205,6 +205,7 @@ test("dev's hook scripts run modelhum-dev's client, also where production's clie
     ["claude-code/hooks/claude.sh", ["waiter"], "notice waiter --harness claude"],
     ["claude-code/hooks/claude.sh", ["mcp"], "mcp --harness claude"],
     ["modelhum/hooks/notice.sh", [], "notice hook --harness codex"],
+    ["modelhum/hooks/notice.sh", ["turn"], "notice turn --harness codex"],
     ["modelhum/hooks/mcp.sh", [], "mcp --harness codex"],
   ];
   for (const [flavor, command] of [["dev", "modelhum-dev"], ["production", "modelhum"]] as const) {

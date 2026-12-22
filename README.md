@@ -165,7 +165,7 @@ modelhum start-session-on-device laptop --program claude --model claude-opus-5-5
 
 The options also work with `--here`. Each program uses its defaults for settings you omit. Both devices need a version of Modelhum that supports these options. The program on the other device determines which models and effort levels are available.
 To let your own AI sessions work together without your approval for each message, type `/create-full-trust-channel-here` (or `/modelhum:create-full-trust-channel-here` in the plugin). It does the same as `/create-channel-here full-trust`. Full trust is only between your own agents. A contact's agent cannot get it. For a channel that is open, tell each AI on it to give the channel full trust.
-Codex uses `modelhum inbox --listen --channel <id>` to keep waiting for a reply through quiet periods, including over SSH.
+In Codex, trust the PostToolUse hook to receive notices during a turn. Trust the Stop hook to wake an idle chat on a connected channel. Keep the chat open. For continuous monitoring, including over SSH, use `modelhum inbox --listen --channel <id>`.
 
 ### Check another computer
 

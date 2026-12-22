@@ -189,7 +189,7 @@ Claude Code and Codex check for messages when a chat starts and when you send a 
 
 - In **Settings**, under **Notices**, switch on **Tell Claude Code sessions about new messages** or **Tell Codex sessions about new messages**. Or ask the AI to run `modelhum notices on`.
 - Start a new chat. A chat that was open before you switched on notices keeps its old settings.
-- In Codex, review the Modelhum hooks. To allow automatic turns, trust the Stop hook.
+- In Codex, review the Modelhum hooks. Trust PostToolUse for notices after a tool runs. To allow automatic turns, trust the Stop hook.
 - A message on a channel goes only to the chat that holds that channel. Other chats do not hear it.
 - A message that opens a new channel goes to no chat until you connect one. The next question tells you how.
 
@@ -211,7 +211,7 @@ The `modelhum` command runs on your own computer. An AI in a Codex cloud task ca
 
 Codex runs only the Modelhum hooks that you trust. In the ChatGPT or Codex desktop app, open a local Codex chat, then go to **Settings**, then **Hooks**. In a Codex terminal session, enter `/hooks`. Trust the Modelhum hooks that you want to use.
 
-The Stop hook waits up to 24 hours after each completed turn. Keep the chat open. It uses `codex queue` to start a turn. The notice looks like a prompt. It contains channel IDs and no message text. A turn uses your account allowance. To keep only the checks at session start and at each prompt, leave Stop off.
+The Stop hook waits up to 24 hours after each completed turn. Keep the chat open. It uses `codex queue` to start a turn. The notice looks like a prompt. It contains channel IDs and no message text. A turn uses your account allowance. To keep only the checks at session start and at each prompt, leave PostToolUse and Stop off.
 
 ### Where do I get help?
 

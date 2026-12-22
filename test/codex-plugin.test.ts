@@ -30,7 +30,7 @@ const PLUGIN = join(unpacked, "plugins/modelhum");
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.25.4", files: "18005545da1ab85d587acb4261adc8cc4407fb462b4632ea1b621fc83f323c07" };
+const RELEASED = { version: "0.25.5", files: "539df0185972e2e4799d2053ffdd446aac959d855afe76610f30c89546825193" };
 
 test("the plugin's skills and icons are copies of their one source, as build-plugin.sh makes them", () => {
   for (const [name, source] of Object.entries(SKILLS)) {
@@ -79,7 +79,7 @@ test("the marketplace lists the plugin as Codex reads a marketplace, and the man
 
 test("the plugin's hooks run its script at the start of a session and at each prompt, within five seconds", () => {
   const hooks = json(join(PLUGIN, "hooks", "codex.json")).hooks as Record<string, { matcher?: string; hooks: Record<string, unknown>[] }[]>;
-  assert.deepEqual(Object.keys(hooks), ["SessionStart", "UserPromptSubmit", "Stop"]);
+  assert.deepEqual(Object.keys(hooks), ["SessionStart", "UserPromptSubmit", "PostToolUse", "Stop"]);
   for (const groups of [hooks.SessionStart!, hooks.UserPromptSubmit!]) {
     assert.equal(groups.length, 1);
     assert.deepEqual(groups[0]!.hooks, [
@@ -91,6 +91,12 @@ test("the plugin's hooks run its script at the start of a session and at each pr
       },
     ]);
   }
+  const tool = hooks.PostToolUse![0]!.hooks[0]!;
+  assert.equal(tool.async, undefined);
+  assert.equal(tool.timeout, 5);
+  assert.match(String(tool.command), /notice\.sh" turn$/);
+  assert.match(String(tool.commandWindows), /notice\.cmd" turn /);
+  assert.match(readFileSync(join(PLUGIN, "hooks", "notice.cmd"), "utf8"), /"%client%" notice turn --harness codex/);
   const stop = hooks.Stop![0]!.hooks[0]!;
   assert.equal(stop.async, true);
   assert.equal(stop.timeout, 86400);
@@ -168,6 +174,10 @@ test("the plugin's hook gives the event to the client in MODELHUM_HOME, as Codex
   assert.deepEqual(run, { code: 0, stdout: "a notice\n", stderr: "" }, "a client that fails does not fail the hook");
   assert.equal(readFileSync(join(home, "args"), "utf8"), "notice hook --harness codex\n");
   assert.equal(readFileSync(join(home, "stdin"), "utf8"), '{"session_id":"s","hook_event_name":"UserPromptSubmit"}');
+  const tool = '{"session_id":"s","hook_event_name":"PostToolUse","turn_id":"t"}';
+  await runHook({ HOME: home, MODELHUM_HOME: join(home, "state") }, tool, "PostToolUse");
+  assert.equal(readFileSync(join(home, "args"), "utf8"), "notice turn --harness codex\n");
+  assert.equal(readFileSync(join(home, "stdin"), "utf8"), tool);
   const stop = '{"session_id":"s","hook_event_name":"Stop"}';
   await runHook({ HOME: home, MODELHUM_HOME: join(home, "state") }, stop, "Stop");
   assert.equal(readFileSync(join(home, "args"), "utf8"), "notice waiter --harness codex\n");
@@ -402,8 +412,8 @@ test("modelhum plugin: install and update add the plugin to Codex with Codex's c
   const ours = `${join(ida.home, "bin", "modelhum")} notice hook --harness codex`;
   write(join(ida.userHome, ".codex", "hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: ours, timeout: 5 }] }, { hooks: [{ type: "command", command: "echo mine" }] }], UserPromptSubmit: [{ hooks: [{ type: "command", command: ours, timeout: 5 }] }] } }));
 
-  const cliReview = "Review the three Modelhum hooks.\nTrust Stop to let messages on connected channels start a turn.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks.\n- In a Codex terminal session, enter:\n  /hooks";
-  const appReview = "In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks. In a Codex terminal session, enter /hooks. Review the three Modelhum hooks. Trust Stop to let messages on connected channels start a turn.";
+  const cliReview = "Review the four Modelhum hooks.\nTrust PostToolUse to get notices during a turn.\nTrust Stop to let messages on connected channels start a turn.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks.\n- In a Codex terminal session, enter:\n  /hooks";
+  const appReview = "In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks. In a Codex terminal session, enter /hooks. Review the four Modelhum hooks. Trust PostToolUse to get notices during a turn. Trust Stop to let messages on connected channels start a turn.";
   const added = await ida.ok(["plugin", "update"], undefined, { PATH: codex.path });
   const hooksFile = join(ida.userHome, ".codex", "hooks.json");
   assert.equal(
@@ -542,7 +552,7 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
 
   placePlugin(lia);
   const before = await lia.ok(["notices", "on", "--only", "codex"], undefined, dry);
-  assert.match(before, /^Codex: notices are on in \S+hooks\.json\.\n.*\n\nReview the three Modelhum hooks\.\nTrust Stop to let messages on connected channels start a turn\.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n- In a Codex terminal session, enter:\n {2}\/hooks\n\nTo get these hooks and the Modelhum skills as one Codex plugin instead, run:\n {2}modelhum plugin install --only codex\n\n/s);
+  assert.match(before, /^Codex: notices are on in \S+hooks\.json\.\n.*\n\nReview the four Modelhum hooks\.\nTrust PostToolUse to get notices during a turn\.\nTrust Stop to let messages on connected channels start a turn\.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n- In a Codex terminal session, enter:\n {2}\/hooks\n\nTo get these hooks and the Modelhum skills as one Codex plugin instead, run:\n {2}modelhum plugin install --only codex\n\n/s);
   assert.equal(modelhumHooks(), 2);
   assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: true, plugin: null, twice: false });
 
@@ -560,7 +570,7 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
   assert.match(
     on,
     new RegExp(
-      `^Codex: notices come from the plugin modelhum@modelhum\\.\\nRemoved the Modelhum hooks from ${hooksFile.replaceAll(".", "\\.")}, because the plugin has the same hooks\\.\\nSessions hear about new messages when they start and at each prompt\\.\\n\\nReview the three Modelhum hooks\\.\\nTrust Stop to let messages on connected channels start a turn\\.\\n\\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\\.\\n- In a Codex terminal session, enter:\\n {2}/hooks\\n\\n`,
+      `^Codex: notices come from the plugin modelhum@modelhum\\.\\nRemoved the Modelhum hooks from ${hooksFile.replaceAll(".", "\\.")}, because the plugin has the same hooks\\.\\nSessions hear about new messages when they start and at each prompt\\.\\n\\nReview the four Modelhum hooks\\.\\nTrust PostToolUse to get notices during a turn\\.\\nTrust Stop to let messages on connected channels start a turn\\.\\n\\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\\.\\n- In a Codex terminal session, enter:\\n {2}/hooks\\n\\n`,
     ),
   );
   assert.equal(modelhumHooks(), 0);

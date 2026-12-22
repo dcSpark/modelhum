@@ -653,6 +653,14 @@ export const identities = (machine: Machine): Config[] =>
     .filter((name) => machine.agents[name]!.keys && machine.agents[name]!.registered)
     .map((name) => identity(machine, name));
 
+/** A synchronous tool hook cannot wait for setup or an account migration. */
+export function localConfig(agent?: string): Config | null {
+  const machine = loadStored();
+  if (!machine || !isSettled(machine)) return null;
+  const name = agent ?? actingAgent(machine);
+  return name && machine.agents[name] ? identity(machine, name) : null;
+}
+
 export async function loadConfig(signal?: AbortSignal): Promise<Config | null> {
   const machine = await settle(undefined, signal);
   return machine ? identity(machine, pickAgent(machine)) : null;

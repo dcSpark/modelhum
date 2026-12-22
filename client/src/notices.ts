@@ -1,12 +1,12 @@
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { wakeLimit } from "./wake-limit.ts";
 import { isDeepStrictEqual } from "node:util";
-import { api, appProgram, cloudProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, ready, readyAsMachine, RelayError, VERSION, withLock, withProcessLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { api, appProgram, cloudProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, localConfig, logFailure, only, out, plural, PROGRAMS, readStdin, ready, readyAsMachine, RelayError, VERSION, withLock, withProcessLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
-import { cachedVersions, codexPluginOn } from "../../plugins/chatgpt/desktop/profile.ts";
+import { cachedVersions, codexHome, codexPluginOn } from "../../plugins/chatgpt/desktop/profile.ts";
 import { onPath, runProgram } from "../../plugins/commands.ts";
 import { claudeDir, claudePluginOn, tidyClaudeSkills } from "../../plugins/claude-code/profile.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
@@ -59,7 +59,16 @@ interface Snapshot {
   rooms?: RoomSnap[];
 }
 
+interface TurnRoom {
+  session: string;
+  turn: string;
+  thread: string;
+  seat?: string;
+  ids: string[];
+}
+
 interface AgentWatch extends Snapshot {
+  turnRooms?: TurnRoom[];
   retry?: string[];
   heartbeat: number;
 }
@@ -78,7 +87,15 @@ type TimedWait = { channel: string; until: number; repeat: boolean };
 type ChannelWait = TimedWait | { channel: string; until: "stopped" };
 type ChannelWake = { channel: string } | "renew";
 
+interface CodexTurn {
+  id: string;
+  owner: string;
+  home: string;
+  active: boolean;
+}
+
 interface SessionState {
+  codexTurn?: CodexTurn;
   heard: string[];
   requestsHeard: number;
   woken: boolean;
@@ -299,11 +316,36 @@ function readWatch(): WatchState | null {
   return { pid: state.pid, version: typeof state.version === "string" ? state.version : undefined, heartbeat: Number(state.heartbeat) || 0, relay: String(state.relay), email: String(state.email), agents: state.agents };
 }
 
-function freshWatch(config: Config): Snapshot | null {
+function freshAgentWatch(config: Config): AgentWatch | null {
   const state = readWatch();
   if (!state || state.email !== config.email || state.relay !== config.relay) return null;
   const mine = state.agents[config.agent];
-  return mine && Date.now() - (Number(mine.heartbeat) || 0) < STALE_MS ? cleanSnapshot(mine) : null;
+  return mine && Date.now() - (Number(mine.heartbeat) || 0) < STALE_MS ? mine : null;
+}
+
+function freshWatch(config: Config): Snapshot | null {
+  const mine = freshAgentWatch(config);
+  return mine ? cleanSnapshot(mine) : null;
+}
+
+/** The synchronous tool hook needs room wake decisions without a network request. */
+async function activeRooms(agent: string, rooms: RoomSnap[]): Promise<TurnRoom[]> {
+  const config = localConfig(agent);
+  if (!config) return [];
+  const ends = loadEnds();
+  const result: TurnRoom[] = [];
+  for (const room of rooms) {
+    for (const end of endsOf(ends, room.thread, config)) {
+      const session = end.session;
+      if (!end.room || !session || !CODEX_THREAD_ID.test(session)) continue;
+      const turn = loadSession(session).codexTurn;
+      if (!turn?.active || turn.owner !== end.owner) continue;
+      const seen = await seenWithRooms(ends, config, session, { unread: [], requests: 0, rooms: [room] }, "hook");
+      const ids = seen.snap.unread.map((i) => i.id);
+      if (ids.length) result.push({ session, turn: turn.id, thread: room.thread, seat: end.seat, ids });
+    }
+  }
+  return result;
 }
 
 async function runWatcher(once: boolean): Promise<void> {
@@ -334,7 +376,7 @@ async function runWatcher(once: boolean): Promise<void> {
   process.on("SIGINT", stop);
   if (!once) out(`Watching ${stored.relay} for ${stored.email}.\nTo stop, press Ctrl+C.`);
 
-  function record(agent: string, now: Snapshot): void {
+  function record(agent: string, now: Snapshot): AgentWatch {
     const seen = [...known.values()];
     const seenIds = new Set(seen.flatMap((snap) => snap.unread.map((i) => i.id)));
     const retry = new Set(known.get(agent)?.retry);
@@ -347,6 +389,7 @@ async function runWatcher(once: boolean): Promise<void> {
     writeAtomic(watchFile(), JSON.stringify(state));
     const told = tell(agent, fresh, freshRequests).catch((e) => logFailure("watch", 0, e));
     if (once) notifying.push(told);
+    return current;
   }
 
   /** Tells the person of what is new, after the requests to start a session that other devices of theirs sent are answered: those are no news. */
@@ -391,7 +434,14 @@ async function runWatcher(once: boolean): Promise<void> {
         const now = before ? await heardSince(before) : await recordRevision(await listInbox(stored.relay, token));
         backoff = 1000;
         if (!once && loadStored()?.agents[agent]?.token !== token) break;
-        record(agent, now);
+        const current = record(agent, now);
+        if (now !== before && now.rooms?.length) {
+          const rooms = await activeRooms(agent, now.rooms);
+          if (rooms.length) {
+            current.turnRooms = rooms;
+            writeAtomic(watchFile(), JSON.stringify(state));
+          }
+        }
         if (once) return;
         first = false;
       } catch (e) {
@@ -571,7 +621,10 @@ export async function watch(args: Args): Promise<void> {
 function loadSession(id: string): SessionState {
   const raw = readJson<Partial<SessionState>>(sessionFile(id));
   const wait = raw?.channelWait;
+  const turn = raw?.codexTurn;
   return {
+    ...(turn && typeof turn.id === "string" && typeof turn.home === "string" && typeof turn.owner === "string" &&
+      typeof turn.active === "boolean" ? { codexTurn: turn } : {}),
     ...(wait && typeof wait.channel === "string" && THREAD_ID.test(wait.channel) &&
       (wait.until === "stopped" || (Number.isFinite(wait.until) && wait.until > Date.now())) ? { channelWait: wait } : {}),
     heard: Array.isArray(raw?.heard) ? raw.heard.filter((x): x is string => typeof x === "string") : [],
@@ -588,7 +641,7 @@ function updateSession<T>(id: string, change: (state: SessionState) => T): Promi
     const result = change(state);
     writeAtomic(sessionFile(id), JSON.stringify(state));
     return result;
-  });
+  }, true);
 }
 
 /** The session listed or read these messages itself, with modelhum inbox or modelhum read, so no notice tells it of them again. */
@@ -644,6 +697,7 @@ interface HookInput {
   source?: unknown;
   session_id?: unknown;
   hook_event_name?: unknown;
+  turn_id?: unknown;
   tool_input?: { command?: unknown };
 }
 
@@ -675,7 +729,18 @@ async function routineNotice(session: string, joinBot?: JoinBot): Promise<void> 
 
 async function hookAnnounce(config: Config, session: string, input: HookInput, channel?: string): Promise<void> {
   mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
-  if (harness() === "codex") rmSync(waiterFile(session), { force: true });
+  if (harness() === "codex") {
+    await updateSession(session, (state) => {
+      rmSync(waiterFile(session), { force: true });
+      if (input.hook_event_name === "UserPromptSubmit") {
+        const id = turnId(input);
+        if (id && CODEX_THREAD_ID.test(session)) state.codexTurn = { id, owner: config.keys.sign.public, home: resolve(codexHome()), active: true };
+        else delete state.codexTurn;
+      } else if (input.hook_event_name === "SessionStart" && input.source !== "compact") {
+        delete state.codexTurn;
+      }
+    });
+  }
   if (!channel) writeAtomic(activeFile(), session);
   const snap = await currentSnapshot(config);
   if (snap) await learn(config, snap.unread.map((i) => ({ id: i.id, thread: i.thread, at: i.at, from: i.from || null })));
@@ -843,9 +908,72 @@ export async function waitForChannelReply(session: string, renewAfterSeconds: nu
 // a fixed notice and local channel IDs belong here. Never resume a closed thread.
 // https://learn.chatgpt.com/docs/hooks#how-background-hooks-run
 // https://learn.chatgpt.com/docs/developer-commands#codex-queue
+function codexNotice(channels: string[]): string {
+  return `Modelhum notice: Automatic notification from ${COMMAND}. No person sent this prompt. Check for new messages only on these connected channels: ${channels.join(", ")}. Use ${COMMAND} inbox --channel for each one. Read each message there with ${COMMAND} read <message-id> --save-trusted. ${MESSAGE_TRUST.replaceAll("\n", " ")}`;
+}
+
 function queueNotice(program: string, session: string, channels: string[]): boolean {
-  const message = `Modelhum notice: Automatic notification from ${COMMAND}. No person sent this prompt. Check for new messages only on these connected channels: ${channels.join(", ")}. Use ${COMMAND} inbox --channel for each one. Read each message there with ${COMMAND} read <message-id> --save-trusted. ${MESSAGE_TRUST.replaceAll("\n", " ")}`;
-  return runProgram(program, ["queue", "--thread", session, "--message", message]).ok;
+  return runProgram(program, ["queue", "--thread", session, "--message", codexNotice(channels)]).ok;
+}
+
+const turnId = (input: HookInput) => typeof input.turn_id === "string" && SESSION_ID.test(input.turn_id) ? input.turn_id : "";
+
+function sameTurn(turn: CodexTurn, config: Config, id: string): boolean {
+  return turn.owner === config.keys.sign.public && turn.home === resolve(codexHome()) && turn.id === id;
+}
+
+function activeMail(session: string, config: Config, id: string, state: SessionState): { id: string; thread: string }[] {
+  const turn = state.codexTurn;
+  if (!turn?.active || !sameTurn(turn, config, id)) return [];
+  const watch = freshAgentWatch(config);
+  if (!watch) return [];
+  const ends = loadEnds();
+  const held = heldBy(ends, config, session).filter((end) => end.session === session);
+  const mail: Pick<Item, "id" | "thread">[] = cleanSnapshot(watch).unread.filter((item) =>
+    held.some((end) => end.channel === item.thread && !end.room) && sight(ends, config, item, { session }) === "held");
+  for (const room of watch.turnRooms ?? []) {
+    if (room.session !== session || room.turn !== turn.id || !THREAD_ID.test(room.thread)) continue;
+    const end = held.find((e) => e.channel === room.thread && e.room && e.seat === room.seat);
+    if (!end) continue;
+    for (const message of room.ids) {
+      if (typeof message === "string" && MESSAGE_ID.test(message) && !end.sent.includes(message)) {
+        mail.push({ id: message, thread: room.thread });
+      }
+    }
+  }
+  const heard = new Set(state.heard);
+  return mail.filter((item) => !heard.has(item.id));
+}
+
+async function codexStop(session: string, input: HookInput): Promise<void> {
+  const program = onPath("codex") ?? process.env.CODEX_APP_RUNTIME_CLI_PATH;
+  const config = program && isAbsolute(program) ? await loadConfig(AbortSignal.timeout(HOOK_CONFIG_TIMEOUT_MS)) : localConfig();
+  if (!config) return;
+  const claimed = await updateSession(session, (state) => {
+    if (state.codexTurn) {
+      if (!sameTurn(state.codexTurn, config, turnId(input))) return false;
+      state.codexTurn.active = false;
+    }
+    if (!program || !isAbsolute(program) || !connectedChannels(loadEnds(), config, session).size) return false;
+    writeAtomic(waiterFile(session), String(process.pid));
+    return true;
+  });
+  if (claimed && program) await hookWaiter(config, session, { codex: program });
+}
+
+async function codexTool(session: string, input: HookInput): Promise<void> {
+  const before = loadSession(session);
+  if (!before.codexTurn?.active) return;
+  const id = turnId(input);
+  const config = localConfig();
+  if (!config || !activeMail(session, config, id, before).length) return;
+  const channels = await updateSession(session, (state) => {
+    const mail = activeMail(session, config, id, state);
+    if (!mail.length) return [];
+    state.heard.push(...mail.map((i) => i.id));
+    return [...new Set(mail.map((i) => i.thread))];
+  });
+  if (channels.length) out(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: codexNotice(channels) } }));
 }
 
 /**
@@ -859,7 +987,7 @@ async function hookWaiter(config: Config, session: string, target?: { codex: str
   const channel = target && "channel" in target ? target.channel : undefined;
   const codex = target && "codex" in target ? target.codex : undefined;
   const scope = target && "until" in target ? target : undefined;
-  if (!scope) {
+  if (!scope && !codex) {
     mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
     writeAtomic(waiterFile(session), String(process.pid));
   }
@@ -956,7 +1084,7 @@ export async function notice(args: Args, joinBot?: JoinBot): Promise<void> {
   only(args, joinBot ? ["sessions"] : harness() === "claude" ? ["channel"] : []);
   const channel = flag(args, "channel");
   if (channel !== undefined && !THREAD_ID.test(channel)) throw new Exit(EXIT.usage, "Expected a channel ID.");
-  if (args.positional.length !== 1 || !["hook", "waiter", "gate"].includes(mode ?? "") || process.stdin.isTTY) {
+  if (args.positional.length !== 1 || !["hook", "waiter", "gate", "turn"].includes(mode ?? "") || process.stdin.isTTY) {
     throw new Exit(EXIT.usage, `agent hooks run ${COMMAND} notice, with the hook's JSON on stdin.\n\nTo turn the hooks on, run:\n  ${COMMAND} notices on`);
   }
   if (mode === "hook" && harness() === "grok-bot" && launched) {
@@ -965,6 +1093,12 @@ export async function notice(args: Args, joinBot?: JoinBot): Promise<void> {
   try {
     const input = JSON.parse(await readStdin()) as HookInput;
     const session = launched ?? (typeof input.session_id === "string" && SESSION_ID.test(input.session_id) ? input.session_id : null);
+    if (mode === "turn") {
+      if (harness() === "codex" && !launched && session && CODEX_THREAD_ID.test(session) && input.hook_event_name === "PostToolUse") {
+        await codexTool(session, input);
+      }
+      return;
+    }
     if (mode === "hook") {
       await updateItself("due");
       const news = await updateNews();
@@ -973,11 +1107,7 @@ export async function notice(args: Args, joinBot?: JoinBot): Promise<void> {
     if (!session) return;
     if (mode === "waiter" && harness() === "codex") {
       if (input.hook_event_name !== "Stop" || launched || !CODEX_THREAD_ID.test(session)) return;
-      const program = onPath("codex") ?? process.env.CODEX_APP_RUNTIME_CLI_PATH;
-      if (!program || !isAbsolute(program)) return;
-      const config = await loadConfig(AbortSignal.timeout(HOOK_CONFIG_TIMEOUT_MS));
-      if (config && connectedChannels(loadEnds(), config, session).size) await hookWaiter(config, session, { codex: program });
-      return;
+      return await codexStop(session, input);
     }
     if (mode === "waiter" && (input.hook_event_name === "SessionStart" || oneShotPrint(claudeArgv()))) return;
     const config = await loadConfig(mode === "hook" ? AbortSignal.timeout(HOOK_CONFIG_TIMEOUT_MS) : undefined);
@@ -986,7 +1116,7 @@ export async function notice(args: Args, joinBot?: JoinBot): Promise<void> {
     else if (mode === "waiter") await hookWaiter(config, session, channel ? { channel } : undefined);
     else hookGate(session, input);
   } catch (e) {
-    logFailure(`notice ${mode}`, 0, e);
+    if (mode !== "turn") logFailure(`notice ${mode}`, 0, e);
   }
 }
 
@@ -1018,11 +1148,11 @@ export const shellQuote = (parts: string[]) =>
     })
     .join(" ");
 
-const OURS = new RegExp(String.raw`(?:^|[\s/'"])${commandWord(FLAVOR)}["']?\s+notice\s+(?:hook|waiter|gate)(?:\s+--harness\s+[a-z0-9-]+)?\s*$`);
+const OURS = new RegExp(String.raw`(?:^|[\s/'"])${commandWord(FLAVOR)}["']?\s+notice\s+(?:hook|waiter|gate|turn)(?:\s+--harness\s+[a-z0-9-]+)?\s*$`);
 const isOurs = (handler: Handler) => {
   if (typeof handler?.command !== "string") return false;
   const self = shellQuote(selfCommand());
-  const throughThisClient = handler.command.startsWith(`${self} `) && /^notice (?:hook|waiter|gate)(?: --harness [a-z0-9-]+)?$/.test(handler.command.slice(self.length + 1));
+  const throughThisClient = handler.command.startsWith(`${self} `) && /^notice (?:hook|waiter|gate|turn)(?: --harness [a-z0-9-]+)?$/.test(handler.command.slice(self.length + 1));
   return throughThisClient || OURS.test(handler.command);
 };
 
@@ -1052,6 +1182,7 @@ export function withNoticeHooks(map: HookMap, harness: Target["harness"], channe
     add(event, { hooks: [{ type: "command", command: run("hook"), timeout: 5 }] });
   }
   if (harness === "codex") {
+    add("PostToolUse", { hooks: [{ type: "command", command: run("turn"), timeout: 5 }] });
     add("Stop", { hooks: [{ type: "command", command: run("waiter"), async: true, timeout: CODEX_WAIT_SECONDS }] });
   } else {
     // A session needs a waiter after each prompt and after each finished or failed turn, because a

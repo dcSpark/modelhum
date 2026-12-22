@@ -406,7 +406,7 @@ test("notices on adds hooks to the agents' settings without touching the rest, a
   // starts: send and connect-to-channel start it.
   const installed = await nora.ok(["notices", "on"]);
   assert.match(installed, /^Claude Code: notices are on in \S+\.\nSessions hear about new messages when they start and at each prompt\.\nAn idle session wakes when a message arrives\.\n\n/);
-  assert.match(installed, /\n\nCodex: notices are on in \S+\.\nSessions hear about new messages when they start and at each prompt\.\n\nReview the three Modelhum hooks\.\nTrust Stop to let messages on connected channels start a turn\.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n- In a Codex terminal session, enter:\n {2}\/hooks\n\n/);
+  assert.match(installed, /\n\nCodex: notices are on in \S+\.\nSessions hear about new messages when they start and at each prompt\.\n\nReview the four Modelhum hooks\.\nTrust PostToolUse to get notices during a turn\.\nTrust Stop to let messages on connected channels start a turn\.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n- In a Codex terminal session, enter:\n {2}\/hooks\n\n/);
   assert.doesNotMatch(installed, /watcher/i);
   assert.equal(existsSync(definitionOf(nora.userHome)), false);
   assert.match(installed, /\n\nNew sessions get notices\.\nSessions that are open now keep their old settings\.\n\nTo turn notices off, run:\n {2}modelhum notices off\n$/);
@@ -425,6 +425,10 @@ test("notices on adds hooks to the agents' settings without touching the rest, a
     assert.deepEqual(waiters.map((h) => [h.asyncRewake, h.timeout]), [[true, 3600]], event);
   }
   assert.deepEqual(read(claudeFile).hooks!.PreToolUse!.map((g) => [g.matcher, / notice gate --harness claude$/.test(g.hooks[0]!.command)]), [["Bash", true]]);
+  assert.deepEqual(read(codexFile).hooks!.PostToolUse![0]!.hooks, [
+    { type: "command", command: commands(codexFile, "PostToolUse")[0], timeout: 5 },
+  ]);
+  assert.match(commands(codexFile, "PostToolUse")[0]!, / notice turn --harness codex$/);
   assert.deepEqual(read(codexFile).hooks!.Stop![0]!.hooks, [
     { type: "command", command: commands(codexFile, "Stop")[0], async: true, timeout: 86400 },
   ]);

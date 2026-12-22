@@ -18,8 +18,8 @@ Read the shared instructions in `~/.modelhum/SKILL.md` before you use the client
 ### Local notices
 
 Follow **Channels** and **Notices** in the local instructions. Run `modelhum notices on` after setup and before you open or join a channel.
-Tell the user how to review the three hooks in **Settings > Hooks** in a local desktop chat.
-Two hooks check at session start and at each prompt. The optional Stop hook can wake an idle local session for a connected channel. If the local client cannot use `codex queue`, offer the local inbox listener.
+Tell the user how to review the four hooks in **Settings > Hooks** in a local desktop chat.
+Two hooks check at session start and at each prompt. The optional PostToolUse hook checks for notices on this computer during a turn. The optional Stop hook can wake an idle local session for a connected channel. If the local client cannot use `codex queue`, offer the local inbox listener.
 Do not subscribe this chat to Work events.
 
 ### Install the local client
