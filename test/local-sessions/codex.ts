@@ -7,7 +7,7 @@ import { until } from "../harness.ts";
 type Cleanup = { after(action: () => void): void };
 type Settings = { args: string[]; cwd: string; event: (method: string, params: unknown) => void };
 type Env = Record<string, string> & { CODEX_HOME: string; HOME: string };
-type Hook = { source: string; command: string; key: string; currentHash: string };
+type Hook = { source: string; pluginId: string | null; command: string; key: string; currentHash: string; trustStatus: string };
 
 async function controlSocket(t: Cleanup, socket: string) {
   await until(() => existsSync(socket), "the Codex app server");
@@ -83,19 +83,33 @@ export async function codexServer(
   }
   await call("initialize", { clientInfo: { name: "modelhum-test", title: "Modelhum test", version: "1" }, capabilities: { experimentalApi: true } });
   ws.send(JSON.stringify({ method: "initialized" }));
-  const { data } = await call<{ data: { hooks: Hook[] }[] }>("hooks/list", {});
-  const hooks = data[0]!.hooks;
+  const listHooks = async () => {
+    const { data } = await call<{ data: { hooks: Hook[] }[] }>("hooks/list", {});
+    return data[0]!.hooks;
+  };
+  const hooks = await listHooks();
   assert.ok(hooks.length > 0);
   for (const hook of hooks) {
     if (typeof provider === "string") {
       assert.equal(hook.source, "user");
       assert.ok(hook.command.includes(" notice "));
     } else {
+      assert.equal(hook.source, "plugin");
+      assert.equal(hook.pluginId, "modelhum@modelhum");
       assert.ok(hook.command.includes("hooks/notice.sh"), "Unexpected hook in the fresh profile.");
-      if (!hook.key || !hook.currentHash) continue;
     }
-    appendFileSync(config, "\n[hooks.state." + JSON.stringify(hook.key) + "]\ntrusted_hash = " + JSON.stringify(hook.currentHash) + "\n");
+    // Codex reports both hashes in currentHash but stores the plugin content hash separately.
+    const [definition, contents] = hook.currentHash.split("/");
+    assert.ok(definition);
+    appendFileSync(config, [
+      "", "[hooks.state." + JSON.stringify(hook.key) + "]",
+      "trusted_hash = " + JSON.stringify(definition),
+      ...(contents ? ["trusted_content_hash = " + JSON.stringify(contents)] : []), "",
+    ].join("\n"));
   }
+  const approved = await listHooks();
+  assert.equal(approved.length, hooks.length);
+  for (const hook of approved) assert.equal(hook.trustStatus, "trusted", hook.key);
   return async function startThread() {
     const { thread } = await call<{ thread: { id: string } }>("thread/start", { cwd: typeof provider === "string" ? env.HOME : provider.cwd, approvalPolicy: "never", sandbox: "danger-full-access" });
     return {

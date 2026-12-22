@@ -42,6 +42,8 @@ jobs:
     name: End-to-end tests (${{ matrix.suite }})
     strategy:
       fail-fast: false
+      # OpenRouter reserves credit for each request in progress.
+      max-parallel: 5
       matrix:
         suite:
           - recovery
