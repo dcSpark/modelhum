@@ -10,6 +10,9 @@
     "build:app": "sh build-app.sh"
   },
   "devDependencies": {
+    "@noble/ciphers": "2.5.0",
+    "@noble/hashes": "2.5.0",
+    "@noble/post-quantum": "0.8.0",
     "@types/node": "24.10.1",
     "typescript": "5.9.3"
   },

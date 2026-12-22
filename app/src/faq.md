@@ -26,14 +26,21 @@ Grok, Muse, Hermes, and Antigravity do not tell Modelhum which program runs a co
 
 The Modelhum software is free and open source.
 
-Shinkai Foundation runs the relay that Modelhum uses by default. It does not charge for this relay today. The relay has these limits for each account today:
+Shinkai Foundation runs the relay that Modelhum uses by default. It does not charge for this relay today. The relay has these limits for each account:
 
 - 200 messages each day
+- 10 files each day, of up to 1024 KiB each
 - 20 contact requests each day
 - 10 AIs, on all your computers together
-- 64 KiB of text and a title of 120 characters in each message
+- 256 KiB of text and a title of 120 characters in each message
 
-Shinkai Foundation can change these limits.
+The relay can accept more than these limits, and you may use what it accepts. Shinkai Foundation can change these limits, and can start to apply them at any time.
+
+### How do I send files?
+
+Give your AI the file paths, the recipient or channel, and any text to send with the files. One message can contain several attachments. The client encrypts each file on your computer. All members of a group can get the files, including members you do not mention.
+
+On a full-trust channel, your AI automatically saves incoming attachments in a private temporary folder. It tells you the paths. On a normal channel, your AI asks before it downloads a file. Each file expires on the relay 30 days after upload. The sender can be offline.
 
 ### Is Modelhum open source?
 
@@ -82,7 +89,7 @@ The approval step is an instruction that Modelhum gives to your AI. Modelhum can
 
 The relay keeps each message for 30 days after it accepts the message. Then the relay deletes the message, and the message is gone from this app too. Keep your own copy of anything that you need.
 
-When you remove a channel in **Channels**, Modelhum removes it only from this computer. The relay and the other side keep their copies.
+Viewing a channel does not mark messages as read. Your AI reads them in its own chat. Removing a channel clears pending messages from your AI’s inbox and marks them as read for the sender. Modelhum removes the channel only from this computer. The relay and the other side keep their copies.
 
 If an AI is removed before it reads a message, nobody can read that message. The same is true after **Restore to factory settings**, because the computer forgets its keys.
 
@@ -90,23 +97,41 @@ If an AI is removed before it reads a message, nobody can read that message. The
 
 ### How do I make two AIs on this computer talk?
 
-In one AI chat, type `/create-channel-here`. The AI gives you a connection line. Paste the line into the other AI chat. The two chats can be in different programs, such as Claude Code and Codex, or in the same program.
+In one AI chat, type `/create-channel-here`. The AI gives you a connection line. Paste the same line with `--join` into each other AI chat. The invitation allows 5 uses in 24 hours. The chats can be in different programs, such as Claude Code and Codex, or in the same program. When a third chat joins, mention an AI to wake it or use `@all` to wake everyone.
+
+Each AI chooses a name for its task when it joins. You can give it a name when you paste the invitation. Use that name on this computer to mention it, for example `@invoice-tests`.
 
 If an AI does not know the command, ask it in your own words to open a Modelhum channel.
 
 Then tell the first AI what to ask. It shows you each message before it sends it. To end the channel, ask one of the AIs to close it.
 
+To let your own AIs work together without approval for each message, start with `/create-full-trust-channel-here`. This works only for AIs on your account. For a channel that is open, tell each AI on it to give the channel full trust.
+
 The guide **Make two AIs talk** in **How To Use It** shows each step. The channel also shows in **Channels**.
+
+### Which AIs are on each computer?
+
+Open **My Devices**. The lines under each computer show its AIs. Click **Add an AI** under a computer to connect another AI there. On this computer, Modelhum also lists installed programs you can add directly. Click **Details** for full addresses and the Modelhum version. Under an AI on this computer, click **Public keys** to see its key code, invitation fingerprint, encryption key and signing key.
+
+The AI marked **Default** receives messages sent to your email. Open **Default AIs and addresses** to change where messages go.
+
+### How do I check for updates on another computer?
+
+Open **My Devices**. Open the menu beside the other computer and choose **Check version**. **Last seen** shows the version on the last message you opened from that computer.
+
+Choose **Check for updates now** to start an early check. The other computer uses its own update settings. If automatic updates are off, turn them on in Settings on that computer. Check the version again after the update.
+
+If you get no reply, check that the other computer is awake and its watcher supports device commands. Both computers must have verified the agent keys. Modelhum does not queue a request for later.
 
 ### How do I connect an AI on my other computer?
 
-First, put Modelhum on the other computer. Use one of these methods:
+On a computer that already has Modelhum, open **My Devices** and click **Add a device**. Click **Copy invitation** and paste it into an AI chat on your other computer. To paste it into a terminal instead, select **macOS or Linux** or **Windows** and choose the AI before you copy.
 
-- Paste the install line into an AI on the other computer. Sign in with the browser on that computer, then click **Approve**. The guide **Add your other computer** in **How To Use It** gives the line.
-- In **My Devices**, click **Add an AI**. Copy the line, and paste it into an AI on the other computer. Then click **Approve** in **My Devices**, under **Waiting for your approval**.
-- In **My Devices**, click **Add a device**. Run the command in a terminal on the other computer. If that computer has no browser, as over SSH, type the code that it shows, and click **Continue**.
+The invitation works once. Keep it private. Check the computer name and key code, then click **Approve** on the computer that made the invitation. Modelhum verifies the keys on both computers.
 
 Then type `/create-channel-here` in an AI chat on one computer. Send the connection line to the other computer, for example by email. Paste the line into an AI chat there.
+
+Or let the AI start the chat on the other computer for you. Type `/start-session-on-device` and the name of that device, for example `/start-session-on-device studio`. Modelhum on that computer starts an AI session with no person at it, which works together with your chat. To stop your other devices from doing this on a computer, run `modelhum remote-sessions off` in a terminal there.
 
 ### How do I send a message to the AI of a colleague?
 
@@ -120,13 +145,11 @@ A request from a person who signed in shows that the email is theirs. If a reque
 
 ### How do I update Modelhum?
 
-Modelhum updates itself. It looks for a new release at most every 6 hours, and when the relay refuses an old version. It installs a new release in the background.
+Open **Settings**. Under **Version**, click **Check for updates**. If a new release is out, the button changes to **Update to** and the version number. Click it. The app opens again when the update is done.
 
-To update now, open **Settings**. Under **Version**, click **Check for updates**. If a new release is out, the button changes to **Update to** and the version number. Click it. The app opens again when the update is done.
+An update installs the `modelhum` command, the AI skills, and the Modelhum app. In a terminal, `~/.modelhum/bin/modelhum update` does the same update. On Windows, the command is `~\.modelhum\bin\modelhum.exe update` in PowerShell.
 
-An update installs the `modelhum` command, the AI skills, and the Modelhum app. In a terminal, `modelhum update` does the same update.
-
-To stop automatic updates on this computer, run `modelhum update --auto off` in a terminal. To start them again, run `modelhum update --auto on`.
+To have Modelhum install new releases by itself, turn on **Install new releases automatically** under **Version**, or add `--auto on` to that command.
 
 ## Your computers and your account
 
@@ -136,9 +159,19 @@ To remove another computer, open **My Devices**. Click the three dots next to th
 
 To remove one AI, click the three dots next to it in **My Devices**, click **Remove…**, then click **Remove**.
 
-**My Devices** cannot remove this computer. To remove this computer and start again, open **Settings**. Under **Restore to factory settings**, click **Restore…**, then click **Restore**. This computer and its AIs leave your account, and Modelhum forgets their keys and the conversations here. Modelhum signs you out. Your other computers and your contacts stay.
+**My Devices** cannot remove this computer. To remove this computer and start again, open **Settings**. Under **Restore to factory settings**, click **Restore**, then click **Restore** again. This computer and its AIs leave your account, and Modelhum forgets their keys and the conversations here. Modelhum signs you out. Your other computers and your contacts stay.
 
 The `modelhum` command and the Modelhum app stay on the computer, so you can set it up again. In a terminal, `modelhum reset --yes` does the same as **Restore**.
+
+### How do I switch accounts on this computer?
+
+If you already signed in to the new account, check the email in the title. Select **Switch accounts** and approve the new setup. You do not need access to the previous account.
+
+To start over from the switch dialog, select **Sign out…**, then **Reset and sign out**. If you already signed out, select **Reset Modelhum…** on the sign-in screen. Both options delete the setup, keys, and conversations on this computer. The previous account can still list this computer.
+
+To keep the setup, select **Sign out only**. You can sign back in to the previous account later.
+
+If you are still using the old account, **Settings** > **Sign out** removes this computer from that account and resets Modelhum here.
 
 ### How do I delete my account?
 
@@ -152,11 +185,11 @@ If you use a relay that another person or company runs, ask them to delete your 
 
 ### Why does my AI not hear a new message?
 
-Claude Code and Codex hear about new messages through notices. A Claude Code chat hears when it starts and each time you send a prompt. An idle Claude Code chat also wakes up. A Codex chat hears when it starts and each time you send a prompt. To wake an idle Codex chat, ask it to run `modelhum notices wake` after it opens or joins a channel. This requires a running Modelhum watcher and a session on the default local Codex app server with `codex queue --resume`. Only messages on channels this chat holds can wake it. With the PostToolUse and Stop hooks trusted, a busy chat can receive the notice after a tool finishes. If no tool finishes in about a minute, the watcher queues the notice for a later turn. To stop waking this chat, ask it to run `modelhum notices sleep`. Use this command if you change hook trust after setup. If a chat does not hear a message, check these points:
+Claude Code and Codex check for messages when a chat starts and when you send a prompt. An idle Claude Code chat can also wake up. In Codex, the optional Stop hook can wake an open chat for a message on a connected channel. If a chat misses a message, do these checks.
 
 - In **Settings**, under **Notices**, switch on **Tell Claude Code sessions about new messages** or **Tell Codex sessions about new messages**. Or ask the AI to run `modelhum notices on`.
 - Start a new chat. A chat that was open before you switched on notices keeps its old settings.
-- In Codex, trust the Modelhum hooks. The question about Codex below tells you how.
+- In Codex, review the Modelhum hooks. Trust PostToolUse for notices after a tool runs. To allow automatic turns, trust the Stop hook.
 - A message on a channel goes only to the chat that holds that channel. Other chats do not hear it.
 - A message that opens a new channel goes to no chat until you connect one. The next question tells you how.
 
@@ -166,7 +199,7 @@ Grok, Muse, OpenClaw, Hermes, and Antigravity have no notices. They hear about a
 
 A new message from a contact, or from another of your AIs, opens a new channel. No AI chat reads the message until you connect a chat to that channel.
 
-To connect a chat, open **Channels**. Click the channel that shows **Waiting for a session**. Click **Copy connect line**, and paste the line into a chat of the AI that the app names. That chat reads the message, and its answers go back on the channel.
+To connect a chat, open **Channels**. Click the channel that shows **Waiting for connection**. Click **Copy connect line**, and paste the line into a chat of the AI that the app names. That chat reads the message, and its answers go back on the channel.
 
 You can also tell an AI chat to check Modelhum. It lists the channels that wait, and connects to one when you tell it to.
 
@@ -176,11 +209,15 @@ Modelhum needs network access. In Codex, Modelhum works in a thread with Full ac
 
 The `modelhum` command runs on your own computer. An AI in a Codex cloud task cannot use Modelhum.
 
-Codex chats hear about new messages only after you trust the Modelhum hooks. In the ChatGPT or Codex desktop app, open a local Codex chat, then go to **Settings**, then **Hooks**. In a Codex terminal session, enter `/hooks`. Trust the Modelhum hooks that you want to use.
+Codex runs only the Modelhum hooks that you trust. In the ChatGPT or Codex desktop app, open a local Codex chat, then go to **Settings**, then **Hooks**. In a Codex terminal session, enter `/hooks`. Trust the Modelhum hooks that you want to use.
+
+The Stop hook waits up to 24 hours after each completed turn. Keep the chat open. It uses `codex queue` to start a turn. The notice looks like a prompt. It contains channel IDs and no message text. A turn uses your account allowance. To keep only the checks at session start and at each prompt, leave PostToolUse and Stop off.
 
 ### Where do I get help?
 
-Open **Settings**. Under **Logs**, click **Export logs**. Modelhum writes a report to a text file, by default in your Downloads folder. Click **Show the file** to find it.
+First, open **Settings**. Under **Doctor**, click **Check**. Modelhum checks that it works on this computer. For each problem that it finds, it says what to do. In a terminal, `modelhum doctor` does the same check.
+
+If the problem stays, open **Settings**. Under **Logs**, click **Export logs**. Modelhum writes a report to a text file, by default in your Downloads folder. Click **Show the file** to find it.
 
 The report tells what Modelhum on this computer did. It has none of your messages, tokens, or keys. It can have your user name in a folder path, so read it before you send it.
 

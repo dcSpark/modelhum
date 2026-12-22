@@ -5,36 +5,36 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { test } from "node:test";
-import { approvable, canonical, checkApproval, checkProof, fingerprint, inviteId, listedAgents, parseToken, pinsOf, proofOf, requestOf, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type KnownAgent } from "../client/src/join.ts";
+import { openJoin, sealJoin, approvable, canonical, checkApproval, checkProof, fingerprint, inviteId, listedAgents, parseToken, pinsOf, proofOf, requestOf, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type KnownAgent } from "../client/src/join.ts";
 import { newAgentKeys, publicKeysOf, type AgentKeys } from "../client/src/seal.ts";
 import type { Pin } from "../client/src/trust.ts";
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-/** Crockford base32 of 10 bytes, made another way: as one 80-bit number, five bits at a time from the top. */
+/** Crockford base32 of 20 bytes, made another way: as one 160-bit number, five bits at a time from the top. */
 function base32Of(bytes: Buffer): string {
   let n = BigInt(`0x${bytes.toString("hex")}`);
   let text = "";
-  for (let i = 0; i < 16; i++, n >>= 5n) text = CROCKFORD[Number(n & 31n)] + text;
+  for (let i = 0; i < 32; i++, n >>= 5n) text = CROCKFORD[Number(n & 31n)] + text;
   return text;
 }
 
-const newSecret = () => randomBytes(16).toString("base64url");
+const newSecret = () => randomBytes(32).toString("base64url");
 
 test("A-13: a line's token holds the secret and the fingerprint, and the invite's id is the hash of the secret's bytes", () => {
   const secret = newSecret();
   const keys = publicKeysOf(newAgentKeys());
   const fp = fingerprint(keys);
   const token = tokenOf(secret, fp);
-  assert.match(token, /^hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16}$/);
+  assert.match(token, /^hi_[A-Za-z0-9_-]{43}\.[0-9A-HJKMNP-TV-Z]{32}$/);
   assert.deepEqual(parseToken(token), { secret, fingerprint: fp, invite: createHash("sha256").update(Buffer.from(secret, "base64url")).digest("hex") });
   assert.equal(inviteId(secret), createHash("sha256").update(Buffer.from(secret, "base64url")).digest("hex"));
   assert.deepEqual(parseToken(`  ${token}\n`), parseToken(token), "what a paste adds around it is left out");
   for (const wrong of [`hi_${secret}`, `hi_${secret}.${fp.toLowerCase()}`, `hi_${secret}.${fp.slice(1)}`, `hi_${secret}.${fp.slice(1)}I`, `hk_${secret}.${fp}`, `hi_${secret}x.${fp}`]) {
     assert.equal(parseToken(wrong), null, wrong);
   }
-  // The fingerprint is the first 10 bytes of SHA-256 of the raw sign key and then the raw box key.
+  // The fingerprint is the first 20 bytes of SHA-256 of the raw sign key and then the raw box key.
   const digest = createHash("sha256").update(Buffer.from(keys.sign, "base64url")).update(Buffer.from(keys.box, "base64url")).digest();
-  assert.equal(fp, base32Of(digest.subarray(0, 10)));
+  assert.equal(fp, base32Of(digest.subarray(0, 20)));
   assert.notEqual(fingerprint({ ...keys, box: publicKeysOf(newAgentKeys()).box }), fp, "it covers the box key too");
   assert.notEqual(fingerprint({ ...keys, sign: publicKeysOf(newAgentKeys()).sign }), fp, "and the sign key");
 });
@@ -46,9 +46,50 @@ test("A-13: canonical JSON sorts every object's keys and has no spaces", () => {
 
 const ask = { machine: "machine-1", device: "grok-vm", agent: "grok", program: "grok" };
 
+test("P-25: only the verified inviter opens the request with its original routing fields", () => {
+  const maker = newAgentKeys();
+  const other = newAgentKeys();
+  const keys = publicKeysOf(maker);
+  const line = parseToken(tokenOf(newSecret(), fingerprint(keys)))!;
+  const r = requestOf(line, ask, publicKeysOf(other));
+  const post = sealJoin(line, keys, r);
+  assert.deepEqual(Object.keys(post).sort(), ["agent", "device", "invite", "machine", "sealed"]);
+  assert.deepEqual(openJoin(maker, post, post.sealed), { ...r, proof: proofOf(line.secret, r) });
+  assert.notEqual(post.sealed, sealJoin(line, keys, r).sealed);
+  assert.equal(openJoin(other, post, post.sealed), null);
+  for (const field of ["machine", "device", "agent", "invite"] as const) {
+    assert.equal(openJoin(maker, { ...post, [field]: "changed" }, post.sealed), null);
+  }
+  for (const part of ["sign", "box"] as const) {
+    assert.throws(() => sealJoin(line, { ...keys, [part]: other[part].public }, r), /invitation/);
+  }
+  const changed = Buffer.from(post.sealed, "base64url");
+  changed[changed.length - 1] = changed[changed.length - 1]! ^ 1;
+  for (const invalid of [changed.toString("base64url"), post.sealed.slice(1), "", null, "a".repeat(8193)]) {
+    assert.equal(openJoin(maker, post, invalid), null);
+  }
+});
+
+test("P-25: sealed requests have one length for all programs and valid name lengths", () => {
+  const maker = newAgentKeys();
+  const keys = publicKeysOf(maker);
+  const line = parseToken(tokenOf(newSecret(), fingerprint(keys)))!;
+  const sizes = new Set<number>();
+  for (const program of [null, "codex", "claude", "grok", "hermes", "antigravity", "x".repeat(24)]) {
+    for (const name of ["a", "z".repeat(24)]) {
+      const r = requestOf(line, { device: name, agent: name, program, machine: "m".repeat(64) }, publicKeysOf(newAgentKeys()));
+      const post = sealJoin(line, keys, r);
+      sizes.add(post.sealed.length);
+      assert.ok(post.sealed.length <= 8192);
+      assert.deepEqual(openJoin(maker, post, post.sealed), { ...r, proof: proofOf(line.secret, r) });
+    }
+  }
+  assert.equal(sizes.size, 1);
+});
+
 test("P-18: a request's proof checks only with the line's secret and for the request as it was made", () => {
   const secret = newSecret();
-  const line = parseToken(tokenOf(secret, "0".repeat(16)))!;
+  const line = parseToken(tokenOf(secret, "0".repeat(32)))!;
   const r = requestOf(line, ask, publicKeysOf(newAgentKeys()));
   assert.deepEqual(Object.keys(r), ["invite", "machine", "device", "agent", "program", "keys"]);
   assert.equal(r.invite, inviteId(secret));
@@ -93,7 +134,7 @@ function approvalFor(signer: AgentKeys, r: JoinRequest, change: { statement?: Re
 
 test("P-17: a joining computer takes an approval only from the keys that its line's fingerprint names, signed, and for its own request", () => {
   const maker = newAgentKeys();
-  const r = requestOf(parseToken(tokenOf(newSecret(), "0".repeat(16)))!, ask, publicKeysOf(newAgentKeys()));
+  const r = requestOf(parseToken(tokenOf(newSecret(), "0".repeat(32)))!, ask, publicKeysOf(newAgentKeys()));
   const expected = { fingerprint: fingerprint(publicKeysOf(maker)), join: "join_01", request: r };
   const claude = { address: "ana@acme.test/studio/claude", sign: maker.sign.public, box: maker.box.public };
   const codex = { address: "ana@acme.test/studio/codex", ...publicKeysOf(newAgentKeys()) };
@@ -111,14 +152,23 @@ test("P-17: a joining computer takes an approval only from the keys that its lin
   assert.equal(why({ ...good, approval: { ...good.approval, signature: "short" } }), "form");
   assert.equal(why(approvalFor(relaysOwn, r)), "fingerprint", "keys of its own, which sign");
   assert.equal(why({ ...good, approval: { ...good.approval, signer: { ...good.approval.signer, box: relaysOwn.box.public } } }), "fingerprint", "the maker's sign key with a box key of its own");
+  assert.equal(why({ ...good, approval: { ...good.approval, signer: { ...good.approval.signer, sign: relaysOwn.sign.public } } }), "fingerprint");
   assert.equal(why({ ...good, approval: { ...good.approval, statement: good.approval.statement.replace("studio/codex", "studio/grok") } }), "signature");
-  assert.equal(why({ ...good, approval: { ...good.approval, signature: approvalFor(maker, requestOf(parseToken(tokenOf(newSecret(), "0".repeat(16)))!, ask, publicKeysOf(newAgentKeys()))).approval.signature } }), "signature", "the maker's signature of another statement");
+  assert.equal(why({ ...good, approval: { ...good.approval, signature: approvalFor(maker, requestOf(parseToken(tokenOf(newSecret(), "0".repeat(32)))!, ask, publicKeysOf(newAgentKeys()))).approval.signature } }), "signature", "the maker's signature of another statement");
   assert.equal(why({ ...good, approval: { ...good.approval, statement: "not json" } }), "signature");
   // What the maker's keys signed, but for something else.
   for (const statement of [{ join: "join_02" }, { invite: inviteId(newSecret()) }, { keys: publicKeysOf(relaysOwn) }, { device: "studio" }, { agent: "claude" }, { email: "not an email" }, { kind: "message" }, { v: 2 }, { agents: "all" }]) {
     assert.equal(why(approvalFor(maker, r, { statement })), "statement", JSON.stringify(statement));
   }
   assert.equal(why(approvalFor(maker, r, { agents: [claude, { ...codex, address: "eve@acme.test/x/y" }] })), "statement", "an agent of someone else");
+
+  for (const agents of [
+    [], [codex], [claude, claude], [{ ...claude, box: codex.box }], [{ ...claude, sign: codex.sign }],
+    [claude, { ...codex, address: claude.address }], [claude, { ...codex, sign: claude.sign }], [claude, { ...codex, box: claude.box }],
+    [claude, { ...codex, address: "ana@acme.test/grok-vm/grok" }], [claude, { ...codex, sign: r.keys.sign }], [claude, { ...codex, box: r.keys.box }],
+  ]) {
+    assert.equal(why(approvalFor(maker, r, { agents })), "statement", "one unambiguous entry for both inviter keys");
+  }
 
   // P-20: what no signature covers is not taken. The address, the identity, the device and the
   // agent are the statement's, and the signer's address is not looked at.

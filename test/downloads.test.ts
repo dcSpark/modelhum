@@ -113,6 +113,31 @@ test("downloads: a relay that has the release files points the installer it serv
   }
 });
 
+test("downloads: a relay with a web site names the site for the installers and the downloads, and itself for the client", async () => {
+  const relay = localRelay({ sql: sqliteSql(":memory:"), installScript: INSTALLER, windowsInstallScript: WINDOWS_INSTALLER, clerk, downloads: true, publicUrl: "https://relay.example.com", siteUrl: "https://example.com/" });
+  const get = (path: string) => relay.handle(new Request(`https://relay.test${path}`));
+  const config = (await (await get("/v1/config")).json()) as { downloads: string; install: { command: string; windows: string; prompts: { prompt: string }[] } };
+  assert.deepEqual([config.downloads, config.install.command, config.install.windows], ["https://example.com/download", "curl -fsSL https://example.com/install.sh | sh", "irm https://example.com/install.ps1 | iex"]);
+  assert.ok(config.install.prompts.every((p) => p.prompt.includes("https://example.com/install.sh")));
+
+  const script = await (await get("/install.sh")).text();
+  assert.ok(script.includes('\nDOWNLOADS="${MODELHUM_DOWNLOADS:-https://example.com/download}"\n'));
+  assert.ok(script.includes('\nRELAY="${MODELHUM_RELAY:-https://relay.example.com}"\n'));
+  assert.ok(script.includes('\nSIGN_IN_RELAY="${MODELHUM_SIGN_IN_RELAY:-https://relay.example.com}"\n'));
+  const windows = await (await get("/install.ps1")).text();
+  assert.ok(windows.includes('else { "https://example.com/download" }'));
+  assert.ok(windows.includes('$Relay = if ($env:MODELHUM_RELAY) { $env:MODELHUM_RELAY } else { "https://relay.example.com" }'));
+
+  const text = await (await get("/")).text();
+  assert.ok(text.includes("curl -fsSL https://example.com/install.sh | sh"));
+  assert.ok(text.includes("setup --relay https://relay.example.com"));
+
+  for (const siteUrl of ["https://example.com/$(touch /tmp/x)", 'https://example.com/";id;"']) {
+    const unsafe = localRelay({ sql: sqliteSql(":memory:"), installScript: INSTALLER, downloads: true, publicUrl: "https://relay.example.com", siteUrl });
+    assert.equal(await (await unsafe.handle(new Request("https://relay.test/install.sh"))).text(), INSTALLER, siteUrl);
+  }
+});
+
 test("downloads: the installer for Windows gets the same addresses, and the relay says how to run it", async () => {
   assert.equal(WINDOWS_INSTALLER.split(WINDOWS_INSTALLER_DOWNLOADS_LINE).length, 2, "the installer for Windows has the line that a relay rewrites, once");
   assert.equal(WINDOWS_INSTALLER.split(WINDOWS_INSTALLER_RELAY_LINE).length, 2, "and the line for the relay's own address, once");

@@ -1,16 +1,23 @@
 import { platform } from "node:os";
 import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, hintOwnAgent, home, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, PROGRAMS, programsHere, ready, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
+import { wakeLimit, type WakeLimit } from "./wake-limit.ts";
 import { analyticsState } from "./telemetry.ts";
-import { connectLine, fullTrust, heldBy, loadEnds, sessionHere } from "./channels.ts";
+import { connectLine, fullTrust, heldBy, loadEnds, sessionHere, withInstallHint } from "./channels.ts";
+import { listChannelsAndRooms, tryFetchVerifiedRoom, type ChannelsResponse } from "./room-client.ts";
+import { roomFullTrust, type RoomMode } from "./rooms.ts";
+import { fingerprint } from "./join.ts";
 import { keyCode, publicKeysOf } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
 import { hooksState, watcherState } from "./notices.ts";
-import { pluginReview } from "./plugin.ts";
+import { pluginReview } from "../../plugins/chatgpt/desktop/install.ts";
+import { automaticUpdates } from "./update.ts";
+import { remoteSessions, runningSessions } from "./start-session.ts";
 import { finishApproved, type Waiting } from "./link.ts";
 import { appAtLogin, openApp } from "./startup.ts";
+import { COMMAND, FLAVOR } from "./flavor.ts";
 
 /** Whether the Modelhum app opens at login. A system without a way to say so has no such thing. */
-function opensAtLogin(): boolean {
+export function opensAtLogin(): boolean {
   try {
     return appAtLogin(appProgram() ?? "").installed();
   } catch {
@@ -60,6 +67,12 @@ interface Status {
    * sends: on, and this build of Modelhum has an address for Sentry, so it sends them.
    */
   analytics: { on: boolean; sends: boolean };
+  wakeLimit: WakeLimit;
+  /** The person turned automatic updates on for this computer. */
+  autoUpdate: boolean;
+  /** on: the person's other devices can start AI sessions on this computer. modes: they can ask for a wider mode. */
+  remoteSessions: { on: boolean; modes: boolean; running: number };
+  rooms?: { id: string; mode: RoomMode; membersCount: number; fullTrust: boolean; closesAt: number | null }[];
 }
 
 async function gather(): Promise<Status> {
@@ -89,6 +102,9 @@ async function gather(): Promise<Status> {
     watcher: { running: watcher.running, service: watcher.service },
     menu: { available: appProgram() !== null, atLogin: opensAtLogin() },
     analytics: { on: analytics !== "off", sends: analytics === "sends" },
+    wakeLimit: wakeLimit(),
+    autoUpdate: automaticUpdates(),
+    remoteSessions: { ...remoteSessions(), running: runningSessions().length },
   };
   if (!before) return status;
   const ids = new Map<string, string[]>(Object.entries(watcher.unread));
@@ -126,7 +142,7 @@ async function gather(): Promise<Status> {
     for (const remote of me.agents) {
       const here = status.agents.find((agent) => agent.device === remote.device && agent.name === remote.agent);
       if (here) Object.assign(here, { default: remote.default, deviceDefault: remote.deviceDefault });
-      else status.agents.push({ name: remote.agent, device: remote.device, address: remote.address, here: false, program: null, unread: null, default: remote.default, deviceDefault: remote.deviceDefault });
+      else status.agents.push({ name: remote.agent, device: remote.device, address: remote.address, here: false, program: remote.program ?? null, unread: null, default: remote.default, deviceDefault: remote.deviceDefault });
     }
     status.contacts = contacts.contacts.map((c) => ({
       email: c.email,
@@ -135,6 +151,37 @@ async function gather(): Promise<Status> {
     }));
     status.incoming = contacts.incoming.map((c) => ({ email: c.email, name: c.name }));
     status.outgoing = contacts.outgoing.map((c) => ({ email: c.email }));
+    if (acting !== null) {
+      const held = heldBy(loadEnds(), config, sessionHere());
+      if (held.length > 0) {
+        const chRes = await listChannelsAndRooms(config).catch(() => ({ channels: [], rooms: [] }) as ChannelsResponse);
+        const roomRefs = new Map((chRes.rooms ?? []).map((r) => [r.thread, r]));
+        const roomsOut: NonNullable<Status["rooms"]> = [];
+        for (const end of held) {
+          const ref = roomRefs.get(end.channel);
+          if (end.room === undefined && !ref) continue;
+          const verified = await tryFetchVerifiedRoom(config, end.channel).catch(() => null);
+          if (verified) {
+            roomsOut.push({
+              id: end.channel,
+              mode: verified.current.policy.mode,
+              membersCount: verified.current.members.length,
+              fullTrust: roomFullTrust(end.trust, verified.current, config.email),
+              closesAt: verified.current.closesAt ?? ref?.closesAt ?? null,
+            });
+          } else {
+            roomsOut.push({
+              id: end.channel,
+              mode: (ref?.mode ?? end.room?.mode ?? "mention") as RoomMode,
+              membersCount: ref?.membersCount ?? end.room?.membersCount ?? 1,
+              fullTrust: false,
+              closesAt: ref?.closesAt ?? null,
+            });
+          }
+        }
+        if (roomsOut.length > 0) status.rooms = roomsOut;
+      }
+    }
   } catch (e) {
     if (e instanceof Exit && e.code === EXIT.network) status.reachable = false;
     status.problem = e instanceof RelayError ? `the relay refused this (${e.code})${e.detail ? `: ${e.detail}` : ""}` : e instanceof Error ? e.message : String(e);
@@ -144,13 +191,15 @@ async function gather(): Promise<Status> {
 
 export async function status(args: Args): Promise<void> {
   only(args, ["json", "key"]);
-  if (args.positional.length > 0) throw new Exit(EXIT.usage, "usage: modelhum status [--key] [--json]");
+  if (args.positional.length > 0) throw new Exit(EXIT.usage, `usage: ${COMMAND} status [--key] [--json]`);
   // Rule P-10: the code of this agent's keys, which a contact's machine compares with its own.
   if (flag(args, "key") === "true") {
     const config = await ready();
     const address = fullAddress(config);
-    out(`The key code of ${address} is ${keyCode(publicKeysOf(config.keys))}.\n`);
-    out(`To see the code that a contact's machine has for this agent, run this there:\n  modelhum contacts verify ${address}`);
+    const keys = publicKeysOf(config.keys);
+    if (flag(args, "json") === "true") return out(JSON.stringify({ address, keyCode: keyCode(keys), fingerprint: fingerprint(keys), ...keys }));
+    out(`The key code of ${address} is ${keyCode(keys)}.\n`);
+    out(`To see the code that a contact's machine has for this agent, run this there:\n  ${COMMAND} contacts verify ${address}`);
     out("If the two codes are the same, the relay gave out the right keys.");
     return;
   }
@@ -163,7 +212,7 @@ export async function status(args: Args): Promise<void> {
     if (s.asking) {
       out(`This machine waits for the person to approve it.\n`);
       out(`Open this page on any device:\n  ${s.asking.page}\nSign in, and enter this code:\n  ${s.asking.code}\n`);
-      out("When the person approves it, modelhum status or modelhum setup finishes the setup.");
+      out(`When the person approves it, ${COMMAND} status or ${COMMAND} setup finishes the setup.`);
     }
     else out(NOT_SET_UP);
   } else {
@@ -187,20 +236,35 @@ export async function status(args: Args): Promise<void> {
     const config = machine && s.you && machine.agents[s.you] ? identity(machine, s.you) : null;
     if (config) {
       const held = heldBy(loadEnds(), config, sessionHere());
-      const closing = held.length === 0 ? [] : (await api<{ channels: { thread: string; closesAt: number | null }[] }>(config.relay, "GET", "/v1/channels", { token: config.token }).catch(() => ({ channels: [] }))).channels;
+      const chRes: ChannelsResponse = held.length === 0 ? { channels: [], rooms: [] } : await listChannelsAndRooms(config).catch(() => ({ channels: [], rooms: [] }));
+      const closing = chRes.channels;
+      const roomRefs = new Map((chRes.rooms ?? []).map((r) => [r.thread, r]));
       for (const end of held) {
+        const ref = roomRefs.get(end.channel);
+        if (end.room !== undefined || ref) {
+          const verified = await tryFetchVerifiedRoom(config, end.channel).catch(() => null);
+          const ft = verified ? roomFullTrust(end.trust, verified.current, config.email) : false;
+          const membersCount = verified ? verified.current.members.length : (ref?.membersCount ?? end.room?.membersCount ?? 1);
+          const mode = verified ? verified.current.policy.mode : (ref?.mode ?? end.room?.mode ?? "mention");
+          const closesAt = verified?.current.closesAt ?? ref?.closesAt ?? null;
+          const when = closesAt === null ? "" : closesAt <= Date.now() ? `\nIt was closed at ${new Date(closesAt).toISOString()}.` : `\nIt closes at ${new Date(closesAt).toISOString()}.`;
+          const holds = `${end.session === null ? "Every session of this agent holds" : "This session holds"} the channel ${end.channel}${ft ? " (full trust)" : ""}`;
+          out(`${holds} (${membersCount} ${membersCount === 1 ? "member" : "members"}, mode: ${mode}).${when}`);
+          continue;
+        }
         const holds = `${end.session === null ? "Every session of this agent holds" : "This session holds"} the channel ${end.channel}${fullTrust(end, config) ? " (full trust)" : ""}`;
         const peer = end.peer === fullAddress(config) ? "another session of this agent" : end.peer;
         const closesAt = closing.find((c) => c.thread === end.channel)?.closesAt ?? null;
         const when = closesAt === null ? "" : closesAt <= Date.now() ? `\nIt was closed at ${new Date(closesAt).toISOString()}.` : `\nIt closes at ${new Date(closesAt).toISOString()}.`;
-        out(peer ? `${holds}, with ${peer}.${when}` : `${holds}, which no other session has connected to yet.${when}\nTo connect one, the person pastes this line into it:\n  ${connectLine(fullAddress(config), end.channel, { fullTrust: fullTrust(end, config) })}`);
+        out(peer ? `${holds}, with ${peer}.${when}` : `${holds}, which no other session has connected to yet.${when}\nTo connect one, the person pastes this line into it:\n  ${withInstallHint(config.relay, connectLine(fullAddress(config), end.channel, { fullTrust: fullTrust(end, config) }))}`);
       }
     }
   }
   out(`\nNotices in sessions: ${s.hooks.filter((h) => h.present).map((h) => `${h.name} ${h.on ? `on${h.plugin ? ` (plugin ${h.plugin})` : ""}` : "off"}`).join(", ") || "neither Claude Code nor Codex is on this machine"}.`);
   out(`Watcher: ${s.watcher.running ? "running" : "not running"}${s.watcher.service ? ", starts at login" : ""}.`);
   out(`Analytics: ${!s.analytics.on ? "off" : s.analytics.sends ? "on" : "on, but this build of Modelhum sends nothing"}.`);
-  if (s.setUp && reached) out("\nTo change which agent an address reaches, run:\n  modelhum default <address> <agent>");
+  out(`Sessions that your other devices start here: ${!s.remoteSessions.on ? "off" : `on${s.remoteSessions.modes ? ", also in wider modes" : ""}`}${s.remoteSessions.running > 0 ? `, ${s.remoteSessions.running} running` : ""}.`);
+  if (s.setUp && reached) out(`\nTo change which agent an address reaches, run:\n  ${COMMAND} default <address> <agent>`);
   if (stored) hintOwnAgent(stored, s.you && s.agents.some((a) => a.here && a.name === s.you) ? s.you : null);
 }
 
@@ -211,22 +275,22 @@ export async function menu(args: Args): Promise<void> {
   only(args, []);
   const [action, ...extra] = args.positional;
   if (extra.length > 0 || (action !== undefined && !["install", "uninstall"].includes(action))) {
-    throw new Exit(EXIT.usage, "usage: modelhum app, or modelhum app install|uninstall");
+    throw new Exit(EXIT.usage, `usage: ${COMMAND} app, or ${COMMAND} app install|uninstall`);
   }
   const program = appProgram();
   if (action === "uninstall") {
     const existed = appAtLogin(program ?? "").uninstall();
     // launchd closes the app with its agent. Elsewhere the app runs on until the person quits it.
-    const closed = platform() === "darwin" ? "The Modelhum app is closed and no longer opens at login." : "The Modelhum app no longer opens at login.";
-    return out(existed ? closed : "The Modelhum app was not set to open at login.");
+    const closed = platform() === "darwin" ? `The ${FLAVOR.app} app is closed and no longer opens at login.` : `The ${FLAVOR.app} app no longer opens at login.`;
+    return out(existed ? closed : `The ${FLAVOR.app} app was not set to open at login.`);
   }
-  if (!program) throw new Exit(EXIT.refused, "the Modelhum app is not installed on this machine.\nTo get it, run the Modelhum install command again.");
+  if (!program) throw new Exit(EXIT.refused, `the ${FLAVOR.app} app is not installed on this machine.\nTo get it, run the ${FLAVOR.app} install command again.`);
   if (action === "install") {
     const atLogin = appAtLogin(program);
-    const note = await atLogin.install("The Modelhum app");
+    const note = await atLogin.install(`The ${FLAVOR.app} app`);
     if (note) return out(note);
-    return out(`The Modelhum app is in ${tray()}, and opens at login (${atLogin.where}).\n\nTo remove it, run:\n  modelhum app uninstall`);
+    return out(`The ${FLAVOR.app} app is in ${tray()}, and opens at login (${atLogin.where}).\n\nTo remove it, run:\n  ${COMMAND} app uninstall`);
   }
   openApp(program);
-  out("The Modelhum app is open.\n\nTo open it at every login, run:\n  modelhum app install");
+  out(`The ${FLAVOR.app} app is open.\n\nTo open it at every login, run:\n  ${COMMAND} app install`);
 }

@@ -1,8 +1,9 @@
+import { grokRoutines } from "./grok.ts";
 import {
-  agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, fullAddress, fullAddressIn, HttpError, internalError, json, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
-  reached, readJson, replyOf, olderRelayLeft, SOCKET_PATH, SOCKET_REFUSED, unknownToken, type AccountFacts, type AccountId, type Address, type Contact, type Delivery,
+  agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, fullAddress, fullAddressIn, HOW_TO_UPDATE, HttpError, internalError, json, keyHash, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
+  reached, readJson, replyOf, olderRelayLeft, sendIn, SOCKET_PATH, SOCKET_REFUSED, unknownToken, type AccountFacts, type AccountId, type Address, type ChannelPeerInfo, type ChannelPeersResult, type Contact, type Delivery,
   type Envelope, type FormerAgent, type Copy, type Mailbox, type Mailboxes, type OutboxEntry, type Outgoing, type OwnAgent, type PublicAgent, type PublicKeys,
-  type Receipt, type Refusal, type Reply, type Sealed, type Sql, type WakeNoLaterThan, type Watcher, type Watchers,
+  type Receipt, type Refusal, type Reply, type RelayOptions, type RoomRef, type Sealed, type Sql, type WakeNoLaterThan, type Watcher, type Watchers,
 } from "./core.ts";
 
 const MESSAGES_TABLE = `CREATE TABLE IF NOT EXISTS messages (
@@ -19,6 +20,13 @@ const ROUTES_TABLE = `CREATE TABLE IF NOT EXISTS channel_routes (
      by_join INTEGER NOT NULL DEFAULT 1,
      PRIMARY KEY (owner, thread))`;
 
+const ROOM_REFS_TABLE = `CREATE TABLE IF NOT EXISTS room_refs (
+     owner TEXT NOT NULL, thread TEXT NOT NULL, last_seq INTEGER NOT NULL, closes_at INTEGER, updated_at INTEGER NOT NULL,
+     members_count INTEGER NOT NULL, mode TEXT NOT NULL, promoted INTEGER NOT NULL DEFAULT 0,
+     agents_json TEXT NOT NULL, reads_json TEXT NOT NULL DEFAULT '{}',
+     pending_joins INTEGER NOT NULL DEFAULT 0, latest_join TEXT, admins_json TEXT,
+     PRIMARY KEY (owner, thread))`;
+
 const MAILBOX_SCHEMA = [
   `CREATE INDEX IF NOT EXISTS messages_inbox ON messages (owner, to_account, read_at, created_at)`,
   `CREATE INDEX IF NOT EXISTS messages_sent ON messages (owner, from_account, created_at)`,
@@ -27,8 +35,24 @@ const MAILBOX_SCHEMA = [
   // chose messages_inbox for that update, which reads each unread message of the account. The test of rule S-11 measures it.
   `CREATE INDEX IF NOT EXISTS messages_unassigned ON messages (owner, to_account, to_agent, read_at) WHERE to_agent IS NULL AND read_at IS NULL`,
   `CREATE TABLE IF NOT EXISTS copies (owner TEXT PRIMARY KEY, version INTEGER NOT NULL, copy TEXT NOT NULL)`,
+  ROOM_REFS_TABLE,
   ...OUTBOX_SCHEMA,
 ];
+
+interface RoomRefRow {
+  thread: string;
+  last_seq: number;
+  closes_at: number | null;
+  updated_at: number;
+  members_count: number;
+  mode: string;
+  promoted: number;
+  agents_json: string;
+  reads_json: string;
+  pending_joins: number;
+  latest_join: string | null;
+  admins_json: string | null;
+}
 
 interface MessageRow {
   owner: string;
@@ -118,13 +142,15 @@ function knowing(copy: Copy): Known {
 
 const KNOWN_COPIES = 1000;
 
+const FORGET_ROWS = 500;
+
 interface Self {
   known: Known;
   account: AccountFacts;
   agent: OwnAgent;
 }
 
-interface MailboxOptions {
+interface MailboxOptions extends Pick<RelayOptions, "grokStorageKey" | "grokFetch" | "waitUntil"> {
   sql: Sql;
   now: () => number;
   maxWaitMs: number;
@@ -136,6 +162,7 @@ interface MailboxOptions {
 export interface MailboxStore {
   mailboxes: Mailboxes;
   waiting(): number;
+  /** The accounts whose mailbox holds a copy, or calls to carry, as the mailbox of a deleted account can. */
   owners(): AccountId[];
   cleanupDue(owner: AccountId): number | null;
 }
@@ -247,7 +274,8 @@ export function giveSendersRecords(sql: Sql): void {
   }
 }
 
-export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLaterThan = () => {} }: MailboxOptions): MailboxStore {
+export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLaterThan = () => {}, ...options }: MailboxOptions): MailboxStore {
+  const grok = grokRoutines(sql, options);
   for (const statement of [MESSAGES_TABLE, ROUTES_TABLE, ...MAILBOX_SCHEMA]) sql.run(statement);
   if (!olderRelayLeft(sql, "SELECT by_join FROM channel_routes LIMIT 1")) sql.run("ALTER TABLE channel_routes ADD COLUMN by_join INTEGER NOT NULL DEFAULT 1");
 
@@ -278,7 +306,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
         watcher.close(SOCKET_REFUSED, "unauthorized");
         continue;
       }
-      const state = JSON.stringify({ revision: revisionOf(owner, agent.id), requests: known.copy.incoming.length });
+      const state = JSON.stringify({ revision: revisionOf(owner, agent, known.copy.account.email), requests: known.copy.incoming.length });
       if (state === watcher.sent) continue;
       watcher.sent = state;
       watcher.send(state);
@@ -440,6 +468,16 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
    * its own routes and records. It stores nothing.
    */
   function place(owner: AccountId, envelope: Envelope, channel: Outgoing["channel"], { from, to }: Pick<Delivery, "from" | "to">): void {
+    const room = sql.all<{ promoted: number }>(
+      "SELECT promoted FROM room_refs WHERE owner = ? AND thread = ? LIMIT 1",
+      owner, envelope.thread,
+    )[0];
+    if (room?.promoted) {
+      throw new HttpError(409, "channel_promoted", `this channel is now a multi-agent room; sync it with GET /v1/rooms/${envelope.thread}`);
+    }
+    if (room && channel === "join") {
+      throw new HttpError(409, "room_invitation_required", "This channel needs an invitation.\nPaste the complete invitation, including --join and the code after it.");
+    }
     const route = routeOf(owner, envelope.thread);
     if (envelope.re === null && channel !== "resume") {
       if (route || threadUsed(owner, envelope.thread)) throw threadTaken();
@@ -481,6 +519,14 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
       owner, envelope.id, envelope.thread, d.from.account, d.to.account, envelope.re, d.bytes, d.at, d.from.agent, d.to.agent, JSON.stringify(d.sealed), JSON.stringify(envelope),
     );
     wakeNoLaterThan(owner, d.at + LIMITS.keepDays * DAY);
+    if (options.grokStorageKey && d.to.account === owner && d.from.agent !== d.to.agent) {
+      afterTransaction(() => {
+        const recipient = knownOf(owner)?.copy.agents.find((a) => a.id === d.to.agent);
+        if (recipient && sql.all("SELECT 1 FROM messages WHERE owner = ? AND id = ?", owner, envelope.id).length) {
+          grok.wake(owner, [recipient]);
+        }
+      });
+    }
   }
 
   function withdraw(owner: AccountId, d: Delivery): void {
@@ -535,10 +581,8 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
   function lateRefusal(me: Self, to: AccountFacts, agent: PublicAgent, envelope: Envelope): HttpError | null {
     const toKeys = keysOf(agent);
     if (!toKeys) return noKeys(to, agent);
-    if (!keysOf(me.agent)) return new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet, which modelhum does once it is up to date. Run: modelhum update");
-    if (envelope.toBox !== toKeys.box) return keysChanged(envelope.to);
-    const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE owner = ? AND from_account = ? AND created_at > ?", me.account.id, me.account.id, now() - DAY)[0]?.n ?? 0;
-    return recent >= LIMITS.messagesPerDay ? new HttpError(429, "rate_limited", "too many messages today") : null;
+    if (!keysOf(me.agent)) return new HttpError(409, "keys_not_set", `this agent has given the relay no keys yet, which modelhum does once it is up to date. ${HOW_TO_UPDATE}`);
+    return envelope.toBox !== keyHash(toKeys.box) ? keysChanged(envelope.to) : null;
   }
 
   /**
@@ -574,7 +618,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     const admitted = admit(owner, d);
     if (admitted.stored) return;
     const { me, agent } = admitted;
-    if (agent.id !== d.to.agent || d.envelope.toBox !== keysToWriteTo(me, agent).box) throw keysChanged(d.envelope.to);
+    if (agent.id !== d.to.agent || d.envelope.toBox !== keyHash(keysToWriteTo(me, agent).box)) throw keysChanged(d.envelope.to);
     store(owner, d);
   }
 
@@ -625,12 +669,51 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
 
   const MINE = "owner = ? AND to_account = ? AND (to_agent = ? OR to_agent IS NULL)";
 
-  function revisionOf(owner: AccountId, agent: string): string {
+  function roomRefsFor(owner: AccountId, agentId: string, agentAddress: string): { ref: RoomRef; pendingJoins: number; latestJoin: string | null }[] {
+    const myAddr = agentAddress.toLowerCase();
+    const rows = sql.all<RoomRefRow>(
+      "SELECT thread, last_seq, closes_at, updated_at, members_count, mode, promoted, agents_json, reads_json, pending_joins, latest_join, admins_json FROM room_refs WHERE owner = ? ORDER BY thread",
+      owner,
+    );
+    const out: { ref: RoomRef; pendingJoins: number; latestJoin: string | null }[] = [];
+    for (const row of rows) {
+      const agents = JSON.parse(row.agents_json) as string[];
+      if (!agents.includes(myAddr)) continue;
+      const reads = JSON.parse(row.reads_json) as Record<string, number>;
+      const readSeq = reads[agentId] ?? 0;
+      const unread = Math.max(0, row.last_seq - readSeq);
+      const admins = row.admins_json !== null ? (JSON.parse(row.admins_json) as string[]) : agents;
+      const isAdmin = admins.includes(myAddr);
+      const pendingJoins = isAdmin ? row.pending_joins : 0;
+      const latestJoin = isAdmin ? row.latest_join : null;
+      const ref: RoomRef = {
+        thread: row.thread,
+        lastSeq: row.last_seq,
+        unread,
+        closesAt: row.closes_at,
+        updatedAt: row.updated_at,
+        membersCount: row.members_count,
+        mode: row.mode,
+        ...(row.promoted === 1 ? { promoted: true } : {}),
+        ...(pendingJoins > 0 ? { pendingJoins } : {}),
+      };
+      out.push({ ref, pendingJoins, latestJoin });
+    }
+    return out;
+  }
+
+  function revisionOf(owner: AccountId, agent: OwnAgent, email: string): string {
     // SQLite returns the id of the row with MAX(rowid): the newest arrival, even when several share one timestamp.
     const state = sql.all<{ n: number; id: string | null }>(
-      `SELECT COUNT(*) AS n, MAX(rowid), id FROM messages WHERE ${MINE} AND created_at > ? AND read_at IS NULL`, owner, owner, agent, oldestKept(),
+      `SELECT COUNT(*) AS n, MAX(rowid), id FROM messages WHERE ${MINE} AND created_at > ? AND read_at IS NULL`, owner, owner, agent.id, oldestKept(),
     )[0]!;
-    return `${state.n}:${state.id ?? ""}`;
+    const base = `${state.n}:${state.id ?? ""}`;
+    const rooms = roomRefsFor(owner, agent.id, fullAddress(email, agent));
+    if (rooms.length === 0) return base;
+    const suffix = rooms
+      .map(({ ref, pendingJoins, latestJoin }) => `${ref.thread}=${ref.lastSeq}/${ref.unread}/${ref.closesAt ?? ""}/${pendingJoins}/${latestJoin ?? ""}`)
+      .join(",");
+    return `${base}|${suffix}`;
   }
 
   async function inbox(owner: AccountId, tokenHash: string, url: URL, signal: AbortSignal): Promise<Response> {
@@ -647,7 +730,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
         `SELECT * FROM messages WHERE ${MINE} AND created_at > ? ${all ? "" : "AND read_at IS NULL"} ${cursor ? "AND (created_at, id) < (?, ?)" : ""} ORDER BY created_at DESC, id DESC LIMIT ${LIMITS.listed + (paged ? 1 : 0)}`,
         owner, owner, me.agent.id, oldestKept(), ...(cursor ? [Number(cursor[1]), cursor[2]!] : []),
       );
-    const revision = () => (!paged || all || cursor ? undefined : revisionOf(owner, me.agent.id));
+    const revision = () => (!paged || all || cursor ? undefined : revisionOf(owner, me.agent, me.account.email));
     let rows = list();
     let requests = me.known.copy.incoming.length;
     let current = revision();
@@ -725,11 +808,11 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
   /** The channels that this agent is one end of, with when each closes (rule A-21). */
   function listChannels(me: Self): Response {
     const rows = sql.all<{ thread: string; closes_at: number | null }>("SELECT thread, closes_at FROM channel_routes WHERE owner = ? AND (first_agent = ? OR second_agent = ?)", me.account.id, me.agent.id, me.agent.id);
-    return json(200, { channels: rows.map((row) => ({ thread: row.thread, closesAt: row.closes_at })) });
+    const rooms = roomRefsFor(me.account.id, me.agent.id, fullAddress(me.account.email, me.agent)).map((entry) => entry.ref);
+    return json(200, { channels: rows.map((row) => ({ thread: row.thread, closesAt: row.closes_at })), rooms });
   }
 
-  async function closeChannel(me: Self, request: Request): Promise<Response> {
-    const owner = me.account.id;
+  async function closeChannel(owner: AccountId, tokenHash: string, request: Request): Promise<Response> {
     const body = await readJson(request);
     const thread = body.thread;
     if (typeof thread !== "string" || !/^thr_[0-9A-HJKMNP-TV-Z]{26}$/.test(thread)) throw new HttpError(400, "bad_thread", "thread is a channel's id, thr_ and 26 letters and digits");
@@ -737,6 +820,8 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     if (typeof at !== "number" || !Number.isSafeInteger(at) || at < now() - 60_000 || at > now() + 365 * DAY) throw new HttpError(400, "bad_time", "at is a time in milliseconds, from now to a year from now");
     const closesAt = Math.max(at, now());
     const told = sql.tx(() => {
+      // The account can be deleted while the body is read.
+      const me = authenticate(owner, tokenHash);
       const route = routeOf(owner, thread);
       // A channel that modelhum create-channel-here opened has no route until its first message. Its
       // closed route keeps the id, so that its line joins it no more (rule A-21).
@@ -756,6 +841,24 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     return json(200, { thread, closesAt });
   }
 
+  async function signal(owner: AccountId, tokenHash: string, request: Request): Promise<Response> {
+    const { envelope, sealed, channel } = sendIn(await readJson(request, LIMITS.signalBytes));
+    const me = authenticate(owner, tokenHash);
+    if (channel !== null) throw new HttpError(400, "bad_channel");
+    if (envelope.from !== fullAddress(me.account.email, me.agent)) throw new HttpError(409, "address_changed");
+    const to = fullAddressIn(envelope.to);
+    if (to.email !== me.account.email) throw new HttpError(403, "not_yours");
+    const target = reached(me.account, me.known.copy.agents, to);
+    if (target.device === me.agent.device || target.old) throw new HttpError(403, "not_another_device");
+    const refused = lateRefusal(me, me.account, target, envelope);
+    if (refused) throw refused;
+    const frame = JSON.stringify({ signal: { envelope, sealed } });
+    for (const watcher of watchers.of(owner)) {
+      if (watcher.tokenHash === target.token_hash) watcher.send(frame);
+    }
+    return json(200, {});
+  }
+
   async function answer(owner: AccountId, request: Request, tokenHash: string): Promise<Response> {
     const url = new URL(request.url);
     const path = pathOf(url);
@@ -764,13 +867,17 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     if (method === "GET" && path === "/v1/inbox") return inbox(owner, tokenHash, url, request.signal);
     const me = authenticate(owner, tokenHash);
     const { copy } = me.known;
-    if (method === "GET" && path === "/v1/me") return json(200, meView(copy, me.agent));
+    if (path === "/v1/grok-webhook" && (method === "GET" || method === "POST")) {
+      return grok.configure(owner, request, () => authenticate(owner, tokenHash).agent);
+    }
+    if (method === "POST" && path === "/v1/inbox/signal") return signal(owner, tokenHash, request);
+    if (method === "GET" && path === "/v1/me") return json(200, meView(copy, me.agent, grok.registered(owner)));
     if (method === "GET" && path === "/v1/agents") return json(200, agentsView(copy, me.agent));
     if (method === "GET" && path === "/v1/contacts") return json(200, contactsView(copy));
     if (method === "GET" && path === "/v1/keys") return keysFor(me, url);
     if (method === "GET" && path === "/v1/sent") return sent(me, url);
     if (method === "GET" && path === "/v1/channels") return listChannels(me);
-    if (method === "POST" && path === "/v1/channels/close") return closeChannel(me, request);
+    if (method === "POST" && path === "/v1/channels/close") return closeChannel(owner, tokenHash, request);
     if (method === "GET" && message && !message[2]) {
       const row = messageFor(me, message[1]!);
       return json(200, { ...describe(row, me), ...contentOf(row, me) });
@@ -793,6 +900,12 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
         const removed = new Set(before?.former.map((agent) => agent.id));
         const told = sql.tx(() => {
           sql.run("INSERT INTO copies (owner, version, copy) VALUES (?, ?, ?) ON CONFLICT (owner) DO UPDATE SET version = excluded.version, copy = excluded.copy", owner, copy.version, JSON.stringify(copy));
+          for (const old of before?.agents ?? []) {
+            const current = copy.agents.find((agent) => agent.id === old.id);
+            if (!current || current.old || old.sign_key !== current.sign_key || old.box_key !== current.box_key || old.token_hash !== current.token_hash) {
+              grok.remove(owner, old.id);
+            }
+          }
           const routes = copy.former.flatMap((agent) => dropRoutesOf(owner, agent.id));
           return [...routes, ...copy.former.filter((agent) => !removed.has(agent.id)).flatMap((agent) => reachesNobody(owner, agent.id))];
         });
@@ -847,6 +960,151 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
       async knows(tokenHash) {
         return knownOf(owner)?.byToken.has(tokenHash) ?? false;
       },
+      async callerOf(tokenHash) {
+        const known = knownOf(owner);
+        const agent = known?.byToken.get(tokenHash);
+        if (!known || !agent) return null;
+        return {
+          account: known.copy.account.id,
+          email: known.copy.account.email,
+          agent: agent.id,
+          address: fullAddress(known.copy.account.email, agent),
+          sign: agent.sign_key,
+        };
+      },
+      async channelPeers(thread, callerAgent): Promise<ChannelPeersResult> {
+        const known = knownOf(owner);
+        const resolveAgents = (ids: string[], allowedAccounts: Set<string>): ChannelPeerInfo[] => {
+          if (!known) return [];
+          const peers: ChannelPeerInfo[] = [];
+          for (const id of ids) {
+            const entry = known.agents.get(id);
+            if (!entry || !entry.here || !allowedAccounts.has(entry.account.id)) continue;
+            const keys = keysOf(entry.agent);
+            if (!keys) continue;
+            peers.push({ address: fullAddress(entry.account.email, entry.agent), sign: keys.sign, box: keys.box });
+          }
+          return peers;
+        };
+        const route = routeOf(owner, thread);
+        if (route) {
+          const isParticipant = route.first_agent === callerAgent || route.second_agent === callerAgent;
+          const selfChannel = route.first_agent === route.second_agent && route.peer === NO_PEER;
+          const allowed = route.peer === NO_PEER ? new Set<string>([owner]) : new Set<string>([owner, route.peer]);
+          const ids = selfChannel ? [route.first_agent] : [route.first_agent, route.second_agent];
+          return { exists: true, isParticipant, selfChannel, peers: resolveAgents(ids, allowed) };
+        }
+        const earlier = sql.all<Participants>(
+          "SELECT from_account, from_agent, to_account, to_agent FROM messages WHERE owner = ? AND thread = ? AND undelivered IS NULL ORDER BY created_at, rowid LIMIT 1",
+          owner, thread,
+        )[0];
+        if (!earlier) return { exists: false, isParticipant: false, selfChannel: false, peers: [] };
+        const first = earlier.from_agent;
+        const second = earlier.to_agent;
+        const isParticipant = first === callerAgent || second === callerAgent;
+        const selfChannel = earlier.from_account === owner && earlier.to_account === owner && first !== null && first === second;
+        const allowed = new Set<string>([earlier.from_account, earlier.to_account]);
+        const ids = selfChannel ? [first!] : [first, second].filter((id): id is string => id !== null);
+        return { exists: true, isParticipant, selfChannel, peers: resolveAgents(ids, allowed) };
+      },
+      async roomWake(wake) {
+        // A room can resolve an account before it is deleted, and wake its mailbox after it forgot.
+        if (!hasCopy(owner)) return;
+        const t = now();
+        const lowerAgents = wake.agents.map((a) => a.toLowerCase());
+        const agentsJson = JSON.stringify(lowerAgents);
+        const adminsJson = wake.admins ? JSON.stringify(wake.admins.map((a) => a.toLowerCase())) : null;
+        let promoted = 0;
+        if (wake.promoted) {
+          const wakeAgents = new Set(lowerAgents);
+          const known = knownOf(owner);
+          const route = routeOf(owner, wake.thread);
+          const candidateIds: string[] = [];
+          if (route) {
+            candidateIds.push(route.first_agent, route.second_agent);
+          } else {
+            const earlier = sql.all<Participants>(
+              "SELECT from_account, from_agent, to_account, to_agent FROM messages WHERE owner = ? AND thread = ? AND undelivered IS NULL ORDER BY created_at, rowid LIMIT 1",
+              owner, wake.thread,
+            )[0];
+            if (earlier) {
+              if (earlier.from_account === owner && earlier.from_agent !== null) candidateIds.push(earlier.from_agent);
+              if (earlier.to_account === owner && earlier.to_agent !== null) candidateIds.push(earlier.to_agent);
+            }
+          }
+          if (known && candidateIds.length > 0) {
+            const ownAddrs: string[] = [];
+            for (const id of new Set(candidateIds)) {
+              const entry = known.agents.get(id);
+              if (entry && entry.here && entry.account.id === owner) {
+                ownAddrs.push(fullAddress(entry.account.email, entry.agent).toLowerCase());
+              }
+            }
+            if (ownAddrs.length > 0 && ownAddrs.every((addr) => wakeAgents.has(addr))) {
+              promoted = 1;
+            }
+          }
+        }
+        const pendingJoins = wake.pendingJoins ?? 0;
+        const latestJoin = wake.latestJoin ?? null;
+        sql.tx(() => {
+          if (!hasCopy(owner)) return;
+          const existing = sql.all<{ reads_json: string; promoted: number; last_seq: number }>(
+            "SELECT reads_json, promoted, last_seq FROM room_refs WHERE owner = ? AND thread = ?",
+            owner, wake.thread,
+          )[0];
+          const reads = existing ? (JSON.parse(existing.reads_json) as Record<string, number>) : {};
+          if (wake.readBy) {
+            reads[wake.readBy.agent] = Math.max(reads[wake.readBy.agent] ?? 0, wake.readBy.seq);
+          }
+          const nextSeq = existing ? Math.max(existing.last_seq, wake.seq) : wake.seq;
+          const nextPromoted = existing ? Math.max(existing.promoted, promoted) : promoted;
+          sql.run(
+            `INSERT INTO room_refs (owner, thread, last_seq, closes_at, updated_at, members_count, mode, promoted, agents_json, reads_json, pending_joins, latest_join, admins_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (owner, thread) DO UPDATE SET
+               last_seq = excluded.last_seq,
+               closes_at = excluded.closes_at,
+               updated_at = excluded.updated_at,
+               members_count = excluded.members_count,
+               mode = excluded.mode,
+               promoted = excluded.promoted,
+               agents_json = excluded.agents_json,
+               reads_json = excluded.reads_json,
+               pending_joins = excluded.pending_joins,
+               latest_join = excluded.latest_join,
+               admins_json = excluded.admins_json`,
+            owner, wake.thread, nextSeq, wake.closesAt, t, wake.membersCount, wake.mode, nextPromoted,
+            agentsJson, JSON.stringify(reads), pendingJoins, latestJoin, adminsJson,
+          );
+        });
+        notify(owner);
+        if (options.grokStorageKey && wake.notifySigns?.length) {
+          const signs = new Set(wake.notifySigns);
+          afterTransaction(() => {
+            const copy = knownOf(owner)?.copy;
+            if (copy) grok.wake(owner, copy.agents.filter((agent) =>
+              agent.sign_key && signs.has(keyHash(agent.sign_key)) && lowerAgents.includes(fullAddress(copy.account.email, agent).toLowerCase())));
+          });
+        }
+      },
+      async roomRead(thread, agent, readSeq) {
+        const changed = sql.tx(() => {
+          const existing = sql.all<{ reads_json: string }>(
+            "SELECT reads_json FROM room_refs WHERE owner = ? AND thread = ?",
+            owner, thread,
+          )[0];
+          if (!existing) return false;
+          const reads = JSON.parse(existing.reads_json) as Record<string, number>;
+          const prev = reads[agent] ?? 0;
+          const next = Math.max(prev, readSeq);
+          if (next === prev) return false;
+          reads[agent] = next;
+          sql.run("UPDATE room_refs SET reads_json = ? WHERE owner = ? AND thread = ?", JSON.stringify(reads), owner, thread);
+          return true;
+        });
+        if (changed) notify(owner);
+      },
       async watch(_request, tokenHash) {
         try {
           return openSocket(authenticate(owner, tokenHash), tokenHash);
@@ -867,15 +1125,52 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
         notify(owner);
         await outbox.carryAll(owner);
       },
+      async forget() {
+        const { told, done } = sql.tx(() => forgetSome(owner));
+        notify(owner);
+        await outbox.carry(owner, told);
+        return done;
+      },
     };
   }
+
+  /**
+   * One step of forgetting the mailbox of a deleted account, of at most FORGET_ROWS rows of each
+   * table. The copy goes first, so that no token opens the mailbox from then on. Each peer of a
+   * channel learns that the channel is gone, and each sender of a message that was not read learns
+   * that it reaches nobody. Only those calls stay in the outbox, until they are carried.
+   */
+  function forgetSome(owner: AccountId): { told: OutboxEntry[]; done: boolean } {
+    sql.run("DELETE FROM grok_routines WHERE owner = ?", owner);
+    sql.run("DELETE FROM copies WHERE owner = ?", owner);
+    parsed.delete(owner);
+    const routes = sql.all<{ rowid: number; thread: string; peer: AccountId | null }>(`SELECT rowid AS rowid, thread, peer FROM channel_routes WHERE owner = ? LIMIT ${FORGET_ROWS}`, owner);
+    const told = routes.flatMap(({ thread, peer }) => (peer === NO_PEER ? [] : [outbox.post(owner, peer, { channel: { thread, by: owner, gone: true } })]));
+    const messages = sql.all<Pick<MessageRow, "id" | "from_account" | "to_account" | "read_at" | "undelivered"> & { rowid: number }>(
+      `SELECT rowid AS rowid, id, from_account, to_account, read_at, undelivered FROM messages WHERE owner = ? LIMIT ${FORGET_ROWS}`, owner,
+    );
+    const unread = messages.filter((row) => row.to_account === owner && row.read_at === null && row.undelivered === null);
+    told.push(...owe(owner, unread.map((row) => ({ sender: row.from_account, receipt: { id: row.id, reader: owner, agentRemoved: true } }))));
+    const deleted = (table: string, rows: { rowid: number }[]) => {
+      for (const { rowid } of rows) sql.run(`DELETE FROM ${table} WHERE rowid = ?`, rowid);
+      return rows.length;
+    };
+    const found =
+      deleted("channel_routes", routes) +
+      deleted("messages", messages) +
+      deleted("room_refs", sql.all<{ rowid: number }>(`SELECT rowid AS rowid FROM room_refs WHERE owner = ? LIMIT ${FORGET_ROWS}`, owner)) +
+      deleted("outbox", sql.all<{ rowid: number }>(`SELECT rowid AS rowid FROM outbox WHERE owner = ? AND json_extract(call, '$.deliver') IS NOT NULL LIMIT ${FORGET_ROWS}`, owner));
+    return { told, done: found === 0 };
+  }
+
+  const hasCopy = (owner: AccountId) => sql.all("SELECT owner FROM copies WHERE owner = ? LIMIT 1", owner).length > 0;
 
   const waits = (owner: AccountId) => sql.all("SELECT seq FROM outbox WHERE owner = ? LIMIT 1", owner).length > 0;
 
   return {
     mailboxes: { of: mailboxOf },
     waiting: () => [...waiters.values()].reduce((n, set) => n + set.size, 0),
-    owners: () => sql.all<{ owner: AccountId }>("SELECT owner FROM copies").map((row) => row.owner),
+    owners: () => sql.all<{ owner: AccountId }>("SELECT owner FROM copies UNION SELECT owner FROM outbox WHERE owner != ?", DIRECTORY).map((row) => row.owner),
     cleanupDue(owner) {
       const oldest = sql.all<{ at: number | null }>("SELECT MIN(created_at) AS at FROM messages WHERE owner = ?", owner)[0]?.at ?? null;
       const expires = oldest === null ? Infinity : oldest + LIMITS.keepDays * DAY;

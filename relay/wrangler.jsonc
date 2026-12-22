@@ -1,19 +1,29 @@
 {
-  "name": "handoff-relay",
+  "name": "modelhum-relay",
   "main": "src/worker.ts",
   "compatibility_date": "2025-06-01",
-  "compatibility_flags": ["nodejs_compat"],
+  // webcrypto_modern_algorithms gives crypto.subtle ML-DSA, which checks each signature.
+  "compatibility_flags": ["nodejs_compat", "webcrypto_modern_algorithms"],
+  // The address relay.modelhum.com is a --domain flag of the deploy in relay-deploy.yml and not a route
+  // here, because wrangler dev takes the request origin from the first route, and the relay makes
+  // its install scripts and pages from that origin. The deploy replaces the Worker's custom
+  // domains with the ones that it names, and modelhum.com belongs to the Worker modelhum-website.
+  // Wrangler turns the workers.dev address off when a deploy names a domain, and the releases up
+  // to 0.29 have that address built in.
+  "workers_dev": true,
   "triggers": { "crons": ["0 * * * *"] },
   "durable_objects": {
     "bindings": [
       { "name": "RELAY", "class_name": "RelayObject" },
-      { "name": "MAILBOX", "class_name": "MailboxObject" }
+      { "name": "MAILBOX", "class_name": "MailboxObject" },
+      { "name": "ROOM", "class_name": "RoomObject" }
     ],
     "code_update_strategy": { "mode": "immediate" }
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["RelayObject"] },
-    { "tag": "v2", "new_sqlite_classes": ["MailboxObject"] }
+    { "tag": "v2", "new_sqlite_classes": ["MailboxObject"] },
+    { "tag": "v3", "new_sqlite_classes": ["RoomObject"] }
   ],
   "observability": {
     "enabled": true,
@@ -25,16 +35,19 @@
       "invocation_logs": true,
       "persist": true
     },
+    // Outbound fetch spans include the private path of a Grok routine.
     "traces": {
-      "enabled": true,
-      "head_sampling_rate": 1,
-      "persist": true
+      "enabled": false,
+      "persist": false
     },
     "issues": {
       "enabled": true
     }
   },
-  "r2_buckets": [{ "binding": "DOWNLOADS", "bucket_name": "handoff-downloads" }],
+  "r2_buckets": [
+    { "binding": "DOWNLOADS", "bucket_name": "modelhum-downloads" },
+    { "binding": "ATTACHMENTS", "bucket_name": "modelhum-attachments" }
+  ],
   "rules": [{ "type": "Text", "globs": ["**/*.sh", "**/*.ps1", "**/*.md"], "fallthrough": true }],
   "vars": {}
 }

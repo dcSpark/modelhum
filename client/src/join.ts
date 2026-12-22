@@ -1,6 +1,5 @@
 // Every decision of a machine about a computer that joins the person's account (rule A-13 in
-// spec/addresses.md, rules P-17 to P-22 in spec/privacy.md), and nothing else. Each function
-// here is pure: it reads no file, asks no relay, reads no clock and makes no random number. The
+// spec/addresses.md and P-17 to P-22, P-24 and P-25 in spec/privacy.md). The
 // commands in invites.ts load what they need, call one of these, and act on the answer. The
 // names are those of the model, spec/joining.qnt, so that a test can run its histories here.
 //
@@ -8,15 +7,15 @@
 //
 //   TOKEN = hi_<SECRET>.<FP>
 //
-// SECRET is 16 random bytes that the inviting machine made, in base64url. The relay knows only
+// SECRET is 32 random bytes that the inviting machine made, in base64url. The relay knows only
 // INVITE, the SHA-256 of those bytes, so the secret never reaches it. FP is the fingerprint of
 // the inviting agent's two public keys. The joining computer proves to the inviting machine
 // that it holds the line with an HMAC of its request under SECRET, and the inviting machine
 // proves to the joining computer that it approved with a signature of the keys that FP names.
-// The relay carries both, and can drop or delay them, but cannot make either.
+// The joining computer checks FP before sealing the request and HMAC for the inviting agent.
 
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { ed25519Verifies, isKey, signWith, type AgentKeys, type PublicKeys } from "./seal.ts";
+import { hpkeSeal, hpkeOpen, isPublicKeys, SealError, signatureHolds, isBoxKey, isSignature, isSignKey, signWith, type AgentKeys, type PublicKeys } from "./seal.ts";
 import { sameKeys, type Pin, type Pins } from "./trust.ts";
 
 const raw = (text: string) => Buffer.from(text, "base64url");
@@ -25,8 +24,15 @@ const raw = (text: string) => Buffer.from(text, "base64url");
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-/** The token in the line: hi_, 22 characters of base64url, a dot, and 16 of Crockford base32. */
-export const TOKEN = /^hi_([A-Za-z0-9_-]{22})\.([0-9A-HJKMNP-TV-Z]{16})$/;
+/** The token in the line: hi_, the 32 bytes of the secret in base64url, a dot, and the 20 bytes of the fingerprint in Crockford base32. */
+export const TOKEN = /^hi_([A-Za-z0-9_-]{43})\.([0-9A-HJKMNP-TV-Z]{32})$/;
+
+/**
+ * The sizes of the secret and of the fingerprint. An attacker that searches as a quantum computer
+ * does has half of these bits against it, so each is two times the strength that it must have.
+ */
+export const SECRET_BYTES = 32;
+const FINGERPRINT_BYTES = 20;
 
 /** What a line holds: the secret, the fingerprint of the inviting agent's keys, and the invite's id on the relay. */
 export interface Line {
@@ -41,7 +47,7 @@ export const inviteId = (secret: string): string => createHash("sha256").update(
 /** A token as the person pasted it, or null when it is not one. */
 export function parseToken(text: string): Line | null {
   const m = TOKEN.exec(text.trim());
-  if (!m || raw(m[1]!).length !== 16) return null;
+  if (!m || raw(m[1]!).length !== SECRET_BYTES) return null;
   return { secret: m[1]!, fingerprint: m[2]!, invite: inviteId(m[1]!) };
 }
 
@@ -64,10 +70,10 @@ function base32(bytes: Uint8Array): string {
 }
 
 /**
- * FP, the fingerprint of an agent's two public keys: the first 10 bytes of SHA-256 of the raw
+ * FP, the fingerprint of an agent's two public keys: the first 20 bytes of SHA-256 of the raw
  * sign key followed by the raw box key, in Crockford base32. One fingerprint covers both keys.
  */
-export const fingerprint = (keys: PublicKeys): string => base32(createHash("sha256").update(raw(keys.sign)).update(raw(keys.box)).digest().subarray(0, 10));
+export const fingerprint = (keys: PublicKeys): string => base32(createHash("sha256").update(raw(keys.sign)).update(raw(keys.box)).digest().subarray(0, FINGERPRINT_BYTES));
 
 // ---- the request ---------------------------------------------------------------------------
 
@@ -110,6 +116,46 @@ export function checkProof(secret: string, request: JoinRequest, proof: string):
   return given.length === wanted.length && timingSafeEqual(given, wanted);
 }
 
+const JOIN_INFO = Buffer.from("modelhum/join-request/v1");
+// A 4800-byte JSON document plus ML-KEM and GCM fits the relay's 8192-character limit.
+const JOIN_BYTES = 4800;
+
+export type JoinRoute = Pick<JoinRequest, "invite" | "machine" | "device" | "agent">;
+
+const routeOf = (r: JoinRoute): JoinRoute => ({ invite: r.invite, machine: r.machine, device: r.device, agent: r.agent });
+
+export function inviterKeys(line: Line, offered: unknown): PublicKeys | null {
+  if (!isPublicKeys(offered)) return null;
+  const keys = { sign: offered.sign, box: offered.box };
+  return fingerprint(keys) === line.fingerprint ? keys : null;
+}
+
+/** Only the routing fields travel outside the ciphertext. Bind them as HPKE associated data. */
+export function sealJoin(line: Line, offered: PublicKeys, request: JoinRequest): JoinRoute & { sealed: string } {
+  const maker = inviterKeys(line, offered);
+  if (!maker || request.invite !== line.invite) throw new SealError("The invitation does not match the recipient.");
+  const route = routeOf(request);
+  const payload = Buffer.from(canonical({ ...requestPart(request), proof: proofOf(line.secret, request) }));
+  if (payload.length > JOIN_BYTES) throw new SealError("The join request is too large.");
+  const padded = Buffer.alloc(JOIN_BYTES, " ");
+  payload.copy(padded);
+  const sealed = hpkeSeal(raw(maker.box), JOIN_INFO, Buffer.from(canonical(route)), padded);
+  return { ...route, sealed: sealed.toString("base64url") };
+}
+
+export function openJoin(keys: AgentKeys, route: JoinRoute, sealed: unknown): unknown {
+  if (typeof sealed !== "string" || sealed.length > 8192 || !/^[A-Za-z0-9_-]+$/.test(sealed)) return null;
+  try {
+    const bytes = raw(sealed);
+    if (bytes.toString("base64url") !== sealed) return null;
+    const plain = hpkeOpen(keys.box, JOIN_INFO, Buffer.from(canonical(routeOf(route))), bytes);
+    return JSON.parse(plain.toString("utf8"));
+  } catch (e) {
+    if (e instanceof SealError || e instanceof SyntaxError) return null;
+    throw e;
+  }
+}
+
 /** A request that waits, as GET /v1/joins lists it to the account's agents. */
 export interface WaitingJoin extends JoinRequest {
   id: string;
@@ -148,6 +194,11 @@ export interface KnownAgent {
  * otherwise take as vouched for.
  */
 export const listedAgents = (own: readonly KnownAgent[], _known: readonly KnownAgent[]): KnownAgent[] => own.map((a) => ({ address: a.address, sign: a.sign, box: a.box }));
+
+/** The peer approved by the inviter, from the authenticated request and the local account. */
+export function approvedAgent(email: string, request: JoinRequest): KnownAgent {
+  return { address: `${email}/${request.device}/${request.agent}`, sign: request.keys.sign, box: request.keys.box };
+}
 
 /** What the inviting agent signs: this join, for these keys, at this full address, and the inviting machine's own agents. */
 export interface ApprovalStatement {
@@ -221,7 +272,7 @@ const FULL = /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[a-z0-9](?:[a-
 const text = (v: unknown): v is string => typeof v === "string";
 const known = (v: unknown): v is KnownAgent => {
   const a = v as Partial<KnownAgent> | null;
-  return typeof a === "object" && a !== null && text(a.address) && FULL.test(a.address) && isKey(a.sign) && isKey(a.box);
+  return typeof a === "object" && a !== null && text(a.address) && FULL.test(a.address) && isSignKey(a.sign) && isBoxKey(a.box);
 };
 
 /**
@@ -240,9 +291,10 @@ export function checkApproval(expected: Expected, answer: unknown): ApprovalChec
   if (!a || !approval || typeof approval !== "object" || !text(a.token)) return refuse("form");
   const { statement, signature, signer } = approval;
   const keys = signer as Partial<PublicKeys> | null;
-  if (!text(statement) || !text(signature) || raw(signature).length !== 64 || typeof keys !== "object" || keys === null || !isKey(keys.sign) || !isKey(keys.box)) return refuse("form");
-  if (fingerprint({ sign: keys.sign, box: keys.box }) !== expected.fingerprint) return refuse("fingerprint");
-  if (!ed25519Verifies(keys.sign, Buffer.from(statement, "utf8"), signature)) return refuse("signature");
+  if (!text(statement) || !text(signature) || !isSignature(signature) || typeof keys !== "object" || keys === null || !isSignKey(keys.sign) || !isBoxKey(keys.box)) return refuse("form");
+  const maker = { sign: keys.sign, box: keys.box };
+  if (fingerprint(maker) !== expected.fingerprint) return refuse("fingerprint");
+  if (!signatureHolds(keys.sign, Buffer.from(statement, "utf8"), signature)) return refuse("signature");
 
   let s: Partial<ApprovalStatement>;
   try {
@@ -260,6 +312,14 @@ export function checkApproval(expected: Expected, answer: unknown): ApprovalChec
     text(s.email) && FULL.test(`${s.email}/${s.device}/${s.agent}`) &&
     Array.isArray(s.agents) && s.agents.every(known) && s.agents.every((k) => k.address.split("/")[0] === s.email);
   if (!fits) return refuse("statement");
+  const agents = s.agents!;
+  if (!agents.some((agent) => sameKeys(agent, maker)) ||
+      new Set(agents.map((a) => a.address)).size !== agents.length ||
+      new Set(agents.map((a) => a.sign)).size !== agents.length ||
+      new Set(agents.map((a) => a.box)).size !== agents.length ||
+      agents.some((a) => a.address.split("/")[1] === r.device || a.sign === r.keys.sign || a.box === r.keys.box)) {
+    return refuse("statement");
+  }
   return {
     ok: true, email: s.email!, device: s.device!, agent: s.agent!, address: `${s.email}/${s.device}/${s.agent}`,
     agents: s.agents!.map((k) => ({ address: k.address, sign: k.sign, box: k.box })), token: a.token, name: text(a.name) ? a.name : "",

@@ -1,7 +1,9 @@
 import {
-  agentHashOf, base64urlBytes, bearerOf, checkProtocol, HttpError, json, noToken, notAWebSocket, pathOf, readJson, replyOf, sendIn, SOCKET_PATH, unknownToken, type AccountId,
-  type Directory, type Mailbox, type Reply,
+  agentHashOf, bearerOf, checkProtocol, HttpError, json, LIMITS, noToken, notAWebSocket, pathOf, readJson, readText, replyOf, ROOM_ROUTES,
+  sendIn, signedRoomMembershipIn, SOCKET_PATH, THREAD_ID, unknownToken,
+  type AccountId, type Directory, type Mailbox, type Outgoing, type Reply, type RoomCaller, type Rooms,
 } from "./core.ts";
+import { FILE_PATH, type FileStorage } from "./files.ts";
 
 export interface Edge {
   handle(request: Request, from?: string): Promise<Response>;
@@ -9,13 +11,13 @@ export interface Edge {
   watch(request: Request): Promise<Response>;
 }
 
-type AgentMailbox = Pick<Mailbox, "handle" | "knows" | "send" | "watch">;
+type AgentMailbox = Pick<Mailbox, "handle" | "knows" | "callerOf" | "send" | "watch">;
 
 export interface AgentMailboxes {
   of(account: AccountId): AgentMailbox;
 }
 
-const MAILBOX_ROUTES = /^(?:GET \/v1\/(?:me|agents|contacts|keys|inbox|sent|channels|messages\/[A-Za-z0-9_]+)|POST \/v1\/(?:messages|channels\/close|messages\/[A-Za-z0-9_]+\/read))$/;
+const MAILBOX_ROUTES = /^(?:GET \/v1\/(?:me|agents|contacts|keys|inbox|grok-webhook|sent|channels|messages\/[A-Za-z0-9_]+)|POST \/v1\/(?:inbox\/signal|grok-webhook|messages|channels\/close|messages\/[A-Za-z0-9_]+\/read))$/;
 
 const askedBy = (method: string, path: string): "agent" | "agent or person" | null =>
   !MAILBOX_ROUTES.test(`${method} ${path}`) ? null : method === "GET" && (path === "/v1/agents" || path === "/v1/contacts") ? "agent or person" : "agent";
@@ -37,7 +39,7 @@ const unknownTokenResponse = () => {
   return json(reply.status, reply.body);
 };
 
-export function createEdge(directory: Directory, mailboxes: AgentMailboxes): Edge {
+export function createEdge(directory: Directory, mailboxes: AgentMailboxes, rooms?: Rooms, files?: FileStorage): Edge {
   const accounts = new Map<string, AccountId>();
   const remember = (tokenHash: string, account: AccountId) => {
     accounts.delete(tokenHash);
@@ -81,15 +83,14 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes): Edg
 
   async function send(request: Request, tokenHash: string): Promise<Reply> {
     const named = namedAccount(request);
-    let parsed: ReturnType<typeof sendIn>;
+    let parsed: Outgoing;
     try {
       parsed = sendIn(await readJson(request));
     } catch (e) {
       if (!(e instanceof HttpError)) throw e;
       return badSendReply(tokenHash, named, e);
     }
-    const outgoing = { ...parsed, bytes: base64urlBytes(parsed.sealed.text) };
-    return inMailbox(tokenHash, named, (mailbox) => mailbox.send(tokenHash, outgoing), tokenRefused, unknownTokenReply);
+    return inMailbox(tokenHash, named, (mailbox) => mailbox.send(tokenHash, parsed), tokenRefused, unknownTokenReply);
   }
 
   function toMailbox(request: Request, tokenHash: string, call: (mailbox: Pick<Mailbox, "handle" | "watch">, request: Request) => Promise<Response>): Promise<Response> {
@@ -107,11 +108,48 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes): Edg
     }
   };
 
+  function callerFor(request: Request, tokenHash: string) {
+    return inMailbox<RoomCaller | null>(
+      tokenHash,
+      namedAccount(request),
+      (mailbox) => mailbox.callerOf(tokenHash),
+      (found) => found === null,
+      () => null,
+    );
+  }
+
+  async function toRoom(request: Request, path: string, caller: RoomCaller): Promise<Response> {
+    if (!rooms) throw new HttpError(404, "not_found");
+    if (request.method === "POST" && path === "/v1/rooms") {
+      const body = await readJson(request, LIMITS.roomRequestBytes);
+      const roomId = signedRoomMembershipIn(body.membership).body.room;
+      const forwarded = new Request(request.url, { method: request.method, headers: request.headers, body: JSON.stringify(body) });
+      return rooms.of(roomId).handle(forwarded, caller);
+    }
+
+    const roomId = path.slice("/v1/rooms/".length).split("/")[0] ?? "";
+    if (!THREAD_ID.test(roomId)) throw new HttpError(404, "no_such_room");
+    return rooms.of(roomId).handle(request, caller);
+  }
+
   return {
     handle: (request, from) =>
       answered(async () => {
         const path = pathOf(new URL(request.url));
         if (path === SOCKET_PATH) throw notAWebSocket();
+        if (path === FILE_PATH || ROOM_ROUTES.test(`${request.method} ${path}`)) {
+          const bearer = bearerOf(request);
+          checkProtocol(request, bearer);
+          const tokenHash = await agentHashOf(bearer);
+          if (tokenHash === null) throw noToken();
+          const caller = await callerFor(request, tokenHash);
+          if (caller === null) return unknownTokenResponse();
+          if (path !== FILE_PATH) return toRoom(request, path, caller);
+          if (!files) throw new HttpError(501, "files_unavailable");
+          if (request.method === "POST") return files.upload(request);
+          if (request.method === "GET") return files.download(request);
+          throw new HttpError(405, "method_not_allowed");
+        }
         const by = askedBy(request.method, path);
         if (by === null) return directory.handle(request, from);
         const bearer = bearerOf(request);
@@ -124,6 +162,11 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes): Edg
         if (request.method === "POST" && path === "/v1/messages") {
           const reply = await send(request, tokenHash);
           return json(reply.status, reply.body);
+        }
+        if (request.method === "POST" && path === "/v1/inbox/signal") {
+          const body = await readText(request, LIMITS.signalBytes);
+          const forward = () => new Request(request.url, { method: "POST", headers: request.headers, body });
+          return inMailbox(tokenHash, namedAccount(request), (mailbox) => mailbox.handle(forward(), tokenHash), (response) => response.status === 401, unknownTokenResponse);
         }
         return toMailbox(request, tokenHash, (mailbox, asked) => mailbox.handle(asked, tokenHash));
       }),

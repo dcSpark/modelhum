@@ -32,6 +32,7 @@ export const text = (selector: string) => `document.querySelector(${JSON.stringi
 
 export interface Page {
   run<T>(expression: string): Promise<T>;
+  call<A extends unknown[], T>(fn: (...args: A) => T, ...args: A): Promise<T>;
   picture(name: string): Promise<void>;
   /** A picture of what the page shows now, as a PNG. */
   shot(): Promise<Buffer>;
@@ -53,7 +54,10 @@ export async function launch(program: string): Promise<Browser> {
   // Chrome keeps the key to its saved cookies in the system's keychain. Under a test's HOME there
   // is none, and macOS asks the person on their screen to make one.
   const keychain = ["--use-mock-keychain", "--password-store=basic"];
-  const child = spawn(program, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, ...quiet, ...keychain, ...sandbox, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  // Chrome hides a page when another one opens, and gives a hidden page little processor time, so a test with two pages could take minutes on a busy machine.
+  // https://github.com/GoogleChrome/chrome-launcher/blob/main/docs/chrome-flags-for-tools.md
+  const hidden = ["--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"];
+  const child = spawn(program, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, ...quiet, ...hidden, ...keychain, ...sandbox, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   let said = "";
   child.stderr!.setEncoding("utf8").on("data", (d) => (said += d));
   const address = await until(() => /DevTools listening on (ws:\/\/\S+)/.exec(said)?.[1], "Chrome's DevTools address", 30_000);
@@ -64,17 +68,24 @@ export async function launch(program: string): Promise<Browser> {
   });
   type Message = { id?: number; method?: string; sessionId?: string; params?: Record<string, any>; result?: Record<string, any>; error?: { message: string } };
   let next = 1;
-  const answers = new Map<number, (message: Message) => void>();
+  const waits = new Map<number, { answer(message: Message): void; limit: NodeJS.Timeout }>();
   const events: ((message: Message) => void)[] = [];
   socket.onmessage = (event) => {
     const message = JSON.parse(String(event.data)) as Message;
-    if (message.id !== undefined) answers.get(message.id)?.(message);
+    if (message.id !== undefined) waits.get(message.id)?.answer(message);
     else for (const listen of events) listen(message);
   };
   const send = (method: string, params: object = {}, sessionId?: string) =>
     new Promise<Record<string, any>>((resolve, reject) => {
       const id = next++;
-      answers.set(id, (message) => (message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result ?? {})));
+      const limit = setTimeout(() => reject(new Error(`${method}: Chrome gave no answer in 60 seconds`)), 60_000);
+      const answer = (message: Message) => {
+        clearTimeout(limit);
+        waits.delete(id);
+        if (message.error) reject(new Error(`${method}: ${message.error.message}`));
+        else resolve(message.result ?? {});
+      };
+      waits.set(id, { answer, limit });
       socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
   return {
@@ -92,6 +103,12 @@ export async function launch(program: string): Promise<Browser> {
       for (const domain of ["Runtime", "Log", "Page"]) await send(`${domain}.enable`, {}, sessionId);
       if (size) await send("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 2, mobile: false }, sessionId);
       await send("Page.navigate", { url }, sessionId);
+      // Chrome draws no hidden page, and on Linux a picture of one can wait for minutes.
+      const capture = async (params: object) => {
+        await send("Page.bringToFront", {}, sessionId);
+        const { data } = await send("Page.captureScreenshot", { format: "png", ...params }, sessionId);
+        return Buffer.from(data as string, "base64");
+      };
       return {
         problems,
         async run<T>(expression: string): Promise<T> {
@@ -99,18 +116,27 @@ export async function launch(program: string): Promise<Browser> {
           if (exceptionDetails) throw new Error(`${expression}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
           return result!.value as T;
         },
+        async call<A extends unknown[], T>(fn: (...args: A) => T, ...args: A): Promise<T> {
+          const { result: page } = await send("Runtime.evaluate", { expression: "globalThis" }, sessionId);
+          try {
+            const { result, exceptionDetails } = await send("Runtime.callFunctionOn", {
+              objectId: page.objectId, functionDeclaration: fn.toString(), arguments: args.map((value) => ({ value })),
+              awaitPromise: true, returnByValue: true,
+            }, sessionId);
+            if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+            return result!.value as T;
+          } finally {
+            await send("Runtime.releaseObject", { objectId: page.objectId }, sessionId);
+          }
+        },
         async picture(name: string) {
           if (!process.env.MODELHUM_SCREENSHOTS) return;
           mkdirSync(process.env.MODELHUM_SCREENSHOTS, { recursive: true });
           const { cssContentSize: size } = await send("Page.getLayoutMetrics", {}, sessionId);
           const clip = { x: 0, y: 0, width: size!.width, height: size!.height, scale: 1 };
-          const { data } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip }, sessionId);
-          writeFileSync(join(process.env.MODELHUM_SCREENSHOTS, `${name}.png`), Buffer.from(data as string, "base64"));
+          writeFileSync(join(process.env.MODELHUM_SCREENSHOTS, `${name}.png`), await capture({ captureBeyondViewport: true, clip }));
         },
-        async shot() {
-          const { data } = await send("Page.captureScreenshot", { format: "png" }, sessionId);
-          return Buffer.from(data as string, "base64");
-        },
+        shot: () => capture({}),
         async close() {
           await send("Target.closeTarget", { targetId });
         },
@@ -118,6 +144,7 @@ export async function launch(program: string): Promise<Browser> {
     },
     async close() {
       socket.close();
+      for (const { limit } of waits.values()) clearTimeout(limit);
       const gone = new Promise((resolve) => child.once("exit", resolve));
       child.kill();
       await gone;
@@ -133,6 +160,7 @@ const STAND_IN = `(() => {
   const clerk = {
     user: null,
     session: null,
+    hashAtLoad: location.hash,
     async load() {},
     addListener(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     mountSignIn(node) {

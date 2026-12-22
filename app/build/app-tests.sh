@@ -13,8 +13,12 @@ app="${MODELHUM_APP:?MODELHUM_APP names the built app}"
 # a container does not give, and without them the page never loads. This container only runs tests.
 export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
 
-# A display and a session bus of their own, for this script again.
-if [ -z "${DISPLAY:-}" ]; then exec xvfb-run -a dbus-run-session -- sh "$0" "$@"; fi
+# A display and a session bus of their own, for this script again. Xvfb resets when its last
+# client leaves, and the reset closes each connection that is not set up yet. Each start of the
+# app is the last client when it ends, so the next start can lose its connection that way and
+# stop with "Failed to initialize GTK". -noreset keeps the display from one start to the next.
+# The screen is the one that xvfb-run gives when it gets no --server-args.
+if [ -z "${DISPLAY:-}" ]; then exec xvfb-run -a --server-args="-screen 0 1280x1024x24 -noreset" dbus-run-session -- sh "$0" "$@"; fi
 
 # One start, with a home of its own, no client, and a relay that refuses at once, so that it asks
 # nothing of any real relay. It prints what it knows as JSON when its window code has run.

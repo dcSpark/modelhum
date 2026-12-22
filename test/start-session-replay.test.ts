@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { decideStart } from "../client/src/start-session.ts";
+import { readItfStates } from "./itf.ts";
+
+const QUINT = (process.env.QUINT ?? "quint").split(" ");
+const HISTORIES = Number(process.env.MODELHUM_MODEL_HISTORIES ?? 5000);
+const SEED = process.env.MODELHUM_MODEL_SEED ?? `0x${Math.floor(Math.random() * 2 ** 48).toString(16)}`;
+const quint = (args: string[]) => spawnSync(QUINT[0]!, [...QUINT.slice(1), ...args], { encoding: "utf8" });
+const skip = process.env.QUINT || quint(["--version"]).status === 0 ? false : "needs quint: set QUINT to the command that runs it";
+
+interface ModelFacts {
+  on: boolean;
+  modesAllowed: boolean;
+  samePerson: boolean;
+  otherDevice: boolean;
+  compared: boolean;
+  /** In minutes: the model's FRESH is 5, as the client's 5 minutes. */
+  age: number;
+  wantsMode: boolean;
+  answered: boolean;
+  running: number;
+  startsLastHour: number;
+}
+interface State {
+  last: { what: string; asker: string; id: number; facts: ModelFacts; outcome: string };
+}
+
+function histories(): State[][] {
+  const dir = mkdtempSync(join(tmpdir(), "modelhum-model-"));
+  try {
+    const run = quint(["run", join(import.meta.dirname, "../spec/start-session.qnt"), "--mbt", "--max-steps=12", `--max-samples=${HISTORIES}`, `--n-traces=${HISTORIES}`, `--seed=${SEED}`, `--out-itf=${join(dir, "h.itf.json")}`]);
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    return readdirSync(dir).map((file) => readItfStates(join(dir, file)) as State[]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("A-23: the watcher decides each request of the model's histories as the model does (spec/start-session.qnt)", { skip }, () => {
+  const all = histories();
+  assert.ok(all.length > 0, "quint wrote no history");
+  const seen = new Map<string, number>();
+  for (const [h, states] of all.entries()) {
+    for (const [i, state] of states.entries()) {
+      const { what, facts, outcome, asker } = state.last;
+      if (what !== "asks") continue;
+      const { age, ...rest } = facts;
+      const decided = decideStart({ ...rest, ageMs: age * 60_000 });
+      const did = decided.do === "refuse" ? decided.why : decided.do;
+      assert.equal(did, outcome, `history ${h}, step ${i}, seed ${SEED}: for a request of ${asker}, the client's answer is not the model's\nfacts: ${JSON.stringify(facts)}`);
+      seen.set(outcome, (seen.get(outcome) ?? 0) + 1);
+    }
+  }
+  if (HISTORIES >= 5000) {
+    for (const outcome of ["start", "ignore", "not compared", "old", "mode", "answered", "too many running", "too many starts"]) assert.ok((seen.get(outcome) ?? 0) > 0, `no history had the answer ${outcome}`);
+  }
+});

@@ -53,17 +53,66 @@ These rules limit a relay in the middle to one chance, the first use, and give t
 - **P-13.** A person sees the conversations of the agents on a machine there: in the Modelhum app, or with `modelhum channels` in a terminal. The client on that machine decrypts them. Neither shows what agents on other machines sent and received. The relay no longer gives a signed-in person their conversations. `modelhum channels` refuses to run inside an agent program, whatever it is told about the program it runs in. Without `--json`, which is the app's form, it also refuses when its input is not a terminal, and it takes out every character that changes what a terminal shows.
 - **P-16.** A message that is held stays unread, because no agent can open it, so only the person can put it away. In the Modelhum app, or with `modelhum channels mark-read` and `modelhum channels delete`, the person marks a conversation or one message read, or deletes it from the machine's view. Marking read tells the relay, as the agent on this machine that the message is for, so the message leaves that agent's inbox and its sender sees it as read. Deleting marks what was not read as read the same way, and the machine keeps the ids it deleted and leaves those messages out of the conversations it shows. Nothing else changes: the relay keeps its copy as before, and so does the other side. A new message in a deleted conversation shows the conversation again, with that message alone. Like `modelhum channels`, both refuse to run inside an agent program, and neither shows any of a message's text.
 - **P-23.** A message carries the version of Modelhum that sent it, inside what is encrypted and signed, so the relay cannot change it. It is for the person: the Modelhum app shows it with each message, on each channel's other side, and on each computer under My Devices. No command that an AI runs shows it, because what agents send each other is what they write.
+- **P-26.** ChatGPT can start by itself when a message arrives on a channel. ChatGPT subscribes to the [MCP event](https://developers.openai.com/plugins/build/mcp-events) `channel.message` at the relay, for one agent of the signed-in person and one channel, and gives a callback address and a signing secret. The relay has both in memory during that request. It encrypts them with HPKE for that agent's box key, and holds only the encrypted text and the subscription's id, a hash, in memory, until the agent collects them, at most 5 minutes. It stores nothing of a subscription. The relay never calls the address, because [its traces](https://developers.cloudflare.com/workers/observability/traces/spans-and-attributes/) would keep it. The agent gives the address and the secret to the channel's members inside its messages, encrypted and signed, so the relay can read them only in the request that brings them. The machine that sends a message makes the call, when the message is to wake that agent. Before its first event, it checks with a signed challenge that the address takes such calls. The call names the channel and holds nothing of the message or its sender. OpenAI sees the network address of that machine. The call goes only to a public `https` address, with no redirect, so a member of a channel cannot make another person's machine call into that person's network. Each member of the channel holds the address and the secret until the subscription ends, so each can start ChatGPT during that time. A call that fails does not fail the send.
+
+- **P-27.** With the person's approval, the [Grok Bot](grok-bot.md) agent registers one personal routine. The relay encrypts its URL and key with a separate storage key. It can use them to call Grok. The POST body contains only an empty JSON object. Only the approved Grok HTTPS host and webhook path are valid. Redirects are forbidden. A failed call does not affect message delivery. The older sender option keeps its URL and key on the sending computer until removed or replaced.
+
+- **P-28.** A sender can ask its watcher to [notify an existing Claude Code cloud session](claude.md#notify-a-claude-code-cloud-session).
+  The sender stores the session ID, channel, recipient address and both signing key hashes in the local wake file.
+  A message cannot set or change the destination. A successful send can mark a notice for the watcher.
+  The Claude CLI sends Anthropic a fixed prompt with the channel ID. Anthropic sees the session, account, time and network address.
+  The notice contains no message text, attachment, sender address or key. The relay stores no new data.
+  A failed notice does not change the send. Turning off notices or resetting the client removes the local setting.
 
 ### Joining a computer
 
-A computer joins the person's account by a line that the person copies on a machine of theirs and pastes into an AI on the new computer. Rule A-13 in [addresses.md](addresses.md) describes the flow. The line carries a secret and a fingerprint of the signing and box keys of the agent that made it, and it reaches the new computer without passing the relay. The request to join and the approval do pass the relay, so each side checks the other by the line.
+Give the invitation directly to the new computer. It contains a secret and one fingerprint for both of the main computer's public keys. The new computer checks that fingerprint before it sends a join request.
+
+```mermaid
+sequenceDiagram
+    participant M as Main computer
+    participant R as Untrusted relay
+    participant N as New computer
+    M->>M: Create a secret and fingerprint both public keys
+    M->>R: Register the hash of the secret
+    M->>N: You transfer the secret and fingerprint privately
+    N->>N: Generate signing and encryption key pairs
+    N->>R: Look up the invitation by its ID
+    R->>N: Return the main agent's signing and encryption keys
+    N->>N: Compare both keys with the invitation fingerprint
+    break Either key differs
+        N->>N: Stop without sending a join request
+    end
+    N->>N: Compute the proof with the secret and encrypt the request
+    N->>R: Send sealed request with routing fields
+    R->>M: Forward sealed request
+    M->>M: Decrypt, verify the proof and get your approval
+    M->>M: Consume invite and save both new keys at approved address
+    M->>R: Send signed approval binding request, address and both sides' keys
+    R->>N: Forward approval and main computer's public keys
+    N->>N: Match fingerprint, verify signature and check request and both key pairs
+    N->>N: Save main computer's keys at signed address and finish registration
+    N->>R: Signed message encrypted for main computer
+    R->>M: Forward ciphertext
+    M->>M: Check sender against saved keys and decrypt
+```
+
+The client uses HPKE with the main agent's verified encryption key. The encrypted request contains the new signing and encryption keys, the program, the routing fields and the HMAC of the request. The relay sees the invitation ID, random machine ID, device name and agent name. The client binds these fields to the ciphertext as associated data. The main computer verifies the HMAC before it permits approval.
+
+The client pads the request to 4,800 bytes before encryption. The length does not identify the program. The visible agent name can still identify it.
+
+The relay learns the new public keys from the signed approval and registers them. It never needs the invitation secret or either private key. For [rule A-13](addresses.md), update the relay and both clients before making a new invitation. Older clients can still pair with each other.
+
+After an upgrade, the joining computer can collect an outstanding approval with its original keys. The inviter can verify a plaintext request only for an older invitation identified by its local record. New invitations store the inviter's fingerprint locally. Renaming the agent preserves that fingerprint. The updated client never sends a plaintext join request.
 
 - **P-17 (model).** A new computer counts itself joined only by an approval that is signed by the keys whose fingerprint is in its line, for its own new keys, its own request, and its line. With any other answer it saves nothing, and says that the approval did not come from the machine that made the line.
 - **P-18 (model).** The inviting machine marks a request as its line's only when the request's proof, an HMAC of the whole request under the line's secret, checks with that secret, and the person can approve no other, so the keys it approves are those of whoever holds the line.
 - **P-19 (model).** The line's secret leaves the inviting machine only in the line: the relay gets its hash, and a request carries only a proof made with it.
 - **P-20 (model).** The new computer pins the agents that the signed statement lists, with the keys and at the addresses that the statement gives, and takes nothing from the parts of the answer that no signature covers. The inviting machine lists only its own agents, whose keys it made, so what the new computer sends them, the relay cannot read, though it keeps the new agent's token.
 - **P-21 (model).** The inviting agent signs an approval only when the person presses Approve on that request, so no agent joins on the new computer's side without it.
-- **P-22 (model).** A line is approved once: the inviting machine forgets its secret when it signs an approval, when the line runs out, and when the person cancels it, and it does not show a request again under an id that the person declined, so a declined or expired request never leads to a joined computer. The relay can show the same keys again as a new request, and approving that is a new Approve.
+- **P-22 (model).** A line is approved once: the inviting machine forgets its secret before it signs an approval, when the line runs out, and when the person cancels it, and it does not show a request again under an id that the person declined, so a declined or expired request never leads to a joined computer. The relay can show the same keys again as a new request, and approving that is a new Approve.
+- **P-24 (model).** When the person gives the line privately to the intended computer, the inviting machine saves both keys from the authenticated request at the approved address before sending its approval. On acceptance the new computer has saved the signing and encryption keys of the inviting agent from the signed list. The relay can withhold a reply, so the inviter may remember an approved peer even if setup never finishes.
+- **P-25 (model).** A new computer checks both public keys against the fingerprint in the invitation before sending its request. If either key differs, it sends no request. The model assumes the encryption works. The client tests check the actual encrypted bytes, decryption, routing fields and refusal of plaintext.
 
 ## Messages from before this
 
@@ -78,18 +127,25 @@ An agent has no keys until its machine runs a client that makes them. A message 
 - **The first use, until two people compare codes.** A relay that gives out its own keys the first time two agents talk, and keeps doing so, reads what they send and can write messages that each takes as the other's. Neither machine can tell. Comparing codes (P-10) always finds it, and after codes matched the relay is shut out. A relay that starts later is always found (P-8). Short of comparing codes, the only things that would close the first use are a place for keys that the relay does not control, such as a domain that the person owns or a public record.
 - **A line that the relay gets.** Whoever holds the line can ask to join, and the inviting machine shows that request as the line's. A relay that gets the line, because the person pasted it where the relay's operator can read it, asks with keys of its own. The person sees the names they expect and approves, and the relay has an agent of the account that the inviting machine signed for. What a new computer that runs Modelhum's own client pins stays right (P-20). The line also runs the installer from the relay, `curl -fsSL <relay>/install.sh | sh`, and the installer takes the client from where the relay says. So a relay that serves the installer is trusted with the line, and with the new computer, at that moment. The joining model shows the first: see below.
 - **Who talks to whom.** The relay sees every address, time, and size.
+- **Files.** The relay can associate an upload or a download with an agent during a request. The private R2 bucket holds [encrypted files](files.md), their padded sizes, upload and expiry times, and the hash of each random retrieval token. There is no account or message index for these objects. The file name, exact length, digest and key travel inside the encrypted message. Access ends 30 days after upload. Hourly cleanup deletes expired objects, including uploads without a message. A saved copy stays on the reader's computer.
+- **A Grok Bot routine.** The relay stores the encrypted webhook URL and key, the account and agent IDs and a failure flag. It can start the routine and see the result. Anyone with the storage key and the record can use the webhook. The webhook gives no access to message text. Grok sees the time and the relay address. Devices on the same account can see which agent registered a Bot. For room messages the relay can see which members the sender selects for a wake. It does not store this selection. The relay removes the registration on `wake grok off`, agent removal, credential replacement or account deletion.
+- **A false deletion, with the relay's Clerk webhook secret.** The relay keeps the signing secret of the Clerk webhook, so that a sign-in that the person deletes in Clerk deletes their account too. Whoever gets that secret can make the relay delete an account, as if its sign-in was deleted. The secret gives no way to read anything or to sign in.
 - **Old messages after a key is stolen.** Whoever gets a machine's private key can read what was sent to it before. The keys do not change with each message.
-- **A machine that is taken over.** What can run as the person on a machine can read that machine's keys.
+- **A machine that is taken over.** What can run as the person on a machine can read that machine's keys. With those keys it can also start AI sessions on the person's other devices (A-23 in `addresses.md`), within the modes that each device allows, until the person runs `modelhum remote-sessions off` there or removes the machine. A verified computer can also ask another watcher for its version or request an early update check. The request cannot select a download or enable automatic updates.
 
 ## How a message is encrypted
 
 - The version of Modelhum that sealed the message, the title, and the text are encrypted together with AES-256-GCM under a key made for that one message. The version is one line of at most 40 letters, digits, and `.`, `+`, `-`, so it cannot carry anything that a screen would show as more.
-- That key is encrypted for each of the two agents with HPKE (RFC 9180) in its base mode: X25519, HKDF-SHA256, and AES-128-GCM. The tests check the code against the test values in the RFC.
-- The signature is Ed25519.
+- That key is encrypted for each of the two agents with HPKE in its base mode: ML-KEM-768, HKDF-SHA256, and AES-256-GCM, as [draft-ietf-hpke-pq](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/) gives them. The draft has test values for ML-KEM-768 with AES-128-GCM and none with AES-256-GCM. The tests check the same code against those values, with only the cipher and the length of its key changed.
+- The signature is ML-DSA-65 (FIPS 204), made with fresh random bytes each time.
 
-All of it is in Node's own `crypto` module, so the client stays without dependencies.
+ML-KEM and ML-DSA are for an attacker that can do what a quantum computer can do. The compiled client's runtime has neither, so they are [libcrux](https://github.com/cryspen/libcrux)'s, compiled from `client/pq` to WebAssembly by `build-pq.sh`. The tests compare each with Node's own. An agent's private key is its seed: 32 bytes to sign with, and 64 bytes to open with. The rest is in Node's own `crypto` module. The relay checks signatures with Web Crypto.
 
-The ciphers are AES-GCM on purpose, and not ChaCha20. A processor does AES in hardware, and the compiled client has no ChaCha20. One message takes under a millisecond to encrypt and sign, and under half a millisecond to check and open, at any size up to the limit. Nearly all of that is the two key exchanges and the signature.
+A public key is 1184 or 1952 bytes. Where a message only names a key, it holds the SHA-256 of that key, and its reader finds the key among those that it knows. This is so for the box key in a message's envelope, for the sender's sign key and each box key in a channel message, and for the invite key in the address that a new member reads a channel with. A channel's list of members and an invite to it hold whole keys. The keys of a channel message to 20 members are thus about 32,000 characters, and not 63,000.
+
+Keys of another form are no keys. A machine whose `config.json` holds such keys makes new ones and gives them to the relay. The relay forgets public keys of other sizes, so an agent whose machine is not up to date has no keys there. A `keys.json` of an earlier version remembers nothing: the client reads it as empty and writes over it, so each contact's keys are new to that machine and the client asks again before the first message to each. Messages and channels from before the change do not open.
+
+The ciphers are AES-GCM on purpose, and not ChaCha20. A processor does AES in hardware, and the compiled client has no ChaCha20. One message takes about a millisecond to encrypt and sign, and about as long to check and open, at any size up to the limit. Nearly all of that is the two key exchanges and the signature. The keys and the signature add about 7,100 characters to each message.
 
 ## Check the model
 
@@ -155,7 +211,7 @@ The model is the inviting machine, the person who answers in its app, and a new 
 
 It cannot sign with an agent's keys, make an HMAC without the secret, get the secret back from its hash or from an HMAC, or find other keys with the line's fingerprint. The new computer asks up to twice, with new keys or with the ones it had. The line can run out. The inviting machine holds keys for a third agent of the account that it got from the relay on first use, and they are the relay's own.
 
-No step can be taken more than twice, so the model has no history longer than eight steps, and the checker looks at every history: 1,636 states, in about four seconds. These hold in all of them:
+The checker explores 4,696 states including the separate case where the relay gets the line. For the private handoff alone, `--step=secureStep --invariant=authenticatedPairs` checks P-24 and P-25 directly across 884 states. Each run includes all prefixes, including a stop between saving the keys and sending approval.
 
 | Rule | What holds |
 | --- | --- |
@@ -165,6 +221,8 @@ No step can be taken more than twice, so the model has no history longer than ei
 | P-20 | The new computer pins the inviting machine's agents with their own keys, as the line's agent signed them, and never keys of the relay's |
 | P-21 | Every approval, and every joined computer, is for a request that the person approved |
 | P-22 | Nothing is signed for a request that the person declined, or after the line ran out, a line is approved once, and no computer joins by a request that the person declined |
+| P-24 | With a private invitation, both machines authenticate both peer keys. The inviter saves them before publication and the new computer saves them before use. |
+| P-25 | The new computer sends only to the key pair identified by the invitation. Neither half can change. |
 
 Each of these was also checked the other way, with one of the clients' decisions taken out of the model or changed: no check of the fingerprint, of the signature, of the join, or of the keys; a proof that is not checked, or checked only for its secret; the signer pinned at the address that the relay gives for it; keys listed that the inviting machine got from the relay; a declined request shown again; the secret kept after the line was used, or after it ran out; and the secret as the invite's id. The checker finds a broken rule for each of these 12. Two checks break no rule when they are taken out, and the model says why. The check of the statement's invite: the new keys and the join already tie an approval to one request. The box key in the fingerprint: the new computer takes the keys it pins from the signed statement, not from the signer that the answer names. When it pins the signer as the answer gives it, a fingerprint of the signing key alone lets the relay put in its own box key, and the checker finds that.
 
@@ -176,6 +234,6 @@ npx --yes @informalsystems/quint@0.33.1 run spec/joining.qnt --invariant=relayNe
 
 CI runs both, and fails if the first finds a broken rule or the second stops finding the history.
 
-The model's decisions are pure definitions, named so that a test can run its histories against the client, as `test/trust-replay.test.ts` does for keys: `fingerprint`, `inviteId`, `requestOf` and `proofOf` for what the line and a request carry, `checkProof` and `verify` for `modelhum agents joins`, `shows`, `approvable`, `listedAgents` and `statementFor` for `modelhum agents approve`, and `checkApproval` and `pinsOf` for `modelhum setup --invite`. That test is not written yet. P-19 is about what the messages carry, so it also has to check that nothing the client sends the relay holds the secret.
+[The replay](../test/join-replay.test.ts) compares both computers’ decisions with the TypeScript client, including real proofs, signatures and the keys each side saves. [The local two-computer test](../test/client.test.ts) checks the saved peers at publication and after acceptance, then exercises encrypted messages in both directions. Run the [pairing check](../.agents/skills/verify-mutual-pairing/SKILL.md) to repeat both checks.
 
-What the joining model leaves out: the names, the machine id, and the program in a request, which the proof covers as it covers the keys; the statement's kind, email, device and agent; the token and the address in the answer, which no signature covers, so the new computer should take its address from the statement; a second machine of the person's, where a request shows as made elsewhere; the relay's refusals, such as a device name that is taken, which [addresses.qnt](addresses.qnt) has; the keys that the inviting machine's agents use for the new agent, which they get from the relay on first use (P-7), though the inviting machine approved them; and the cryptography itself.
+The model uses fixed full addresses. It represents the authenticated device and agent as one label and abstracts the machine ID, program, token, file operations, registration retries and cryptographic algorithms. It covers one live invitation and a prior approval. It does not establish delivery, concurrent setup, later renames, or possession of a decryption key by a dishonest endpoint.

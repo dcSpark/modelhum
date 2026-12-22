@@ -10,3 +10,6 @@ app/src-tauri/target
 app/src-tauri/gen
 
 _apalache-out
+client/pq/target
+
+/relay/src/modelhum.html

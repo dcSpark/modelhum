@@ -1,10 +1,10 @@
 name: Rust for the app
 description: >
-  For the macOS builds on dcSpark's own Mac, whose home folder stays as it is. Puts the Rust
-  toolchain that the app is built with in the runner's own tool folder, once, with the targets
-  asked for, and points this job's rustup and cargo there. What cargo builds goes in that folder
-  too, so that the next build starts from it. The Linux and Windows builds have the same
-  toolchain in their container (app/build/Dockerfile).
+  For the macOS builds, which leave the runner's home folder as it is. Puts the Rust toolchain
+  that the app is built with in the runner's own tool folder, once, with the targets asked for,
+  and points this job's rustup and cargo there. What cargo builds goes in that folder too, so
+  that the next build on a self-hosted Mac starts from it. The Linux and Windows builds have the
+  same toolchain in their container (app/build/Dockerfile).
 inputs:
   targets:
     description: The Rust targets to add, such as x86_64-apple-darwin, separated by spaces
@@ -12,7 +12,7 @@ inputs:
 runs:
   using: composite
   steps:
-    # The quotes around {0} are for the Mac's runner, whose folder has a space in its name.
+    # The quotes around {0} are for dcSpark's own Mac runner, whose folder has a space in its name.
     - shell: bash -e "{0}"
       env:
         # The same as in app/build/Dockerfile.

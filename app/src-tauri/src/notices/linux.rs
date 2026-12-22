@@ -1,13 +1,13 @@
 // Notifications on Linux, through the desktop's own notification service. The app's entry among
 // the applications (register.rs) gives them its name and icon.
 
-use crate::place;
+use crate::flavor;
 
 /// The desktop tells only the program that showed a notification about a click on it, so the section it would open goes nowhere.
 pub fn show(text: &str, _section: Option<&str>) -> Result<String, String> {
     crate::register::with_the_system();
     let mut notice = notify_rust::Notification::new();
-    notice.appname("Modelhum").summary("Modelhum").body(text).hint(notify_rust::Hint::DesktopEntry(place::IDENTIFIER.to_string()));
+    notice.appname(flavor::APP).summary(flavor::APP).body(text).hint(notify_rust::Hint::DesktopEntry(flavor::IDENTIFIER.to_string()));
     match notice.show() {
         Ok(_) => Ok("shown".into()),
         Err(problem) => Err(format!("the desktop did not take the notification: {problem}")),

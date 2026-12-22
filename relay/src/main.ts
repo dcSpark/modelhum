@@ -11,10 +11,19 @@
 //                            /download and the installer it serves fetches them from there.
 //   MODELHUM_CLERK_PUBLISHABLE_KEY  when set, people sign in with this Clerk application, and
 //                                  accounts are only made by signing in
+//   MODELHUM_MCP_CLIENT_ID   enable /mcp for this Clerk OAuth client and MODELHUM_PUBLIC_URL
+//   MODELHUM_MCP_PLUGIN_CLIENT_ID  also accept the ChatGPT plugin's exact OAuth client ID
+//   MODELHUM_OPENAI_APPS_CHALLENGE  when set, /.well-known/openai-apps-challenge answers with it
 //   MODELHUM_CLERK_AUDIENCE   when set, a sign-in token must name this audience
+//   MODELHUM_CLERK_WEBHOOK_SECRET  the signing secret of a Clerk webhook for user.deleted, sent to
+//                                 /clerk/webhook. When set, a sign-in deleted in Clerk deletes its account.
+//   MODELHUM_FLAVOR           the flavor of Modelhum in flavors.json that the relay is for
+//                            (default production). /download/latest gives that flavor's newest
+//                            release, and the installers that the relay serves install that flavor.
 
 import { readFileSync } from "node:fs";
 import { clerkFromPublishableKey } from "./clerk.ts";
+import { parseFlavor } from "./flavor.ts";
 import { folderStore, serve, sqliteSql } from "./node.ts";
 
 const env = (name: string) => {
@@ -30,6 +39,7 @@ function installScript(name: "install.sh" | "install.ps1"): string | undefined {
   }
 }
 
+const flavor = parseFlavor(env("MODELHUM_FLAVOR"));
 const port = Number(env("PORT") ?? 8787);
 const dbPath = env("MODELHUM_DB") ?? "./modelhum-relay.db";
 const sql = sqliteSql(dbPath);
@@ -42,8 +52,14 @@ const { server } = serve(
     installCommand: env("MODELHUM_INSTALL_COMMAND"),
     installScript: installScript("install.sh"),
     windowsInstallScript: installScript("install.ps1"),
+    flavor,
     version: env("MODELHUM_RELAY_VERSION"),
     clerk: env("MODELHUM_CLERK_PUBLISHABLE_KEY") ? clerkFromPublishableKey(env("MODELHUM_CLERK_PUBLISHABLE_KEY")!, env("MODELHUM_CLERK_AUDIENCE")) : undefined,
+    mcpClientId: env("MODELHUM_MCP_CLIENT_ID"),
+    mcpPluginClientId: env("MODELHUM_MCP_PLUGIN_CLIENT_ID"),
+    openaiAppsChallenge: env("MODELHUM_OPENAI_APPS_CHALLENGE"),
+    grokStorageKey: env("MODELHUM_GROK_STORAGE_KEY"),
+    clerkWebhookSecret: env("MODELHUM_CLERK_WEBHOOK_SECRET"),
   },
   downloadsDir ? folderStore(downloadsDir) : undefined,
 );

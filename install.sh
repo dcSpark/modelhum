@@ -9,19 +9,17 @@
 #   - puts it at ~/.modelhum/bin/modelhum, and the skills that teach an AI to use it where each AI
 #     program here reads skills, as listed below
 #   - puts the Modelhum app, without opening it: on macOS in /Applications, or in ~/Applications
-#     for a person who cannot write there, and on a Linux desktop in ~/.modelhum
+#     for a person who cannot write there, and on a Linux desktop in ~/.modelhum.
+#     In ChatGPT desktop, a new install offers the app instead of adding it.
 #   - puts the Modelhum plugin for Claude Code and Codex in ~/.modelhum/plugin, and, where Claude
 #     Code or Codex and its command (claude, codex) are here, adds it to that program with that
 #     command, as modelhum plugin update does
 #   - with --join, asks the person who made the line to approve this computer, and once they
 #     approve it in the Modelhum app on the computer that made it, sets up an agent here for the AI
 #     that runs this
-#   - where Handoff is, as Modelhum was named up to 0.27.0: stops the Handoff watcher and app,
-#     removes the Handoff plugins from Claude Code and Codex with their commands, and leaves the
-#     files of Handoff. Where the Handoff app opened at login, the Modelhum app does so from now on
 # It needs no administrator rights, writes nothing outside ~/.modelhum, those skills folders, and
 # that Applications folder, changes Claude Code's and Codex's settings only through their own
-# commands, and starts nothing that keeps running, but the app in place of a Handoff app.
+# commands, and restarts the background watcher if it is installed.
 #
 # Arguments, all optional:
 #   --join <token>          the invite in the line that the Modelhum app gives under Add an AI, or
@@ -33,7 +31,7 @@
 #                           never leaves this computer: the relay gets only its hash, and a proof
 #                           made with it. The approval is signed by the keys that the fingerprint
 #                           names, and this computer takes no other. The line works once.
-#   --harness <program>     the AI program that runs this: claude, codex, grok, muse, openclaw,
+#   --harness <program>     the AI program that runs this: claude, codex, grok, grok-bot, muse, openclaw,
 #                           hermes, or antigravity. Its skill is installed even when its folder is
 #                           not there yet.
 #   --ai-name <name>        with --join, the name of the AI's agent. Without it the agent is named
@@ -49,9 +47,8 @@
 # this machine: Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, and Antigravity.
 #
 # It downloads the client for this machine from a release, checks it against the release's
-# checksums, and puts it at ~/.modelhum/bin/modelhum. It copies the skills (modelhum, and
-# create-channel-here and connect-to-channel when the release has them) to where each program
-# that is present reads skills:
+# checksums, and puts it at ~/.modelhum/bin/modelhum. It copies the skills and
+# shared instructions to each program's skills folder:
 #
 #   ~/.claude/skills/<skill>     Claude Code
 #   ~/.grok/skills/<skill>       Grok, and the Grok apps on this computer
@@ -59,6 +56,8 @@
 #   ~/.hermes/skills/<skill>     Hermes
 #   ~/.agents/skills/<skill>     Muse, a remote sandbox: only where Muse is, or with --harness muse
 #   ~/.gemini/config/skills/<skill>  Antigravity: its app, its IDE, and its CLI
+#   /workspace/grok-bot/.modelhum   Grok Bot: the client, private skills and routine script
+#   ChatGPT on the web requires the published Modelhum plugin from the ChatGPT plugin store.
 #
 # The release also has the Modelhum plugins for Claude Code and Codex: the same skills and the hooks
 # that tell a session about new messages, as one piece that each program lists among its plugins.
@@ -93,6 +92,7 @@
 #                          The steps printed at the end are then the ones that work there
 #   MODELHUM_NO_APP         1 to install the client without the Modelhum app, and to remove an
 #                          app that an earlier install put in Applications or in MODELHUM_HOME
+#                          0 to include the app in ChatGPT desktop
 #   MODELHUM_REPO           the GitHub repository to install from
 #   MODELHUM_VERSION        a release tag such as v0.1.0 (default: the latest release)
 #   MODELHUM_HOME           where the client keeps its state (default: ~/.modelhum)
@@ -103,7 +103,19 @@
 #                          client meanwhile, and leaves update-pending until the client is in place
 #   MODELHUM_PLUGIN_LATER   1, set by modelhum update, which then runs modelhum plugin update itself and
 #                          shows what it says. The install then leaves that step out
+#   MODELHUM_FLAVOR         production (the default), or dev for Modelhum Dev,
+#                          which has its own command, folder, skills, plugin, and app, so that both
+#                          can be on one computer. The names in these notes are production's. A
+#                          relay that serves this script writes its own flavor in as the default
 set -eu
+
+# The names of each flavor, as flavors.json and client/src/flavor.ts give them.
+FLAVOR="${MODELHUM_FLAVOR:-production}"
+case "$FLAVOR" in
+  production) FLAVOR_APP="Modelhum" FLAVOR_APP_FILE="Modelhum" FLAVOR_IDENTIFIER="io.dcspark.modelhum" FLAVOR_COMMAND="modelhum" FLAVOR_HOME=".modelhum" FLAVOR_SKILL_PREFIX="" ;;
+  dev) FLAVOR_APP="Modelhum Dev" FLAVOR_APP_FILE="Modelhum-Dev" FLAVOR_IDENTIFIER="io.dcspark.modelhum.dev" FLAVOR_COMMAND="modelhum-dev" FLAVOR_HOME=".modelhum-dev" FLAVOR_SKILL_PREFIX="modelhum-dev-" ;;
+  *) printf 'modelhum: MODELHUM_FLAVOR is %s, which is not a flavor of Modelhum.\nSet it to production or dev.\n' "$FLAVOR" >&2; exit 1 ;;
+esac
 
 JOIN=""
 HARNESS=""
@@ -118,9 +130,52 @@ while [ $# -gt 0 ]; do
     *) printf 'modelhum: the installer does not take %s.\nIt takes --join <token>, --harness <program>, --ai-name <name> and --computer-name <name>.\n' "$1" >&2; exit 1 ;;
   esac
 done
-if [ -n "$JOIN" ] && ! printf '%s' "$JOIN" | grep -Eq '^hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16}$'; then
+
+program=${HARNESS:-${MODELHUM_HARNESS:-}}
+chatgpt_desktop=""
+case "${CODEX_INTERNAL_ORIGINATOR_OVERRIDE:-}" in
+  "Codex Desktop" | "ChatGPT Desktop") chatgpt_desktop=yes ;;
+esac
+if [ -n "${CODEX_APP_RUNTIME_CLI_PATH:-}" ]; then chatgpt_desktop=yes; fi
+if [ -z "$program" ] && [ -d "/workspace" ]; then
+  if [ "${GROK_BOT_CLAIM_PRINCIPAL+set}" = set ]; then
+    if [ -z "${MODELHUM_HOME:-}" ]; then program=grok-bot; fi
+  elif [ -z "$chatgpt_desktop" ]; then
+    # Work starts each chat in its own scratch folder. https://simonwillison.net/2026/Aug/30/understanding-chatgpt-work/
+    case "${PWD:-}" in
+      "/workspace" | "/workspace/scratch" | "/workspace/scratch/"?*)
+        if [ -d "/workspace/scratch" ]; then program=chatgpt-work; fi
+        ;;
+    esac
+  fi
+fi
+
+# The store launcher and its client updater run a saved installer with the same Work settings.
+work_client() {
+  case "$0" in */install.sh) ;; *) return 1 ;; esac
+  [ "$FLAVOR" = production ] && [ -d "/workspace" ] &&
+    [ -z "$HARNESS$JOIN$AI_NAME$COMPUTER_NAME" ] &&
+    [ "${MODELHUM_HARNESS:-}" = chatgpt-work ] && [ "${MODELHUM_DEVICE:-}" = chatgpt-work ] &&
+    [ "${MODELHUM_HOME:-}" = "/workspace/$FLAVOR_HOME" ] &&
+    [ "${MODELHUM_NO_APP:-}" = 1 ] && [ "${MODELHUM_PLUGIN_LATER:-}" = 1 ]
+}
+
+bundled_plugin=${MODELHUM_BUNDLED_PLUGIN:-}
+is_cloud() {
+  [ "$program" = chatgpt-work ] || [ "$program" = grok-bot ] || [ -n "$bundled_plugin" ]
+}
+
+if [ "$program" = chatgpt-work ] && ! work_client; then
+  printf '%s\n' "ChatGPT Work requires the store plugin." "Nothing was installed." "" \
+    "Open https://chatgpt.com/plugins" \
+    "Install Modelhum by Shinkai Foundation." >&2
+  if [ "$FLAVOR" = dev ]; then echo "The store plugin uses production only." >&2; fi
+  exit 3
+fi
+
+if [ -n "$JOIN" ] && ! printf '%s' "$JOIN" | grep -Eq '^hi_[A-Za-z0-9_-]{43}\.[0-9A-HJKMNP-TV-Z]{32}$'; then
   echo "modelhum: $JOIN is not an invite." >&2
-  echo "An invite is hi_, 22 letters and digits, a dot, and 16 more, as in the line from the Modelhum app." >&2
+  echo "An invite is hi_, 43 letters and digits, a dot, and 32 more, as in the line from the $FLAVOR_APP app." >&2
   exit 1
 fi
 for name in "$AI_NAME" "$COMPUTER_NAME"; do
@@ -137,13 +192,25 @@ if [ -z "$JOIN" ] && { [ -n "$AI_NAME" ] || [ -n "$COMPUTER_NAME" ]; }; then
   exit 1
 fi
 case "$HARNESS" in
-  "" | claude | codex | grok | muse | openclaw | hermes | antigravity) ;;
-  *) echo "modelhum: --harness is one of claude, codex, grok, muse, openclaw, hermes, or antigravity, not $HARNESS" >&2; exit 1 ;;
+  "" | claude | codex | grok | grok-bot | muse | openclaw | hermes | antigravity) ;;
+  *) echo "modelhum: --harness is one of claude, codex, grok, grok-bot, muse, openclaw, hermes, or antigravity, not $HARNESS" >&2; exit 1 ;;
 esac
+
+grok_bot=""
+if [ "$program" = grok-bot ]; then
+  if [ ! -d "/workspace" ] || [ -n "$JOIN" ]; then
+    printf '%s\n' "Grok Bot needs its cloud workspace and device approval." "" "Run the install command in a private Bot chat without --join." >&2
+    exit 1
+  fi
+  grok_bot="$FLAVOR_COMMAND-grok-bot"
+  export HOME="/workspace/grok-bot" MODELHUM_HARNESS=grok-bot MODELHUM_NO_APP=1 MODELHUM_PLUGIN_LATER=1
+  export MODELHUM_HOME="$HOME/$FLAVOR_HOME"
+fi
+if is_cloud; then unset MODELHUM_AGENT XDG_CONFIG_HOME; fi
 
 REPO="${MODELHUM_REPO:-dcSpark/modelhum}"
 VERSION="${MODELHUM_VERSION:-latest}"
-DIR="${MODELHUM_HOME:-$HOME/.modelhum}"
+DIR="${MODELHUM_HOME:-$HOME/$FLAVOR_HOME}"
 DOWNLOADS="${MODELHUM_DOWNLOADS:-}"
 RELAY="${MODELHUM_RELAY:-}"
 SIGN_IN_RELAY="${MODELHUM_SIGN_IN_RELAY:-}"
@@ -160,7 +227,8 @@ case "$(uname -m)" in
   x86_64 | amd64) arch=x64 ;;
   *) echo "modelhum: $(uname -m) processors are not supported yet." >&2; exit 1 ;;
 esac
-asset="modelhum-$os-$arch"
+asset="$FLAVOR_COMMAND-$os-$arch"
+client="$DIR/bin/$FLAVOR_COMMAND"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -193,7 +261,8 @@ else
         ;;
     esac
   fi
-  if [ -z "$source" ]; then
+  # Only production's releases are on GitHub. A build of main for Modelhum Dev is only on R2.
+  if [ -z "$source" ] && [ "$FLAVOR" = production ]; then
     if [ "$VERSION" = latest ]; then
       base="https://github.com/$REPO/releases/latest/download"
     else
@@ -212,8 +281,10 @@ if [ -z "$source" ]; then
     echo "Looked at $MODELHUM_DOWNLOAD_BASE" >&2
   else
     if [ -n "$DOWNLOADS" ]; then echo "Looked at $DOWNLOADS" >&2; fi
-    echo "Looked at the GitHub repository $REPO." >&2
-    printf '\nIf it is not public, install the GitHub CLI, then run:\n  gh auth login\n' >&2
+    if [ "$FLAVOR" = production ]; then
+      echo "Looked at the GitHub repository $REPO." >&2
+      printf '\nIf it is not public, install the GitHub CLI, then run:\n  gh auth login\n' >&2
+    fi
   fi
   exit 1
 fi
@@ -245,14 +316,21 @@ listed() {
   awk -v name="$1" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$tmp/checksums.txt"
 }
 
+if [ -n "$bundled_plugin" ] && ! listed "$bundled_plugin"; then
+  printf '%s\n' "This release does not include $bundled_plugin." "Nothing was installed." "" "Use the release that includes your plugin." >&2
+  exit 3
+fi
+
 # Windows has its own installer, which does the steps below in PowerShell. It comes from the
 # same release and is checked like every other file of it.
 if [ "$os" = windows ]; then
   fetch install.ps1
   verify install.ps1
   # The files come from where this script found them, so that both install the same release. The
-  # relay's addresses, which a relay writes into this script and not into install.ps1 of the
-  # release, go along too, so that setup there uses the same relay.
+  # flavor and the relay's addresses, which a relay writes into this script and not into
+  # install.ps1 of the release, go along too, so that install.ps1 installs the same flavor and
+  # setup there uses the same relay.
+  MODELHUM_FLAVOR="$FLAVOR" && export MODELHUM_FLAVOR
   if [ "$source" = address ]; then MODELHUM_DOWNLOAD_BASE="$base" && export MODELHUM_DOWNLOAD_BASE; fi
   if [ -n "$RELAY" ]; then MODELHUM_RELAY="$RELAY" && export MODELHUM_RELAY; fi
   if [ -n "$SIGN_IN_RELAY" ]; then MODELHUM_SIGN_IN_RELAY="$SIGN_IN_RELAY" && export MODELHUM_SIGN_IN_RELAY; fi
@@ -268,28 +346,56 @@ if [ "$os" = windows ]; then
 fi
 
 fetch "$asset"
-fetch SKILL.md
 verify "$asset"
-verify SKILL.md
-channel_skills=""
-# Each release has one skill that opens a channel, which its client needs: create-channel-here, or
-# in 0.21.0 open-channel.
+command_skills=""
 opener=create-channel-here
-if ! listed create-channel-here.SKILL.md && listed open-channel.SKILL.md; then opener=open-channel; fi
-for name in $opener connect-to-channel; do
-  if listed "$name.SKILL.md"; then
-    fetch "$name.SKILL.md"
-    verify "$name.SKILL.md"
-    channel_skills="$channel_skills $name"
-  fi
-done
+shared=SKILL.md
+if [ -z "$bundled_plugin" ]; then
+  fetch "${FLAVOR_SKILL_PREFIX}SKILL.md"
+  verify "${FLAVOR_SKILL_PREFIX}SKILL.md"
+  if ! listed "${FLAVOR_SKILL_PREFIX}create-channel-here.SKILL.md" && listed "${FLAVOR_SKILL_PREFIX}open-channel.SKILL.md"; then opener=open-channel; fi
+  if listed "${FLAVOR_SKILL_PREFIX}message-an-agent.SKILL.md"; then shared=shared.md; fi
+  skill_names="message-an-agent check-messages manage-contacts $opener create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device"
+  for name in $skill_names; do
+    if listed "$FLAVOR_SKILL_PREFIX$name.SKILL.md"; then
+      fetch "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
+      verify "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
+      command_skills="$command_skills $name"
+    fi
+  done
+fi
 
 plugin=""
-if listed modelhum-plugin.tar.gz; then
-  fetch modelhum-plugin.tar.gz
-  verify modelhum-plugin.tar.gz
+if [ -n "$grok_bot" ]; then
+  if ! listed "$grok_bot.zip" || ! command -v unzip >/dev/null 2>&1; then
+    printf '%s\n' "Grok Bot needs a release with $grok_bot.zip and the unzip command." "Nothing was installed." >&2
+    exit 1
+  fi
+  fetch "$grok_bot.zip"
+  verify "$grok_bot.zip"
+  grok_files="SKILL.md references/grok-bot.md scripts/modelhum.sh"
+  incomplete_plugin() {
+    printf '%s\n' "The Grok Bot plugin is incomplete." "Nothing was installed." >&2
+    exit 1
+  }
+  for name in $skill_names; do
+    folder="$tmp/skills/$name"
+    mkdir -p "$folder/references" "$folder/scripts"
+    for file in $grok_files; do
+      unzip -p "$tmp/$grok_bot.zip" "skills/$name/$file" > "$folder/$file" || incomplete_plugin
+      [ -s "$folder/$file" ] || incomplete_plugin
+    done
+    [ "$(sed -n '2p' "$folder/SKILL.md")" = "name: $name" ] || incomplete_plugin
+    if [ -n "$FLAVOR_SKILL_PREFIX" ]; then
+      sed "2s/^name: /name: $FLAVOR_SKILL_PREFIX/" "$folder/SKILL.md" > "$tmp/private.md"
+      mv "$tmp/private.md" "$folder/SKILL.md"
+    fi
+  done
+elif ! is_cloud && listed "$FLAVOR_COMMAND-plugin.tar.gz"; then
+  fetch "$FLAVOR_COMMAND-plugin.tar.gz"
+  verify "$FLAVOR_COMMAND-plugin.tar.gz"
   mkdir "$tmp/plugin"
-  tar -xzf "$tmp/modelhum-plugin.tar.gz" -C "$tmp/plugin"
+  tar -xzf "$tmp/$FLAVOR_COMMAND-plugin.tar.gz" -C "$tmp/plugin"
   if [ ! -f "$tmp/plugin/.agents/plugins/marketplace.json" ] || [ ! -f "$tmp/plugin/plugins/modelhum/.codex-plugin/plugin.json" ] ||
     [ ! -f "$tmp/plugin/.claude-plugin/marketplace.json" ] || [ ! -f "$tmp/plugin/plugins/claude-code/.claude-plugin/plugin.json" ]; then
     echo "modelhum: the release's plugin is incomplete." >&2
@@ -300,7 +406,7 @@ if listed modelhum-plugin.tar.gz; then
 fi
 
 # The Modelhum app is in the release's checksums when the release has one for this machine: an
-# archive of Modelhum.app for macOS, and an AppImage for Linux. On macOS it goes where a Mac's apps
+# archive of <app>.app for macOS, and an AppImage for Linux. On macOS it goes where a Mac's apps
 # go: /Applications, or ~/Applications for a person who cannot write there. /Applications is the
 # Mac's own, so a home that is not this user's, as a test makes, keeps the app in its own
 # Applications folder. On Linux it goes next to the client. The client looks in the same places.
@@ -312,17 +418,19 @@ fi
 no_app=""
 case "${MODELHUM_NO_APP:-}" in "" | 0) ;; *) no_app=yes ;; esac
 case "$os" in
-  darwin) app_file="Modelhum-$os-$arch.zip"; installed_app="Modelhum.app" ;;
-  *) app_file="Modelhum-$os-$arch.AppImage"; installed_app="Modelhum.AppImage" ;;
+  darwin) app_file="$FLAVOR_APP_FILE-$os-$arch.zip"; installed_app="$FLAVOR_APP.app" ;;
+  *) app_file="$FLAVOR_APP_FILE-$os-$arch.AppImage"; installed_app="$FLAVOR_APP_FILE.AppImage" ;;
 esac
 app=""
 left_out=""
-if listed "$app_file"; then
+if ! is_cloud && listed "$app_file"; then
   if [ -n "$no_app" ]; then
     left_out=yes
   elif [ "$os" = linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ ! -e "$place/$installed_app" ]; then
     # A Linux machine that shows no desktop here, as a server reached over SSH, has no use for a window.
     left_out=no-desktop
+  elif [ -n "$chatgpt_desktop" ] && [ -z "${MODELHUM_NO_APP:-}" ] && [ ! -e "$place/$installed_app" ]; then
+    left_out=optional
   else
     app="$app_file"
     fetch "$app"
@@ -334,6 +442,7 @@ fi
 # release stay there.
 skills=""
 present() {
+  if is_cloud; then return 1; fi
   for folder in "$@"; do
     if [ -d "$folder" ]; then return 0; fi
   done
@@ -373,7 +482,7 @@ if [ "$os" = darwin ]; then
 else
   set -- flock -w 120 9
 fi
-"$@" || { printf 'modelhum: another install of Modelhum on this computer is still running after two minutes.\nTry again when it ends.\n' >&2; exit 1; }
+"$@" || { printf 'modelhum: another install of %s on this computer is still running after two minutes.\nTry again when it ends.\n' "$FLAVOR_APP" >&2; exit 1; }
 
 stage="$DIR/.install-stage"
 # All destinations have their old or new bytes. The last rename, of the client, commits
@@ -385,6 +494,7 @@ recover_stage() {
   candidate="$DIR/bin/.modelhum-new-$pid"
   if [ -f "$stage/publishing" ] && [ -e "$candidate" ]; then
     for entry in "$stage"/target-*; do
+      [ -f "$entry" ] || continue
       dest=$(cat "$entry")
       next="$dest.modelhum-new-$pid"
       old="$dest.modelhum-old-$pid"
@@ -417,7 +527,7 @@ recover_stage
 # under the lock, before changing any installation state. A pinned bootstrap may downgrade.
 if [ -n "${MODELHUM_UPDATE_FROM+set}" ]; then
   installed=""
-  if [ -x "$DIR/bin/modelhum" ]; then installed=$("$DIR/bin/modelhum" version); fi
+  if [ -x "$client" ]; then installed=$("$client" version); fi
   if [ "$installed" != "${MODELHUM_UPDATE_FROM:-}" ] && [ "$installed" != "${VERSION#v}" ]; then
     echo "modelhum: the installed client changed from ${MODELHUM_UPDATE_FROM:-absent} to ${installed:-absent} during the download." >&2
     echo "Nothing was installed." >&2
@@ -452,28 +562,41 @@ candidate="$DIR/bin/.modelhum-new-$$"
 cp "$tmp/$asset" "$candidate"
 chmod 755 "$candidate"
 installed_version=$("$candidate" version)
-if [ -d "$DIR/bin/modelhum" ]; then echo "modelhum: $DIR/bin/modelhum is a directory" >&2; exit 1; fi
+if [ -d "$client" ]; then echo "modelhum: $client is a directory" >&2; exit 1; fi
 if [ -n "$app" ] && [ "$os" = darwin ]; then
-  # The archive holds Modelhum.app.
+  # The archive holds <app>.app.
   ditto -x -k "$tmp/$app" "$stage"
-  if [ ! -f "$stage/Modelhum.app/Contents/MacOS/Modelhum" ]; then echo "modelhum: the release app is incomplete" >&2; exit 1; fi
+  if [ ! -f "$stage/$installed_app/Contents/MacOS/$FLAVOR_APP_FILE" ]; then echo "modelhum: the release app is incomplete" >&2; exit 1; fi
 elif [ -n "$app" ]; then
   # An AppImage is the app in one file, which runs as it is.
   cp "$tmp/$app" "$stage/$installed_app"
   chmod 755 "$stage/$installed_app"
 fi
-stage_skill "$tmp/SKILL.md" "$DIR/SKILL.md"
-for name in $channel_skills; do stage_skill "$tmp/$name.SKILL.md" "$DIR/$name.SKILL.md"; done
+# A release has each flavor's skills under the flavor's skill prefix, and the flavor's folder keeps
+# them under production's names. In a program's skills folder, which both flavors share, the shared
+# folder has the command's name, and each other one has the skill prefix.
+if [ -z "$bundled_plugin" ]; then stage_skill "$tmp/${FLAVOR_SKILL_PREFIX}SKILL.md" "$DIR/SKILL.md"; fi
+if [ -n "$grok_bot" ]; then
+  grok_skills="$DIR/grok-bot/skills"
+  for name in $skill_names; do
+    for file in $grok_files; do
+      stage_skill "$tmp/skills/$name/$file" "$grok_skills/$FLAVOR_SKILL_PREFIX$name/$file"
+    done
+  done
+  stage_skill "$tmp/skills/check-messages/scripts/modelhum.sh" "$DIR/bin/grok-bot.sh"
+fi
+for name in $command_skills; do stage_skill "$tmp/$FLAVOR_SKILL_PREFIX$name.SKILL.md" "$DIR/$name.SKILL.md"; done
 for dest in $skills; do
-  stage_skill "$tmp/SKILL.md" "$HOME/$dest/modelhum/SKILL.md"
-  for name in $channel_skills; do stage_skill "$tmp/$name.SKILL.md" "$HOME/$dest/$name/SKILL.md"; done
+  stage_skill "$tmp/${FLAVOR_SKILL_PREFIX}SKILL.md" "$HOME/$dest/$FLAVOR_COMMAND/$shared"
+  for name in $command_skills; do stage_skill "$tmp/$FLAVOR_SKILL_PREFIX$name.SKILL.md" "$HOME/$dest/$FLAVOR_SKILL_PREFIX$name/SKILL.md"; done
 done
 : > "$stage/publishing"
 for entry in "$stage"/target-*; do
+  [ -f "$entry" ] || continue
   dest=$(cat "$entry")
   mv -f "$dest.modelhum-new-$$" "$dest"
 done
-if [ -n "$app" ] || [ -n "$no_app" ]; then
+if ! is_cloud && { [ -n "$app" ] || [ -n "$no_app" ]; }; then
   if [ -e "$place/$installed_app" ]; then
     mv "$place/$installed_app" "$stage/previous-app"
     left_out=removed
@@ -492,28 +615,37 @@ if [ -n "$plugin" ]; then
   mv "$DIR/.plugin-new" "$DIR/plugin"
   rm -rf "$DIR/.plugin-old"
 fi
-mv -f "$candidate" "$DIR/bin/modelhum"
+mv -f "$candidate" "$client"
 rm -f "$DIR/update-pending"
 recover_stage
 trap 'rm -rf "$tmp"' EXIT
 # The skill of the other kind goes. Only now: a failed update restores the old client, which needs
 # its skill, and no copy of it is kept.
+if [ -n "$grok_bot" ] && [ -f "$DIR/grok-bot.SKILL.md" ] && [ "$(sed -n '2p' "$DIR/grok-bot.SKILL.md")" = "name: $grok_bot" ]; then
+  rm -f "$DIR/grok-bot.SKILL.md"
+fi
 if [ "$opener" = open-channel ]; then older=create-channel-here; else older=open-channel; fi
 for name in $older; do
   for dest in $skills; do
-    old="$HOME/$dest/$name"
-    if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $name"; then
+    old="$HOME/$dest/$FLAVOR_SKILL_PREFIX$name"
+    if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $FLAVOR_SKILL_PREFIX$name"; then
       rm -f "$old/SKILL.md"
       rmdir "$old" 2>/dev/null || :
     fi
   done
   rm -f "$DIR/$name.SKILL.md"
 done
+if [ "$shared" = shared.md ]; then
+  for dest in $skills; do
+    old="$HOME/$dest/$FLAVOR_COMMAND/SKILL.md"
+    if [ -f "$old" ] && sed -n '1,6p' "$old" | grep -qx "name: $FLAVOR_COMMAND"; then rm -f "$old"; fi
+  done
+fi
 dropped=""
-if [ -z "$muse" ]; then
-  for name in modelhum create-channel-here open-channel connect-to-channel; do
-    old="$HOME/.agents/skills/$name"
-    if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $name"; then
+if [ -z "$muse" ] && ! is_cloud; then
+  for folder in "$FLAVOR_COMMAND" "${FLAVOR_SKILL_PREFIX}message-an-agent" "${FLAVOR_SKILL_PREFIX}check-messages" "${FLAVOR_SKILL_PREFIX}manage-contacts" "${FLAVOR_SKILL_PREFIX}create-channel-here" "${FLAVOR_SKILL_PREFIX}create-full-trust-channel-here" "${FLAVOR_SKILL_PREFIX}open-channel" "${FLAVOR_SKILL_PREFIX}connect-to-channel" "${FLAVOR_SKILL_PREFIX}disconnect-from-channel-here" "${FLAVOR_SKILL_PREFIX}start-session-on-device"; do
+    old="$HOME/.agents/skills/$folder"
+    if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $folder"; then
       rm -f "$old/SKILL.md"
       rmdir "$old" 2>/dev/null || :
       dropped=yes
@@ -522,41 +654,108 @@ if [ -z "$muse" ]; then
 fi
 exec 9>&-
 
-echo "Installed modelhum $installed_version at $DIR/bin/modelhum."
+echo "Installed $FLAVOR_COMMAND $installed_version at $client."
+if [ "$program" = chatgpt-work ] || [ -n "$bundled_plugin" ]; then exit 0; fi
+if [ -n "$grok_bot" ]; then
+  echo
+  echo "All Bots on this account and the cloud provider can access this device's keys and messages."
+  echo "Use a private chat on the Grok Bot cloud computer."
+  echo "Ask the person before you link the device."
+  echo
+  echo "If the marketplace plugin supplies these skills, use it and do not create duplicates."
+  echo "Otherwise, save or update these private skills from $grok_skills:"
+  for name in $skill_names; do printf '%s\n' "- $FLAVOR_SKILL_PREFIX$name"; done
+  echo "For each skill, keep SKILL.md, references/grok-bot.md and scripts/modelhum.sh together."
+  echo "Do not replace unrelated skills with the same name."
+  echo "Check that all the skills are available to this Bot."
+  echo "Report any missing skills."
+  echo "Only after the check passes, ask before you disable the old $grok_bot private skill."
+  echo "Keep the existing device and routine."
+  echo
+  echo "Read $grok_skills/${FLAVOR_SKILL_PREFIX}manage-contacts/references/grok-bot.md."
+  echo "Use this command to check the device:"
+  echo "  sh $DIR/bin/grok-bot.sh status"
+  if [ ! -e "$DIR/config.json" ]; then
+    echo
+    echo "After the person agrees, run this command to get the approval code:"
+    echo "  sh $DIR/bin/grok-bot.sh setup --agent grok --wait 0 --no-browser"
+    echo "Give the person the link and code."
+    echo "Repeat the setup command after approval."
+  else
+    echo
+    if ! sh "$DIR/bin/grok-bot.sh" wake grok status </dev/null; then
+      echo "The update is complete. Check the routine and the relay before you use idle notices."
+    fi
+  fi
+  echo
+  echo "After device approval, use the ${FLAVOR_SKILL_PREFIX}check-messages skill to set up idle notices."
+  echo "Use one personal webhook routine for notices only by default."
+  echo "Check for an existing routine first."
+  echo "Ask before you create, change or resume a routine."
+  echo "Check the registration on the Bot after linking the device:"
+  echo "  sh $DIR/bin/grok-bot.sh wake grok status"
+  echo "Keep an existing registration. Keep a paused routine paused."
+  echo "If there is no registration, explain that the relay saves and uses the webhook for all senders."
+  echo "Ask separately before you allow full-trust connections from verified devices on this account."
+  echo "Ask for approval. Use secure secret cards for MODELHUM_GROK_WEBHOOK_URL and MODELHUM_GROK_WEBHOOK_KEY."
+  echo "Keep the URL and key out of chat. Never put them in a command."
+  echo "After approval, test and register the webhook once on the Bot:"
+  echo "  sh $DIR/bin/grok-bot.sh wake grok register"
+  echo "Check the registration again. Report any failure. Senders need no setup."
+  exit 0
+fi
 if [ -n "$skills" ]; then
-  printf 'Installed the skills modelhum%s in:' "$channel_skills"
+  printf 'Installed the skills'
+  if [ "$shared" = SKILL.md ]; then printf ' %s' "$FLAVOR_COMMAND"; fi
+  for name in $command_skills; do printf ' %s%s' "$FLAVOR_SKILL_PREFIX" "$name"; done
+  printf ' in:'
   for dest in $skills; do printf ' ~/%s' "$dest"; done
   printf '\n'
 elif [ -z "$codex" ] && [ -z "$claude_plugin" ]; then
   echo "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, or Antigravity, so no skill was installed."
 fi
-if [ -n "$claude_plugin" ]; then echo "Claude Code gets the skills from the Modelhum plugin."; fi
+if [ -n "$claude_plugin" ]; then echo "Claude Code gets the skills from the $FLAVOR_APP plugin."; fi
 if [ -n "$dropped" ]; then
-  echo "Removed the Modelhum skills that an earlier install put in ~/.agents/skills."
-  echo "Codex gets them from the Modelhum plugin now."
+  echo "Removed the $FLAVOR_APP skills that an earlier install put in ~/.agents/skills."
+  echo "Codex gets them from the $FLAVOR_APP plugin now."
 fi
 if [ -n "$app" ]; then
-  echo "Installed the Modelhum app at $place/$installed_app."
+  echo "Installed the $FLAVOR_APP app at $place/$installed_app."
   echo "Open it from there, or run:"
-  echo "  $DIR/bin/modelhum app"
+  echo "  $client app"
+elif [ "$left_out" = optional ]; then
+  echo
+  echo "The $FLAVOR_APP app is optional."
+  echo "Ask before you install it."
+  echo "With approval, run the installer again with MODELHUM_NO_APP=0 for sh."
 elif [ "$left_out" = no-desktop ]; then
-  echo "Did not install the Modelhum app, because this machine shows no desktop here."
+  echo "Did not install the $FLAVOR_APP app, because this machine shows no desktop here."
   echo "Everything works from the command line."
   echo "To add the app, run the install command again in a terminal on its desktop."
 elif [ "$left_out" = removed ]; then
-  echo "Removed the Modelhum app from $place, because MODELHUM_NO_APP is set."
+  echo "Removed the $FLAVOR_APP app from $place, because MODELHUM_NO_APP is set."
   echo "Everything works from the command line."
   echo "If the app opened at login, also run:"
-  echo "  $DIR/bin/modelhum app uninstall"
+  echo "  $client app uninstall"
 elif [ -n "$left_out" ]; then
-  echo "Did not install the Modelhum app, because MODELHUM_NO_APP is set."
+  echo "Did not install the $FLAVOR_APP app, because MODELHUM_NO_APP is set."
   echo "Everything works from the command line."
   echo "To add the app later, run the install command again without MODELHUM_NO_APP."
 fi
 # The program that runs this goes along, for Claude Code before its folder is there.
 if [ -n "$plugin" ] && [ "${MODELHUM_PLUGIN_LATER:-}" != 1 ]; then
   if [ -n "$HARNESS" ]; then set -- --harness "$HARNESS"; else set --; fi
-  "$DIR/bin/modelhum" plugin update "$@" || :
+  "$client" plugin update "$@" || :
+fi
+# The updater restarts its own watcher after all other steps finish.
+if [ "${MODELHUM_UPDATING:-}" != 1 ] && [ -f "$DIR/config.json" ] && { [ -e "$HOME/Library/LaunchAgents/$FLAVOR_IDENTIFIER.watch.plist" ] || [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$FLAVOR_COMMAND-watch.service" ]; }; then
+  if "$client" watch install >/dev/null 2>&1; then
+    echo "Restarted the background watcher."
+  else
+    echo "Could not restart the background watcher."
+    echo "To restart it, run:"
+    echo "  $client watch install"
+  fi
 fi
 echo
 if [ -n "$JOIN" ]; then
@@ -567,17 +766,17 @@ if [ -n "$JOIN" ]; then
   if [ -n "$COMPUTER_NAME" ]; then set -- "$@" --device "$COMPUTER_NAME"; fi
   setup_relay="${SIGN_IN_RELAY:-$RELAY}"
   if [ -n "$setup_relay" ] && [ ! -e "$DIR/config.json" ]; then set -- "$@" --relay "$setup_relay"; fi
-  "$DIR/bin/modelhum" "$@"
+  "$client" "$@"
 elif [ -e "$DIR/config.json" ]; then
   echo "This machine is already set up."
   echo "To give an AI on it its own agent, run:"
-  echo "  $DIR/bin/modelhum agents add"
+  echo "  $client agents add"
 else
   echo "To set up this machine, run:"
   if [ -z "$SIGN_IN_RELAY" ]; then
-    echo "  $DIR/bin/modelhum setup --email <your email>${RELAY:+ --relay $RELAY}"
+    echo "  $client setup --email <your email>${RELAY:+ --relay $RELAY}"
   else
-    echo "  $DIR/bin/modelhum setup --relay $SIGN_IN_RELAY"
+    echo "  $client setup --relay $SIGN_IN_RELAY"
     echo "It opens the relay's page in this machine's browser."
     echo "There you sign in and approve an agent for each AI program on this machine."
     echo "Over SSH, it shows an address and a code instead."
@@ -585,42 +784,7 @@ else
   fi
   echo
   echo "Then, to add a contact, run:"
-  echo "  $DIR/bin/modelhum contacts add <colleague's email>"
+  echo "  $client contacts add <colleague's email>"
   echo "To hear about new messages without asking, run:"
-  echo "  $DIR/bin/modelhum notices on"
-fi
-if [ -e "$HOME/Library/LaunchAgents/io.dcspark.modelhum.watch.plist" ] || [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/modelhum-watch.service" ]; then
-  echo
-  echo "The background watcher still runs the old version."
-  echo "To restart it, run:"
-  echo "  $DIR/bin/modelhum watch install"
-fi
-
-# Up to 0.27.0 Modelhum was named Handoff, with its own folder, app, watcher, and plugins. A
-# Handoff client cannot use the relay any more, and this script is what its update runs, so the
-# update cannot change it in place. An install next to a Handoff stops what Handoff keeps running,
-# and leaves its files, which hold its keys and messages. Where the Handoff app opened at login,
-# the Modelhum app does so from now on, and on macOS that also opens it now. Stopping Handoff
-# comes last, because an update that the Handoff app started can end with the app.
-old_home="${HANDOFF_HOME:-$HOME/.handoff}"
-old="$old_home/bin/handoff"
-if [ -x "$old" ]; then
-  echo
-  echo "Modelhum replaces Handoff on this machine."
-  echo "Handoff cannot use the relay any more, so its watcher and its app are stopped, and its plugins are removed."
-  echo "The files of Handoff stay in $old_home. They hold its keys and messages."
-  if [ ! -e "$DIR/config.json" ]; then echo "Modelhum does not use them, so set this machine up again as the steps above say."; fi
-  if command -v claude >/dev/null 2>&1; then
-    claude plugin uninstall handoff@handoff >/dev/null 2>&1 || :
-    claude plugin marketplace remove handoff >/dev/null 2>&1 || :
-  fi
-  if command -v codex >/dev/null 2>&1; then
-    codex plugin remove handoff@handoff >/dev/null 2>&1 || :
-    codex plugin marketplace remove handoff >/dev/null 2>&1 || :
-  fi
-  if [ -n "$app" ] && { [ -e "$HOME/Library/LaunchAgents/io.dcspark.handoff.menu.plist" ] || [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/io.dcspark.handoff.desktop" ]; }; then
-    if "$DIR/bin/modelhum" app install >/dev/null 2>&1; then echo "The Modelhum app opens at login now, as the Handoff app did."; fi
-  fi
-  "$old" watch stop >/dev/null 2>&1 || :
-  "$old" app uninstall >/dev/null 2>&1 || :
+  echo "  $client notices on"
 fi

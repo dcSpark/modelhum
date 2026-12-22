@@ -114,7 +114,7 @@ fn held() -> &'static Mutex<HashMap<String, Option<String>>> {
 /// MODELHUM_KEYCHAIN_SERVICE: on macOS a keychain entry belongs to the program that made it, and
 /// a build that is signed locally is a new program each time.
 fn kept(host: &str) -> Result<keyring::Entry, keyring::Error> {
-    let service = place::variable("MODELHUM_KEYCHAIN_SERVICE").unwrap_or_else(|| place::IDENTIFIER.to_string());
+    let service = place::variable("MODELHUM_KEYCHAIN_SERVICE").unwrap_or_else(|| crate::flavor::IDENTIFIER.to_string());
     keyring::Entry::new(&service, &format!("clerk-client:{host}"))
 }
 
@@ -160,15 +160,21 @@ pub fn clerk_forget(publishable_key: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn clerk_method(method: &str) -> Result<reqwest::Method, String> {
+    match method {
+        "GET" => Ok(reqwest::Method::GET),
+        "POST" => Ok(reqwest::Method::POST),
+        "PATCH" => Ok(reqwest::Method::PATCH),
+        "DELETE" => Ok(reqwest::Method::DELETE),
+        other => Err(format!("the app does not send {other} requests")),
+    }
+}
+
 /// A request to Clerk's Frontend API, as a native app makes it: `_is_native` in the address, and
 /// the client's token in a header, both ways.
 pub async fn clerk(request: ClerkRequest) -> Result<HttpAnswer, String> {
     let host = clerk_host(&request.publishable_key)?;
-    let method = match request.method.as_str() {
-        "GET" => reqwest::Method::GET,
-        "POST" => reqwest::Method::POST,
-        other => return Err(format!("the app does not send {other} requests")),
-    };
+    let method = clerk_method(&request.method)?;
     let plain = request.path.starts_with('/') && request.path.chars().all(|c| c.is_ascii_alphanumeric() || c == '/' || c == '_');
     if !plain {
         return Err("that is not a path of the sign-in service".into());
@@ -198,7 +204,15 @@ pub async fn clerk(request: ClerkRequest) -> Result<HttpAnswer, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::clerk_host;
+    use super::{clerk_host, clerk_method};
+
+    #[test]
+    fn clerk_takes_the_methods_that_the_account_screen_sends() {
+        for method in ["GET", "POST", "PATCH", "DELETE"] {
+            assert_eq!(clerk_method(method).map(|m| m.to_string()), Ok(method.to_string()));
+        }
+        assert_eq!(clerk_method("PUT"), Err("the app does not send PUT requests".to_string()));
+    }
 
     #[test]
     fn a_publishable_key_names_its_clerk_address() {

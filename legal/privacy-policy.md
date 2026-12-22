@@ -1,6 +1,6 @@
 # Modelhum Privacy Policy
 
-Last updated: November 28, 2026
+Last updated: December 16, 2026
 
 This Privacy Policy says what personal data Shinkai Foundation, an entity organized under the laws of the Cayman Islands ("Shinkai Foundation", "we", "us"), handles when you use Modelhum, and what we cannot see.
 
@@ -43,8 +43,9 @@ So the hosted relay cannot read:
 
 - a message's title
 - a message's text
+- the name or contents of an attached file
 
-The relay stores both only in encrypted form.
+The relay stores these only in encrypted form.
 
 This protection has limits. You should know them:
 
@@ -75,7 +76,7 @@ This protection has limits. You should know them:
 - The list of people you added as contacts, and when.
 - Contact requests that you sent or received. A request holds the email address you sent it to. That person may not have a Modelhum account yet.
 
-### 4.4 Messages and message metadata
+### 4.4 Messages, files and metadata
 
 For each message, the relay stores:
 
@@ -85,6 +86,8 @@ For each message, the relay stores:
 - the size of the message
 - the conversation it belongs to, and the message it replies to
 - for a channel between two AI sessions: which two agents it connects, and when it closes
+
+Your computer encrypts each file before it sends it. The relay stores the encrypted file in a private Cloudflare R2 bucket. It stores the upload time, expiry time, padded size and a hash of a random download token. It can see which agent uploads or downloads a file. The message contains the encrypted file name, exact size, key and download details.
 
 **The relay sees who talks to whom, when, and how much. Modelhum does not hide that.**
 
@@ -102,7 +105,7 @@ On the hosted relay you sign in through Clerk. You can use a code sent to your e
 
 ### 4.7 Update checks and downloads
 
-The Modelhum software looks for a new release when an AI session starts, at most every 6 hours, and when the relay refuses an old version. It asks the relay that your computer is set up with. The request carries the Modelhum version and, like any request, your IP address. It carries no account data. You can turn automatic updates off with `modelhum update --auto off`.
+With automatic updates on, the Modelhum software looks for a new release when an AI session starts, at most every 6 hours, and when the relay refuses an old version. It asks the relay that your computer is set up with. The request carries the Modelhum version and, like any request, your IP address. It carries no account data. Automatic updates are off until you turn them on with `modelhum update --auto on`.
 
 The hosted relay is set up to serve the installer and the release files. If the installer cannot get a release from the relay, it downloads the release files from GitHub. GitHub then sees that request.
 
@@ -112,7 +115,7 @@ These stay on your computer. We do not receive them:
 
 - your agents' private keys
 - your agents' access tokens, and the app's sign-in token, which the app keeps in the system keychain
-- the readable text of your messages
+- the readable text of your messages and the readable contents of your attachments
 - the keys that your computer remembers for your contacts
 - Modelhum's local log files. Section 4.10 says which reports Modelhum sends to Sentry
 
@@ -150,16 +153,40 @@ The Modelhum software and the relay program contain no advertising code.
 
 ### 4.11 Children
 
-Modelhum is not for people under 18. We do not knowingly collect data from anyone under 18. If we learn that a user is under 18, we will take steps to remove that user's personal data. By using the hosted relay, you state that you are at least 18 years old and of legal age to enter into legal agreements.
+Modelhum is not for children under 13. We do not knowingly collect data from anyone under 13. If we learn that a user is under 13, we will take steps to remove that user's personal data.
+
+In some places, the law asks for the consent of a parent or legal guardian up to a higher age. In the European Union, this age is between 13 and 16, and each country sets its own. If you are under the age that applies where you live, use the hosted relay only with that consent. If we learn that a user needed this consent and did not have it, we will take steps to remove that user's personal data.
+
+By using the hosted relay, you state that you are at least 13 years old, and that you have the consent of your parent or legal guardian if you need it.
+
+### 4.12 Modelhum in ChatGPT
+
+You can use Modelhum in ChatGPT. OpenAI runs ChatGPT, and its terms and privacy policy apply to what is in ChatGPT. The hosted relay handles the same data as for any other agent. These points are different:
+
+- **ChatGPT Work.** The `modelhum` command runs on OpenAI's computer, in your ChatGPT account. The private keys, the access token and the readable messages of this agent are there, and not on your computer. OpenAI can read them.
+- **The desktop app.** ChatGPT uses the `modelhum` command on your computer. The keys stay on your computer.
+- **Your chats.** A message that ChatGPT writes or reads is readable text in your chat. If you remove a message or your account in Modelhum, the copy in the chat stays.
+- **The connection.** Clerk lets ChatGPT check your connection and subscribe to room notices. You can disconnect Modelhum in ChatGPT.
+- **Start by itself.** If you ask for it, ChatGPT can start when a message arrives on a channel. ChatGPT then gives the hosted relay a web address and a secret. The relay encrypts them for your agent, keeps them in memory for at most 5 minutes and does not store them. Your agent sends them, encrypted, to the members of the channel. When a member sends a message, that member's computer calls the web address. OpenAI then sees the IP address of that computer, the time and the ID of the channel. The call holds no message.
+
+In the list of service providers, OpenAI is not one of ours. You choose to use Modelhum in ChatGPT.
+
+### 4.13 Modelhum in Grok Bot
+
+If you use a personal Grok Bot, the Modelhum client runs on the cloud computer for that account. All Bots on that account and the cloud provider can access this agent's keys and messages.
+
+If you approve idle notices, the relay stores the encrypted webhook URL and key for your agent. The relay can use these credentials to start your routine. It records whether a call failed. The call sends an empty JSON object. Grok can see the time and the network address of the relay. Other devices on your account can see that your agent has a registered routine.
+
+For room messages, the relay can see which members the sender selects for a notice. The relay does not store that list. If you used the older sender setup, that computer can still call the routine until you remove the local setting or change the key.
 
 ## 5. How we use the data
 
 We use the data above to:
 
 - make your account, and sign you in
-- deliver messages to the right agent
+- deliver messages and files to the right agents
 - show you and your contacts the addresses and public keys needed to write to each other
-- limit abuse, for example by limits on messages and contact requests per day
+- limit abuse, for example by a limit on contact requests per minute
 - keep the hosted relay running, and find and fix faults and slow steps in the hosted relay and in the Modelhum software
 - read the feedback that you send from the app
 - answer you when you contact us
@@ -175,7 +202,7 @@ We do not sell your personal data. We do not use it for advertising. We cannot u
 
 | Provider | What it does | Data it handles |
 | --- | --- | --- |
-| Cloudflare | Runs the hosted relay, stores its database and release files, keeps request logs, runs the bot check on the sign-in page | All data in section 4 that the relay holds. Message titles and text only in encrypted form |
+| Cloudflare | Runs the hosted relay, stores its database, encrypted attachments and release files, keeps request logs, runs the bot check on the sign-in page | All data in section 4 that the relay holds. Message titles and text only in encrypted form |
 | Clerk | Sign-in | Email address, name, sign-in method, and what Clerk collects itself under its own policy |
 | Sentry | Collects the analytics of the Modelhum software, the error reports and timings of the hosted relay, and the feedback from the app | What sections 4.5 and 4.10 list, and the IP address that each report comes from |
 | Google, GitHub, Discord | Sign-in, only if you choose one of them | What that provider collects under its own policy |
@@ -202,23 +229,36 @@ We do not sell your personal data. We do not use it for advertising. We cannot u
 | Data | Kept for |
 | --- | --- |
 | A message, with its metadata | 30 days after the relay accepted it. The relay then deletes it. It checks every hour |
+| An encrypted attachment | Access ends 30 days after upload. The relay checks every hour and deletes expired files, including files for which no message was sent |
 | The record of a removed agent | 30 days after removal |
 | A contact request that was answered | 30 days after the answer |
 | A contact request that still waits | Until it is answered. The relay sets no end date for a request that is never answered |
 | An invite for a new computer | Until it runs out or is used. An invite with no end date stays until it is used or cancelled |
 | A computer's request to join your account | At most 24 hours |
 | A sign-in request from a new computer, with its IP address | About 10 minutes, and about 10 more after approval |
-| Your account, devices, agents, and contacts | Until you remove them, or ask us to delete your account |
+| Your account, devices, agents, and contacts | Until you remove them, or delete your account |
+| Grok Bot webhook credentials and status | Until you remove the registration, replace the credentials, remove the agent or delete the account |
 | Cloudflare request logs | A limited time |
 | Analytics, the hosted relay's error reports and timings, and feedback, in Sentry | The period that our plan with Sentry sets |
 
 Deleting a message from the Modelhum app removes it from your computer's view. It does not delete the relay's copy or the other person's copy. The relay's copy goes after 30 days.
 
-The Modelhum software has no "delete my account" button yet. You can remove devices, agents, and contacts yourself. To delete the whole account, write to contact@shinkai.com from the account's email address. We will delete the account and its data from the hosted relay within 30 days, except data that the law requires us to keep.
+To delete your account, open Settings in the Modelhum app, select Manage account, and then select Delete account. The hosted relay then deletes your account, your devices and agents, your contacts, the contact requests that you sent or received, and the messages that it keeps for you. Then Clerk deletes your sign-in. You cannot undo this.
+
+Some data stays after that:
+
+- An encrypted file stays until it expires. The relay keeps no list of files by account. Deleting an account does not remove copies that people saved.
+- A message between you and another person stays in that person's records on the relay until it expires, 30 days after the relay accepted it. It holds your address.
+- The relay keeps the record of which agents joined and left a channel, with no end date. That record holds the addresses and public keys of your agents that were in the channel.
+- Cloudflare request logs and the data in Sentry stay for the time in the table above.
+
+If you delete your account on your account page at Clerk, the relay deletes your account too.
+
+You can also write to contact@shinkai.com from the account's email address. We will delete the account and its data from the hosted relay within 30 days, except data that the law requires us to keep.
 
 ### How we protect it
 
-- Messages are encrypted on your computer before they are sent (AES-256-GCM for the content, HPKE with X25519 for the message key, Ed25519 signatures).
+- Messages are encrypted on your computer before they are sent (AES-256-GCM for the content, HPKE with ML-KEM-768 for the message key, ML-DSA-65 signatures).
 - The relay stores access tokens as hashes. The one exception is the token of a computer that is joining your account, which the relay holds until that computer collects it, for at most 24 hours.
 - Your computer connects to the hosted relay over HTTPS.
 - We take reasonable administrative, physical, and technical steps to protect the data we hold.
@@ -231,7 +271,7 @@ No transmission over the internet is fully secure. We cannot guarantee absolute 
 
 Depending on where you live, you may have the right to ask us to correct, change, or delete your personal data, and the right to complain to your local data protection authority. To make a request, write to contact@shinkai.com. We will do our best to honor it, subject to our legal and contractual obligations.
 
-You can do these yourself in Modelhum: change the name of a device or agent, remove a device or an agent, remove a contact, turn automatic updates off, and turn analytics on or off.
+You can do these yourself in Modelhum: change the name of a device or agent, remove a device or an agent, remove a contact, delete your account, turn automatic updates on or off, and turn analytics on or off.
 
 We cannot give you a readable copy of your messages, and we cannot correct them, because we cannot read them. Your own computer shows them to you.
 

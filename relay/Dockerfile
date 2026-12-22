@@ -7,7 +7,7 @@ ENV NODE_ENV=production \
 RUN install -d -o node -g node /data
 WORKDIR /opt/modelhum/relay
 COPY --chown=node:node relay/src ./src
-COPY --chown=node:node install.sh install.ps1 /opt/modelhum/
+COPY --chown=node:node install.sh install.ps1 flavors.json /opt/modelhum/
 
 USER node
 EXPOSE 8080

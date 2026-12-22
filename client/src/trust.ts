@@ -1,4 +1,4 @@
-import { openMessage, SealError, signedBy, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys, type Sealed, type Statement } from "./seal.ts";
+import { keyHash, openMessage, SealError, signedBy, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys, type Sealed, type Statement } from "./seal.ts";
 
 export interface Pin {
   keys: PublicKeys;
@@ -154,11 +154,11 @@ export function decideOpen(pins: Pins, me: Reader, m: Received, opts: OpenOption
     }
   };
 
-  const forMe = e.to === me.address || e.toBox === me.keys.box.public;
+  const forMe = e.to === me.address || e.toBox === keyHash(me.keys.box.public);
   if (!forMe) {
     const mine = { sign: me.keys.sign.public, box: me.keys.box.public };
     if (!signedBy(sealed, e, mine.sign)) return hold("not for this", e.to);
-    const reader = pins.find((pin) => pin.email === emailOf(e.to) && pin.keys.box === e.toBox);
+    const reader = pins.find((pin) => pin.email === emailOf(e.to) && keyHash(pin.keys.box) === e.toBox);
     return open("from", mine, "this agent", null, reader ? { address: reader.address ?? e.to, keys: reader.keys } : null, pins);
   }
 

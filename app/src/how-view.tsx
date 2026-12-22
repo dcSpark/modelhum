@@ -8,6 +8,7 @@ import { here, programName } from "./model.ts";
 import { BrandMark, CopyBox, Drawn, Page, ProgramMark, useModel } from "./ui.tsx";
 import type { InstallPrompt } from "./types.ts";
 import "./how.css";
+import { COMMAND } from "../../client/src/flavor.ts";
 
 /** A line in a chat. `earlier` is one from before this step, drawn without the step's highlight. */
 type Line = ({ who: "you" | "ai" | "note"; body: ReactNode } | { who: "notice"; title: ReactNode; text?: ReactNode }) & { earlier?: boolean };
@@ -19,7 +20,7 @@ type Screen =
   | { kind: "app"; place: string; section: string; page: ReactNode };
 
 /** What the person copies at a step: the relay's install line for the guide's AI, a command, or a sentence with an email in it. */
-type Paste = { kind: "install" } | { kind: "text"; text: string } | { kind: "email"; sentence: (email: string) => string };
+type Paste = { kind: "invite" } | { kind: "install" } | { kind: "text"; text: string } | { kind: "email"; sentence: (email: string) => string };
 
 interface Step {
   label: string;
@@ -159,7 +160,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
   const mine = `this ${f.computer}`;
   const yours = `Your ${f.computer}`;
   const laptop = "Your laptop";
-  const channelLine = `modelhum connect-to-channel ${f.me}/${f.device}/claude thr_01JD8Q3W7KX4…`;
+  const channelLine = `${COMMAND} connect-to-channel ${f.me}/${f.device}/claude thr_01JD8Q3W7KX4… --join …`;
   const them = nameOf(f.contact);
   const theirs = `${them}'s computer`;
   const theirAddress = `${f.contact}/${deviceOf(f.contact)}/codex`;
@@ -169,7 +170,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
     you("/create-channel-here"),
     ai(
       <>
-        Paste this line into the other session:
+        Paste this line into each session you want to add:
         <Code text={channelLine} />
       </>,
     ),
@@ -251,15 +252,15 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
         },
         {
           label: "Paste the line",
-          say: "Copy the line that your first AI gave you. Paste it into your second AI chat.",
+          say: "Paste the full line, including --join, into each AI chat you want to add. Each AI chooses a name for its task when it joins, unless you give it a name.",
           screen: {
             kind: "chat",
             place: yours,
             program: "codex",
             session: "billing",
-            lines: [you(channelLine), ai("Connected to Claude Code's session in billing."), ai(CODEX_HOOK_REVIEW)],
+            lines: [you(channelLine), ai("I joined as @billing-review."), ai(CODEX_HOOK_REVIEW)],
           },
-          result: "Codex connects, and both AIs tell you.",
+          result: "Use @billing-review to wake this chat. Use @all to wake everyone.",
         },
         {
           label: "Talk",
@@ -294,21 +295,27 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
       picker: "laptop",
       steps: [
         {
-          label: "Set up your laptop",
+          label: "Invite your laptop",
           say: (
             <>
-              On your laptop, paste this line into {picker("laptop")}. It is the same line as on {mine}.{fullAccess(lap)}
+              Click Add a device, then Copy invitation. Paste the invitation into {picker("laptop")} on your laptop.{fullAccess(lap)}
             </>
           ),
-          paste: { kind: "install" },
-          screen: { kind: "chat", place: laptop, program: lap, lines: [you(f.installLine(lap) ?? "Set up Modelhum for me."), ...installed("this laptop")] },
-          result: "Your laptop's browser opens.",
+          paste: { kind: "invite" },
+          screen: { kind: "chat", place: laptop, program: lap, lines: [you("Install Modelhum with this invitation…"), ai("Check the key code and approve this laptop on your other computer.")] },
+          result: "Your laptop asks to join.",
         },
         {
           label: "Approve the laptop",
-          say: "In the laptop's browser, sign in. Then click Approve.",
-          screen: { kind: "browser", place: laptop, page: <ApprovePage owner={f.me} device="laptop" programs={[lap]} /> },
-          result: "Your laptop is on Modelhum. If you use Codex there, follow the hook review step in Set up Modelhum on your laptop.",
+          say: `On ${mine}, check the computer name and key code. If they match your laptop, click Approve. You can also find the request in My Devices.`,
+          screen: {
+            kind: "app", place: yours, section: "My Devices",
+            page: <div className="how-page plain"><div className="how-card">
+              <b>Waiting for your approval</b>
+              <div className="row"><span className="fill">laptop wants to join as {programName(lap)}</span><span className="how-small primary how-click">Approve</span></div>
+            </div></div>,
+          },
+          result: "Your computers now have each other’s verified keys. If you use Codex there, follow the hook review step in Set up Modelhum on your laptop.",
         },
         {
           label: "Open a channel",
@@ -526,6 +533,8 @@ function ScreenView({ screen }: { screen: Screen }) {
 const installLineOf = (prompts: InstallPrompt[], program: string): string | null => prompts.find((prompt) => prompt.id === program)?.prompt ?? prompts[0]?.prompt ?? null;
 
 function PasteView({ paste, guide, facts, prompts, email, setEmail }: { paste: Paste; guide: Guide; facts: Facts; prompts: InstallPrompt[]; email: string; setEmail: (email: string) => void }) {
+  const { model } = useModel();
+  if (paste.kind === "invite") return <button type="button" className="button start" onClick={() => model.set({ addingDevice: true })}>Add a device</button>;
   if (paste.kind === "text") return <CopyBox text={paste.text} />;
   if (paste.kind === "install") {
     const line = installLineOf(prompts, guide.picker ? facts.picked[guide.picker] : "claude");

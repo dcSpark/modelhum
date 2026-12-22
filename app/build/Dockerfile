@@ -1,6 +1,7 @@
 # The machine that builds the Modelhum app for Linux, and for Windows from Linux. CI builds the
-# app in it on dcSpark's own Linux runners, which are machines that a person also works on, so
-# that nothing the build needs is installed on them: app/build/container.sh starts it.
+# app in it on GitHub's hosted Linux runners: app/build/container.sh starts it. Every Linux and
+# Windows build has the same system and tools, whatever the runner, and nothing that the build
+# needs is installed on a self-hosted runner's machine.
 #
 # It is Ubuntu 22.04, so that the AppImage runs on Linux systems that are as old or newer. It has
 # Tauri's libraries for Linux (https://tauri.app/start/prerequisites/), the keychain's, Node and

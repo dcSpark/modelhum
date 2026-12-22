@@ -43,6 +43,11 @@ const maybe =
   (value, path) =>
     value === undefined || value === null ? null : read(value, path);
 
+const optional =
+  <T>(read: Reader<T>): Reader<T | undefined> =>
+  (value, path) =>
+    value === undefined || value === null ? undefined : read(value, path);
+
 const list =
   <T>(read: Reader<T>): Reader<T[]> =>
   (value, path) => {
@@ -52,13 +57,14 @@ const list =
   };
 
 const shape =
-  <T>(fields: { [K in keyof T]: Reader<T[K]> }): Reader<T> =>
+  <T>(fields: { [K in keyof T]-?: Reader<T[K]> }): Reader<T> =>
   (value, path) => {
     if (value === undefined) throw new Unreadable(`${path || "the answer"} is missing`);
     if (typeof value !== "object" || value === null || Array.isArray(value)) throw wrongKind(path);
     const read = {} as T;
     for (const key of Object.keys(fields) as (keyof T & string)[]) {
-      read[key] = fields[key]((value as Record<string, unknown>)[key], path ? `${path}.${key}` : key);
+      const parsed = fields[key]((value as Record<string, unknown>)[key], path ? `${path}.${key}` : key);
+      if (parsed !== undefined) read[key] = parsed;
     }
     return read;
   };
@@ -75,6 +81,16 @@ export function parse<T>(read: Reader<T>, printed: string): T {
 }
 
 // ---- how this computer is set up ------------------------------------------------------------
+
+export interface AgentPublicKeys {
+  address: string;
+  keyCode: string;
+  fingerprint: string;
+  box: string;
+  sign: string;
+}
+
+export const agentPublicKeys = shape<AgentPublicKeys>({ address: text, keyCode: text, fingerprint: text, box: text, sign: text });
 
 /** One of a person's agents, as the relay lists it and as the client lists a contact's. */
 export interface AgentAddress {
@@ -134,6 +150,15 @@ export interface Asking {
   expires: number;
 }
 
+export type WakeLimit = { mode: "channel" } | { mode: "unlimited" } | { mode: "rolling"; burst: number; seconds: number };
+
+const wakeLimit: Reader<WakeLimit> = (value, path) => {
+  const { mode } = shape({ mode: text })(value, path);
+  if (mode === "channel" || mode === "unlimited") return { mode };
+  if (mode !== "rolling") throw wrongKind(`${path}.mode`);
+  return { mode, ...shape({ burst: count, seconds: count })(value, path) };
+};
+
 export interface ClientStatus {
   version: string;
   /** Whether this computer has an agent. */
@@ -152,6 +177,7 @@ export interface ClientStatus {
   incoming: Person[];
   outgoing: Person[];
   hooks: Hook[];
+  wakeLimit?: WakeLimit;
   /** The AI programs on this computer, whether or not they have an agent. Null from a client before 0.5.3. */
   programs: string[] | null;
   /** What the person still has to do in Codex after the Modelhum plugin changed, until the app has shown it. Null from a client before 0.12.0. */
@@ -167,6 +193,8 @@ export interface ClientStatus {
    * Null from a client before `modelhum analytics`.
    */
   analytics: { on: boolean; sends: boolean } | null;
+  /** The person turned automatic updates on for this computer. Null from a client whose status does not say. */
+  autoUpdate: boolean | null;
 }
 
 export const clientStatus = shape<ClientStatus>({
@@ -183,6 +211,7 @@ export const clientStatus = shape<ClientStatus>({
   contacts: list(person),
   incoming: list(person),
   outgoing: list(person),
+  wakeLimit: optional(wakeLimit),
   hooks: list(shape<Hook>({ program: text, name: text, present: flag, on: flag })),
   programs: maybe(list(text)),
   pluginReview: maybe(text),
@@ -190,6 +219,7 @@ export const clientStatus = shape<ClientStatus>({
   watcher: shape({ running: flag, service: flag }),
   menu: shape({ available: flag, atLogin: flag }),
   analytics: maybe(shape({ on: flag, sends: flag })),
+  autoUpdate: maybe(flag),
 });
 
 // ---- conversations --------------------------------------------------------------------------
@@ -210,9 +240,19 @@ const side = shape<Side>({ email: text, name: maybe(text), device: maybe(text), 
  * What the app may show of a message. A message that the client holds back has a reason and
  * nothing that a sender wrote, so no view can show its text by mistake.
  */
-export type Content = { held: string } | { title: string; text: string };
+export type Content = { held: string } | { title: string; text: string; attachments?: Attachment[] };
+
+export type MessageKind = "message" | "fyi" | "handoff" | "control";
+
+const messageKind = required(
+  (value): value is MessageKind => value === "message" || value === "fyi" || value === "handoff" || value === "control",
+);
 
 export interface Message {
+  senderRole?: string;
+  fromSeat?: string;
+  event?: "connection" | "closing";
+  sessionNotice?: string;
   id: string;
   thread: string;
   at: number;
@@ -227,9 +267,20 @@ export interface Message {
   /** The version of Modelhum that sent it, which its sender signed (rule P-23). Null for a held one. */
   client: string | null;
   content: Content;
+  /** Resolved mention targets on a group channel message, such as "all" or full agent addresses. */
+  mentions?: string[];
+  kind?: MessageKind;
+  seq?: number;
+}
+
+interface Attachment {
+  name: string;
+  bytes: number;
+  expires: number;
 }
 
 interface PrintedMessage extends Omit<Message, "content"> {
+  attachments?: Attachment[];
   title: string | null;
   held: string | null;
   preview: string | null;
@@ -237,6 +288,11 @@ interface PrintedMessage extends Omit<Message, "content"> {
 }
 
 const printedMessage = shape<PrintedMessage>({
+  attachments: optional(list(shape<Attachment>({ name: text, bytes: count, expires: count }))),
+  senderRole: optional(text),
+  fromSeat: optional(text),
+  event: optional(required((value): value is "connection" | "closing" => value === "connection" || value === "closing")),
+  sessionNotice: optional(text),
   id: text,
   thread: text,
   at: count,
@@ -250,15 +306,19 @@ const printedMessage = shape<PrintedMessage>({
   held: maybe(text),
   preview: maybe(text),
   body: maybe(text),
+  mentions: optional(list(text)),
+  kind: optional(messageKind),
+  seq: optional(count),
 });
 
 /** The title, and the text: all of it in one conversation, its first line in a list. */
 const message: Reader<Message> = (value, path) => {
-  const { title, held, preview, body, ...rest } = printedMessage(value, path);
-  return { ...rest, content: held !== null ? { held } : { title: title ?? "", text: body ?? preview ?? "" } };
+  const { title, held, preview, body, attachments, ...rest } = printedMessage(value, path);
+  return { ...rest, content: held !== null ? { held } : { title: title ?? "", text: body ?? preview ?? "", ...(attachments && { attachments }) } };
 };
 
 export interface Conversation {
+  subject?: string;
   id: string;
   messages: number;
   /** The messages for this computer's agents that they have not read. */
@@ -268,8 +328,38 @@ export interface Conversation {
   last: Message;
 }
 
+export interface RoomMemberInfo {
+  address: string;
+  role: string;
+  introducedBy?: string;
+  seat?: string;
+  localName?: string;
+}
+
+export interface PendingRoomJoin {
+  id: string;
+  address: string;
+  at: number;
+}
+
+const roomMemberInfo = shape<RoomMemberInfo>({
+  address: text,
+  role: text,
+  introducedBy: optional(text),
+  seat: optional(text),
+  localName: optional(text),
+});
+
+const pendingRoomJoin = shape<PendingRoomJoin>({
+  id: text,
+  address: text,
+  at: count,
+});
+
 /** One of this computer's ends of a channel (rule A-21). A channel with both ends here comes twice, once for each agent. */
 export interface ChannelEnd {
+  seat?: string;
+  fullTrust?: boolean;
   /** The channel's id, which is the thread id of its conversation once it has messages. */
   id: string;
   /** This computer's agent that holds this end, and its full address: email/device/agent. */
@@ -295,9 +385,36 @@ export interface ChannelEnd {
   session: string | null;
   /** The folder that the session worked in when it took this end, with ~ for the home folder. */
   folder: string | null;
+  isGroup?: boolean;
+  mode?: string;
+  maxAutoTurns?: number;
+  members?: RoomMemberInfo[];
+  pendingJoins?: PendingRoomJoin[];
 }
 
-const channelEnd = shape<ChannelEnd>({ id: text, agent: text, address: text, peer: maybe(text), role: text, opened: count, closesAt: maybe(count), closed: flag, line: maybe(text), session: maybe(text), folder: maybe(text) });
+const channelEnd = shape<ChannelEnd>({
+  seat: optional(text),
+  fullTrust: optional(flag),
+  id: text,
+  agent: text,
+  address: text,
+  peer: maybe(text),
+  role: text,
+  opened: count,
+  closesAt: maybe(count),
+  closed: flag,
+  line: maybe(text),
+  session: maybe(text),
+  folder: maybe(text),
+  isGroup: optional(flag),
+  mode: optional(text),
+  maxAutoTurns: optional(count),
+  members: optional(list(roomMemberInfo)),
+  pendingJoins: optional(list(pendingRoomJoin)),
+});
+
+/** What `modelhum channel invite <channel-id> --json` prints. */
+export const channelInvite = shape<{ line: string }>({ line: text });
 
 /**
  * The version of Modelhum on one of the computers that sent a message here: the one that its
@@ -316,7 +433,7 @@ export interface ClientVersion {
  * them, and the version of Modelhum on each computer that a message here came from.
  */
 export const channelsListed = shape<{ conversations: Conversation[]; channels: ChannelEnd[]; clients: ClientVersion[] }>({
-  conversations: list(shape<Conversation>({ id: text, messages: count, unread: count, started: count, last: message })),
+  conversations: list(shape<Conversation>({ subject: optional(text), id: text, messages: count, unread: count, started: count, last: message })),
   channels: list(channelEnd),
   clients: list(shape<ClientVersion>({ device: text, client: text, at: count })),
 });
@@ -324,6 +441,22 @@ export const conversationDetail = shape<{ messages: Message[] }>({ messages: lis
 
 /** What `modelhum update --check --json` prints. */
 export const updateFound = shape<{ latest: string; available: boolean }>({ latest: text, available: flag });
+
+/** What `modelhum doctor` found about one part of Modelhum on this computer. Each problem and note is a block of lines, as the client prints it. */
+export interface DoctorCheck {
+  part: string;
+  found: string;
+  problems: string[];
+  notes: string[];
+}
+
+/** What `modelhum doctor --json` prints, as client/src/doctor.ts has it. */
+export interface DoctorReport {
+  problems: number;
+  checks: DoctorCheck[];
+}
+
+export const doctorReport = shape<DoctorReport>({ problems: count, checks: list(shape<DoctorCheck>({ part: text, found: text, problems: list(text), notes: list(text) })) });
 
 // ---- what the relay says --------------------------------------------------------------------
 

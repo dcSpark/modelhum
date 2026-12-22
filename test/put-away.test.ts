@@ -122,12 +122,7 @@ test("A-22: modelhum reset removes this machine's device on the relay, forgets i
   const asked = await cleo.run(["reset"]);
   assert.equal(asked.code, 1);
   assert.match(asked.stderr, /^modelhum: modelhum reset removes this machine's device and its agents from the relay\.\nThis machine then forgets its agents, keys and channels\.\nThe client and the Modelhum app stay\.\n\nTo continue, run:\n {2}modelhum reset --yes\n$/);
-  const inAgent = await cleo.run(["reset", "--yes"], undefined, { CODEX_THREAD_ID: "t" });
-  assert.equal(inAgent.code, 3);
-  assert.match(inAgent.stderr, /^modelhum: an AI cannot run modelhum reset\.\nThe person runs it in a terminal, or uses Restore to factory settings in the Modelhum app\.\n$/);
-  assert.ok(existsSync(join(cleo.home, "config.json")), "nothing changed");
-
-  const done = JSON.parse(await cleo.ok(["reset", "--yes", "--json"], undefined, dry)) as Reset;
+  const done = JSON.parse(await cleo.ok(["reset", "--yes", "--json"], undefined, { ...dry, CODEX_THREAD_ID: "t" })) as Reset;
   assert.deepEqual([done.relay, done.devices, done.kept, done.watcher], ["removed", ["cleo"], null, true]);
   for (const name of ["config.json", "opened.json"]) assert.ok(done.forgot.includes(name), done.forgot.join(" "));
   for (const name of done.forgot) assert.equal(existsSync(join(cleo.home, name)), false, name);
@@ -153,6 +148,23 @@ test("A-22: modelhum reset removes this machine's device on the relay, forgets i
   const fresh = machine("cleo-new");
   assert.deepEqual(JSON.parse(await fresh.ok(["reset", "--yes", "--json"], undefined, dry)) as Reset, { relay: "none", devices: [], kept: null, watcher: false, forgot: [] });
   assert.equal(await fresh.ok(["reset", "--yes"], undefined, dry), "This machine was not set up.\n\nTo set it up, run:\n  modelhum setup\n");
+});
+
+test("a local reset needs confirmation and works without access to the previous relay", async () => {
+  const local = machine("offline-reset");
+  await local.ok(["setup", "--email", "offline@tidy.test"]);
+  const config = local.config();
+  const file = join(local.home, "config.json");
+  writeFileSync(file, JSON.stringify({ ...config, relay: "http://127.0.0.1:1" }));
+  for (const args of [["--local-only"], ["--local-only", "--yes", "--unless-kept"], ["--local-only=false", "--yes"]]) {
+    assert.equal((await local.run(["reset", ...args], undefined, dry)).code, 1);
+    assert.ok(existsSync(file));
+  }
+  const done = JSON.parse(await local.ok(["reset", "--local-only", "--yes", "--json"], undefined, dry)) as Reset;
+  assert.equal(done.relay, "kept");
+  assert.deepEqual(done.devices, []);
+  assert.equal(existsSync(file), false);
+  assert.equal(await answers(config.agents.main!.token, "/v1/me"), 200);
 });
 
 test("A-22: on a relay without sign-in, reset refuses while this machine holds all of the account's agents, and changes nothing, also with a config.json from before devices", async () => {
@@ -202,6 +214,7 @@ async function approvedSetup(who: ReturnType<typeof withSignIn.machine>, email: 
     assert.equal(response.status, 200, `${path}: ${await response.clone().text()}`);
     return (await response.json()) as { address: string; agents: { agent: string }[] };
   };
+  await ask("/v1/person", {});
   const seen = await ask("/v1/links/look", { code });
   await ask("/v1/links/answer", { code, approve: true, address: seen.address, agents: seen.agents.map((a) => a.agent) });
   const done = await asking.done;

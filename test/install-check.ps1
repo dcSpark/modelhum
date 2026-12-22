@@ -22,7 +22,10 @@ function Fail([string]$why) { throw "FAILED: $why" }
 function New-Release([string]$name, [string]$client, [string]$app) {
   $release = New-Folder (Join-Path $work $name)
   Copy-Item -LiteralPath $client -Destination (Join-Path $release $asset)
-  foreach ($skill in @("SKILL.md", "create-channel-here.SKILL.md", "connect-to-channel.SKILL.md")) { Copy-Item -LiteralPath (Join-Path $root "skill\$skill") -Destination $release }
+  Copy-Item -LiteralPath (Join-Path $root "skills\modelhum\shared.md") -Destination (Join-Path $release "SKILL.md")
+  Get-ChildItem -Path (Join-Path $root "skills\*\SKILL.md") -File | ForEach-Object {
+    Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $release "$($_.Directory.Name).SKILL.md")
+  }
   if ($app) { Compress-Archive -Path $app -DestinationPath (Join-Path $release $packed) }
   $lines = Get-ChildItem -LiteralPath $release -File | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
   Set-Content -LiteralPath (Join-Path $release "checksums.txt") -Value $lines -Encoding ascii
@@ -34,7 +37,7 @@ function New-Release([string]$name, [string]$client, [string]$app) {
 function Install([string]$userHome, [string]$release, [hashtable]$more = @{}, [string[]]$arguments = @()) {
   $before = @{}
   # APPDATA holds the Start menu, so the app's entry goes in the throwaway home too.
-  $set = @{ USERPROFILE = $userHome; APPDATA = (Join-Path $userHome "AppData\Roaming"); MODELHUM_DOWNLOAD_BASE = $release; MODELHUM_HOME = $null; MODELHUM_NO_APP = $null; MODELHUM_SIGN_IN_RELAY = $null }
+  $set = @{ USERPROFILE = $userHome; APPDATA = (Join-Path $userHome "AppData\Roaming"); MODELHUM_DOWNLOAD_BASE = $release; MODELHUM_HOME = $null; MODELHUM_NO_APP = $null; MODELHUM_SIGN_IN_RELAY = $null; CODEX_APP_RUNTIME_CLI_PATH = $null; CODEX_INTERNAL_ORIGINATOR_OVERRIDE = $null }
   foreach ($name in $more.Keys) { $set[$name] = $more[$name] }
   foreach ($name in $set.Keys) { $before[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $set[$name]) }
   try {
@@ -50,7 +53,7 @@ try {
   $appFile = if ($App) { (Resolve-Path -LiteralPath $App).Path } else { "" }
   $release = New-Release "release" $client $appFile
 
-  # A machine with Claude Code and Codex gets the client and the three skills for both.
+  # A machine with Claude Code and Codex gets the client and the skills for both.
   $home1 = New-Folder (Join-Path $work "home")
   New-Folder (Join-Path $home1 ".claude") | Out-Null
   New-Folder (Join-Path $home1 ".codex") | Out-Null
@@ -60,14 +63,24 @@ try {
   $installed = Join-Path $home1 ".modelhum\bin\modelhum.exe"
   & $installed version | Out-Null
   if ($LASTEXITCODE -ne 0) { Fail "the installed client does not run" }
-  foreach ($skill in @("modelhum", "create-channel-here", "connect-to-channel")) {
+  foreach ($skill in @("message-an-agent", "check-messages", "manage-contacts", "create-channel-here", "create-full-trust-channel-here", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device")) {
     if (-not (Test-Path -LiteralPath (Join-Path $home1 ".claude\skills\$skill\SKILL.md"))) { Fail "the skill $skill is missing in .claude\skills" }
   }
   if ((Test-Path -LiteralPath (Join-Path $home1 ".hermes")) -or (Test-Path -LiteralPath (Join-Path $home1 ".agents"))) { Fail "a skill folder was made for a program that is not on the machine, or in .agents for Codex" }
   if ($first.said -notmatch "To set up this machine, run:\r?\n  .*modelhum\.exe setup --email <your email>") { Fail "the installer did not end with the next step" }
-  Write-Output "ok: the client and the three skills were installed for Claude Code, and none in .agents for Codex"
+  Write-Output "ok: the client and the skills were installed for Claude Code, and none in .agents for Codex"
 
   if ($appFile) {
+    $desktop = New-Folder (Join-Path $work "desktop")
+    $localApp = Join-Path $desktop ".modelhum\Modelhum.exe"
+    $local = Install $desktop $release @{ CODEX_INTERNAL_ORIGINATOR_OVERRIDE = "Codex Desktop" }
+    if (-not $local.ok -or -not (Test-Path -LiteralPath (Join-Path $desktop ".modelhum\bin\modelhum.exe"))) { Fail "ChatGPT desktop did not install the command" }
+    if ((Test-Path -LiteralPath $localApp) -or $local.said -notmatch "app is optional") { Fail "ChatGPT desktop did not offer the app" }
+    $optIn = Install $desktop $release @{ CODEX_INTERNAL_ORIGINATOR_OVERRIDE = "Codex Desktop"; MODELHUM_NO_APP = "0" }
+    if (-not $optIn.ok -or -not (Test-Path -LiteralPath $localApp)) { Fail "ChatGPT desktop did not add the requested app" }
+    $again = Install $desktop $release @{ CODEX_APP_RUNTIME_CLI_PATH = "desktop" }
+    if (-not $again.ok -or -not (Test-Path -LiteralPath $localApp)) { Fail "ChatGPT desktop removed the installed app" }
+
     $there = Join-Path $home1 ".modelhum\Modelhum.exe"
     if (-not (Test-Path -LiteralPath $there)) { Fail "the app was not installed" }
     if ((Get-FileHash -LiteralPath $there).Hash -ne (Get-FileHash -LiteralPath $appFile).Hash) { Fail "the installed app is not the one of the release" }
@@ -104,33 +117,20 @@ try {
   # folder is not there yet, as on a computer that an AI such as Grok runs on.
   $home9 = New-Folder (Join-Path $work "home9")
   $grok = Install $home9 $release @{} @("-Harness", "grok")
-  if (-not $grok.ok -or -not (Test-Path -LiteralPath (Join-Path $home9 ".grok\skills\modelhum\SKILL.md")) -or (Test-Path -LiteralPath (Join-Path $home9 ".claude\skills"))) { Fail "-Harness grok did not install the skill where Grok reads it, alone" }
+  if (-not $grok.ok -or -not (Test-Path -LiteralPath (Join-Path $home9 ".grok\skills\modelhum\shared.md")) -or (Test-Path -LiteralPath (Join-Path $home9 ".claude\skills"))) { Fail "-Harness grok did not install the skill where Grok reads it, alone" }
   Write-Output "ok: -Harness installs the skill of the program that runs the installer"
 
   # Antigravity is there when the folder of its app, its IDE or its CLI is. All three read one skills folder.
   $home11 = New-Folder (Join-Path $work "home11")
   New-Folder (Join-Path $home11 ".gemini\antigravity-cli") | Out-Null
   $antigravity = Install $home11 $release
-  if (-not $antigravity.ok -or -not (Test-Path -LiteralPath (Join-Path $home11 ".gemini\config\skills\modelhum\SKILL.md")) -or (Test-Path -LiteralPath (Join-Path $home11 ".claude\skills"))) { Fail "Antigravity did not get the skill where it reads it, alone" }
+  if (-not $antigravity.ok -or -not (Test-Path -LiteralPath (Join-Path $home11 ".gemini\config\skills\modelhum\shared.md")) -or (Test-Path -LiteralPath (Join-Path $home11 ".claude\skills"))) { Fail "Antigravity did not get the skill where it reads it, alone" }
   Write-Output "ok: Antigravity gets the skill in ~\.gemini\config\skills"
-
-  # A machine that has Handoff, as Modelhum was named up to 0.27.0. whoami.exe stands in for its
-  # client: it takes no such arguments, changes nothing, and the installer does not need its answer.
-  if ($antigravity.said -match "Handoff") { Fail "an install on a machine without Handoff spoke of Handoff" }
-  $home12 = New-Folder (Join-Path $work "home12")
-  $oldBin = New-Folder (Join-Path $home12 ".handoff\bin")
-  Copy-Item -LiteralPath (Join-Path $env:SystemRoot "System32\whoami.exe") -Destination (Join-Path $oldBin "handoff.exe")
-  Set-Content -LiteralPath (Join-Path $home12 ".handoff\keys.json") -Value "{}"
-  $overHandoff = Install $home12 $release
-  if (-not $overHandoff.ok) { Fail "the install next to Handoff did not finish: $($overHandoff.said)" }
-  if ($overHandoff.said -notmatch "(?m)^Modelhum replaces Handoff on this machine\.\r?$") { Fail "the install next to Handoff did not say that Modelhum replaces it: $($overHandoff.said)" }
-  if (-not (Test-Path -LiteralPath (Join-Path $home12 ".handoff\keys.json"))) { Fail "the install removed the files of Handoff" }
-  Write-Output "ok: an install next to Handoff says that Modelhum replaces it, and leaves its files"
 
   # An invite that is not one (an old code too), a program or a name that is not one, and a name
   # without -Join are refused before anything is downloaded.
   $home10 = Join-Path $work "home10"
-  foreach ($wrong in @(@("-Join", "letmein"), @("-Join", "hi_AAAAAAAAAAAAAAAAAAAAAA"), @("-Harness", "clippy"), @("-AiName", "my ai"), @("-ComputerName", "vm"))) {
+  foreach ($wrong in @(@("-Join", "letmein"), @("-Join", "hi_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), @("-Harness", "clippy"), @("-AiName", "my ai"), @("-ComputerName", "vm"))) {
     $refusedArgument = Install $home10 $release @{} $wrong
     if ($refusedArgument.ok -or (Test-Path -LiteralPath (Join-Path $home10 ".modelhum"))) { Fail "the installer took $($wrong -join " ")" }
   }
@@ -142,7 +142,7 @@ try {
   New-Folder (Join-Path $home3 ".claude") | Out-Null
   $refused = Install $home3 $release
   if ($refused.ok) { Fail "a tampered client was installed" }
-  if ((Test-Path -LiteralPath (Join-Path $home3 ".modelhum\bin\modelhum.exe")) -or (Test-Path -LiteralPath (Join-Path $home3 ".claude\skills\modelhum\SKILL.md"))) { Fail "a refused install left files behind" }
+  if ((Test-Path -LiteralPath (Join-Path $home3 ".modelhum\bin\modelhum.exe")) -or (Test-Path -LiteralPath (Join-Path $home3 ".claude\skills\modelhum\shared.md"))) { Fail "a refused install left files behind" }
   Write-Output "ok: a tampered client was refused and nothing was installed"
 } finally {
   Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

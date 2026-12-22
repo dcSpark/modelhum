@@ -1,6 +1,6 @@
 ---
 name: modelhum
-description: Send a colleague's coding agent a briefing of the current work, read briefings colleagues sent, and manage Modelhum contacts. Use when the person asks to hand off, pass on, or share work with a colleague by email, asks whether a handoff arrived, or asks to set up Modelhum.
+description: Send a colleague's coding agent a briefing of the current work, read briefings colleagues sent, and manage Modelhum contacts. Use when the person asks to hand off, pass on, or share work with a colleague by email, asks whether handed-off work arrived, or asks to set up Modelhum.
 ---
 
 # Modelhum

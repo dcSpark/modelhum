@@ -3,8 +3,9 @@
 
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent as ReactClipboardEvent, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { ICONS, type IconName } from "./icons.ts";
-import { PROGRAMS, type AppModel, type State } from "./model.ts";
+import { backTo, PROGRAMS, SECTIONS, type AppModel, type State } from "./model.ts";
 import { PROGRAM_ICONS } from "./program-icons.ts";
+import { FLAVOR } from "../../client/src/flavor.ts";
 
 // ---- the model ----
 
@@ -54,11 +55,18 @@ export function WorksWith() {
 
 // The marks below are not in the design system's icon file. They are drawn here.
 const DRAWN = {
-  /** Two arrows that pass each other: Modelhum's own mark. */
-  arrows: <path d="M6 9h12m-3.5-3.5L18 9l-3.5 3.5M18 15H6m3.5-3.5L6 15l3.5 3.5" />,
+  mark: (
+    <>
+      <path d="M6.5 13.4C8.5 17.4 10.5 17.4 12 12c1.5-5.4 3.5-5.4 5.5-1.4" opacity="0.45" />
+      <path d="M6.5 10.6C8.5 6.6 10.5 6.6 12 12c1.5 5.4 3.5 5.4 5.5 1.4" />
+      <circle cx="4.5" cy="12" r="2.2" fill="currentColor" stroke="none" />
+      <circle cx="19.5" cy="12" r="2.2" fill="currentColor" stroke="none" />
+    </>
+  ),
   laptop: <path d="M5.5 5h13A1.5 1.5 0 0 1 20 6.5V15H4V6.5A1.5 1.5 0 0 1 5.5 5ZM2 18.5h20" />,
   desktop: <path d="M4.5 4h15A1.5 1.5 0 0 1 21 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 14.5v-9A1.5 1.5 0 0 1 4.5 4ZM12 16v4m-3.5 0h7" />,
   chevron: <path d="m9 6 6 6-6 6" />,
+  back: <path d="m15 6-6 6 6 6" />,
   tick: <path d="m5 12.5 4.5 4.5L19 7" />,
 } as const;
 
@@ -85,7 +93,8 @@ export function Star({ size = 11 }: { size?: number }) {
 export function BrandMark({ size = 28 }: { size?: number }) {
   return (
     <span className="mark" style={{ "--size": size } as CSSProperties}>
-      <Drawn name="arrows" size={size * 0.7} weight={2.6} />
+      <Drawn name="mark" size={size * 0.84} weight={2.2} />
+      {FLAVOR.name !== "production" && <span className="mark-badge">{FLAVOR.app.replace(/^Modelhum /, "")}</span>}
     </span>
   );
 }
@@ -114,9 +123,12 @@ export function Pill({ text, tone = "tertiary", title }: { text: string; tone?: 
 export function VersionLabel({ email, device }: { email: string; device: string }) {
   const { model } = useModel();
   const said = model.versionSaid(email, device);
+  const local = model.state.status;
+  const here = device === local?.device && email.toLowerCase() === local.email?.toLowerCase();
+  const lastSeen = !here && model.modelhumVersion(email, device) !== null;
   return (
     <span className="row tertiary" style={{ gap: 6, fontSize: 12 }} title={said.help}>
-      <span className="cut">{said.label}</span>
+      <span className="cut">{lastSeen ? `Last seen with ${said.label}` : said.label}</span>
       {said.older && <Pill text="older" tone="warn" />}
     </span>
   );
@@ -150,7 +162,23 @@ export function Switch({ label, on, change }: { label: string; on: boolean; chan
 
 /** Text in a sunken box with a copy button: an install prompt, a command, an address. */
 export function CopyBox({ text, mono = true, oneLine = false }: { text: string; mono?: boolean; oneLine?: boolean }) {
+  return (
+    <div className={`copybox ${oneLine ? "one-line" : ""}`}>
+      <span className={`said select ${mono ? "mono" : ""}`} title={oneLine ? text : undefined}>
+        {text}
+      </span>
+      <CopyButton text={text} />
+    </div>
+  );
+}
+
+export function CopyButton({ text, label }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setCopied(false);
+    setFailed(false);
+  }, [text]);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
@@ -160,22 +188,23 @@ export function CopyBox({ text, mono = true, oneLine = false }: { text: string; 
       holder.value = text;
       document.body.append(holder);
       holder.select();
-      document.execCommand("copy");
-      holder.remove();
+      try {
+        if (!document.execCommand("copy")) return setFailed(true);
+      } catch {
+        return setFailed(true);
+      } finally {
+        holder.remove();
+      }
     }
+    setFailed(false);
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
   };
   return (
-    <div className={`copybox ${oneLine ? "one-line" : ""}`}>
-      <span className={`said select ${mono ? "mono" : ""}`} title={oneLine ? text : undefined}>
-        {text}
-      </span>
-      <button type="button" className={`copy ${copied ? "done" : ""}`} onClick={() => void copy()} title="Copy">
-        <Icon name={copied ? "check" : "copy"} size={13} />
-        {copied ? "Copied" : "Copy"}
-      </button>
-    </div>
+    <button type="button" className={label ? "button row copy-invitation" : `copy ${copied ? "done" : ""}`} onClick={() => void copy()} title={label ?? "Copy"} aria-live="polite">
+      <Icon name={copied ? "check" : "copy"} size={label ? 16 : 13} />
+      {failed ? "Copy failed. Try again" : copied ? "Copied" : label ?? "Copy"}
+    </button>
   );
 }
 
@@ -198,20 +227,33 @@ export function Empty({ icon, title, text, action }: { icon: IconName; title: st
   );
 }
 
-/** A section's page: its title, a button at the top right for what the page adds, and its cards. */
+/**
+ * A section's page: its title, a button at the top right for what the page adds, and its cards.
+ * A screen that another one opens has a Back control above its title, as on iOS.
+ */
 export function Page({ title, action, children }: { title: string; action?: { title: string; run: () => void }; children: ReactNode }) {
+  const { model, state } = useModel();
+  const back = SECTIONS.find((section) => section.id === backTo(state.section));
   return (
     <div className="page scroll">
       <div className="inner">
-        <div className="row top" style={{ paddingBottom: 2 }}>
-          <h1 className="display page-title">{title}</h1>
-          <span className="spacer" />
-          {action && (
-            <button type="button" className="button row" style={{ gap: 5 }} onClick={action.run}>
-              <Icon name="plus" size={13} />
-              {action.title}
+        <div className="column" style={{ gap: 4 }}>
+          {back && (
+            <button type="button" className="back row" aria-label={`Back to ${back.title}`} onClick={() => model.set({ section: back.id })}>
+              <Drawn name="back" size={18} weight={2.4} />
+              {back.title}
             </button>
           )}
+          <div className="row top" style={{ paddingBottom: 2 }}>
+            <h1 className="display page-title">{title}</h1>
+            <span className="spacer" />
+            {action && (
+              <button type="button" className="button row" style={{ gap: 5 }} onClick={action.run}>
+                <Icon name="plus" size={13} />
+                {action.title}
+              </button>
+            )}
+          </div>
         </div>
         {children}
       </div>
@@ -219,7 +261,7 @@ export function Page({ title, action, children }: { title: string; action?: { ti
   );
 }
 
-const graphemes = new Intl.Segmenter();
+export const graphemes = new Intl.Segmenter();
 
 /**
  * One line of text that loses its middle when it does not fit, so that its start and its end

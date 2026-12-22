@@ -1,16 +1,35 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isWakeBucket, type WakeBucket } from "../../relay/src/wake-bucket.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
-import { idTime, isKey, isPublicKeys, type PublicKeys } from "./seal.ts";
-import { FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
+import { idTime, isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./seal.ts";
+import { AGENT_NAME, Exit, EXIT, FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
+import type { SessionMonitor } from "./session-health.ts";
+import type { RoomMode } from "./rooms.ts";
 import { emailOf, sameKeys } from "./trust.ts";
+import { COMMAND, FLAVOR } from "./flavor.ts";
+
+export interface RoomState {
+  epoch: number;
+  epochHash?: string;
+  mode: RoomMode;
+  membersCount: number;
+  lastSeq: number;
+  readSeq: number;
+  autoTurns: number;
+}
 
 export interface ChannelEnd {
   channel: string;
+  startRequestThread?: string;
+  startRequestId?: string;
+  children?: SessionMonitor[];
   /** The signing key of this machine's agent that this end acts as, which a rename keeps. */
   owner: string;
   /** Whether this end opened the channel (create-channel-here or send --to) or joined it (connect-to-channel). */
   role?: "opened" | "joined";
+  /** Local mention name. Never part of a signed membership. */
+  localName?: string;
   session: string | null;
   /** The folder that the session worked in when it took this end. */
   folder?: string;
@@ -23,15 +42,33 @@ export interface ChannelEnd {
   lastAt: number;
   at: number;
   sent: string[];
+  connectionId?: string;
+  closingIds?: string[];
+  seat?: string;
+  room?: RoomState;
+  wakeBucket?: WakeBucket;
 }
 
 const SENT_KEPT_MS = 31 * 24 * 60 * 60 * 1000;
 
 export const SESSION_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
+/** A watcher can start several processes for a program that has no native session ID. */
+export function launchSession(): string | null {
+  const launch = process.env.MODELHUM_LAUNCH;
+  if (!launch) return null;
+  const [program, session, ...extra] = launch.split(":");
+  return program === harness() && session && !extra.length && SESSION_ID.test(session) ? session : null;
+}
+
 export function sessionHere(): string | null {
-  const program = markedBy();
-  const id = program === "claude" ? process.env.CLAUDE_CODE_SESSION_ID : program === "codex" ? (process.env.CODEX_THREAD_ID ?? process.env.CODEX_SESSION_ID) : undefined;
+  const launched = launchSession();
+  if (launched) return launched;
+  const program = harness() ?? markedBy();
+  const id = program === "claude" ? process.env.CLAUDE_CODE_SESSION_ID
+    : program === "codex" ? (process.env.CODEX_THREAD_ID ?? process.env.CODEX_SESSION_ID)
+    : program === "gemini" ? process.env.GEMINI_SESSION_ID
+    : undefined;
   return id !== undefined && SESSION_ID.test(id) ? id : null;
 }
 
@@ -39,11 +76,32 @@ const endsFile = () => join(home(), "channels.json");
 
 const orNull = (value: unknown, test: (s: string) => boolean) => value === null || (typeof value === "string" && test(value));
 
+const ROOM_MODES = new Set<string>(["direct", "mention", "coordinator", "pipeline"]);
+
+const isRoomState = (value: unknown): value is RoomState => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const r = value as Partial<RoomState>;
+  return (
+    typeof r.epoch === "number" && Number.isInteger(r.epoch) && r.epoch >= 1 &&
+    (r.epochHash === undefined || isDigest(r.epochHash)) &&
+    typeof r.mode === "string" && ROOM_MODES.has(r.mode) &&
+    typeof r.membersCount === "number" && Number.isInteger(r.membersCount) && r.membersCount >= 0 &&
+    typeof r.lastSeq === "number" && Number.isInteger(r.lastSeq) && r.lastSeq >= 0 &&
+    typeof r.readSeq === "number" && Number.isInteger(r.readSeq) && r.readSeq >= 0 &&
+    typeof r.autoTurns === "number" && Number.isInteger(r.autoTurns) && r.autoTurns >= 0
+  );
+};
+
+const isSeat = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= 64 && !/[\r\n#]/.test(value);
+
 const isEnd = (value: unknown): value is ChannelEnd => {
   const end = value as Partial<ChannelEnd> | null;
   return (
     typeof end?.channel === "string" && THREAD_ID.test(end.channel) &&
-    typeof end.owner === "string" && isKey(end.owner) &&
+    (end.startRequestId === undefined || MESSAGE_ID.test(end.startRequestId)) &&
+    (end.startRequestThread === undefined || THREAD_ID.test(end.startRequestThread)) &&
+    typeof end.owner === "string" && isSignKey(end.owner) &&
     // An end that an earlier client wrote while it sent a channel's join message: a line takes the end again (rule A-21).
     (end as { joining?: unknown }).joining === undefined &&
     (end.role === undefined || end.role === "opened" || end.role === "joined") &&
@@ -52,7 +110,9 @@ const isEnd = (value: unknown): value is ChannelEnd => {
     (end.trust === undefined || end.trust === "full") &&
     orNull(end.peer, (s) => FULL_ADDRESS.test(s)) &&
     orNull(end.last, (s) => MESSAGE_ID.test(s)) &&
-    typeof end.lastAt === "number" && typeof end.at === "number"
+    typeof end.lastAt === "number" && typeof end.at === "number" &&
+    (end.seat === undefined || isSeat(end.seat)) &&
+    (end.room === undefined || isRoomState(end.room))
   );
 };
 
@@ -93,7 +153,17 @@ export const pendingJoins = (config: Config, channel: string): string[] =>
   rawEnds().filter(isPendingJoin).filter((join) => join.channel === channel && join.owner === config.keys.sign.public).map((join) => join.last);
 
 export function loadEnds(): ChannelEnd[] {
-  return rawEnds().filter(isEnd).map((end) => ({ ...end, peerKeys: isPublicKeys(end.peerKeys) ? end.peerKeys : undefined, sent: Array.isArray(end.sent) ? end.sent.filter((id) => typeof id === "string" && MESSAGE_ID.test(id)) : [] }));
+  const ids = (value: unknown) => Array.isArray(value) ? value.filter((id): id is string => typeof id === "string" && MESSAGE_ID.test(id)) : [];
+  return rawEnds().filter(isEnd).map((end) => ({
+    ...end,
+    children: Array.isArray(end.children) ? end.children.filter((child) => typeof child?.program === "string" &&
+      (child.pid === undefined || (Number.isSafeInteger(child.pid) && child.pid > 0))) : undefined,
+    localName: typeof end.localName === "string" && AGENT_NAME.test(end.localName) ? end.localName : undefined,
+    wakeBucket: isWakeBucket(end.wakeBucket) ? end.wakeBucket : undefined,
+    peerKeys: isPublicKeys(end.peerKeys) ? end.peerKeys : undefined,
+    sent: ids(end.sent),
+    closingIds: end.closingIds ? ids(end.closingIds) : undefined,
+  }));
 }
 
 /**
@@ -129,7 +199,9 @@ export function loadOpened(): OpenedHere[] {
 export function noteOpened(config: Config, sent: { id: string; thread: string; to: string; peerKeys: PublicKeys }): Promise<void> {
   return withLock(join(home(), "opened.lock"), () => {
     const oldest = Date.now() - SENT_KEPT_MS;
-    const kept = loadOpened().filter((o) => o.at > oldest);
+    const kept = loadOpened().filter(
+      (o) => o.at > oldest && !(o.channel === sent.thread && o.owner === config.keys.sign.public),
+    );
     kept.push({ channel: sent.thread, owner: config.keys.sign.public, peer: sent.to, peerKeys: sent.peerKeys, last: sent.id, at: Date.now() });
     writeAtomic(openedFile(), `${JSON.stringify(kept, null, 2)}\n`);
   }, true);
@@ -141,7 +213,11 @@ export function updateEnds<T>(change: (ends: ChannelEnd[], pending: PendingJoin[
     const joins = rawEnds().filter(isPendingJoin);
     const result = change(ends, joins);
     const oldest = Date.now() - SENT_KEPT_MS;
-    for (const end of ends) end.sent = end.sent.filter((id) => idTime(id) > oldest);
+    for (const end of ends) {
+      end.sent = end.sent.filter((id) => idTime(id) > oldest);
+      if (end.connectionId && !end.sent.includes(end.connectionId)) delete end.connectionId;
+      if (end.closingIds) end.closingIds = end.closingIds.filter((id) => idTime(id) > oldest);
+    }
     // A pending join stays until its agent takes the joined end of its channel. On a channel to itself, the end that opened it is the agent's too.
     const pending = joins.filter((join) => !ends.some((end) => end.channel === join.channel && end.owner === join.owner && end.role === "joined"));
     writeAtomic(endsFile(), `${JSON.stringify([...ends, ...pending], null, 2)}\n`);
@@ -203,8 +279,38 @@ export const samePerson = (address: string, config: Config): boolean => emailOf(
 
 export const fullTrust = (end: ChannelEnd, config: Config): boolean => end.trust === "full" && (end.peer === null || samePerson(end.peer, config));
 
-export const connectLine = (address: string, channel: string, opts: { end?: "opened" | "joined"; fullTrust?: boolean } = {}): string =>
-  `modelhum connect-to-channel ${address} ${channel}${opts.end === undefined ? "" : ` --end ${opts.end}`}${opts.fullTrust ? " --full-trust" : ""}`;
+export function requireHeldChannel(config: Config, channel: string): void {
+  if (!atTerminal() && !heldBy(loadEnds(), config, sessionHere()).some((end) => end.channel === channel)) {
+    throw new Exit(EXIT.refused, `this session holds no channel ${channel}.\n\nTo list the channels of this session, run:\n  ${COMMAND} status`);
+  }
+}
+
+export function requireFreeEnd(end: ChannelEnd, session: string | null): void {
+  if (end.session === null || end.session === session) return;
+  throw new Exit(EXIT.refused, `another session holds this end of channel ${end.channel}.\nNo connection changed.\n\nTo add a session, ask the channel admin for an invitation with --join.\nOnly if the person wants to replace the current session, use --end ${end.seat ?? "default"}.`);
+}
+
+export const connectLine = (address: string, channel: string, opts: { end?: "opened" | "joined" | "default"; fullTrust?: boolean } = {}): string =>
+  `${COMMAND} connect-to-channel ${address} ${channel}${opts.end === undefined ? "" : ` --end ${opts.end}`}${opts.fullTrust ? " --full-trust" : ""}`;
+
+/** The line that gives a 2-agent end full trust, run in the session that holds it, or null when its other end is no agent of the same person or it has full trust. */
+export const fullTrustLine = (end: ChannelEnd, config: Config): string | null =>
+  end.trust === "full" || end.room !== undefined || end.peer === null || !samePerson(end.peer, config)
+    ? null
+    : connectLine(end.peer, end.channel, { end: toItself(end, config) ? (end.role ?? "opened") : undefined, fullTrust: true });
+
+export const withInstallHint = (relay: string, line: string, hint = ""): string =>
+  `${line}  # ${hint}If ${COMMAND} is not installed here, run curl -fsSL ${relay}/install.sh | sh and follow what it prints. Then run this line with ~/${FLAVOR.home}/bin/${COMMAND} in place of ${COMMAND}.`;
+
+export function joinLine(relay: string, address: string, channel: string, seed: string, opts: { fullTrust?: boolean; installHint?: boolean } = {}): string {
+  const command = `${COMMAND} connect-to-channel ${address} ${channel} --join ${seed}${opts.fullTrust ? " --full-trust" : ""}`;
+  if (opts.installHint === false) return command;
+  return withInstallHint(
+    relay,
+    command,
+    "On your own account, add --name before the comment. Use the person's choice or a short name for your current task. ",
+  );
+}
 
 /** The line that connects a session of this agent to a message's channel: it names the channel's other end, also for a message that this agent sent. */
 export function offerLine(message: { thread: string; from: { address: string }; to: { address: string } }, config: Config): string | null {
@@ -231,6 +337,9 @@ export async function learn(config: Config, messages: Heard[]): Promise<void> {
           changed = true;
         }
         if (m.at > end.lastAt && MESSAGE_ID.test(m.id)) {
+          if (m.from && !end.sent.includes(m.id)) {
+            for (const child of end.children ?? []) delete child.waitingSince;
+          }
           end.last = m.id;
           end.lastAt = m.at;
           changed = true;
@@ -242,12 +351,23 @@ export async function learn(config: Config, messages: Heard[]): Promise<void> {
   if (apply(loadEnds())) await updateEnds(apply);
 }
 
-export async function noteSent(config: Config, session: string | null, message: { id: string; thread: string; to: string; peerKeys: PublicKeys }): Promise<void> {
+export async function noteSent(config: Config, session: string | null, message: { id: string; thread: string; to: string; peerKeys: PublicKeys; closing?: boolean }): Promise<void> {
   if (endsOf(loadEnds(), message.thread, config).length === 0) return;
   const at = Date.now();
   await updateEnds((ends) => {
     const here = endFor(ends, message.thread, config, session);
-    if (here) here.sent.push(message.id);
+    if (here) {
+      here.sent.push(message.id);
+      if (!message.closing) {
+        for (const child of here.children ?? []) child.waitingSince = at;
+      }
+      if (message.closing) (here.closingIds ??= []).push(message.id);
+    }
+    for (const end of ends) {
+      if (end.channel === message.thread && here?.role === "joined" && end.role === "opened" && !end.room) {
+        for (const child of end.children ?? []) delete child.waitingSince;
+      }
+    }
     for (const end of endsOf(ends, message.thread, config)) {
       if (!end.peerKeys || sameKeys(end.peerKeys, message.peerKeys)) {
         end.peer = message.to;

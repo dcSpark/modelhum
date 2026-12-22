@@ -1,6 +1,8 @@
 **
 !install.sh
 !install.ps1
+!flavors.json
 !relay/
 !relay/src/
 !relay/src/**
+relay/src/modelhum.html

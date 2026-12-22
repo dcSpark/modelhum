@@ -68,6 +68,7 @@ test("a setup that waits for the person's approval in a browser goes on through 
     assert.equal(response.status, 200, `${path}: ${await response.clone().text()}`);
     return (await response.json()) as { address: string; agents: { agent: string }[] };
   };
+  await ask("/v1/person", {});
   const seen = await ask("/v1/links/look", { code });
   await ask("/v1/links/answer", { code, approve: true, address: seen.address, agents: seen.agents.map((a) => a.agent) });
   const done = await asking.done;

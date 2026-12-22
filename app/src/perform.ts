@@ -18,9 +18,10 @@
 //   device-default <device>/<agent>               its device's address now reaches it
 //   rename-device <device> <new name>
 //   remove-device <device>
-//   hook <program> on|off, open-at-login on|off, analytics on|off
+//   hook <program> on|off, open-at-login on|off, analytics on|off, auto-update on|off
 //   check-updates, update
 //   export-logs                                   has the client write `modelhum logs` into a file
+//   doctor                                        has the client's doctor check this computer, as Check again on the Doctor screen does
 //   open-feedback                                 opens the feedback form, in an app that can send it
 //   feedback <message> [<email>]                  opens the feedback form, types in it, and presses Send
 //   thread <thread-id>                            shows a channel
@@ -28,6 +29,7 @@
 //   delete <thread-id>|<message-id>               removes it from this computer, as the person confirmed it
 //   close-channel <channel-id> [<when>]           closes or leaves a channel, now or at <when>: 1h, 1d, or 2026-11-20T18:00
 //   factory-reset                                 Restore to factory settings, as the person confirmed it
+//   delete-account                                deletes the person's account, as the person confirmed it
 //   finish-onboarding                             leaves the setup screen for Devices
 //   close-notice                                  closes the notice under One more step
 //   open-add-device                               opens Add device, in Devices
@@ -39,6 +41,7 @@
 //   approve-join | decline-join <join-id>         answers a computer that asks to join, as its card in Devices does
 //   sign-in                                       opens the sign-in screen
 //   sign-out                                      signs the person out, also of a token given from outside
+//   set-relay default|<url>                       switches between the default relay and a self-hosted relay URL
 //
 // The exit code is 3 when the action left a problem for the person, and 1 when the action or
 // what it names is unknown.
@@ -135,6 +138,9 @@ export async function perform(model: AppModel, action: string, values: string[])
     case "analytics":
       await model.setAnalytics(value(0) === "on");
       break;
+    case "auto-update":
+      await model.setAutoUpdate(value(0) === "on");
+      break;
     case "check-updates":
       await model.checkForUpdates();
       break;
@@ -158,8 +164,14 @@ export async function perform(model: AppModel, action: string, values: string[])
     case "factory-reset":
       await model.factoryReset();
       break;
+    case "delete-account":
+      await model.deleteAccount();
+      break;
     case "export-logs":
       await model.exportLogs();
+      break;
+    case "doctor":
+      await model.checkThisComputer();
       break;
     case "open-feedback":
     case "feedback":
@@ -214,6 +226,19 @@ export async function perform(model: AppModel, action: string, values: string[])
     case "sign-out":
       await model.signOut();
       break;
+    case "sign-out-here":
+      await model.signOutHere();
+      break;
+    case "set-up-for-signed-in":
+      await model.setUpForSignedIn();
+      break;
+    case "set-relay": {
+      const target = value(0);
+      if (target === "") return unknown("set-relay takes default or a relay URL");
+      const problem = await model.setRelay(target === "default" ? null : target);
+      if (problem !== null) model.set({ problem });
+      break;
+    }
     default:
       return unknown(`unknown action ${action}`);
   }
@@ -228,8 +253,11 @@ export function seen(model: AppModel): Record<string, unknown> {
   const { state } = model;
   const status = state.status;
   const channels = model.channelList;
+  const checks = state.doctor.kind === "done" ? state.doctor.report.checks : [];
   return {
+    relay: state.relay,
     signedIn: state.signedIn,
+    setUpForAnother: model.setUpForAnother ?? "",
     relayHasSignIn: model.relayHasSignIn,
     email: state.email ?? "",
     device: status?.device ?? "",
@@ -256,8 +284,17 @@ export function seen(model: AppModel): Record<string, unknown> {
     openAtLogin: status?.menu.atLogin ?? false,
     loginItemOff: state.loginItemOff,
     analytics: status?.analytics ?? null,
+    autoUpdate: status?.autoUpdate ?? null,
     update: updateSummary(state.update),
     exportedLogs: state.exportedLogs ?? "",
+    // What the doctor found, each checked part as "<part>: <found>", and why it could not check.
+    doctor: {
+      state: state.doctor.kind,
+      problems: checks.flatMap((check) => check.problems),
+      notes: checks.flatMap((check) => check.notes),
+      checked: checks.map(({ part, found }) => `${part}: ${found}`),
+      failed: state.doctor.kind === "failed" ? state.doctor.why : "",
+    },
     // The feedback form: "" while it is closed, else writing, sending, sent, or "failed: " and why.
     feedback: state.feedback === null ? "" : state.feedback.stage.kind === "failed" ? `failed: ${state.feedback.stage.why}` : state.feedback.stage.kind,
     prompts: (state.config?.install?.prompts ?? []).map((p) => p.id),

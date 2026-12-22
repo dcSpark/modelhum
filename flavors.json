@@ -1,0 +1,24 @@
+{
+  "production": {
+    "app": "Modelhum",
+    "identifier": "io.dcspark.modelhum",
+    "command": "modelhum",
+    "home": ".modelhum",
+    "relay": "https://relay.modelhum.com",
+    "site": "https://modelhum.com",
+    "worker": "modelhum-relay",
+    "latest": "latest",
+    "signInReturn": "http://127.0.0.1:47615/callback"
+  },
+  "dev": {
+    "app": "Modelhum Dev",
+    "identifier": "io.dcspark.modelhum.dev",
+    "command": "modelhum-dev",
+    "home": ".modelhum-dev",
+    "relay": "https://relay-dev.modelhum.com",
+    "site": null,
+    "worker": "modelhum-relay-dev",
+    "latest": "dev/latest",
+    "signInReturn": "http://127.0.0.1:47616/callback"
+  }
+}

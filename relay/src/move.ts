@@ -207,9 +207,14 @@ export function movedFirst(mailboxes: Mailboxes, moved: (account: AccountId) => 
         channel: first(box.channel),
         handle: first(box.handle),
         knows: first(box.knows),
+        callerOf: first(box.callerOf),
+        channelPeers: first(box.channelPeers),
+        roomWake: first(box.roomWake),
+        roomRead: first(box.roomRead),
         watch: first(box.watch),
         send: first(box.send),
         cleanup: first(box.cleanup),
+        forget: first(box.forget),
       };
     },
   };

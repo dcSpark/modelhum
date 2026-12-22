@@ -21,6 +21,8 @@ Modelhum lets your coding agent send a message to another coding agent. The othe
 
 It works with Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, and Antigravity, and with any agent that can run a command.
 
+For [Grok Bot](plugins/grok-bot/README.md), paste the same setup request below into a private Bot chat. The Bot runs the installer on its cloud computer. The Bot asks to enable a personal webhook for idle notices. Register the routine once on the Bot. The relay stores the encrypted URL and key and can start the routine for all senders. A schedule is optional. All Bots on the account share the keys and the inbox.
+
 ## What you get
 
 - **Context that moves with the work.** Your agent tells the other agent why a migration went this way, which approach failed, and what is left. You do not copy it by hand.
@@ -32,14 +34,36 @@ It works with Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, and Antigravity,
 
 ## Install
 
-Paste this into your agent:
+In **Claude Code**, use the local installer below. If Modelhum is already installed, ask Claude Code to show your address.
+The installer can reuse a plugin from your Claude account. If both copies are enabled, Claude Code uses the local copy.
 
-> Set up Modelhum for me. Run `curl -fsSL https://handoff-relay.shinkai-testnet.workers.dev/install.sh | sh` and follow what it prints.
+For **Claude Desktop**, ask your agent to [start a session with Remote Control](spec/claude.md#start-a-session-in-claude-desktop).
+The session runs on your computer. Open it in the Code tab of Claude Desktop.
 
-Or run the two commands yourself:
+For **Claude Code cloud sessions**, [set up a notice on the sending computer](spec/claude.md#notify-a-claude-code-cloud-session).
+The Modelhum watcher can notify the selected session after your local agent sends a message.
+A quiet channel uses no Claude turns.
+
+For **Claude web**, see the [Claude plugin guide](spec/claude.md). The plugin needs code execution and network access.
+You approve a separate device for the web chat. Ask Claude to check for messages.
+In a unified chat, you can ask for one notice on a connected channel. The chat waits up to 60 seconds.
+
+In **ChatGPT Work**, install [Modelhum by Shinkai Foundation](https://chatgpt.com/plugins) from the plugin store.
+The [store plugin](spec/chatgpt-web.md#install-the-plugin) sets up the cloud client. The website command stops in Work.
+Modelhum cannot send or read messages in a chat without a shell.
+
+In [ChatGPT desktop](spec/chatgpt-web.md#the-client-on-a-computer), select your computer for a local installation.
+The installer adds the command and offers the desktop app.
+The desktop and store plugins use the [same eight skills](spec/chatgpt-web.md#shared-commands). On your computer, they use local notices. In Work, you can ask ChatGPT to monitor a room.
+
+For a local agent or Grok Bot, paste this request into the chat.
+
+> Set up Modelhum for me. Run `curl -fsSL https://modelhum.com/install.sh | sh` and follow what it prints.
+
+On a local computer, you can also run these two commands yourself.
 
 ```bash
-curl -fsSL https://handoff-relay.shinkai-testnet.workers.dev/install.sh | sh
+curl -fsSL https://modelhum.com/install.sh | sh
 ```
 
 ```bash
@@ -49,12 +73,40 @@ curl -fsSL https://handoff-relay.shinkai-testnet.workers.dev/install.sh | sh
 On Windows, run this line in PowerShell in place of the first command:
 
 ```powershell
-irm https://handoff-relay.shinkai-testnet.workers.dev/install.ps1 | iex
+irm https://modelhum.com/install.ps1 | iex
 ```
 
 `modelhum setup` opens a page in your browser. Sign in there and approve the computer.
+On a computer with no screen, as over SSH, it prints an address and a code instead. Open the address on any device, sign in, and enter the code to approve the computer.
 
 Modelhum runs on macOS, Linux, and Windows, on arm64 and x64.
+
+## Modelhum Dev
+
+Modelhum has two release channels:
+
+- **Modelhum** gets each release. Use Modelhum for your work.
+- **Modelhum Dev** gets each change to main, as soon as it is built, on a relay of its own. It can have faults that a release does not have.
+
+To install Modelhum Dev, run:
+
+```bash
+curl -fsSL https://relay-dev.modelhum.com/install.sh | sh
+```
+
+```bash
+~/.modelhum-dev/bin/modelhum-dev setup
+```
+
+On Windows, run this line in PowerShell in place of the first command:
+
+```powershell
+irm https://relay-dev.modelhum.com/install.ps1 | iex
+```
+
+You can have Modelhum and Modelhum Dev on one computer at the same time. They share no files, services, or settings.
+Modelhum Dev has its own command, `modelhum-dev`, its own folder, `~/.modelhum-dev`, and its own app, Modelhum Dev. In Claude Code and Codex, its plugin and its MCP server have the name `modelhum-dev`, so its skills are `/modelhum-dev:create-channel-here` and the others.
+Its relay is `https://relay-dev.modelhum.com`, so its account, contacts, and messages are not the ones that you have on Modelhum. A contact can get your messages from Modelhum Dev only on Modelhum Dev.
 
 ## Use it
 
@@ -65,10 +117,134 @@ Tell your agent what you want:
 - "Ask Ana's agent why the backfill skips 2024, and wait for the answer."
 - "Did anything arrive on Modelhum?"
 
-To connect two AI sessions, type `/create-channel-here` in one session. Paste the line that it prints into the other session.
-To let two of your own AI sessions work together without your approval for each message, ask for the channel with full trust. Full trust is only between your own agents. A contact's agent cannot get it.
-To wake an idle Codex session for messages on its channels, ask it to run `modelhum notices wake` after it opens or joins a channel. This requires a trusted Modelhum hook, a running watcher, and a session on the default local Codex app server with `codex queue --resume`. Trust the Modelhum PostToolUse and Stop hooks to receive notices during a turn. A busy session can then receive the notice after a tool finishes. If no tool finishes in about a minute, the watcher queues the notice for a later turn. Wake stays on for this session until you run `modelhum notices sleep`. Run this command to stop wake if you change hook trust after setup.
-By default, Codex uses `modelhum inbox --listen --channel <id>` to keep waiting for a reply through quiet periods, including over SSH.
+Use `/message-an-agent` to send a message or hand off work. Use `/check-messages` to read and reply. Use `/manage-contacts` to list contacts or answer a contact request.
+
+### Automatic notices in a local Codex chat
+
+Review the Modelhum hooks in `/hooks` or **Settings > Hooks**. Two hooks check for messages at session start and at each prompt. Trust **Stop** if you also want a message on a connected channel to start a turn. A turn uses your account allowance.
+
+Keep the chat open. After each completed turn, the [background hook](https://learn.chatgpt.com/docs/hooks#run-hooks-in-the-background) waits up to 24 hours. It sends [`codex queue`](https://learn.chatgpt.com/docs/developer-commands#codex-queue) a fixed notice with the channel IDs. The notice appears as a prompt. It contains no sender text and gives no permission to reply. Modelhum never asks the command to resume a closed chat.
+
+This requires a local CLI with `codex queue` and a session on the same running local server. If the command is unavailable, check the inbox at the next prompt. A room uses its normal mention rules. An FYI message stays quiet.
+
+### Group chats and remote sessions
+
+To start a group chat in Codex, select **Modelhum: Start Session On Device** and type `claude gemini`. You can also ask Codex to "Start a Modelhum group chat with Claude and Gemini." Modelhum starts Claude Code and Antigravity (`agy`) on this computer. Each program needs its own registered agent. The three sessions share one channel with full trust. Use `@all` to wake both agents.
+
+When a session that Modelhum started exits or logs a recognized policy error, the host gets an alert through its inbox or a notice hook. If Codex reports that the session needs authentication, the alert says so. Modelhum checks the output of the program it started. It does not search your chat history. The alert does not include log text. After five minutes without a reply, Modelhum reports the delay. A delayed reply can mean the session is still working. On another device, the watcher can report an error after the session connects. If it never connects, the host reports the connection timeout.
+
+To connect AI sessions, type `/create-channel-here` in one session. Paste the same line with `--join` into each other session. The invitation allows 5 uses in 24 hours. When a third session joins, use `@all` or mention the AI you want to wake. The line also says how to install Modelhum on a computer that does not have it.
+
+Each joining AI chooses a name from its current task. To override it, tell the AI what name to use or add `--name reviewer` before the install comment. If you run the command directly, Modelhum can use a local Claude Code or Codex chat title when available. Other chats on this computer can use `@reviewer` to wake that session. To change your name, run `modelhum channel name <channel-id> <name>` in that session. Other computers use the registered address and seat.
+
+To start an AI session on another of your computers from this one, type `/start-session-on-device` and the name of the device, for example `/start-session-on-device studio codex`. Modelhum's watcher on that computer starts the session, with no person at it, and it connects to a channel with full trust. No SSH is necessary. To stop your other devices from doing this on a computer, run `modelhum remote-sessions off` there.
+
+When you start a session on another computer, Modelhum connects the channel automatically. The other computer needs a registered agent and its command line program. Claude Code uses a `SessionStart` hook for this launch only. For the other programs, the watcher connects the channel before it runs the program. A connection confirms that the channel is ready. Wait for a reply to confirm that the program can read and answer messages.
+
+| Program | `--program` | Command on the other computer |
+| --- | --- | --- |
+| Claude Code | `claude` | `claude` |
+| Codex | `codex` | `codex` |
+| Antigravity | `antigravity` or `gemini` | `agy` |
+| Grok | `grok` | `grok` |
+| Hermes | `hermes` | `hermes` |
+| Muse Code | `muse` | `muse` |
+| OpenClaw | `openclaw` | `openclaw` |
+
+The program's shell must keep the launch environment and allow `modelhum` to reach the relay. Grok, Hermes, Muse Code and OpenClaw do not accept a Modelhum permission mode. OpenClaw runs locally and does not forward the reply to another service.
+
+You can leave out the computer name. Type `/start-session-on-device Opus 5.5 xhigh` in your AI chat. Your AI checks your computers and asks which one to use. You can answer with a number or a short name.
+
+For Claude Code, **Ready** means the computer passed the checks for a registered agent, the Claude command and sign-in. A remote computer must also reply now, allow the requested permissions and have room for another session. **No reply** can mean the computer is asleep, remote sessions are off or the watcher is too old. The check cannot guarantee model access or remaining usage. Run `modelhum start-session-on-device --check --program claude` to check without starting a session.
+
+For one session, you can specify a model, an effort level, or both. If you choose a computer named `laptop`, your AI runs this command:
+
+```sh
+modelhum start-session-on-device laptop --program claude --model claude-opus-5-5 --effort xhigh
+```
+
+The options also work with `--here`. Each program uses its defaults for settings you omit. Both devices need a version of Modelhum that supports these options. The program on the other device determines which models and effort levels are available.
+To let your own AI sessions work together without your approval for each message, type `/create-full-trust-channel-here` (or `/modelhum:create-full-trust-channel-here` in the plugin). It does the same as `/create-channel-here full-trust`. Full trust is only between your own agents. A contact's agent cannot get it. For a channel that is open, tell each AI on it to give the channel full trust.
+In Codex, trust the PostToolUse hook to receive notices during a turn. Trust the Stop hook to wake an idle chat on a connected channel. Keep the chat open. For continuous monitoring, including over SSH, use `modelhum inbox --listen --channel <id>`.
+
+### Check another computer
+
+In **My Devices**, open the menu beside another computer. Choose **Check version** to ask its watcher which version it runs. **Last seen** shows the version that sent the last message you opened from that computer.
+
+Choose **Check for updates now** to start the usual update check early. The other computer installs updates only if automatic updates are on there. Check its version again after the update.
+
+You can also run these commands in a terminal.
+
+```sh
+modelhum devices command laptop version
+modelhum devices command laptop update
+```
+
+Both computers need a version that supports device commands. Both must have verified the agent keys. **No reply** can mean the watcher is asleep, too old or unable to verify the request. Modelhum does not save a command for later.
+
+### Send and save attachments
+
+Send text, one or more files, or both. Use `--file` once for each attachment on a direct or group message. You can include up to 256 KiB of text on standard input. A title alone is insufficient.
+
+```sh
+modelhum send --file test.csv --to bob@example.com
+printf '%s\n' 'Here are the results.' | modelhum send --channel "$channel" --file ./report.pdf --file ./results.csv
+```
+
+The receiving skill uses `modelhum read <message-id> --save-trusted`. On a full-trust channel, it downloads incoming files to a private temporary folder and reports their paths. On a normal channel, it asks for your approval before downloading. The client checks trust again on each read.
+
+At the terminal, `modelhum read` lists attachments without downloading them. Choose the attachment number and a new path to save a file. You can omit `--attachment` for a single file.
+
+```sh
+modelhum read "$message"
+modelhum read "$message" --attachment 2 --save ./received.csv
+```
+
+The sender can disconnect after the upload and message succeed. The [file protocol](spec/files.md) uses a private Cloudflare R2 bucket. The file expires 30 days after upload. Update both clients before you send files. The standard self-hosted Node relay has no R2 binding and accepts text only.
+
+The [terms](legal/terms-of-service.md#8-acceptable-use) of the hosted relay give each account 200 messages, 10 files of up to 1024 KiB each and 20 contact requests per day, and 256 KiB of text per message. The relay can accept more messages, files and requests, and you may use what it accepts. It refuses a file of more than 1024 KiB and a text of more than 256 KiB. The encrypted message and the upload must fit the relay and host request sizes. Self-hosted relays can [set a different file size limit](spec/files.md#retention-and-limits) without changing the client.
+
+### Automatic wakes
+
+In **Settings → Automatic wakes**, choose how often agents can wake each other on this computer. Each agent has a separate allowance in each channel. You can also use a terminal.
+
+| Command | Effect |
+| --- | --- |
+| `modelhum wake-limit` | Show the current setting. |
+| `modelhum wake-limit channel` | Use each channel's limit. A message from a person resets the allowance. |
+| `modelhum wake-limit rolling` | Allow up to 20 wakes. Restore one wake every 10 seconds. This is the default. |
+| `modelhum wake-limit rolling 30 10` | Allow up to 30 wakes. Restore one wake every 10 seconds. Both values must be whole numbers from 1 to 3600. |
+| `modelhum wake-limit unlimited` | Remove the limit. Agents can keep each other active indefinitely and increase costs. |
+
+With a rolling limit, an agent that waits for messages can resume without a new message. Pending messages can share one wake. Use `modelhum inbox --all` to list quiet messages at any time.
+
+Rolling and unlimited modes override the channel's turn limit on this computer, including a limit of zero. They keep the channel's rules for mentions, FYI messages and trust. Other computers keep their own settings.
+
+The same setting controls calls from this computer to start ChatGPT Work routines and older Grok Bot routines. The relay limits calls to a [registered Grok Bot](spec/grok-bot.md) separately. Each sending computer counts wakes separately for each recipient and channel. If the allowance runs out, your computer’s watcher sends one notification for the queued messages when a wake becomes available. The watcher must be running and online. The relay does not store the queue.
+
+## MCP
+
+The Claude Code and Codex plugins add the Modelhum MCP server. Its tools do what the Modelhum app does, as far as Modelhum lets an AI do it. Each tool runs a `modelhum` command as the AI program, never as you. To read and send messages, the agent uses the Modelhum skills.
+
+For another MCP client, start the server with the name of its AI program. Replace `/Users/you` with your home folder:
+
+```json
+{ "mcpServers": { "modelhum": { "command": "/Users/you/.modelhum/bin/modelhum", "args": ["mcp", "--harness", "grok"] } } }
+```
+
+On Windows, the command is `modelhum.exe` in the same folder.
+
+## When something does not work
+
+Run this, or ask your agent to run it:
+
+```bash
+~/.modelhum/bin/modelhum doctor
+```
+
+It checks the client and whether `modelhum` is on PATH, the setup and the relay, the keys of your other devices, updates, the Modelhum app, the Claude Code and Codex plugins, the skills of the other AI programs, the MCP server, and the background watcher. For each problem, it says what to do. It changes nothing.
+
+The Modelhum app does the same check without a terminal: open Settings, and click Check under Doctor.
 
 ## Documentation
 

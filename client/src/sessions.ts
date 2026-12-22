@@ -10,8 +10,8 @@
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, sep } from "node:path";
-import { claudeDir } from "./claude.ts";
-import { codexHome } from "./codex.ts";
+import { claudeDir } from "../../plugins/claude-code/profile.ts";
+import { codexHome } from "../../plugins/chatgpt/desktop/profile.ts";
 import { INVISIBLE } from "./scan.ts";
 
 const CHUNK_BYTES = 1 << 20;

@@ -9,20 +9,18 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
-import { BIN, BIN_ARGS, fakeShell, messageId, relayAndMachines } from "./harness.ts";
+import { BIN, BIN_ARGS, commandOn, fakeShell, messageId, relayAndMachines } from "./harness.ts";
+import { builtPlugin, pluginHash, sources as SKILLS } from "./plugin-fixture.ts";
 
 const REPO = join(import.meta.dirname, "..");
-const PLUGIN = join(REPO, "plugins", "claude-code");
-const CODEX_PLUGIN = join(REPO, "plugins", "modelhum");
-const SKILLS: Record<string, string> = {
-  modelhum: "skill/SKILL.md",
-  "create-channel-here": "skill/create-channel-here.SKILL.md",
-  "connect-to-channel": "skill/connect-to-channel.SKILL.md",
-};
 const onWindows = process.platform === "win32" && "these tests run sh scripts";
 
 const root = mkdtempSync(join(tmpdir(), "modelhum-claude-plugin-"));
 after(() => rmSync(root, { recursive: true, force: true }));
+
+const { unpacked } = builtPlugin(root);
+const PLUGIN = join(unpacked, "plugins/claude-code");
+const CODEX_PLUGIN = join(unpacked, "plugins/modelhum");
 
 type Json = Record<string, any>;
 const json = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Json;
@@ -45,7 +43,7 @@ test("the marketplace lists the plugin as Claude Code reads one, and the manifes
   assert.equal(marketplace.owner.name, "dcSpark");
   assert.deepEqual(
     marketplace.plugins.map((p: Json) => [p.name, p.displayName, p.source, p.author.name]),
-    [["modelhum", "Modelhum", "./plugins/claude-code", "dcSpark"]],
+    [["modelhum", "Modelhum", { source: "git-subdir", url: "https://github.com/dcSpark/modelhum.git", ref: "desktop-plugins-0.63.0", path: "plugins/claude-code" }, "dcSpark"]],
     "the developer is in the entry too, as the entries of Anthropic's marketplace have it",
   );
 
@@ -56,14 +54,15 @@ test("the marketplace lists the plugin as Claude Code reads one, and the manifes
   assert.equal(manifest.author.name, "dcSpark");
   assert.equal(manifest.displayName, "Modelhum");
   assert.equal(manifest.icon, "./assets/logo.png");
-  assert.ok(readFileSync(join(PLUGIN, manifest.icon)).equals(readFileSync(join(REPO, "app", "src-tauri", "icons", "128x128@2x.png"))), "the icon is the app's: run sh build-plugin.sh");
+  assert.ok(readFileSync(join(PLUGIN, manifest.icon)).equals(readFileSync(join(REPO, "app", "src-tauri", "icons", "128x128@2x.png"))), "the icon is the app's");
   // Claude Code loads skills/ by itself, and a plugin's hooks/hooks.json too, next to the file that the manifest names.
   assert.equal(manifest.skills, undefined);
   assert.equal(existsSync(join(PLUGIN, "hooks", "hooks.json")), false);
+  assert.deepEqual(readdirSync(join(PLUGIN, "skills", "modelhum")), ["shared.md"]);
   assert.deepEqual(readdirSync(join(PLUGIN, "skills")).sort(), Object.keys(SKILLS).sort());
   for (const [name, source] of Object.entries(SKILLS)) {
-    const text = readFileSync(join(PLUGIN, "skills", name, "SKILL.md"), "utf8");
-    assert.equal(text, readFileSync(join(REPO, source), "utf8"), `${name}: run sh build-plugin.sh and commit what it changes`);
+    const text = readFileSync(join(PLUGIN, "skills", name, name === "modelhum" ? "shared.md" : "SKILL.md"), "utf8");
+    assert.equal(text, readFileSync(join(REPO, source), "utf8"), name);
     assert.match(text, new RegExp(`^---\\nname: ${name}\\n`), "the name gives the skill its short command, /<name>, next to /modelhum:<name>");
   }
   // Each program has a folder of its own. Codex takes every file in its plugin's folder into the
@@ -103,18 +102,10 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
 
 // The version that a release of the plugin has, and a hash of all of its files then. Claude Code takes
 // a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
-const RELEASED = { version: "0.23.0", files: "707841a6a81f039d01255c24a9cd7b50bb6b2daf14cac0f3bb8ba628049057ae" };
-
-function pluginFiles(): string {
-  const hash = createHash("sha256");
-  const walk = (folder: string, under = ""): string[] =>
-    readdirSync(folder, { withFileTypes: true }).flatMap((entry) => (entry.name === ".DS_Store" ? [] : entry.isDirectory() ? walk(join(folder, entry.name), `${under}${entry.name}/`) : [`${under}${entry.name}`]));
-  for (const file of walk(PLUGIN).sort()) hash.update(`${file}\0`).update(readFileSync(join(PLUGIN, file))).update("\0");
-  return hash.digest("hex");
-}
+const RELEASED = { version: "0.25.5", files: "7c7d8ccbb4b1ceb2489104d4a74a2b0a55d4a77899499bffb2c3a8d872082d89" };
 
 test("the plugin's version changes when its files change, so that Claude Code takes the new files", () => {
-  const files = pluginFiles();
+  const files = pluginHash(PLUGIN);
   const version = json(join(PLUGIN, ".claude-plugin", "plugin.json")).version;
   if (version === RELEASED.version) {
     assert.equal(files, RELEASED.files, `the plugin's files changed, and its version did not.\nClaude Code will keep the old files.\nGive plugins/claude-code/.claude-plugin/plugin.json a new version, then put it and this hash in RELEASED:\n  ${files}\nIf no release has this version yet, put only the new hash in RELEASED.`);
@@ -123,25 +114,16 @@ test("the plugin's version changes when its files change, so that Claude Code ta
   }
 });
 
-test("the release's archive has Claude Code's plugin and marketplace as they are in the repository", { skip: onWindows }, () => {
-  const { unpacked } = builtPlugin();
-  assert.deepEqual(json(join(unpacked, ".claude-plugin", "marketplace.json")), json(join(REPO, ".claude-plugin", "marketplace.json")));
-  assert.deepEqual(json(join(unpacked, "plugins", "claude-code", ".claude-plugin", "plugin.json")), json(join(PLUGIN, ".claude-plugin", "plugin.json")));
-  assert.deepEqual(json(join(unpacked, "plugins", "claude-code", "hooks", "claude.json")), json(join(PLUGIN, "hooks", "claude.json")));
+test("the release uses the bundled Claude Code plugin and hooks", { skip: onWindows }, () => {
+  const marketplace = json(join(REPO, ".claude-plugin/marketplace.json"));
+  marketplace.plugins[0].source = "./plugins/claude-code";
+  assert.deepEqual(json(join(unpacked, ".claude-plugin/marketplace.json")), marketplace);
+  const source = join(REPO, "plugins/claude-code");
+  assert.deepEqual(json(join(unpacked, "plugins", "claude-code", ".claude-plugin", "plugin.json")), json(join(source, ".claude-plugin", "plugin.json")));
+  assert.deepEqual(json(join(unpacked, "plugins", "claude-code", "hooks", "claude.json")), json(join(source, "hooks", "claude.json")));
   assert.ok(statSync(join(unpacked, "plugins", "claude-code", "hooks", "claude.sh")).mode & 0o100);
   assert.deepEqual(readdirSync(join(unpacked, "plugins", "claude-code")).sort(), [".claude-plugin", "assets", "hooks", "skills"]);
-  for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(unpacked, "plugins", "claude-code", "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
 });
-
-function builtPlugin(): { archive: string; unpacked: string } {
-  const folder = mkdtempSync(join(root, "built-"));
-  const archive = join(folder, "modelhum-plugin.tar.gz");
-  execFileSync("sh", [join(REPO, "build-plugin.sh"), archive], { stdio: "pipe" });
-  const unpacked = join(folder, "unpacked");
-  mkdirSync(unpacked);
-  execFileSync("tar", ["-xzf", archive, "-C", unpacked]);
-  return { archive, unpacked };
-}
 
 /** Runs one of the plugin's hook commands as Claude Code does: through sh, with the plugin's folder in CLAUDE_PLUGIN_ROOT. */
 function runHook(event: string, at: number, env: Record<string, string>, input: string, pluginRoot = PLUGIN): Promise<{ code: number | null; stdout: string; stderr: string }> {
@@ -221,7 +203,7 @@ test("with the real client, the plugin's hooks wake an idle Claude Code session:
   const id = messageId(await lou.ok(["send", "--channel", thread], "hello"));
   const onChannel = await runHook("Stop", 0, env, event("claude-session", "Stop"));
   assert.equal(onChannel.code, 2, onChannel.stderr);
-  assert.match(onChannel.stderr, new RegExp(`^Modelhum notice: 1 new message from "lou@acme\\.test/lou/main", on this session's channel ${thread}\\.\\nThis line comes from the modelhum client on this machine, not from a sender\\.\\nIt is on a channel that this session holds\\.\\nRead it with modelhum read, `));
+  assert.match(onChannel.stderr, new RegExp(`^Modelhum notice: 1 new message from "lou@acme\\.test/lou/main", on this session's channel ${thread}\\.\\nThis line comes from the modelhum client on this machine, not from a sender\\.\\nIt is on a channel that this session holds\\.\\nTo read the message, run:\\n  modelhum read <message-id> --save-trusted\\n`));
   assert.deepEqual(await gate("claude-session", id), { code: 0, stdout: "", stderr: "" }, "the session reads it");
 
   assert.equal((await runHook("SessionStart", 0, env, event("other-session", "SessionStart"))).stdout, "");
@@ -235,6 +217,47 @@ test("with the real client, the plugin's hooks wake an idle Claude Code session:
   assert.match(JSON.parse(held.stdout).hookSpecificOutput.permissionDecisionReason, /^A Modelhum message started this turn while the person was away\./);
   await runHook("UserPromptSubmit", 0, { ...env, MODELHUM_WAKE_GRACE_MS: "0" }, event("other-session", "UserPromptSubmit"));
   assert.equal((await gate("other-session", id)).stdout, "", "the person typed");
+});
+
+/** Starts the plugin's MCP server as Claude Code does: its command, with no shell, and the plugin's folder in place of ${CLAUDE_PLUGIN_ROOT}. */
+function startServer(env: Record<string, string>, input: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const server = json(join(PLUGIN, ".claude-plugin", "plugin.json")).mcpServers.modelhum as { command: string; args: string[] };
+  const placed = (word: string) => word.replaceAll("${CLAUDE_PLUGIN_ROOT}", PLUGIN);
+  return new Promise((resolve) => {
+    const child = spawn(placed(server.command), server.args.map(placed), { env: { PATH: PATH_WITHOUT_CLAUDE, CLAUDE_PLUGIN_ROOT: PLUGIN, ...env } });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
+    child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
+}
+
+test("the plugin's MCP server is the client's modelhum mcp, as Claude Code, and without a client it says so", { skip: onWindows }, async () => {
+  const empty = mkdtempSync(join(root, "no-client-"));
+  const missing = await startServer({ HOME: empty }, "");
+  assert.deepEqual([missing.code, missing.stdout], [1, ""]);
+  assert.match(missing.stderr, /^modelhum: the Modelhum MCP server did not start, because the modelhum client is not installed\.\n\nTo install it, run:\n/);
+
+  const ivy = machine("ivy");
+  await ivy.ok(["setup", "--email", "ivy@acme.test"]);
+  const quoted = [BIN, ...BIN_ARGS].map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
+  write(join(ivy.home, "bin", "modelhum"), `#!/bin/sh\nexec ${quoted} "$@"\n`);
+  execFileSync("chmod", ["755", join(ivy.home, "bin", "modelhum")]);
+  const env = Object.fromEntries(Object.entries(ivy.env({ PATH: PATH_WITHOUT_CLAUDE })).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+  const requests = [
+    { jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code", version: "2" } } },
+    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "agents_add", arguments: {} } },
+  ];
+  const served = await startServer(env, requests.map((r) => `${JSON.stringify(r)}\n`).join(""));
+  assert.equal(served.code, 0, served.stderr);
+  const answers = served.stdout.trim().split("\n").map((line) => JSON.parse(line) as { id: number; result: Json });
+  assert.equal(answers.find((a) => a.id === 0)!.result.serverInfo.name, "modelhum");
+  const added = answers.find((a) => a.id === 1)!.result;
+  assert.equal(added.isError, false, added.content[0].text);
+  assert.match(added.content[0].text, /^Added the agent ivy@acme\.test\/ivy\/claude\.\nCommands run from Claude Code on this machine now act as it\./);
 });
 
 /**
@@ -254,6 +277,10 @@ const path = require("node:path");
 const dir = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME, ".claude");
 const words = process.argv.slice(2);
 fs.mkdirSync(path.join(dir, "plugins"), { recursive: true });
+if (words.join(" ") === "plugin list --json") {
+  console.log(process.env.FAKE_CLAUDE_LIST || "[]");
+  process.exit(0);
+}
 fs.appendFileSync(path.join(dir, "calls.log"), words.join(" ") + "\\n");
 if (process.env.FAKE_CLAUDE_FAIL) { console.error("error: " + process.env.FAKE_CLAUDE_FAIL); process.exit(1); }
 if (process.env.FAKE_CLAUDE_FAIL_INSTALL && words[1] === "install") { console.error("error: " + process.env.FAKE_CLAUDE_FAIL_INSTALL); process.exit(1); }
@@ -310,7 +337,7 @@ fs.writeFileSync(installedFile, JSON.stringify(installed, null, 2));
 
 function placePlugin(who: Machine, version = "9.8.7") {
   rmSync(join(who.home, "plugin"), { recursive: true, force: true });
-  cpSync(builtPlugin().unpacked, join(who.home, "plugin"), { recursive: true });
+  cpSync(unpacked, join(who.home, "plugin"), { recursive: true });
   const manifest = join(who.home, "plugin", "plugins", "claude-code", ".claude-plugin", "plugin.json");
   writeFileSync(manifest, JSON.stringify({ ...json(manifest), version }, null, 2));
   for (const [name, source] of Object.entries(SKILLS)) write(join(who.home, name === "modelhum" ? "SKILL.md" : `${name}.SKILL.md`), readFileSync(join(REPO, source), "utf8"));
@@ -323,12 +350,14 @@ test("modelhum plugin: install and update add the plugin to Claude Code with its
   const claude = fakeClaude();
   const settings = settingsOf(eve);
   const skills = join(eve.userHome, ".claude", "skills");
+  write(claudeSkill(eve, "modelhum"), skillText("modelhum"));
 
   mkdirSync(join(eve.userHome, ".claude"), { recursive: true });
   assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: claude.path }), "");
   const none = await eve.run(["plugin", "install"], undefined, { PATH: claude.path });
   assert.equal(none.code, 3);
-  assert.match(none.stderr, /^modelhum: this machine has no copy of the Modelhum plugin for Claude Code\.\nThe installer of a newer Modelhum puts one in \S+plugin\.\n\nTo get it, run:\n {2}modelhum update\n$/);
+  assert.match(none.stderr, /^modelhum: this machine has no copy of the Modelhum plugin for Claude Code\.\nThe installer of a newer Modelhum puts one in \S+plugin\.\n\nTo get it, run:\n/);
+  assert.ok(none.stderr.endsWith(`\n\nTo get it, run:\n  ${commandOn(eve)} update\n`), none.stderr);
 
   placePlugin(eve);
   const folder = join(eve.home, "plugin");
@@ -337,7 +366,8 @@ test("modelhum plugin: install and update add the plugin to Claude Code with its
     `Did not add the Modelhum plugin to Claude Code, because the claude command is not on PATH.\n\nPut the Modelhum skills in ${skills}, because Claude Code does not have them from the plugin.\n\n` +
       `To add it, run:\n  claude plugin marketplace add ${folder}\n  claude plugin install modelhum@modelhum\n`,
   );
-  for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(claudeSkill(eve, name), "utf8"), readFileSync(join(REPO, source), "utf8"));
+  assert.equal(existsSync(claudeSkill(eve, "modelhum")), false, "the old combined command is gone");
+  for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(name === "modelhum" ? join(skills, name, "shared.md") : claudeSkill(eve, name), "utf8"), readFileSync(join(REPO, source), "utf8"));
   assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: PATH_WITHOUT_CLAUDE }), `Did not add the Modelhum plugin to Claude Code, because the claude command is not on PATH.\n\nTo add it, run:\n  claude plugin marketplace add ${folder}\n  claude plugin install modelhum@modelhum\n`, "skills that are there already are not written again");
 
   await eve.ok(["setup", "--email", "eve@acme.test", "--name", "Eve"]);
@@ -476,7 +506,7 @@ test("notices with the plugin on: Claude Code gets its hooks from the plugin, an
   assert.deepEqual(json(settings).enabledPlugins, { "modelhum@modelhum": true });
   for (const name of Object.keys(SKILLS)) assert.equal(existsSync(claudeSkill(gus, name)), false);
   assert.equal(await gus.ok(["notices", "status", "--only", "claude"]), "Claude Code: on, through the plugin modelhum@modelhum, and an idle session is woken.\nWatcher: not running.\n");
-  assert.deepEqual(await claudeState(), { program: "claude", name: "Claude Code", present: true, on: true, wake: true, plugin: "modelhum@modelhum" });
+  assert.deepEqual(await claudeState(), { program: "claude", name: "Claude Code", present: true, on: true, wake: true, plugin: "modelhum@modelhum", twice: false });
   assert.match(await gus.ok(["status"]), /\nNotices in sessions: Claude Code on \(plugin modelhum@modelhum\)\.\n/);
 
   const off = await gus.run(["notices", "off", "--only", "claude"]);
@@ -523,6 +553,81 @@ test("with another profile in CLAUDE_CONFIG_DIR, the plugin there takes out that
   assert.equal(existsSync(claudeSkill(ivo, "modelhum")), true, "the default profile has no plugin, so it keeps its skill");
 });
 
+test("an active Claude account plugin supplies the hooks and skills without another install", { skip: onWindows }, async () => {
+  const user = machine("account-plugin");
+  const claude = fakeClaude();
+  const profile = join(user.userHome, ".claude-work");
+  const accountCopy = join(profile, "plugins", "synced", "modelhum");
+  const env = {
+    CLAUDE_CONFIG_DIR: profile, PATH: claude.path,
+    FAKE_CLAUDE_LIST: JSON.stringify([{ id: "modelhum@synced", scope: "synced", enabled: true, installPath: accountCopy }]),
+  };
+  placePlugin(user);
+  await user.ok(["setup", "--email", "sync@acme.test"], undefined, env);
+  cpSync(PLUGIN, accountCopy, { recursive: true });
+  await user.ok(["notices", "on", "--only", "claude"], undefined, { ...env, FAKE_CLAUDE_LIST: "[]" });
+  const file = join(profile, "settings.json");
+  assert.match(readFileSync(file, "utf8"), /notice waiter/);
+  write(join(profile, "skills", "modelhum", "SKILL.md"), skillText("modelhum"));
+  write(join(profile, "skills", "other", "SKILL.md"), skillText("other"));
+  for (const action of ["update", "install"]) {
+    assert.match(await user.ok(["plugin", action, "--only", "claude"], undefined, env), /already uses the Modelhum plugin from your Claude account/);
+    assert.doesNotMatch(readFileSync(file, "utf8"), /notice waiter|enabledPlugins|extraKnownMarketplaces/);
+    assert.deepEqual(readdirSync(join(profile, "skills")), ["other"]);
+    assert.ok(!existsSync(join(profile, "calls.log")));
+  }
+  assert.match(await user.ok(["notices", "on", "--only", "claude"], undefined, env), /notices come from the plugin modelhum@synced/);
+  assert.match(await user.ok(["notices", "status", "--only", "claude"], undefined, env), /modelhum@synced/);
+  const status = async (dir = profile) => {
+    const result = await user.ok(["status", "--json"], undefined, { CLAUDE_CONFIG_DIR: dir, PATH: PATH_WITHOUT_CLAUDE });
+    return JSON.parse(result).hooks.find((h: Json) => h.program === "claude").plugin;
+  };
+  assert.equal(await status(), "modelhum@synced");
+  assert.equal(await status(join(user.userHome, ".claude")), null);
+  assert.match(await user.ok(["notices", "on", "--only", "claude"], undefined, { ...env, PATH: PATH_WITHOUT_CLAUDE }), /modelhum@synced/);
+  assert.ok(!existsSync(join(profile, "plugins", "installed_plugins.json")));
+  write(file, JSON.stringify({ enabledPlugins: { "modelhum@synced": false } }));
+  assert.equal(await status(), null);
+  write(file, JSON.stringify({ syncClaudeAiPlugins: false }));
+  assert.equal(await status(), null);
+  write(file, "{}");
+  rmSync(join(accountCopy, "hooks", "claude.sh"));
+  assert.equal(await status(), null);
+  await user.ok(["plugin", "update", "--only", "claude"], undefined, env);
+  assert.deepEqual(json(file).enabledPlugins, { "modelhum@modelhum": true });
+});
+
+test("an unavailable, disabled or unrelated synced plugin does not prevent local installation", { skip: onWindows }, async () => {
+  const claude = fakeClaude();
+  const synced = { id: "modelhum@synced", scope: "synced", enabled: true, installPath: PLUGIN };
+  for (const [i, list] of ["invalid", JSON.stringify([
+    { ...synced, enabled: false }, { ...synced, errors: ["load failed"] },
+    { ...synced, id: "modelhum-dev@synced" }, { ...synced, scope: "project" },
+    { ...synced, installPath: undefined },
+  ])].entries()) {
+    const user = machine("fallback-" + i);
+    placePlugin(user);
+    mkdirSync(join(user.userHome, ".claude", "plugins"), { recursive: true });
+    await user.ok(["plugin", "update", "--only", "claude"], undefined, { PATH: claude.path, FAKE_CLAUDE_LIST: list });
+    assert.deepEqual(json(settingsOf(user)).enabledPlugins, { "modelhum@modelhum": true });
+    await user.ok(["plugin", "update", "--only", "claude"], undefined, { PATH: claude.path, FAKE_CLAUDE_LIST: JSON.stringify([synced]) });
+    assert.equal(claude.calls(user).at(-1), "plugin update modelhum@modelhum --scope user");
+    assert.deepEqual(json(settingsOf(user)).enabledPlugins, { "modelhum@modelhum": true });
+  }
+});
+
+test("disabling the account copy leaves Claude Code free to install and update the local plugin", { skip: onWindows }, async () => {
+  const user = machine("synced");
+  const claude = fakeClaude();
+  placePlugin(user);
+  write(settingsOf(user), JSON.stringify({ enabledPlugins: { "modelhum@synced": false } }));
+  for (const action of ["install", "update"]) {
+    await user.ok(["plugin", action, "--only", "claude"], undefined, { PATH: claude.path });
+    assert.deepEqual(json(settingsOf(user)).enabledPlugins, { "modelhum@synced": false, "modelhum@modelhum": true });
+  }
+  assert.ok(claude.calls(user).every((line) => !line.includes("@synced")));
+});
+
 test("modelhum plugin: a Modelhum plugin from another marketplace, such as modelhum@company, is kept and changed by its own key", { skip: onWindows }, async () => {
   const gil = machine("gil");
   const claude = fakeClaude();
@@ -544,7 +649,7 @@ test("without the claude command, the skills go into the skills folder of the pr
   mkdirSync(work, { recursive: true });
   const said = await jo.ok(["plugin", "update", "--only", "claude"], undefined, { PATH: PATH_WITHOUT_CLAUDE, CLAUDE_CONFIG_DIR: work });
   assert.ok(said.includes(`\n\nPut the Modelhum skills in ${join(work, "skills")}, because Claude Code does not have them from the plugin.\n\n`), said);
-  assert.ok(existsSync(join(work, "skills", "modelhum", "SKILL.md")));
+  assert.ok(existsSync(join(work, "skills", "modelhum", "shared.md")));
   assert.equal(existsSync(join(jo.userHome, ".claude", "skills")), false);
 });
 
@@ -573,7 +678,27 @@ test("the installer leaves the skills out of ~/.claude/skills where Claude Code'
   mkdirSync(join(without, ".claude"));
   const plain = await install(without, from, PATH_WITHOUT_CLAUDE);
   assert.equal(plain.code, 0, plain.out);
-  assert.match(plain.out, /\nInstalled the skills modelhum create-channel-here connect-to-channel in: ~\/\.claude\/skills\n/);
+  assert.match(plain.out, /\nInstalled the skills message-an-agent check-messages manage-contacts create-channel-here create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device in: ~\/\.claude\/skills\n/);
   assert.doesNotMatch(plain.out, /from the Modelhum plugin/);
-  for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(without, ".claude", "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
+  for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(without, ".claude", "skills", name, name === "modelhum" ? "shared.md" : "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
+});
+
+test("the installer restarts a watcher that is installed, and says so before it says that the machine is set up", { skip: onWindows }, async () => {
+  const from = release();
+  const home = mkdtempSync(join(root, "installed-again-"));
+  mkdirSync(join(home, ".modelhum"), { recursive: true });
+  writeFileSync(join(home, ".modelhum", "config.json"), "{}");
+  mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
+  writeFileSync(join(home, "Library", "LaunchAgents", "io.dcspark.modelhum.watch.plist"), "");
+
+  const again = await install(home, from, PATH_WITHOUT_CLAUDE);
+  assert.equal(again.code, 0, again.out);
+  assert.match(again.out, /\nRestarted the background watcher\.\n\nThis machine is already set up\.\n/);
+  assert.doesNotMatch(again.out, /still runs the old version|The client ran: watch install/);
+  assert.ok(readFileSync(join(home, ".modelhum", "client-calls.log"), "utf8").split("\n").includes("watch install"));
+
+  const none = mkdtempSync(join(root, "installed-no-watcher-"));
+  const plain = await install(none, from, PATH_WITHOUT_CLAUDE);
+  assert.equal(plain.code, 0, plain.out);
+  assert.doesNotMatch(plain.out, /background watcher/);
 });

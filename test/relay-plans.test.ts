@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { test } from "node:test";
-import { DAY, FIRST_AGENT, LIMITS, type Sql, type SqlValue } from "../relay/src/core.ts";
+import { DAY, FIRST_AGENT, type Sql, type SqlValue } from "../relay/src/core.ts";
 import { localRelay, sqliteSql } from "../relay/src/node.ts";
 import { b64, keysBody, messageBody } from "./load.ts";
 
@@ -59,7 +59,7 @@ async function recordedRelay({ sql = sqliteSql(":memory:") as Sql, now = Date.no
 
   const call = async (method: string, path: string, token: string | null, body: string | null, want: number): Promise<Record<string, unknown>> => {
     const response = await relay.handle(
-      new Request(`https://relay.test${path}`, { method, headers: { "modelhum-protocol": "4", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ?? undefined }),
+      new Request(`https://relay.test${path}`, { method, headers: { "modelhum-protocol": "5", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ?? undefined }),
     );
     const text = await response.text();
     assert.equal(response.status, want, `${method} ${path}: ${text}`);
@@ -78,7 +78,7 @@ async function recordedRelay({ sql = sqliteSql(":memory:") as Sql, now = Date.no
   await call("POST", "/v1/contacts/accept", bob.token, JSON.stringify({ email: "ana@acme.test" }), 200);
   await relay.cleanup();
   const watch = async (token: string) => {
-    const response = await relay.watch(new Request("https://relay.test/v1/inbox/socket", { headers: { "modelhum-protocol": "4", authorization: `Bearer ${token}` } }));
+    const response = await relay.watch(new Request("https://relay.test/v1/inbox/socket", { headers: { "modelhum-protocol": "5", authorization: `Bearer ${token}` } }));
     assert.equal(response.status, 204, "the mailbox opened the socket");
   };
   const record = async (steps: () => Promise<void>) => {
@@ -106,7 +106,6 @@ test("S-11: reading a message costs the same whatever unread mail the account's 
   };
   const toCodex = async (count: number) => {
     for (let i = 0; i < count; i++) {
-      if (i > 0 && i % LIMITS.messagesPerDay === 0) clock += DAY;
       await call("POST", "/v1/messages", ana.token, messageBody(ana.address, "bob@acme.test/studio/codex", codexKeys.box, text).json, 201);
     }
   };

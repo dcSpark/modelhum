@@ -33,6 +33,8 @@ export interface Launch {
    * local ingest that MODELHUM_SENTRY_DSN names. A run with --do takes only a local ingest.
    */
   canSendFeedback: boolean;
+  /** Whether this system can use a passkey in this app: Windows, and a macOS build that Apple lets use Clerk's domain. */
+  canUsePasskeys: boolean;
 }
 
 export interface Output {
@@ -105,8 +107,16 @@ export interface Backend {
    * system's keychain. The window never holds it.
    */
   clerk(request: { publishableKey: string; method: string; path: string; query?: Record<string, string>; form?: Record<string, string> }): Promise<HttpAnswer>;
+  /**
+   * Has the system sign with a passkey ("get") or make one ("create"), in its own dialog.
+   * `options` is the request as Clerk wrote it, and the answer is the credential as Clerk reads
+   * it. Null when the person closed the dialog.
+   */
+  passkey(request: { publishableKey: string; ceremony: "get" | "create"; options: string }): Promise<string | null>;
   /** Forgets the token that says which client this is, when the person signs out. */
   clerkForget(publishableKey: string): Promise<void>;
+  /** Where Google or GitHub sends the browser back to: an address on this computer that the program listens at, or null when it cannot listen. */
+  signInReturn(): Promise<string | null>;
   /** Opens an address in the person's browser. Under test it is written to MODELHUM_OPEN_FILE instead. */
   open(url: string): Promise<void>;
   /** Shows a file in the system's file manager. */
@@ -141,6 +151,9 @@ export interface Backend {
   /** The ids that a notification of the app's own told the person about, kept in Modelhum's folder, so that each is told once. */
   told(): Promise<string[]>;
   keepTold(ids: string[]): Promise<void>;
+  /** A custom self-hosted relay URL saved by the app, or null when using the built-in default relay. */
+  savedRelay(): Promise<string | null>;
+  saveRelay(relay: string | null): Promise<void>;
   /** Modelhum is set to open at login, and macOS keeps it from doing so until the person allows it in Login Items. Elsewhere false. */
   loginItemOff(): Promise<boolean>;
   /** Opens Login Items in System Settings, on macOS. */

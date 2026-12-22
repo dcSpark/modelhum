@@ -3,11 +3,13 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname, platform, userInfo } from "node:os";
-import { dirname, join } from "node:path";
-import { newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type KeyPair, type PublicKeys, type Statement } from "./seal.ts";
-import { claudePluginOn, claudeSkills } from "./claude.ts";
-import { codexPluginOn } from "./codex.ts";
+import { dirname, join, sep } from "node:path";
+import { isBoxKey, isBoxSeed, isSignKey, isSignSeed, newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type PublicKeys, type Statement } from "./seal.ts";
+import { CLOUD_PROGRAMS } from "../../relay/src/cloud.ts";
+import { claudePluginOn, claudeSkillFiles, claudeSkills } from "../../plugins/claude-code/profile.ts";
+import { codexPluginOn } from "../../plugins/chatgpt/desktop/profile.ts";
 import { report, timed, type Failure } from "./telemetry.ts";
+import { COMMAND, FLAVOR, SKILLS as SKILL_FILES, skillFolder } from "./flavor.ts";
 
 declare const MODELHUM_DEFAULT_RELAY: string | undefined;
 declare const MODELHUM_VERSION: string | undefined;
@@ -16,7 +18,7 @@ export const VERSION = typeof MODELHUM_VERSION === "string" ? MODELHUM_VERSION :
 export const BUILT_IN_RELAY = typeof MODELHUM_DEFAULT_RELAY === "string" && MODELHUM_DEFAULT_RELAY !== "" ? MODELHUM_DEFAULT_RELAY : "http://localhost:8787";
 
 export const EXIT = { ok: 0, usage: 1, network: 2, refused: 3 } as const;
-export const BODY_BYTES = 64 * 1024;
+export const BODY_BYTES = 256 * 1024;
 export const TITLE_CHARS = 120;
 
 export class Exit extends Error {
@@ -34,16 +36,21 @@ export class Unreachable extends Exit {
   }
 }
 
+let lastWrite: Promise<void> = Promise.resolve();
+
 export function out(line = ""): void {
-  process.stdout.write(`${line}\n`);
+  lastWrite = new Promise((taken) => process.stdout.write(`${line}\n`, () => taken()));
 }
+
+/** Resolves once standard output took all that `out` wrote. */
+export const allWritten = (): Promise<void> => lastWrite;
 
 export interface Args {
   positional: string[];
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["export", "release", "help", "once", "sent", "listen", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes", "full-trust"]);
+const BOOLEAN_FLAGS = new Set(["export", "release", "save-trusted", "help", "once", "sent", "sessions", "listen", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes", "pair", "full-trust", "fyi", "all", "here", "desktop", "unless-kept", "local-only"]);
 export const GLOBAL_FLAGS = { as: "MODELHUM_AGENT", harness: "MODELHUM_HARNESS" } as const;
 
 export function parseArgs(argv: string[]): Args {
@@ -119,22 +126,43 @@ const MACHINE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const ACCOUNT_ID = /^acc_[0-9A-Za-z]{1,64}$/;
 export const newMachineId = () => randomBytes(16).toString("base64url");
 
-export const home = () => process.env.MODELHUM_HOME || join(homedir(), ".modelhum");
+export const home = () => process.env.MODELHUM_HOME || join(homedir(), FLAVOR.home);
+
+/** The client that the installer puts in place. The plugins' hooks, the MCP server and the Modelhum app run it from here. */
+export const installedClient = () => join(home(), "bin", platform() === "win32" ? `${FLAVOR.command}.exe` : FLAVOR.command);
+
+/** A path under the person's home folder as ~/..., the way the person knows it. */
+export function shown(path: string, own: string = homedir()): string {
+  return path === own || path.startsWith(own + sep) ? `~${path.slice(own.length)}` : path;
+}
+
+/**
+ * The installed client as a terminal of this computer runs it. The installer puts no `modelhum`
+ * on PATH, so a message that a person can act on gives this, and not the name alone. A path that
+ * a shell would split is quoted whole, for sh, or for PowerShell on Windows.
+ */
+export function clientCommand(client: string = installedClient(), own: string = homedir(), system: string = platform()): string {
+  const short = shown(client, own);
+  if (system === "win32") return /^[A-Za-z0-9_.~:\\/-]+$/.test(short) ? short : `& '${client.replaceAll("'", "''")}'`;
+  return /^[A-Za-z0-9_.~/-]+$/.test(short) ? short : `'${client.replaceAll("'", `'\\''`)}'`;
+}
 
 export function appProgram(): string | null {
-  const inside = (app: string) => (app.endsWith(".app") ? join(app, "Contents", "MacOS", "Modelhum") : app);
+  const inside = (app: string) => (app.endsWith(".app") ? join(app, "Contents", "MacOS", FLAVOR.appFile) : app);
   if (process.env.MODELHUM_APP) return existsSync(inside(process.env.MODELHUM_APP)) ? inside(process.env.MODELHUM_APP) : null;
   if (platform() === "darwin") {
     const own = homedir() === userInfo().homedir;
     const folders = own ? ["/Applications", join(homedir(), "Applications")] : [join(homedir(), "Applications")];
-    return folders.map((folder) => inside(join(folder, "Modelhum.app"))).find((file) => existsSync(file)) ?? null;
+    return folders.map((folder) => inside(join(folder, `${FLAVOR.app}.app`))).find((file) => existsSync(file)) ?? null;
   }
-  const name = platform() === "win32" ? "Modelhum.exe" : "Modelhum.AppImage";
-  return [home(), join(homedir(), ".modelhum")].map((folder) => join(folder, name)).find((file) => existsSync(file)) ?? null;
+  const name = platform() === "win32" ? `${FLAVOR.appFile}.exe` : `${FLAVOR.appFile}.AppImage`;
+  return [home(), join(homedir(), FLAVOR.home)].map((folder) => join(folder, name)).find((file) => existsSync(file)) ?? null;
 }
 export const configPath = () => join(home(), "config.json");
 
-const isPair = (pair: Partial<KeyPair> | undefined): pair is KeyPair => typeof pair?.public === "string" && typeof pair.private === "string";
+/** Keys of another form, such as those from before ML-KEM and ML-DSA, are no keys: settle() then makes new ones and gives them to the relay. */
+const isAgentKeys = (keys: Partial<AgentKeys> | undefined): keys is AgentKeys =>
+  isSignKey(keys?.sign?.public) && isSignSeed(keys.sign.private) && isBoxKey(keys.box?.public) && isBoxSeed(keys.box.private);
 
 export function loadStored(): Stored | null {
   if (!existsSync(configPath())) return null;
@@ -146,7 +174,7 @@ export function loadStored(): Stored | null {
       const agents: Record<string, LocalAgent> = {};
       for (const [name, value] of Object.entries((raw.agents ?? {}) as Record<string, Partial<LocalAgent> | null>)) {
         if (AGENT_NAME.test(name) && value && typeof value.token === "string") {
-          const keys = isPair(value.keys?.sign) && isPair(value.keys.box) ? { sign: value.keys.sign, box: value.keys.box } : undefined;
+          const keys = isAgentKeys(value.keys) ? { sign: value.keys.sign, box: value.keys.box } : undefined;
           agents[name] = { token: value.token, ...(typeof value.for === "string" ? { for: value.for } : {}), ...(keys ? { keys, registered: value.registered === true } : {}) };
         }
       }
@@ -158,7 +186,7 @@ export function loadStored(): Stored | null {
     }
   } catch {
   }
-  throw new Exit(EXIT.refused, `${configPath()} cannot be read.\n\nDelete it, then run:\n  modelhum setup`);
+  throw new Exit(EXIT.refused, `${configPath()} cannot be read.\n\nDelete it, then run:\n  ${COMMAND} setup`);
 }
 
 export function saveStored(stored: Stored): void {
@@ -190,10 +218,13 @@ export function deviceName(): string {
   return fitDeviceName(hostname().split(".")[0] ?? "");
 }
 
-export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes", antigravity: "Antigravity" };
+export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes", antigravity: "Antigravity", ...CLOUD_PROGRAMS };
+
+export const cloudProgram = (program: string | null) => program !== null && Object.hasOwn(CLOUD_PROGRAMS, program);
 
 /** The folders that show that a program is on this machine: any one of them. */
 function foldersOf(program: string): string[] {
+  if (program === "gemini" || cloudProgram(program)) return [];
   if (program === "muse") return [join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "muse")];
   // The Antigravity App, CLI and IDE each keep their own: https://antigravity.google/docs/hooks
   if (program === "antigravity") return ["antigravity", "antigravity-cli", "antigravity-ide"].map((folder) => join(homedir(), ".gemini", folder));
@@ -202,12 +233,7 @@ function foldersOf(program: string): string[] {
 
 export const programsHere = (): string[] => Object.keys(PROGRAMS).filter((program) => foldersOf(program).some((folder) => existsSync(folder)));
 
-/**
- * The program this command runs in, when it can tell: claude inside Claude Code, codex inside
- * Codex, openclaw inside OpenClaw. These three mark the commands they run. Grok, Muse, Hermes
- * and Antigravity are not known to, so a command run from them says so with --harness, or with
- * MODELHUM_HARNESS, which overrides everything here. Hooks pass --harness too.
- */
+/** --harness and MODELHUM_HARNESS take precedence over program markers. */
 export function harness(): string | null {
   const forced = process.env.MODELHUM_HARNESS;
   if (forced !== undefined) return AGENT_NAME.test(forced) && forced !== "none" ? forced : null;
@@ -215,6 +241,8 @@ export function harness(): string | null {
 }
 
 const MARKS: [string, string[]][] = [
+  // Gemini CLI sets GEMINI_CLI in its shell, which may also inherit Codex variables. https://geminicli.com/docs/tools/shell/#environment-variables
+  ["gemini", ["GEMINI_CLI", "GEMINI_SESSION_ID"]],
   ["codex", ["CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SANDBOX"]],
   ["openclaw", ["OPENCLAW_SHELL"]],
   ["claude", ["CLAUDECODE"]],
@@ -222,26 +250,29 @@ const MARKS: [string, string[]][] = [
 
 export const markedBy = (): string | null => MARKS.find(([, variables]) => variables.some((variable) => process.env[variable]))?.[0] ?? null;
 
-export const unmarked = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([name]) => !MARKS.some(([, variables]) => variables.includes(name))));
+export const unmarked = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "MODELHUM_LAUNCH" && !MARKS.some(([, variables]) => variables.includes(name))));
 
 export function actingAgent(stored: Stored): string | null {
   const names = Object.keys(stored.agents);
   const asked = process.env.MODELHUM_AGENT?.trim().toLowerCase();
   if (asked) {
     if (!stored.agents[asked]) {
-      throw new Exit(EXIT.refused, `this machine has no agent named ${asked} for ${stored.email}.\nIts agents are:\n${names.map((name) => `  ${name}`).join("\n")}\n\nTo add it, run:\n  modelhum agents add ${asked}`);
+      throw new Exit(EXIT.refused, `this machine has no agent named ${asked} for ${stored.email}.\nIts agents are:\n${names.map((name) => `  ${name}`).join("\n")}\n\nTo add it, run:\n  ${COMMAND} agents add ${asked}`);
     }
     return asked;
   }
   const program = harness();
   if (!program) return names.length === 1 ? names[0]! : null;
+  return agentForProgram(stored, program);
+}
+
+export function agentForProgram(stored: Stored, program: string): string | null {
+  const names = Object.keys(stored.agents);
   const bound = (name: string) => stored.agents[name]!.for;
-  return (
-    names.find((name) => bound(name) === program) ??
-    names.find((name) => name === program && bound(name) === undefined) ??
-    names.find((name) => bound(name) === undefined && !(name in PROGRAMS)) ??
-    null
-  );
+  const own = names.find((name) => bound(name) === program) ??
+    names.find((name) => name === program && bound(name) === undefined);
+  if (own !== undefined || program === "gemini" || (cloudProgram(program) && program !== "chatgpt-work")) return own ?? null;
+  return names.find((name) => bound(name) === undefined && !(name in PROGRAMS)) ?? null;
 }
 
 export function pickAgent(stored: Stored): string {
@@ -258,7 +289,7 @@ export function pickAgent(stored: Stored): string {
   }
   throw new Exit(
     EXIT.refused,
-    `${PROGRAMS[program] ?? program} has no agent of its own on this machine.\nIt cannot act as the agent of another program.\n\nTo give it one, run:\n  modelhum agents add`,
+    `${PROGRAMS[program] ?? program} has no agent of its own on this machine.\nIt cannot act as the agent of another program.\n\nTo give it one, run:\n  ${COMMAND} agents add`,
   );
 }
 
@@ -275,11 +306,11 @@ const SKILL_FOLDERS: Record<string, string> = {
   antigravity: ".gemini/config/skills",
 };
 
-const SKILLS = [
-  { name: "modelhum", kept: "SKILL.md" },
-  { name: "create-channel-here", kept: "create-channel-here.SKILL.md" },
-  { name: "connect-to-channel", kept: "connect-to-channel.SKILL.md" },
-];
+const SKILLS = SKILL_FILES.map(({ name, file, installed }) => ({
+  name: skillFolder(FLAVOR, name),
+  kept: file,
+  installed,
+}));
 
 export function giveSkill(programs: string[]): { given: string[]; missing: string[]; plugin: boolean } {
   const given: string[] = [];
@@ -289,14 +320,14 @@ export function giveSkill(programs: string[]): { given: string[]; missing: strin
   for (const program of new Set(programs)) {
     if (program === "codex" && program !== running && !codexPluginOn()) plugin = true;
     const folder = SKILL_FOLDERS[program];
-    if (!folder || program === running || (program === "claude" && claudePluginOn())) continue;
+    if (!folder || program === running || (program === "claude" && claudePluginOn(home()))) continue;
     let gave = false;
-    for (const { name, kept } of SKILLS) {
-      const file = join(homedir(), folder, name, "SKILL.md");
+    for (const { name, kept, installed } of SKILLS) {
+      const file = join(homedir(), folder, name, installed);
       const copy = join(home(), kept);
       if (existsSync(file)) continue;
       if (!existsSync(copy)) {
-        if (name === "modelhum") missing.push(program);
+        if (name === COMMAND) missing.push(program);
         continue;
       }
       mkdirSync(dirname(file), { recursive: true });
@@ -308,20 +339,32 @@ export function giveSkill(programs: string[]): { given: string[]; missing: strin
   return { given, missing, plugin };
 }
 
+const skillsFolderOf = (program: string): string | null => (program === "claude" ? claudeSkills() : SKILL_FOLDERS[program] ? join(homedir(), SKILL_FOLDERS[program]) : null);
+
+/** The skills that the installer kept a copy of, and that this program's skills folder lacks or has in another version. */
+export function skillsToPut(program: string): { name: string; copy: string; file: string }[] {
+  const folder = skillsFolderOf(program);
+  if (!folder) return [];
+  return SKILLS.map(({ name, kept, installed }) => ({ name, copy: join(home(), kept), file: join(folder, name, installed) })).filter(
+    ({ copy, file }) => existsSync(copy) && !(existsSync(file) && readFileSync(file).equals(readFileSync(copy))),
+  );
+}
+
 /** Writes the installer's kept copies of the skills where this program reads skills. Returns the folder when a file changed. */
 export function putSkills(program: string): string | null {
-  const folder = program === "claude" ? claudeSkills() : SKILL_FOLDERS[program] ? join(homedir(), SKILL_FOLDERS[program]) : null;
-  if (!folder) return null;
-  let changed = false;
-  for (const { name, kept } of SKILLS) {
-    const copy = join(home(), kept);
-    const file = join(folder, name, "SKILL.md");
-    if (!existsSync(copy) || (existsSync(file) && readFileSync(file).equals(readFileSync(copy)))) continue;
+  const stale = skillsToPut(program);
+  for (const { copy, file } of stale) {
     mkdirSync(dirname(file), { recursive: true });
     copyFileSync(copy, file);
-    changed = true;
   }
-  return changed ? folder : null;
+  if (program === "claude" && existsSync(join(home(), "message-an-agent.SKILL.md"))) {
+    const previous = join(claudeSkills(), COMMAND, "SKILL.md");
+    if (claudeSkillFiles().includes(previous)) {
+      rmSync(previous);
+      return claudeSkills();
+    }
+  }
+  return stale.length > 0 ? skillsFolderOf(program) : null;
 }
 
 export const programList = (programs: string[]): string => {
@@ -330,15 +373,19 @@ export const programList = (programs: string[]): string => {
 };
 
 export function tellSkill({ given, missing, plugin }: { given: string[]; missing: string[]; plugin: boolean }): void {
-  if (given.length > 0) out(`Gave the Modelhum skills to ${programList(given)}.`);
-  if (missing.length > 0) out(`${programList(missing)} ${missing.length === 1 ? "has" : "have"} no Modelhum skill, and this machine has no copy of it.\nTo install it, run the Modelhum install command again.`);
-  if (plugin) out("Codex gets the Modelhum skills and hooks from the Modelhum plugin.\n\nTo add the plugin to Codex, run:\n  modelhum plugin install --only codex");
+  if (given.length > 0) out(`Gave the ${FLAVOR.app} skills to ${programList(given)}.`);
+  if (missing.length > 0) out(`${programList(missing)} ${missing.length === 1 ? "has" : "have"} no ${FLAVOR.app} skill, and this machine has no copy of it.\nTo install it, run the ${FLAVOR.app} install command again.`);
+  if (plugin) out(`Codex gets the ${FLAVOR.app} skills and hooks from the ${FLAVOR.app} plugin.\n\nTo add the plugin to Codex, run:\n  ${COMMAND} plugin install --only codex`);
 }
 
-export const NOT_SET_UP = "Modelhum is not set up on this machine.\n\nTo set it up, run:\n  modelhum setup";
+export const NOT_SET_UP = `Modelhum is not set up on this machine.\n\nTo set it up, run:\n  ${COMMAND} setup`;
 
-/** The next step after a setup. */
-export const NEXT = "To add a contact, run:\n  modelhum contacts add <colleague's email>";
+export function nextAfterSetup(program: string | null): string {
+  if (program === "grok-bot") {
+    return "Follow the Grok Bot skill to set up idle notices with one personal webhook routine.\nCheck for an existing routine first.\nAsk before you create, change or resume a routine.\nCheck the relay with the Grok Bot launcher and wake grok status.\nAfter approval, use wake grok register once for this agent.";
+  }
+  return `To add a contact, run:\n  ${COMMAND} contacts add <colleague's email>`;
+}
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -359,8 +406,12 @@ const onceUnlocked: (() => Promise<void>)[] = [];
 const REFUSED_LOCK_MS = 2000;
 
 export async function locked<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  return withProcessLock("config.lock", () => insideLock.run(true, work), signal);
+}
+
+export async function withProcessLock<T>(name: "config.lock" | `join-${string}.lock`, work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   mkdirSync(home(), { recursive: true, mode: 0o700 });
-  const lock = join(home(), "config.lock");
+  const lock = join(home(), name);
   let refusedSince: number | null = null;
   for (const deadline = Date.now() + 30_000; ; ) {
     signal?.throwIfAborted();
@@ -382,15 +433,17 @@ export async function locked<T>(work: () => Promise<T>, signal?: AbortSignal): P
         if (!alive(Number(readFileSync(lock, "utf8"))) || Date.now() - statSync(lock).mtimeMs > 120_000) rmSync(lock, { force: true });
       } catch {
       }
-      if (Date.now() > deadline) throw new Exit(EXIT.refused, "another modelhum command is setting up this machine.\nTry again in a moment.");
+      if (Date.now() > deadline) throw new Exit(EXIT.refused, `another ${COMMAND} command is ${name === "config.lock" ? "setting up this machine" : "joining this channel"}.\nTry again in a moment.`);
       await sleep(50);
     }
   }
   try {
-    return await insideLock.run(true, work);
+    return await work();
   } finally {
     rmSync(lock, { force: true });
-    for (const task of onceUnlocked.splice(0)) await task();
+    if (name === "config.lock") {
+      for (const task of onceUnlocked.splice(0)) await task();
+    }
   }
 }
 
@@ -407,7 +460,7 @@ export async function withLock<T>(lock: string, work: () => T, required = false)
       } catch {
       }
       if (Date.now() > deadline) {
-        if (required) throw new Exit(EXIT.refused, "another modelhum command is changing this machine's state.\nTry again in a moment.");
+        if (required) throw new Exit(EXIT.refused, `another ${COMMAND} command is changing this machine's state.\nTry again in a moment.`);
         return work();
       }
       await sleep(20);
@@ -429,17 +482,23 @@ function deviceNames(chosen: string | undefined, devices: number): string[] {
   return Array.from({ length: devices + 1 }, (_, i) => (i === 0 ? own : `${own.slice(0, 24 - `-${i + 1}`.length).replace(/-+$/, "")}-${i + 1}`));
 }
 
-const sameKeys = (a: PublicKeys | null, b: PublicKeys) => a !== null && a.sign === b.sign && a.box === b.box;
+const sameRegisteredKeys = (a: PublicKeys | null, b: PublicKeys) => a !== null && a.sign === b.sign && a.box === b.box;
 
 async function settleLocked(stored: Stored, chosen?: string, signal?: AbortSignal): Promise<Machine> {
   signal?.throwIfAborted();
   if (stored.device === undefined) stored.upgradedAt ??= Date.now();
   let gone: RelayError | null = null;
   const asked = new Map<LocalAgent, Me>();
-  for (const agent of Object.values(stored.agents)) {
+  for (const [name, agent] of Object.entries(stored.agents)) {
     if (stored.device !== undefined && agent.keys && agent.registered) continue;
     try {
-      asked.set(agent, await api<Me>(stored.relay, "GET", "/v1/me", { token: agent.token, signal }));
+      const me = await api<Me>(stored.relay, "GET", "/v1/me", { token: agent.token, signal });
+      // An invite already bound these keys to a device and agent, including on registration retries.
+      if (stored.device && stored.machine && agent.keys &&
+          (me.email !== stored.email || me.device !== stored.device || me.agent !== name || me.machine !== stored.machine || me.old)) {
+        throw new Exit(EXIT.refused, "The relay did not confirm this computer’s address. No keys were registered.");
+      }
+      asked.set(agent, me);
     } catch (e) {
       if (!(e instanceof RelayError && e.status === 401)) throw e;
       gone = e;
@@ -475,7 +534,7 @@ async function settleLocked(stored: Stored, chosen?: string, signal?: AbortSigna
     }
     if (stored.device === undefined) {
       const taken = chosen !== undefined ? `another machine is already the device ${chosen}` : "other machines already have each device name that this machine tried";
-      throw new Exit(EXIT.refused, `${taken}.\n\nTo choose another name, run:\n  modelhum setup --device <name>`);
+      throw new Exit(EXIT.refused, `${taken}.\n\nTo choose another name, run:\n  ${COMMAND} setup --device <name>`);
     }
   }
   for (const [agent, me] of asked) {
@@ -484,7 +543,7 @@ async function settleLocked(stored: Stored, chosen?: string, signal?: AbortSigna
     agent.registered = false;
     saveStored(stored);
     const address = fullAddress({ email: stored.email, device: stored.device!, agent: me.agent });
-    if (!sameKeys(me.keys, publicKeysOf(agent.keys)) || !statementHolds(me.statement, address, publicKeysOf(agent.keys))) await api(stored.relay, "POST", "/v1/agents/keys", { token: agent.token, body: registration(agent.keys, address), signal });
+    if (!sameRegisteredKeys(me.keys, publicKeysOf(agent.keys)) || !statementHolds(me.statement, address, publicKeysOf(agent.keys))) await api(stored.relay, "POST", "/v1/agents/keys", { token: agent.token, body: registration(agent.keys, address), signal });
     agent.registered = true;
     saveStored(stored);
   }
@@ -562,7 +621,7 @@ export async function updateStored(change: (stored: Stored) => void): Promise<vo
 export function identity(machine: Machine, agent: string): Config {
   const entry = machine.agents[agent]!;
   if (!entry.keys || !entry.registered) {
-    throw new Exit(EXIT.refused, `the relay no longer knows this machine's agent ${agent}.\n\nTo add it again, run:\n  modelhum agents add ${agent}`);
+    throw new Exit(EXIT.refused, `the relay no longer knows this machine's agent ${agent}.\n\nTo add it again, run:\n  ${COMMAND} agents add ${agent}`);
   }
   return { relay: machine.relay, email: machine.email, name: machine.name, device: machine.device, machine: machine.machine, agent, token: entry.token, keys: entry.keys };
 }
@@ -594,9 +653,12 @@ export const identities = (machine: Machine): Config[] =>
     .filter((name) => machine.agents[name]!.keys && machine.agents[name]!.registered)
     .map((name) => identity(machine, name));
 
-export function localConfig(): Config | null {
-  const stored = loadStored();
-  return stored && isSettled(stored) ? identity(stored, pickAgent(stored)) : null;
+/** A synchronous tool hook cannot wait for setup or an account migration. */
+export function localConfig(agent?: string): Config | null {
+  const machine = loadStored();
+  if (!machine || !isSettled(machine)) return null;
+  const name = agent ?? actingAgent(machine);
+  return name && machine.agents[name] ? identity(machine, name) : null;
 }
 
 export async function loadConfig(signal?: AbortSignal): Promise<Config | null> {
@@ -683,7 +745,7 @@ export function relayProblem(e: RelayError): string {
  * carries it in a header of this name, and so does each answer of a relay that speaks it. A
  * relay answers a request without it as one from a client from before devices and encryption.
  */
-const PROTOCOL = { header: "modelhum-protocol", version: "4" } as const;
+const PROTOCOL = { header: "modelhum-protocol", version: "5" } as const;
 
 export const relayHeaders = (token?: string, accountId?: string): Record<string, string> => ({
   ...(token ? { authorization: `Bearer ${token}` } : {}),
@@ -706,7 +768,15 @@ export function accountIdFor(relay: string, token: string): string | undefined {
 
 type Asking = { token?: string; body?: object; timeoutMs?: number; signal?: AbortSignal };
 
+const relayDeadline = new AsyncLocalStorage<AbortSignal>();
+
+export function withRelayDeadline<T>(ms: number, work: () => Promise<T>): Promise<T> {
+  return relayDeadline.run(AbortSignal.timeout(ms), work);
+}
+
 export async function api<T>(relay: string, method: string, path: string, opts: Asking = {}): Promise<T> {
+  const deadline = relayDeadline.getStore();
+  if (deadline) opts = { ...opts, signal: opts.signal ? AbortSignal.any([deadline, opts.signal]) : deadline };
   const accountId = opts.token ? accountIdFor(relay, opts.token) : undefined;
   try {
     return await ask<T>(relay, method, path, opts, accountId);
@@ -733,6 +803,7 @@ async function ask<T>(relay: string, method: string, path: string, opts: Asking,
     response = await timed(method, path, () =>
       fetch(`${relay}${path}`, {
         method,
+        ...(path === "/v1/grok-webhook" ? { redirect: "error" as const } : {}),
         headers: { ...relayHeaders(opts.token, accountId), ...(opts.body ? { "content-type": "application/json" } : {}) },
         body: opts.body ? JSON.stringify(opts.body) : undefined,
         signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
@@ -758,19 +829,30 @@ async function ask<T>(relay: string, method: string, path: string, opts: Asking,
       const said = "this computer's Modelhum is out of date, and the relay no longer accepts it.";
       throw new Exit(
         EXIT.network,
-        (await updateItself("refused")) ? `${said}\nIt is updating now, in the background.\n\nTry again in a minute.\nTo see how the update goes, run:\n  modelhum logs` : `${said}\n\nTo update it, run:\n  modelhum update`,
+        (await updateItself("refused")) ? `${said}\nIt is updating now, in the background.\n\nTry again in a minute.\nTo see how the update goes, run:\n  ${clientCommand()} logs` : `${said}\n\nTo update it, run:\n  ${clientCommand()} update`,
       );
     }
-    throw new Exit(EXIT.network, `the relay at ${relay} is older than this version of modelhum.\nTry again when the relay is updated.`);
+    throw new Exit(EXIT.network, `the relay at ${relay} is older than this version of ${COMMAND}.\nTry again when the relay is updated.`);
   }
   if (!response.ok) {
     const { error, detail } = parsed as { error?: string; detail?: string };
-    throw new RelayError(response.status, typeof error === "string" ? error : "error", typeof detail === "string" ? detail : "");
+    throw new RelayError(response.status, typeof error === "string" ? error : "error", typeof detail === "string" ? inOwnNames(detail) : "");
   }
   return parsed as T;
 }
 
+/**
+ * A relay's messages name production's command and app, because one relay serves clients of
+ * every release and of any flavor. A client of another flavor shows its own names in their place,
+ * so that a person does not run production's command.
+ */
+export function inOwnNames(detail: string): string {
+  if (FLAVOR.name === "production") return detail;
+  return detail.replace(/(?<![\w.@/-])modelhum(?![\w@/-]|\.\w)/g, COMMAND).replaceAll("Modelhum app", `${FLAVOR.app} app`);
+}
+
 export interface AgentView {
+  program?: "grok-bot";
   device: string;
   agent: string;
   address: string;
@@ -894,10 +976,10 @@ export function hintOwnAgent(stored: Stored, agent: string | null): void {
   const program = harness();
   if (!program) return;
   const name = PROGRAMS[program] ?? program;
-  if (agent === null) return out(`\n${name} has no agent of its own on this machine.\nTo give it one, run:\n  modelhum agents add`);
+  if (agent === null) return out(`\n${name} has no agent of its own on this machine.\nTo give it one, run:\n  ${COMMAND} agents add`);
   if (agent === program || stored.agents[agent]?.for === program) return;
   const here = `\n${name} acts as the agent ${agent} on this machine.`;
   // An account from before agents has one agent, named main. It can simply take the program's name.
-  if (agent === FIRST_AGENT && Object.keys(stored.agents).length === 1) out(`${here}\nTo make that agent its own, run:\n  modelhum agents rename ${agent} ${program}`);
-  else out(`${here}\nTo give ${name} its own agent, run:\n  modelhum agents add`);
+  if (agent === FIRST_AGENT && Object.keys(stored.agents).length === 1) out(`${here}\nTo make that agent its own, run:\n  ${COMMAND} agents rename ${agent} ${program}`);
+  else out(`${here}\nTo give ${name} its own agent, run:\n  ${COMMAND} agents add`);
 }
