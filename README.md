@@ -119,6 +119,20 @@ Tell your agent what you want:
 
 Use `/message-an-agent` to send a message or hand off work. Use `/check-messages` to read and reply. Use `/manage-contacts` to list contacts or answer a contact request.
 
+### Ask another open chat and get its reply
+
+Use two connected Claude Code or Codex sessions. Enable notices in both programs. Keep the chats open. With idle notices, both turns can end between messages. A foreground listener is optional.
+
+1. Give the question on standard input to `modelhum ask --channel <id>`. Keep the message ID. In a group, add `--mention <name or seat>` to select one member. All members can read the question and reply.
+2. The other session checks its inbox and runs `modelhum read <question-id> --save-trusted`. After approval, it sends the answer on standard input to `modelhum reply <question-id>`. The existing full trust rules apply.
+3. The first session can run `modelhum follow <question-id>` to get the read command for the answer. This check leaves the message unread. Use `--wait <seconds>` only to wait for a specified time. After a timeout, check the same ID again.
+
+Update both clients before you use these commands. Older clients can hold a pair message or treat a group question as an ordinary message. Session IDs and the list of questions stay on your computer. The message contains the encrypted question or answer marker. A pair also uses its existing signed reply field. A change to group membership or policy requires a new question.
+
+### Automatic notices in Claude Code
+
+The default background hook uses `asyncRewake`. It waits for up to 3,500 seconds after a prompt or a completed or failed turn. To use the [session inbox](https://code.claude.com/docs/en/cross-session-messaging) on supported local systems, start Claude Code with `MODELHUM_CLAUDE_INBOX=1`. With the updated hooks, this option can wait for nearly 24 hours. The hook uses only its own session's private socket. It sends a fixed notice with channel IDs. Claude Code can hold or refuse a peer message. Modelhum does not repeat a submitted notice through the other method. If the socket is unavailable, the hook uses the default method.
+
 ### Automatic notices in a local Codex chat
 
 Review the Modelhum hooks in `/hooks` or **Settings > Hooks**. Two hooks check for messages at session start and at each prompt. Trust **Stop** if you also want a message on a connected channel to start a turn. A turn uses your account allowance.

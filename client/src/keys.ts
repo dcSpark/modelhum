@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { api, Exit, EXIT, FULL_ADDRESS, fullAddress, home, loadStored, locked, RelayError, writeAtomic, type Config, type MessageInfo, type Stored } from "./lib.ts";
-import { AT, isDigest, isPublicKeys, isSealed, isStatement, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
+import { AT, isDigest, isPublicKeys, isSealed, isStatement, MESSAGE_ID, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
 import { decideOpen, decideSend, sameKeys, type KeyAnswer, type OpenDecision, type Pin, type Pins, type Received, type RelaySays } from "./trust.ts";
 import { COMMAND } from "./flavor.ts";
 
@@ -135,7 +135,7 @@ export async function keysOfKey(config: Asker, sign: string): Promise<KeyAnswer 
 
 export type FullMessage = MessageInfo & { sealed?: unknown; envelope?: unknown; fromAnswer?: unknown; title?: unknown; body?: unknown };
 
-export const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
+export { MESSAGE_ID };
 export const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 export function envelopeOf(raw: unknown): Envelope | null {

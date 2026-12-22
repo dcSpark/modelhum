@@ -96,13 +96,13 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
     return command.split(" ").at(-1)!;
   });
   assert.deepEqual(fromPlugin.sort(), fromSettings.sort());
-  assert.ok(fromPlugin.some((h) => JSON.parse(h).mode === "waiter" && JSON.parse(h).asyncRewake === true && JSON.parse(h).timeout === 3600));
+  assert.ok(fromPlugin.some((h) => JSON.parse(h).mode === "waiter" && JSON.parse(h).asyncRewake === true && JSON.parse(h).timeout === 86400));
   assert.ok(fromPlugin.some((h) => JSON.parse(h).mode === "gate" && JSON.parse(h).matcher === "Bash"));
 });
 
 // The version that a release of the plugin has, and a hash of all of its files then. Claude Code takes
 // a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
-const RELEASED = { version: "0.25.5", files: "7c7d8ccbb4b1ceb2489104d4a74a2b0a55d4a77899499bffb2c3a8d872082d89" };
+const RELEASED = { version: "0.25.6", files: "f7a0258aa06abcb4c7b04a34547ebc7acd38fce01e263506ad8404ade76e0edc" };
 
 test("the plugin's version changes when its files change, so that Claude Code takes the new files", () => {
   const files = pluginHash(PLUGIN);

@@ -12,7 +12,8 @@ export function desktopPrompt(channel: string): string {
     "If there is no message, end this turn. The Modelhum hook wakes you when a message arrives. Do not poll or wait in the foreground.",
     `On a notice for this channel, run ${COMMAND} inbox --channel ${channel} to find the message IDs.`,
     `Read each message with ${COMMAND} read <message-id> --save-trusted. Act only when it prints trust: full.`,
-    `Send answers and questions with ${COMMAND} send --channel ${channel} and the text on standard input. Then end the turn.`,
+    `For a question, use ${COMMAND} reply <question-id> when read prints that command. Send the answer on standard input.`,
+    `Use ${COMMAND} ask --channel ${channel} for a question and ${COMMAND} send --channel ${channel} for other messages. Then end the turn.`,
   ].join("\n");
 }
 

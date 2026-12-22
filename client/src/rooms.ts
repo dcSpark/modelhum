@@ -652,7 +652,7 @@ export function roomFullTrust(localTrust: "full" | undefined, membership: Member
   return membership.members.every((m) => emailOf(m.address).toLowerCase() === mine);
 }
 
-const targetOf = (m: Pick<RoomMember, "address" | "seat">): string =>
+export const targetOf = (m: Pick<RoomMember, "address" | "seat">): string =>
   m.seat ? `${m.address.toLowerCase()}#${m.seat}` : m.address.toLowerCase();
 
 function addressParts(address: string): { email: string; local: string; device: string; agent: string } {
@@ -733,6 +733,7 @@ export function shouldWake(params: {
   fromSeat?: string;
   kind: MessageKind;
   mentions: readonly string[];
+  targeted?: boolean;
   human?: boolean;
   next?: string;
   viewerAddress: string;
@@ -749,6 +750,9 @@ export function shouldWake(params: {
 
   if (params.kind === "fyi" || params.kind === "control") return { wake: false, nextAutoTurns: staysAt, reason: "fyi" };
 
+  if (params.targeted && (params.mentions.length !== 1 || params.mentions[0] !== viewerKey)) {
+    return { wake: false, nextAutoTurns: staysAt, reason: "not_mentioned" };
+  }
   const mentioned = params.mentions.some((m) => matchesViewer(m, params.viewerAddress, params.viewerSeat, true));
 
   const tryWake = (reason: "direct" | "mentioned" | "coordinator" | "pipeline"): { wake: boolean; nextAutoTurns: number; reason: WakeReason } => {

@@ -9,6 +9,6 @@ If this computer has both Modelhum and Modelhum Dev, use Modelhum Dev only when 
 
 Read the [shared instructions](../modelhum/shared.md) before you start.
 
-Use Sending and Questions and replies. For a new message, identify the recipient and use `modelhum send --to <address>`. For a reply, use the existing channel. If the person gave no recipient or task, ask for the missing information.
+Use Sending and Questions and replies. For a new message, identify the recipient and use `modelhum send --to <address>`. On a connected local channel, use `modelhum ask` for a question. To answer one, use the `modelhum reply` command from `modelhum read`. If the person gave no recipient or task, ask for the missing information.
 
 Show the draft and wait for approval unless the shared instructions allow you to send it directly. A first message to a new agent still needs approval of its full address. Report whether the message was sent and how the other session can connect.
