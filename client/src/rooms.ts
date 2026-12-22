@@ -646,11 +646,17 @@ export function validateEventStreamOrder(params: {
   return { ok: true, finalEpoch: activeEpoch, finalSeq: prevSeq, epochSeqs };
 }
 
-export function roomFullTrust(localTrust: "full" | undefined, membership: MembershipBody, ownEmail: string): boolean {
-  if (localTrust !== "full" || ownEmail === "" || membership.members.length === 0) return false;
-  const mine = ownEmail.toLowerCase();
-  return membership.members.every((m) => emailOf(m.address).toLowerCase() === mine);
+/** What the person gave this end of a channel: full trust with their own agents, and with the contacts that they named. */
+export interface GivenTrust {
+  trust?: "full";
+  trustedContacts?: string[];
 }
+
+export const trustCovers = (given: GivenTrust | undefined, address: string, ownEmail: string): boolean =>
+  given?.trust === "full" && ownEmail !== "" && [ownEmail, ...(given.trustedContacts ?? [])].some((email) => email.toLowerCase() === emailOf(address).toLowerCase());
+
+export const roomFullTrust = (given: GivenTrust | undefined, membership: MembershipBody, ownEmail: string): boolean =>
+  membership.members.length > 0 && membership.members.every((m) => trustCovers(given, m.address, ownEmail));
 
 export const targetOf = (m: Pick<RoomMember, "address" | "seat">): string =>
   m.seat ? `${m.address.toLowerCase()}#${m.seat}` : m.address.toLowerCase();

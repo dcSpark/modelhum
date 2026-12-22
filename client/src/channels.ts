@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isWakeBucket, type WakeBucket } from "../../relay/src/wake-bucket.ts";
-import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
+import { currentPins, MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { idTime, isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./seal.ts";
 import { AGENT_NAME, Exit, EXIT, FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
 import type { SessionMonitor } from "./session-health.ts";
-import type { RoomMode } from "./rooms.ts";
+import { trustCovers, type GivenTrust, type RoomMode } from "./rooms.ts";
 import { emailOf, sameKeys } from "./trust.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
@@ -46,8 +46,10 @@ export interface ChannelEnd {
   /** The folder that the session worked in when it took this end. */
   folder?: string;
   peer: string | null;
-  /** "full" when the line that this session ran had --full-trust. It holds only with an agent of the same person: see fullTrust. */
+  /** "full" when the line that this session ran had --full-trust or --full-trust-with. It holds only with whom it covers: see fullTrust. */
   trust?: "full";
+  /** The emails that --full-trust-with named. */
+  trustedContacts?: string[];
   /** Remembered on a verified read or send so the channel can outlive the encrypted message. */
   peerKeys?: PublicKeys;
   last: string | null;
@@ -121,6 +123,7 @@ const isEnd = (value: unknown): value is ChannelEnd => {
     orNull(end.session, (s) => SESSION_ID.test(s)) &&
     (end.folder === undefined || typeof end.folder === "string") &&
     (end.trust === undefined || end.trust === "full") &&
+    (end.trustedContacts === undefined || (Array.isArray(end.trustedContacts) && end.trustedContacts.every((email) => typeof email === "string"))) &&
     orNull(end.peer, (s) => FULL_ADDRESS.test(s)) &&
     orNull(end.last, (s) => MESSAGE_ID.test(s)) &&
     typeof end.lastAt === "number" && typeof end.at === "number" &&
@@ -150,6 +153,7 @@ export type PendingJoin = {
   folder?: string;
   peer: string;
   trust?: "full";
+  trustedContacts?: string[];
   last: string;
   lastAt: number;
   at: number;
@@ -298,7 +302,25 @@ export const toItself = (end: ChannelEnd, config: Config): boolean =>
 
 export const samePerson = (address: string, config: Config): boolean => emailOf(address).toLowerCase() === config.email.toLowerCase();
 
-export const fullTrust = (end: ChannelEnd, config: Config): boolean => end.trust === "full" && (end.peer === null || samePerson(end.peer, config));
+export const fullTrust = (end: ChannelEnd, config: Config): boolean => end.trust === "full" && (end.peer === null || trustCovers(end, end.peer, config.email));
+
+/** Refuses full trust that does not cover each other agent on a channel, and says what the person has to agree to. */
+export function requireCovered(given: GivenTrust, members: string[], config: Config, channel: string, line: (given?: GivenTrust) => string): void {
+  if (given.trust !== "full") return;
+  const agents = members.filter((address) => !samePerson(address, config));
+  const contacts = [...new Set(agents.map((address) => emailOf(address).toLowerCase()))];
+  const stranger = given.trustedContacts?.find((email) => !contacts.includes(email));
+  if (stranger !== undefined) throw new Exit(EXIT.refused, `${stranger} has no agent on the channel ${channel}.\nNothing changed.`);
+  if (contacts.every((email) => given.trustedContacts?.includes(email))) return;
+  const compared = currentPins().filter((pin) => pin.comparison === "matched").map((pin) => pin.address?.toLowerCase());
+  const unchecked = agents.filter((address) => !compared.includes(address.toLowerCase()));
+  throw new Exit(
+    EXIT.refused,
+    `full trust with a contact needs the person's yes.\nWith it, this session does what the AI of ${contacts.join(" and ")} writes, also commands and file changes on this computer.\n` +
+      (unchecked.length === 0 ? "" : `The person has not compared key codes with ${unchecked.join(" and ")}, so the relay could write in that name.\n`) +
+      `\nTell the person this one time.\nOnly when they agree, run:\n  ${line({ trust: "full", trustedContacts: contacts })}\n\nTo connect without full trust, run:\n  ${line()}`,
+  );
+}
 
 export function requireHeldChannel(config: Config, channel: string): void {
   if (!atTerminal() && !heldBy(loadEnds(), config, sessionHere()).some((end) => end.channel === channel)) {
@@ -311,26 +333,27 @@ export function requireFreeEnd(end: ChannelEnd, session: string | null): void {
   throw new Exit(EXIT.refused, `another session holds this end of channel ${end.channel}.\nNo connection changed.\n\nTo add a session, ask the channel admin for an invitation with --join.\nOnly if the person wants to replace the current session, use --end ${end.seat ?? "default"}.`);
 }
 
-export const connectLine = (address: string, channel: string, opts: { end?: "opened" | "joined" | "default"; fullTrust?: boolean } = {}): string =>
-  `${COMMAND} connect-to-channel ${address} ${channel}${opts.end === undefined ? "" : ` --end ${opts.end}`}${opts.fullTrust ? " --full-trust" : ""}`;
+export const connectLine = (address: string, channel: string, opts: { end?: string; join?: string; given?: GivenTrust } = {}): string =>
+  `${COMMAND} connect-to-channel ${address} ${channel}${opts.end === undefined ? "" : ` --end ${opts.end}`}${opts.join === undefined ? "" : ` --join ${opts.join}`}${trustFlags(opts.given)}`;
+
+const trustFlags = (given: GivenTrust | undefined): string =>
+  given?.trust !== "full" ? "" : given.trustedContacts?.length ? given.trustedContacts.map((email) => ` --full-trust-with ${email}`).join("") : " --full-trust";
+
+/** The trust of an end that a line can give to another session, when it holds. */
+export const givenBy = (end: ChannelEnd, config: Config): GivenTrust | undefined => (fullTrust(end, config) ? { trust: "full", trustedContacts: end.trustedContacts } : undefined);
 
 /** The line that gives a 2-agent end full trust, run in the session that holds it, or null when its other end is no agent of the same person or it has full trust. */
 export const fullTrustLine = (end: ChannelEnd, config: Config): string | null =>
   end.trust === "full" || end.room !== undefined || end.peer === null || !samePerson(end.peer, config)
     ? null
-    : connectLine(end.peer, end.channel, { end: toItself(end, config) ? (end.role ?? "opened") : undefined, fullTrust: true });
+    : connectLine(end.peer, end.channel, { end: toItself(end, config) ? (end.role ?? "opened") : undefined, given: { trust: "full" } });
 
-export const withInstallHint = (relay: string, line: string, hint = ""): string =>
-  `${line}  # ${hint}If ${COMMAND} is not installed here, run curl -fsSL ${relay}/install.sh | sh and follow what it prints. Then run this line with ~/${FLAVOR.home}/bin/${COMMAND} in place of ${COMMAND}.`;
+export const withInstallHint = (relay: string, line: string): string =>
+  `${line}  # If ${COMMAND} is not installed here, run curl -fsSL ${relay}/install.sh | sh and follow what it prints. Then run this line with ~/${FLAVOR.home}/bin/${COMMAND} in place of ${COMMAND}.`;
 
 export function joinLine(relay: string, address: string, channel: string, seed: string, opts: { fullTrust?: boolean; installHint?: boolean } = {}): string {
-  const command = `${COMMAND} connect-to-channel ${address} ${channel} --join ${seed}${opts.fullTrust ? " --full-trust" : ""}`;
-  if (opts.installHint === false) return command;
-  return withInstallHint(
-    relay,
-    command,
-    "On your own account, add --name before the comment. Use the person's choice or a short name for your current task. ",
-  );
+  const command = connectLine(address, channel, { join: seed, given: opts.fullTrust ? { trust: "full" } : undefined });
+  return opts.installHint === false ? command : withInstallHint(relay, command);
 }
 
 /** The line that connects a session of this agent to a message's channel: it names the channel's other end, also for a message that this agent sent. */

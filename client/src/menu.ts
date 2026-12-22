@@ -2,7 +2,7 @@ import { platform } from "node:os";
 import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, hintOwnAgent, home, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, PROGRAMS, programsHere, ready, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
 import { wakeLimit, type WakeLimit } from "./wake-limit.ts";
 import { analyticsState } from "./telemetry.ts";
-import { connectLine, fullTrust, heldBy, loadEnds, sessionHere, withInstallHint } from "./channels.ts";
+import { connectLine, fullTrust, givenBy, heldBy, loadEnds, sessionHere, withInstallHint } from "./channels.ts";
 import { listChannelsAndRooms, tryFetchVerifiedRoom, type ChannelsResponse } from "./room-client.ts";
 import { roomFullTrust, type RoomMode } from "./rooms.ts";
 import { fingerprint } from "./join.ts";
@@ -166,7 +166,7 @@ async function gather(): Promise<Status> {
               id: end.channel,
               mode: verified.current.policy.mode,
               membersCount: verified.current.members.length,
-              fullTrust: roomFullTrust(end.trust, verified.current, config.email),
+              fullTrust: roomFullTrust(end, verified.current, config.email),
               closesAt: verified.current.closesAt ?? ref?.closesAt ?? null,
             });
           } else {
@@ -243,7 +243,7 @@ export async function status(args: Args): Promise<void> {
         const ref = roomRefs.get(end.channel);
         if (end.room !== undefined || ref) {
           const verified = await tryFetchVerifiedRoom(config, end.channel).catch(() => null);
-          const ft = verified ? roomFullTrust(end.trust, verified.current, config.email) : false;
+          const ft = verified ? roomFullTrust(end, verified.current, config.email) : false;
           const membersCount = verified ? verified.current.members.length : (ref?.membersCount ?? end.room?.membersCount ?? 1);
           const mode = verified ? verified.current.policy.mode : (ref?.mode ?? end.room?.mode ?? "mention");
           const closesAt = verified?.current.closesAt ?? ref?.closesAt ?? null;
@@ -256,7 +256,7 @@ export async function status(args: Args): Promise<void> {
         const peer = end.peer === fullAddress(config) ? "another session of this agent" : end.peer;
         const closesAt = closing.find((c) => c.thread === end.channel)?.closesAt ?? null;
         const when = closesAt === null ? "" : closesAt <= Date.now() ? `\nIt was closed at ${new Date(closesAt).toISOString()}.` : `\nIt closes at ${new Date(closesAt).toISOString()}.`;
-        out(peer ? `${holds}, with ${peer}.${when}` : `${holds}, which no other session has connected to yet.${when}\nTo connect one, the person pastes this line into it:\n  ${withInstallHint(config.relay, connectLine(fullAddress(config), end.channel, { fullTrust: fullTrust(end, config) }))}`);
+        out(peer ? `${holds}, with ${peer}.${when}` : `${holds}, which no other session has connected to yet.${when}\nTo connect one, the person pastes this line into it:\n  ${withInstallHint(config.relay, connectLine(fullAddress(config), end.channel, { given: givenBy(end, config) }))}`);
       }
     }
   }

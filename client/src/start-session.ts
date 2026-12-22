@@ -337,7 +337,7 @@ async function startHere(launch: Launch, destination: { groupLine: string } | { 
   const fileId = group ? `${request.channel}-${request.program}` : request.channel;
   const line = group ? destination.groupLine
     : autoJoin ? null
-    : connectLine(destination.opener, request.channel, { fullTrust: true });
+    : connectLine(destination.opener, request.channel, { given: { trust: "full" } });
   const interactivePrompt = request.desktop ? desktopPrompt(request.channel) : null;
   const prompt = interactivePrompt ?? promptFor(line, request.channel, group);
   mkdirSync(logsFolder(), { recursive: true, mode: 0o700 });

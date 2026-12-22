@@ -100,7 +100,7 @@ async function accept(offer: Offer, target: Registration, current: () => boolean
   const end = opener();
   if (!end || !current()) return false;
   const result = await joinRoomWithSeed(claude, fullAddress(codex), offer.channel, offer.seed, {
-    session: target.id, folder: target.folder, fullTrust: end.trust === "full",
+    session: target.id, folder: target.folder, given: { trust: end.trust },
     localOpener: { sign: codex.keys.sign.public, current: () => {
       const live = opener();
       return !!live && live.trust === end.trust && current() && identities()?.codex.keys.sign.public === codex.keys.sign.public;
@@ -238,7 +238,7 @@ async function confirmed(channel: string, source: string, target: Registration, 
   const { current } = await fetchVerifiedRoom(codex, channel);
   const member = (config: Config) => current.members.some((m) => m.sign === config.keys.sign.public && m.address === fullAddress(config));
   if (current.closesAt != null || current.policy.mode !== "direct" || current.members.length !== 2 || !member(codex) || !member(claude)) return false;
-  const ends = loadEnds().filter((end) => end.channel === channel && end.room && roomFullTrust(end.trust, current, codex.email) === full);
+  const ends = loadEnds().filter((end) => end.channel === channel && end.room && roomFullTrust(end, current, codex.email) === full);
   return ends.some((end) => end.owner === codex.keys.sign.public && end.session === source && end.role === "opened") &&
     ends.some((end) => end.owner === claude.keys.sign.public && end.session === target.id && end.role === "joined");
 }

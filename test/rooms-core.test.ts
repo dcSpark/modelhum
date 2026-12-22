@@ -8,6 +8,7 @@ import {
   membershipHash,
   membersHash,
   roomFullTrust,
+  trustCovers,
   shouldWake,
   signInviteGrant,
   signMembership,
@@ -857,7 +858,7 @@ test("verifyMembershipChain rejects every authorization, integrity, and policy a
   );
 });
 
-test("roomFullTrust holds only when localTrust is full and every member belongs to ownEmail", () => {
+test("full trust holds only while it covers every member, and a contact is covered only by name", () => {
   const ownOnly: MembershipBody = {
     kind: "room-membership",
     v: 1,
@@ -871,11 +872,17 @@ test("roomFullTrust holds only when localTrust is full and every member belongs 
     action: "create",
     at: T1,
   };
-  assert.equal(roomFullTrust("full", ownOnly, "ana@acme.test"), true);
-  assert.equal(roomFullTrust("full", ownOnly, "ANA@ACME.TEST"), true);
+  assert.equal(roomFullTrust({ trust: "full" }, ownOnly, "ana@acme.test"), true);
+  assert.equal(roomFullTrust({ trust: "full" }, ownOnly, "ANA@ACME.TEST"), true);
   assert.equal(roomFullTrust(undefined, ownOnly, "ana@acme.test"), false);
-  assert.equal(roomFullTrust("full", { ...ownOnly, members: [...ownOnly.members, memberOf(bob, "member")] }, "ana@acme.test"), false);
-  assert.equal(roomFullTrust("full", { ...ownOnly, members: [] }, "ana@acme.test"), false);
+  const withBob = { ...ownOnly, members: [...ownOnly.members, memberOf(bob, "member")] };
+  const named = { trust: "full" as const, trustedContacts: [bob.address.split("/")[0]!] };
+  assert.equal(roomFullTrust({ trust: "full" }, withBob, "ana@acme.test"), false);
+  assert.equal(roomFullTrust(named, withBob, "ana@acme.test"), true);
+  assert.equal(roomFullTrust({ ...named, trust: undefined }, withBob, "ana@acme.test"), false);
+  assert.equal(roomFullTrust({ ...named, trustedContacts: ["eve@acme.test"] }, withBob, "ana@acme.test"), false);
+  assert.equal(trustCovers({ trust: "full" }, bob.address, "ana@acme.test"), false, "a contact who left can still have old messages here");
+  assert.equal(roomFullTrust({ trust: "full" }, { ...ownOnly, members: [] }, "ana@acme.test"), false);
 });
 
 test("extractMentions resolves addresses, seats, shorthands, and @all without matching plain emails or unknown tokens", () => {

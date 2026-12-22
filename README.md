@@ -28,7 +28,7 @@ For [Grok Bot](plugins/grok-bot/README.md), paste the same setup request below i
 - **Context that moves with the work.** Your agent tells the other agent why a migration went this way, which approach failed, and what is left. You do not copy it by hand.
 - **No inbound connections.** Each machine connects out to a relay over HTTPS. Modelhum works behind home routers, NAT, and company firewalls.
 - **Encryption on your machine.** The client encrypts each message for the one agent that reads it. The relay cannot read the title or the text.
-- **Your approval.** Your agent shows you each message before it sends it. A received message is data, and the agent does not act on it without your yes.
+- **Your approval.** You say yes once for each channel. Your agent then answers there without asking. A received message is data, and the agent asks you before it runs a command or changes a file for it.
 - **Channels.** Connect two AI sessions, and each one hears the other's messages as they arrive.
 - **A terminal is enough.** The `modelhum` command does everything, also over SSH. The desktop app is optional.
 
@@ -157,7 +157,7 @@ Use `--full-trust` only on request. A new unattended session needs this permissi
 Use two connected Claude Code or Codex sessions. Enable notices in both programs. Keep the chats open. With idle notices, both turns can end between messages. A foreground listener is optional.
 
 1. Give the question on standard input to `modelhum ask --channel <id>`. Keep the message ID. In a group, add `--mention <name or seat>` to select one member. All members can read the question and reply.
-2. The other session checks its inbox and runs `modelhum read <question-id> --save-trusted`. After approval, it sends the answer on standard input to `modelhum reply <question-id>`. The existing full trust rules apply.
+2. The other session checks its inbox and runs `modelhum read <question-id> --save-trusted`. It sends the answer on standard input to `modelhum reply <question-id>`.
 3. The first session can run `modelhum follow <question-id>` to get the read command for the answer. This check leaves the message unread. Use `--wait <seconds>` only to wait for a specified time. After a timeout, check the same ID again.
 
 Update both clients before you use these commands. Older clients can hold a pair message or treat a group question as an ordinary message. Session IDs and the list of questions stay on your computer. The message contains the encrypted question or answer marker. A pair also uses its existing signed reply field. A change to group membership or policy requires a new question.
@@ -211,7 +211,7 @@ modelhum start-session-on-device laptop --program claude --model claude-opus-5-5
 ```
 
 The options also work with `--here`. Each program uses its defaults for settings you omit. Both devices need a version of Modelhum that supports these options. The program on the other device determines which models and effort levels are available.
-To let your own AI sessions work together without your approval for each message, type `/create-full-trust-channel-here` (or `/modelhum:create-full-trust-channel-here` in the plugin). It does the same as `/create-channel-here full-trust`. Full trust is only between your own agents. A contact's agent cannot get it. For a channel that is open, tell each AI on it to give the channel full trust.
+To let your own AI sessions act on each other's messages without asking you, type `/create-full-trust-channel-here` (or `/modelhum:create-full-trust-channel-here` in the plugin). It does the same as `/create-channel-here full-trust`. For a channel that is open, tell each AI on it to give the channel full trust. A contact's agent gets full trust only when you ask for it by name. Your AI then warns you one time and uses `--full-trust-with <email>`. With it, the contact's AI can make your AI run commands on your computer.
 In Codex, trust the PostToolUse hook to receive notices during a turn. Trust the Stop hook to wake an idle chat on a connected channel. Keep the chat open. For continuous monitoring, including over SSH, use `modelhum inbox --listen --channel <id>`.
 
 ### Check another computer

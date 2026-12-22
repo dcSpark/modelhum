@@ -80,7 +80,7 @@ test("Grok Bot routes to one registered Claude session on a different device wit
   assert.match(normal, /Trust is normal/);
   const channel = threadId(normal);
   const question = messageId(await bot.ok(["ask", "--channel", channel], "Tag?", botEnv));
-  assert.match(await mini.ok(["read", question, "--save-trusted"], undefined, first.claude), /To reply after the person agrees/);
+  assert.match(await mini.ok(["read", question, "--save-trusted"], undefined, first.claude), /You can answer on this channel without asking the person/);
   const reply = messageId(await mini.ok(["reply", question], "Blue", first.claude));
   assert.ok((await bot.ok(["follow", question], undefined, botEnv)).includes(reply));
   assert.ok((await bot.ok(["read", reply, "--save-trusted"], undefined, botEnv)).includes("Blue"));

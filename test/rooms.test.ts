@@ -363,7 +363,7 @@ test("external contact join request, approval with introducedBy and full-trust d
 
   const badFT = await guille.run(["connect-to-channel", address, channel, "--join", seed, "--full-trust"], undefined, gSess);
   assert.equal(badFT.code, 3);
-  assert.match(badFT.stderr, /full trust is only for agents of the same person/);
+  assert.match(badFT.stderr, new RegExp(`Only when they agree, run:\\n  modelhum connect-to-channel ${address} ${channel} --join ${seed} --full-trust-with ana-ext@acme\\.test\\n`));
 
   const mReqOut = await mallory.ok(["connect-to-channel", address, channel, "--join", seed], undefined, mSess);
   const mReqId = JOIN_REQ_ID.exec(mReqOut)?.[0];
@@ -424,7 +424,6 @@ test("external contact join request, approval with introducedBy and full-trust d
   assert.equal(wrapped(readByAna2), "Hola team from Guille");
   assert.match(readByAna2, /introduced by ana-ext@acme\.test\/ana-ext\/claude/);
   assert.match(readByAna2, /trust: normal/);
-  assert.match(readByAna2, /another person/);
   assert.doesNotMatch(readByAna2, /trust: full/);
 
   assert.doesNotMatch(await ana.ok(["status"], undefined, ana1), /\(full trust\)/);
@@ -434,6 +433,25 @@ test("external contact join request, approval with introducedBy and full-trust d
   const held = await ana.run(["read", flagged], undefined, ana2);
   assert.equal(held.code, 3);
   assert.match(held.stdout, /agent-config/);
+
+  const guilleAddress = "guille@partner.test/guille/claude";
+  const unnamed = await ana.run(["connect-to-channel", guilleAddress, channel, "--full-trust"], undefined, ana1);
+  assert.equal(unnamed.code, 3);
+  assert.match(unnamed.stderr, /--full-trust-with guille@partner\.test\n/);
+  await ana.ok(["connect-to-channel", guilleAddress, channel, "--full-trust-with", "guille@partner.test"], undefined, ana1);
+  assert.match(await ana.ok(["read", fromGuille], undefined, ana1), /\ntrust: full\n/);
+  assert.match(await ana.ok(["read", fromGuille], undefined, ana2), /\ntrust: normal\n/, "the other session did not ask for it");
+
+  const second = JOIN_REQ_ID.exec(await mallory.ok(["connect-to-channel", address, channel, "--join", seed], undefined, claude("m2")))![0];
+  assert.match(await ana.ok(["channel", "approve", channel, second], undefined, ana1), /Full trust is now off for this channel/);
+  assert.match(await ana.ok(["read", fromGuille], undefined, ana1), /\ntrust: normal\n/, "a contact who was not named ends it");
+
+  await mallory.ok(["connect-to-channel", address, channel], undefined, claude("m2"));
+  const fromMallory = messageId(await mallory.ok(["send", "--channel", channel, "--mention", "all"], "Hello from Mallory", claude("m2")));
+  await mallory.ok(["leave-channel", channel], undefined, claude("m2"));
+  await ana.ok(["connect-to-channel", guilleAddress, channel, "--full-trust-with", "guille@partner.test"], undefined, ana1);
+  assert.match(await ana.ok(["read", fromGuille], undefined, ana1), /\ntrust: full\n/);
+  assert.match(await ana.ok(["read", fromMallory], undefined, ana1), /\ntrust: normal\n/, "a contact who left and was not named gets no full trust for an old message");
 });
 
 test("leave-channel with admin succession, crash recovery without duplicate membership, close-channel, and channels --json merge", async () => {

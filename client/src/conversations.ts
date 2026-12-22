@@ -82,7 +82,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { connectLine, endsOf, fullTrust, heard, learn, loadEnds, offerLine, toItself, updateEnds, withInstallHint } from "./channels.ts";
+import { connectLine, endsOf, fullTrust, givenBy, heard, learn, loadEnds, offerLine, toItself, updateEnds, withInstallHint } from "./channels.ts";
 import { attachmentInfo, attachmentNotice, type AttachmentInfo } from "./files.ts";
 import { listInbox } from "./inbox.ts";
 import { MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
@@ -854,15 +854,15 @@ function channelsOf(configs: Config[], entries: Entry[], gathered: GatheredRooms
         role,
         opened: end.at,
         ...closes(end.channel),
-        line: end.peer === null && role === "opened" && !room ? withInstallHint(config.relay, connectLine(address, end.channel, { fullTrust: fullTrust(end, config) })) : null,
-        fullTrust: room ? roomFullTrust(end.trust, room.verified.current, config.email) : !end.room && fullTrust(end, config),
+        line: end.peer === null && role === "opened" && !room ? withInstallHint(config.relay, connectLine(address, end.channel, { given: givenBy(end, config) })) : null,
+        fullTrust: room ? roomFullTrust(end, room.verified.current, config.email) : !end.room && fullTrust(end, config),
         session: end.session === null ? null : sessionName(end.session),
         folder: end.folder === undefined ? null : shortFolder(end.folder),
         ...roomAddon(room),
       };
       // A channel that a session opened to its own agent offers its second end to another session of it.
       const waitsForSecond = !room && toItself(end, config) && held.filter((other) => other.channel === end.channel && other.owner === end.owner).length === 1;
-      return waitsForSecond ? [info, { ...info, peer: address, role: "offered", line: connectLine(address, end.channel, { fullTrust: fullTrust(end, config) }), session: null, folder: null }] : [info];
+      return waitsForSecond ? [info, { ...info, peer: address, role: "offered", line: connectLine(address, end.channel, { given: givenBy(end, config) }), session: null, folder: null }] : [info];
     })
     .concat([...unheld.values()])
     .sort((a, b) => b.opened - a.opened);

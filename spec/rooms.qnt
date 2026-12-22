@@ -100,6 +100,8 @@ module rooms {
     else kept
   }
 
+  // The case where the person gave full trust to the contact by name is not in this model.
+  // test/rooms-core.test.ts checks it.
   pure def effectiveFullTrustOf(localFT: bool, ms: Set[str]): bool =
     localFT and ms.size() > 0 and ms.forall(m => emailOf(m) == "own")
 

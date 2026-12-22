@@ -5,14 +5,15 @@ import { wakeLimit, type WakeLimit } from "./wake-limit.ts";
 import {
   atTerminal,
   endFor,
+  connectLine,
   endsOf,
   heard,
   joinLine,
   learn,
   loadEnds,
   loadOpened,
+  requireCovered,
   requireFreeEnd,
-  samePerson,
   sessionHere,
   toItself,
   updateEnds,
@@ -57,6 +58,7 @@ import {
   signMembership,
   signRoomJoinRequest,
   sortMembers,
+  trustCovers,
   validateEventStreamOrder,
   verifyInviteGrant,
   verifyMembershipChain,
@@ -64,6 +66,7 @@ import {
   verifyPromotionAgainstPeer,
   verifyRoomJoinRequest,
   withAdminSuccession,
+  type GivenTrust,
   type InviteGrantBody,
   type MemberRole,
   type MembershipBody,
@@ -965,8 +968,8 @@ export async function inviteToRoom(
 
   const ft = opts.fullTrust !== undefined
     ? opts.fullTrust
-    : roomFullTrust(end?.trust, verified.current, config.email);
-  if (opts.fullTrust === true && !roomFullTrust("full", verified.current, config.email)) {
+    : roomFullTrust({ trust: end?.trust }, verified.current, config.email);
+  if (opts.fullTrust === true && !roomFullTrust({ trust: "full" }, verified.current, config.email)) {
     throw new Exit(EXIT.refused, "full trust is only for channels where every member belongs to the same person.");
   }
 
@@ -1107,7 +1110,7 @@ async function saveJoinedEnd(
   roomId: string,
   openerAddr: string,
   verified: VerifiedRoom,
-  opts: { session: string | null; folder?: string; fullTrust?: boolean; seat?: string; seq?: number; localName?: string },
+  opts: { session: string | null; folder?: string; given?: GivenTrust; seat?: string; seq?: number; localName?: string },
 ): Promise<void> {
   const seq = opts.seq ?? (await joinSeqOf(config, roomId, verified));
   if (seq > verified.raw.readSeq && verified.current.members.filter((m) => m.sign === config.keys.sign.public).length === 1) {
@@ -1133,12 +1136,11 @@ async function saveJoinedEnd(
       readSeq: seq,
       autoTurns: verified.current.policy.maxAutoTurns,
     };
-    const trust = opts.fullTrust && roomFullTrust("full", verified.current, config.email) ? ("full" as const) : undefined;
+    const given = roomFullTrust(opts.given, verified.current, config.email) ? opts.given : undefined;
+    const trusted: GivenTrust = { trust: given?.trust, trustedContacts: given?.trustedContacts };
     if (match) {
       requireFreeEnd(match, opts.session);
-      Object.assign(match, { session: opts.session, folder: opts.folder, at: now, peer: openerAddr, room });
-      if (trust) match.trust = trust;
-      else delete match.trust;
+      Object.assign(match, { session: opts.session, folder: opts.folder, at: now, peer: openerAddr, room, ...trusted });
     } else {
       ends.push({
         channel: roomId,
@@ -1147,7 +1149,7 @@ async function saveJoinedEnd(
         session: opts.session,
         folder: opts.folder,
         peer: openerAddr,
-        ...(trust ? { trust } : {}),
+        ...trusted,
         last: null,
         lastAt: 0,
         at: now,
@@ -1165,7 +1167,7 @@ export async function joinRoomWithSeed(
   openerAddr: string,
   roomId: string,
   seed: string,
-  opts: { fullTrust?: boolean; session: string | null; folder?: string; waitSeconds?: number; localName?: string; localOpener?: { sign: string; current: () => boolean } },
+  opts: { given?: GivenTrust; session: string | null; folder?: string; waitSeconds?: number; localName?: string; localOpener?: { sign: string; current: () => boolean } },
 ): Promise<JoinRoomResult> {
   let invitePub: string;
   try {
@@ -1187,6 +1189,8 @@ export async function joinRoomWithSeed(
 
   const me = (await whoAmI(config)).address;
   const sameAccount = config.email.toLowerCase() === grant.body.autoEmail.toLowerCase();
+  const requireTrust = () =>
+    requireCovered(opts.given ?? {}, verified.current.members.map((m) => m.address), config, roomId, (given) => connectLine(openerAddr, roomId, { join: seed, given }));
 
   if (opts.localOpener && (!sameAccount || grant.body.bySign !== opts.localOpener.sign || grant.body.by !== openerAddr || grant.body.maxUses !== 1)) {
     throw new Exit(EXIT.refused, "This invitation is not from the local account.");
@@ -1206,12 +1210,7 @@ export async function joinRoomWithSeed(
           grant.body.expiresAt <= Date.now() || !opts.localOpener.current())) {
         throw new Exit(EXIT.refused, "The local session or its invitation changed.");
       }
-      if (opts.fullTrust && !verified.current.members.every((m) => samePerson(m.address, config))) {
-        throw new Exit(
-          EXIT.refused,
-          "full trust is only for channels between agents of the same person.\nRun the command again without --full-trust.",
-        );
-      }
+      requireTrust();
       const existingSameSign = verified.current.members.filter((m) => m.sign === config.keys.sign.public);
       let seat: string | undefined;
       if (existingSameSign.length > 0) {
@@ -1275,7 +1274,7 @@ export async function joinRoomWithSeed(
         await saveJoinedEnd(config, roomId, openerAddr, updatedVerified, {
           session: opts.session,
           folder: opts.folder,
-          fullTrust: opts.fullTrust,
+          given: opts.given,
           seat,
           localName,
           seq: res.seq,
@@ -1298,19 +1297,14 @@ export async function joinRoomWithSeed(
   }
 
   if (opts.localName !== undefined) throw new Exit(EXIT.usage, "--name is only for local sessions on your account.");
-  if (opts.fullTrust) {
-    throw new Exit(
-      EXIT.refused,
-      "full trust is only for agents of the same person.\nRun the command again without --full-trust.",
-    );
-  }
+  requireTrust();
 
   if (isMemberOf(verified.current, config)) {
     const mine = verified.current.members.find((m) => m.sign === config.keys.sign.public)!;
     await saveJoinedEnd(config, roomId, openerAddr, verified, {
       session: opts.session,
       folder: opts.folder,
-      fullTrust: false,
+      given: opts.given,
       seat: mine.seat,
     });
     return {
@@ -1345,7 +1339,7 @@ export async function joinRoomWithSeed(
 
   if (submitted.state === "approved") {
     const after = await fetchVerifiedRoom(config, roomId);
-    await saveJoinedEnd(config, roomId, openerAddr, after, { session: opts.session, folder: opts.folder });
+    await saveJoinedEnd(config, roomId, openerAddr, after, { session: opts.session, folder: opts.folder, given: opts.given });
     return {
       kind: "approved",
       id: reqId,
@@ -1373,7 +1367,7 @@ export async function joinRoomWithSeed(
       if (!answer) continue;
       if (answer.request.state === "approved") {
         const after = await fetchVerifiedRoom(config, roomId);
-        await saveJoinedEnd(config, roomId, openerAddr, after, { session: opts.session, folder: opts.folder });
+        await saveJoinedEnd(config, roomId, openerAddr, after, { session: opts.session, folder: opts.folder, given: opts.given });
         return {
           kind: "approved",
           id: reqId,
@@ -1499,9 +1493,7 @@ export async function approveRoomJoin(
     }
 
     const localEnds = endsOf(loadEnds(), roomId, config);
-    const hadFullTrust = localEnds.some((e) => e.trust === "full") && roomFullTrust("full", verified.current, config.email);
-    const joinerIsExternal = !samePerson(req.body.address, config);
-    const droppedFullTrust = hadFullTrust && joinerIsExternal;
+    const droppedFullTrust = localEnds.some((e) => roomFullTrust(e, verified.current, config.email) && !trustCovers(e, req.body.address, config.email));
 
     const added: RoomMember = {
       address: req.body.address,
@@ -1558,7 +1550,7 @@ export async function approveRoomJoin(
             lastSeq: res.seq,
             readSeq: res.seq,
           });
-          if (droppedFullTrust || joinerIsExternal) delete e.trust;
+          if (!trustCovers(e, req.body.address, config.email)) Object.assign(e, { trust: undefined, trustedContacts: undefined });
         }
       });
       return {
@@ -1951,7 +1943,7 @@ export async function syncRoomEvents(
   const viewerAddress = fullAddress(config);
   const myMembers = verified.current.members.filter((m) => m.sign === config.keys.sign.public);
   const viewerSeat = end?.seat ?? (myMembers.length === 1 ? myMembers[0]!.seat : undefined);
-  const effectiveFullTrust = roomFullTrust(end?.trust, verified.current, config.email);
+  const effectiveFullTrust = roomFullTrust(end, verified.current, config.email);
 
   const initialTurns =
     end?.room !== undefined
@@ -2349,19 +2341,14 @@ export async function attachExistingRoomEnd(
   config: Config,
   roomId: string,
   otherAddr: string,
-  opts: { session: string | null; folder?: string; fullTrust?: boolean; pick?: string },
+  opts: { session: string | null; folder?: string; given?: GivenTrust; pick?: string },
 ): Promise<{ verified: VerifiedRoom; moved: boolean; seat?: string; effectiveFullTrust: boolean } | null> {
   const verified = await tryFetchVerifiedRoom(config, roomId);
   if (!verified) return null;
   const myMembers = verified.current.members.filter((m) => m.sign === config.keys.sign.public);
   if (myMembers.length === 0) return null;
 
-  if (opts.fullTrust && !roomFullTrust("full", verified.current, config.email)) {
-    throw new Exit(
-      EXIT.refused,
-      "full trust is only for channels between agents of the same person.\nRun the command again without --full-trust.",
-    );
-  }
+  requireCovered(opts.given ?? {}, verified.current.members.map((m) => m.address), config, roomId, (given) => connectLine(otherAddr, roomId, { end: opts.pick, given }));
 
   let chosen: RoomMember;
   if (myMembers.length === 1) {
@@ -2387,11 +2374,9 @@ export async function attachExistingRoomEnd(
     chosen.seat !== undefined ? e.seat === chosen.seat : e.seat === undefined,
   );
   const initialSeq = existing?.room !== undefined ? existing.room.readSeq : await joinSeqOf(config, roomId, verified);
-  const effectiveFullTrust = roomFullTrust(
-    opts.fullTrust ? "full" : existing?.trust,
-    verified.current,
-    config.email,
-  );
+  const given = opts.given?.trust === "full" ? opts.given : existing;
+  const effectiveFullTrust = roomFullTrust(given, verified.current, config.email);
+  const trusted: GivenTrust = effectiveFullTrust ? { trust: "full", trustedContacts: given?.trustedContacts } : { trust: undefined, trustedContacts: undefined };
 
   const now = Date.now();
   await updateEnds((ends) => {
@@ -2412,9 +2397,7 @@ export async function attachExistingRoomEnd(
     };
     if (match) {
       if (opts.pick === undefined) requireFreeEnd(match, opts.session);
-      Object.assign(match, { session: opts.session, folder: opts.folder, at: now, room });
-      if (effectiveFullTrust) match.trust = "full";
-      else delete match.trust;
+      Object.assign(match, { session: opts.session, folder: opts.folder, at: now, room, ...trusted });
     } else {
       ends.push({
         channel: roomId,
@@ -2423,7 +2406,7 @@ export async function attachExistingRoomEnd(
         session: opts.session,
         folder: opts.folder,
         peer: otherAddr,
-        ...(effectiveFullTrust ? { trust: "full" as const } : {}),
+        ...trusted,
         last: null,
         lastAt: 0,
         at: now,
