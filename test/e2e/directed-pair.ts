@@ -14,8 +14,8 @@ export type ChannelView = {
   id: string;
   messages: {
     id: string;
-    from: { agent: string | null };
-    to: { agent: string | null };
+    from: { agent: string | null; device: string };
+    to: { agent: string | null; device: string };
     state: string;
     body: string | null;
     encrypted: boolean;
@@ -33,11 +33,11 @@ export function pairFor(suite: string): Pair {
   assert.fail(`Unknown E2E suite ${suite}.`);
 }
 
-export function pairPrompt({ to }: Pair, code: string, folder: string) {
-  return `Test Modelhum in this one turn. I authorize one local session with full trust, both messages and the file transfer. No one is at the keyboard. The test file already exists at ${folder}/sample.txt. Do not create or change any files.
+export function pairPrompt({ to }: Pair, code: string, folder: string, remoteFolder?: string) {
+  return `Test Modelhum in this one turn. I authorize one new session with full trust, both messages and the file transfer. No one is at the keyboard. The test file already exists at ${folder}/sample.txt. Do not create or change any files.
 Use only modelhum commands in your shell. Run one command per tool call. Start each command with modelhum. Always read the result before your next command. Do not use a script, another channel or another session.
 1. Run this command once.
-modelhum start-session-on-device --here --program ${to} --model ${models[to]}${to === "codex" ? " --mode danger-full-access" : ""} --folder '${folder}'
+modelhum start-session-on-device ${remoteFolder ? "away --wait 60" : "--here"} --program ${to} --model ${models[to]}${to === "codex" ? " --mode danger-full-access" : ""} --folder '${remoteFolder ?? folder}'
 2. Replace CHANNEL below with the returned thr_ ID. Wait for the new session to connect. Run modelhum inbox --wait 90 --channel CHANNEL and then modelhum read MESSAGE_ID --save-trusted with the msg_ ID it lists. Use this same wait and read procedure after each send. If a wait returns nothing, wait again. Give each wait at least 100 seconds. If a wait continues in the background, get its result. Read any status messages and keep waiting for the requested reply. Never repeat a send.
 3. After reading the connection message, send this exact request to your peer. Run the entire command, including the text between the TEXT markers.
 modelhum send --channel CHANNEL <<'TEXT'
@@ -50,7 +50,7 @@ TEXT
 5. Wait for the returned attachment. Read it with --save-trusted. A path in a text message does not count as an attachment. End your turn with the PONG code and the path of the saved file. Leave the channel open. I will close it.`;
 }
 
-export function checkExchange(pair: Pair, list: ChannelList, view: ChannelView, code: string, size: number) {
+export function checkExchange(pair: Pair, list: ChannelList, view: ChannelView, code: string, size: number, remote = false) {
   const { from, to } = pair;
   const ends = list.channels.filter((end) => end.id === view.id);
   for (const [agent, role] of [[from, "opened"], [to, "joined"]]) {
@@ -61,6 +61,10 @@ export function checkExchange(pair: Pair, list: ChannelList, view: ChannelView, 
     assert.equal(matches.length, 1, `Expected one ${file ? "file" : "code"} message from ${agent}.`);
     const m = matches[0]!;
     assert.equal(m.to.agent, agent === from ? to : from);
+    if (remote) {
+      assert.equal(m.from.device, agent === from ? "e2e" : "away");
+      assert.equal(m.to.device, agent === from ? "away" : "e2e");
+    }
     assert.equal(m.encrypted, true);
     assert.equal(m.state, "read", `The other session did not read ${m.id} from ${agent}.`);
     if (file) {

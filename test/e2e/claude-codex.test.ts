@@ -5,7 +5,7 @@
 //     node --test --test-reporter=spec test/e2e/claude-codex.test.ts
 //
 // Without MODELHUM_E2E_RELEASE, as in CI, the run is skipped. With it, each other input must be
-// there, or the run fails. MODELHUM_E2E_SUITE selects recovery or one directed pair. The
+// there, or the run fails. MODELHUM_E2E_SUITE selects recovery, idle sessions, projects or one directed pair. The
 // checks that judge the end of a run always run, on channels that the client of this checkout
 // makes.
 //
@@ -31,14 +31,15 @@ import { Bucket } from "../attachment-bucket.ts";
 import { onPath as executable } from "../../plugins/commands.ts";
 import { shellQuote } from "../../client/src/notices.ts";
 import { checkDownload, checkExchange, models, pairFor, pairPrompt, type ChannelList, type ChannelView } from "./directed-pair.ts";
+import { idleSessions } from "./desktop.ts";
+import { projectSessions } from "./projects.ts";
+import { botLauncher, deviceEnv, joinDevice, type Client, type Env, type Result as Ran } from "./devices.ts";
 import { sessionRecovery } from "./session-recovery.ts";
 
 const { claude: CLAUDE_MODEL, codex: CODEX_MODEL } = models;
 const MINUTE = 60_000;
 const CONNECT_LINE = /modelhum connect-to-channel ([^\s"'`\\]+) (thr_[0-9A-Z]{26})(?: --join [A-Za-z0-9_-]{43})?/;
 
-type Env = Record<string, string>;
-type Ran = { code: number | null; stdout: string; stderr: string };
 /** text is the agent's last message. code is null when the agent was stopped. */
 type Turn = { done: Promise<{ code: number | null; text: string }>; stop(): Promise<void> };
 type Codes = { claude: string; codex: string };
@@ -279,7 +280,8 @@ test(
   { skip: RELEASE ? false : "needs a release's files in MODELHUM_E2E_RELEASE, which the E2E workflow gives", timeout: 35 * MINUTE },
   async (t) => {
     const env = process.env;
-    const pair = suite === "recovery" ? undefined : pairFor(suite);
+    const remote = suite.startsWith("remote-");
+    const pair = ["recovery", "idle", "projects"].includes(suite) ? undefined : pairFor(suite.replace(/^remote-/, ""));
     assert.ok(RELEASE);
     const tag = env.MODELHUM_E2E_TAG ?? "";
     assert.match(tag, /^v\d[\w.-]*$/, `MODELHUM_E2E_TAG is "${tag}", which is not a release tag. A release tag starts with v and a number.`);
@@ -309,7 +311,7 @@ test(
     // When node --test is stopped, it stops this file's process with SIGTERM.
     for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) process.once(signal, () => void cleanUp().finally(() => process.exit(code)));
 
-    const transcripts = resolve(transcriptsFolder, pair ? suite : "claude-codex");
+    const transcripts = resolve(transcriptsFolder, suite === "recovery" ? "claude-codex" : suite);
     mkdirSync(transcripts, { recursive: true });
     // The first step in, so the last step out: after the processes that write the files stop.
     undo.push(() => hideSecrets(transcripts, { OPENROUTER_API_KEY, LITELLM_MASTER_KEY: adapterKey }));
@@ -403,11 +405,16 @@ test(
       failed = !passed;
     };
 
-    await step("the installer from the relay installs the release", async () => {
-      console.log(await must("sh", ["-c", 'curl -fsSL "$0/install.sh" | sh', relay], base, { minutes: 5 }));
-      const version = (await must("modelhum", ["version"], base)).trim();
+    const install = async (device: Env) => {
+      console.log(await must("sh", ["-c", 'curl -fsSL "$0/install.sh" | sh', relay], device, { minutes: 5 }));
+      const version = (await must("modelhum", ["version"], device)).trim();
       assert.equal(version, tag.slice(1), `The installed client is ${version}, not ${tag.slice(1)}.`);
-    });
+    };
+    const client = (device: Env): Client => (args, input) => run("modelhum", args, device, { input });
+    const host = client(base);
+    const watch = (device: Env) => start("modelhum", ["watch"], device, work, join(transcripts, "watch.jsonl"), () => {}, () => "");
+
+    await step("the installer from the relay installs the release", () => install(base));
 
     await step("Claude Code and Codex have the Modelhum plugin on", async () => {
       const claudePlugins = await must("claude", ["plugin", "list", "--json"], base);
@@ -427,7 +434,7 @@ test(
       await must("modelhum", ["agents", "add", "codex"], { ...base, MODELHUM_HARNESS: "codex" });
     });
 
-    const antigravityEnv = async () => {
+    const antigravityEnv = async (profile = home) => {
       const config = join(import.meta.dirname, "gemini.yaml");
       const adapter = start("litellm", ["--config", config, "--host", "127.0.0.1", "--port", "0"], {
         ...base, OPENROUTER_API_KEY, LITELLM_MASTER_KEY: adapterKey, LITELLM_LOCAL_MODEL_COST_MAP: "True", LITELLM_TELEMETRY: "False",
@@ -436,7 +443,7 @@ test(
         until(() => /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/.exec(readOr(join(transcripts, "adapter.stderr.txt"), ""))?.[1], "the Gemini adapter", MINUTE),
         adapter.done.then(() => assert.fail("The Gemini adapter stopped. See adapter.stderr.txt.")),
       ]);
-      const configDir = join(home, ".gemini", "antigravity-cli");
+      const configDir = join(profile, ".gemini", "antigravity-cli");
       mkdirSync(configDir, { recursive: true });
       const settings = join(configDir, "settings.json");
       writeFileSync(settings, JSON.stringify({ ...JSON.parse(readOr(settings, "{}")), modelProvider: "gemini" }));
@@ -452,14 +459,45 @@ test(
       return end.text;
     };
 
+    if (suite === "idle" || suite === "projects") {
+      const name = suite === "idle" ? "idle desktop sessions wake and answer in both directions" : "Grok Bot selects and starts Claude Code sessions by project";
+      await step(name, async (check) => {
+        const context = { t: check, project, transcripts, host, claude: claudeEnv, codex: codexEnv, codexConfig: codexProvider.slice(2) };
+        if (suite === "idle") {
+          watch(base);
+          await idleSessions(context);
+          return;
+        }
+        const { script, env } = botLauncher(work, base);
+        const bot: Client = (args, input) => run("sh", [script, ...args], env, { input });
+        await joinDevice(host, bot, "grok-bot", "grok");
+        await must("modelhum", ["agents", "rename", "claude", "writer"], base);
+        watch({ ...claudeEnv, ANTHROPIC_MODEL: CLAUDE_MODEL });
+        await projectSessions(context, bot);
+      });
+      return;
+    }
+
     if (pair) {
       const { from, to } = pair;
       await step(`${from} starts ${to} and both exchange messages and a file without another prompt`, async () => {
         if (from === "antigravity" || to === "antigravity") await must("modelhum", ["agents", "add", "antigravity"], base);
+        const destination = remote ? deviceEnv(base, join(work, "away")) : base;
+        const remoteFolder = remote ? join(destination.HOME!, "workspace") : undefined;
+        if (remoteFolder) {
+          for (const folder of [remoteFolder, join(destination.HOME!, ".claude"), join(destination.HOME!, ".codex")]) mkdirSync(folder, { recursive: true });
+          await install(destination);
+          await joinDevice(host, client(destination), "away", to);
+          if (to === "codex") await must("modelhum", ["remote-sessions", "modes", "on"], destination);
+          undo.push(() => {
+            const logs = join(destination.MODELHUM_HOME!, "logs");
+            if (existsSync(logs)) cpSync(logs, join(transcripts, "away-logs"), { recursive: true });
+          });
+        }
         const providers = {
           codex: { OPENROUTER_API_KEY },
           claude: claudeProvider,
-          antigravity: from === "antigravity" || to === "antigravity" ? await antigravityEnv() : {},
+          antigravity: from === "antigravity" || to === "antigravity" ? await antigravityEnv(to === "antigravity" ? destination.HOME : home) : {},
         };
         const command = { claude: "claude", codex: "codex", antigravity: "agy" };
         const receiver = executable(command[to]);
@@ -468,7 +506,7 @@ test(
         const incoming = join(work, "incoming");
         for (const folder of [outgoing, incoming]) mkdirSync(folder);
         // Shell tools can filter the parent's API key. Configure the new CLI at launch, outside the project and the transcripts.
-        const launcher = join(home, ".modelhum", "bin", command[to]);
+        const launcher = join(destination.MODELHUM_HOME!, "bin", command[to]);
         const output = { claude: ["--output-format", "stream-json", "--verbose"], codex: codexProvider, antigravity: agyOutput };
         writeFileSync(launcher, [
           "#!/bin/sh", "set -eu",
@@ -481,22 +519,29 @@ test(
         const code = randomBytes(6).toString("hex");
         const bytes = Buffer.from("Test sample " + randomBytes(16).toString("hex") + "\n");
         writeFileSync(join(project, "sample.txt"), bytes);
-        const prompt = pairPrompt(pair, code, project);
+        const prompt = pairPrompt(pair, code, project, remoteFolder);
         const args = {
           claude: ["-p", prompt, "--model", CLAUDE_MODEL, ...output.claude, "--allowedTools", "Bash"],
           codex: [...codexArgs, prompt],
           antigravity: [...agyArgs, "-p", prompt],
         };
-        const launches = () => parsed<{ started: { channel: string; program: string }[] }>("Session launches", readOr(join(home, ".modelhum", "started-sessions.json"), '{"started":[]}')).started;
+        const launches = () => parsed<{ started: { channel: string; program: string; folder: string }[] }>("Session launches", readOr(join(destination.MODELHUM_HOME!, "started-sessions.json"), '{"started":[]}')).started;
+        if (remote) watch(destination);
         undo.push(async () => {
-          for (const { channel } of launches()) await run("modelhum", ["remote-sessions", "stop", channel], base);
+          for (const { channel } of launches()) await run("modelhum", ["remote-sessions", "stop", channel], destination);
         });
         await play(from, command[from], args[from], { ...base, ...providers[from], TMPDIR: outgoing }, 6);
         const started = launches();
         assert.deepEqual(started.map((child) => child.program), [to], "Expected one new session of the requested program.");
         const { list, view } = await channelOf((args) => run("modelhum", args, base), started[0]!.channel);
+        if (remote) {
+          assert.equal(started[0]!.folder, remoteFolder);
+          const other = await channelOf(client(destination), view.id);
+          list.channels.push(...other.list.channels);
+          assert.deepEqual(other.view.messages.map((m) => m.id), view.messages.map((m) => m.id));
+        }
         for (const m of view.messages) console.log(`${m.from.agent} to ${m.to.agent}, ${m.state}, ${m.attachments?.length ?? 0} files`);
-        checkExchange(pair, list, view, code, bytes.length);
+        checkExchange(pair, list, view, code, bytes.length, remote);
         checkDownload(incoming, bytes);
         checkDownload(outgoing, bytes);
         await must("modelhum", ["close-channel", view.id], base);

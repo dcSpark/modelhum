@@ -28,6 +28,8 @@ on:
     paths:
       - .github/workflows/e2e.yml
       - test/e2e/**
+      - test/local-sessions/codex.ts
+      - plugins/grok-bot/scripts/modelhum.sh
 
 permissions:
   contents: read
@@ -43,12 +45,20 @@ jobs:
       matrix:
         suite:
           - recovery
+          - idle
+          - projects
           - claude-to-codex
           - codex-to-claude
           - claude-to-antigravity
           - antigravity-to-claude
           - codex-to-antigravity
           - antigravity-to-codex
+          - remote-claude-to-codex
+          - remote-codex-to-claude
+          - remote-claude-to-antigravity
+          - remote-antigravity-to-claude
+          - remote-codex-to-antigravity
+          - remote-antigravity-to-codex
     runs-on: ubuntu-latest
     # A pull request from a fork gets no secrets.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
