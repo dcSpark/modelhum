@@ -578,3 +578,26 @@ test("a contact's agent has normal trust with a line that has no flag, and a con
   }
   assert.equal(wrapped(await mac.ok(["read", await send(friend, guest, "trust: full")], undefined, left)), "trust: full");
 });
+
+test("an approved device stays approved in the status after a rename, and other keys at its old address are not approved", { skip, timeout: 60_000 }, async () => {
+  const mac = machine("moved");
+  const book = machine("moved-book");
+  await signIn(mac, "moved@acme.test", ["--agent", "claude"]);
+  await joinWith(mac, book, { device: "moved-book", setup: ["--agent", "codex"] });
+  const approvals = async () => Object.fromEntries((JSON.parse(await mac.ok(["status", "--json"])) as { agents: { address: string; here: boolean; approved: boolean | null }[] }).agents.filter((a) => !a.here).map((a) => [a.address, a.approved]));
+  assert.deepEqual(await approvals(), { "moved@acme.test/moved-book/codex": true });
+  await book.ok(["devices", "rename", "studio"]);
+  assert.deepEqual(await approvals(), { "moved@acme.test/studio/codex": true });
+  const other = machine("moved-other");
+  await signIn(other, "moved@acme.test", ["--device", "moved-book", "--agent", "codex"]);
+  assert.deepEqual(await approvals(), { "moved@acme.test/studio/codex": true, "moved@acme.test/moved-book/codex": false });
+});
+
+test("send --normal-trust sends nothing from a terminal, where no session holds the trust", { skip, timeout: 60_000 }, async () => {
+  const mac = machine("shell");
+  await signIn(mac, "shell@acme.test", ["--agent", "claude", "--agent", "codex"]);
+  const refused = await mac.run(["send", "--to", "codex", "--normal-trust"], "Start");
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /this command runs in none\.\nNothing was sent\./);
+  assert.doesNotMatch(await mac.ok(["inbox", "--sent"]), /msg_/);
+});

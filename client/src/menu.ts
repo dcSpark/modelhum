@@ -1,15 +1,15 @@
 import { platform } from "node:os";
-import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, hintOwnAgent, home, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, PROGRAMS, programsHere, ready, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
+import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, hintOwnAgent, home, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, PROGRAMS, programsHere, ready, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Config, type Party, type Stored } from "./lib.ts";
 import { wakeLimit, type WakeLimit } from "./wake-limit.ts";
 import { analyticsState } from "./telemetry.ts";
 import { connectLine, heldBy, loadEnds, sessionHere, trustChoice, trustNow, withInstallHint } from "./channels.ts";
 import { listChannelsAndRooms, tryFetchVerifiedRoom, type ChannelsResponse } from "./room-client.ts";
 import { roomTrust, type RoomMode } from "./rooms.ts";
 import { fingerprint } from "./join.ts";
-import { keyCode, publicKeysOf } from "./seal.ts";
+import { keyCode, publicKeysOf, statementHolds } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
-import { currentPins, howToApproveHere } from "./keys.ts";
-import type { TrustNow } from "./trust.ts";
+import { currentPins, howToApproveHere, keysAt } from "./keys.ts";
+import { isApproved, pinAt, type TrustNow } from "./trust.ts";
 import { hooksState, watcherState } from "./notices.ts";
 import { pluginReview } from "../../plugins/chatgpt/desktop/install.ts";
 import { automaticUpdates } from "./update.ts";
@@ -78,6 +78,19 @@ interface Status {
   rooms?: { id: string; mode: RoomMode; membersCount: number; fullTrust: boolean; closesAt: number | null }[];
 }
 
+/** The person's agents elsewhere that are approved here. An approval is of keys, which keep it when their address changes. */
+async function approvedAgents(config: Config, agents: AgentView[]): Promise<Set<string>> {
+  const pins = currentPins();
+  if (!pins.some((pin) => pin.email === config.email && pin.comparison === "matched")) return new Set();
+  const approved = await Promise.all(agents.map(async ({ address }) => {
+    const now = await keysAt(config, address).catch(() => null);
+    return now
+      ? now.address === address && statementHolds(now.statement, address, now.keys) && isApproved(pins, config.email, now.keys)
+      : pinAt(pins, address)?.comparison === "matched";
+  }));
+  return new Set(agents.filter((_, i) => approved[i]).map((agent) => agent.address));
+}
+
 async function gather(): Promise<Status> {
   const asking = await finishApproved().catch(() => null);
   const watcher = watcherState();
@@ -143,7 +156,7 @@ async function gather(): Promise<Status> {
       ids.set(name, inbox.messages.map((m) => m.id));
     }
     local(stored, acting === null ? null : config.agent);
-    const approved = new Set(currentPins().filter((pin) => pin.comparison === "matched").map((pin) => pin.address));
+    const approved = await approvedAgents(config, me.agents.filter((agent) => agent.device !== me.device));
     for (const remote of me.agents) {
       const here = status.agents.find((agent) => agent.device === remote.device && agent.name === remote.agent);
       if (here) Object.assign(here, { default: remote.default, deviceDefault: remote.deviceDefault });

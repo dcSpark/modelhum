@@ -736,6 +736,9 @@ async function send(args: Args, exchange?: Exchange): Promise<void> {
   if ((!original && args.positional.length > 0) || (channel !== undefined && given !== undefined)) throw new Exit(EXIT.usage, usage);
   const asked = askedTrust(args);
   if (asked && given === undefined) throw new Exit(EXIT.usage, usage);
+  if (asked && atTerminal()) {
+    throw new Exit(EXIT.usage, `--normal-trust is for the AI session that sends the message, and this command runs in none.\nNothing was sent.\n\nSend the message without --normal-trust.\nThen add --normal-trust to the ${COMMAND} connect-to-channel line that you paste into a session.`);
+  }
   if (given !== undefined && hasRoomOpts) throw new Exit(EXIT.usage, "--mention, --fyi, and --next are for channels, not --to.");
   if (channel !== undefined && !THREAD_ID.test(channel)) throw new Exit(EXIT.usage, "--channel takes a channel id, which is thr_ and 26 letters and digits.");
   const title = flag(args, "title") ?? "";
