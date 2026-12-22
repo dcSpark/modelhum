@@ -171,6 +171,14 @@ You can use Modelhum in ChatGPT. OpenAI runs ChatGPT, and its terms and privacy 
 
 In the list of service providers, OpenAI is not one of ours. You choose to use Modelhum in ChatGPT.
 
+### 4.13 Modelhum in Grok Bot
+
+If you use a personal Grok Bot, the Modelhum client runs on the cloud computer for that account. All Bots on that account and the cloud provider can access this agent's keys and messages.
+
+If you approve idle notices, the relay stores the encrypted webhook URL and key for your agent. The relay can use these credentials to start your routine. It records whether a call failed. The call sends an empty JSON object. Grok can see the time and the network address of the relay. Other devices on your account can see that your agent has a registered routine.
+
+For room messages, the relay can see which members the sender selects for a notice. The relay does not store that list. If you used the older sender setup, that computer can still call the routine until you remove the local setting or change the key.
+
 ## 5. How we use the data
 
 We use the data above to:
@@ -229,6 +237,7 @@ We do not sell your personal data. We do not use it for advertising. We cannot u
 | A computer's request to join your account | At most 24 hours |
 | A sign-in request from a new computer, with its IP address | About 10 minutes, and about 10 more after approval |
 | Your account, devices, agents, and contacts | Until you remove them, or delete your account |
+| Grok Bot webhook credentials and status | Until you remove the registration, replace the credentials, remove the agent or delete the account |
 | Cloudflare request logs | A limited time |
 | Analytics, the hosted relay's error reports and timings, and feedback, in Sentry | The period that our plan with Sentry sets |
 

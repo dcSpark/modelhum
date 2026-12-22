@@ -54,6 +54,7 @@ interface Env extends SentryEnv {
   MODELHUM_MCP_PLUGIN_CLIENT_ID?: string;
   MODELHUM_OPENAI_APPS_CHALLENGE?: string;
   MODELHUM_CLERK_WEBHOOK_SECRET?: string;
+  MODELHUM_GROK_STORAGE_KEY?: string;
   /** "on" for the relay that Shinkai Foundation runs, whose Terms of Service and Privacy Policy the documents in legal/ are. */
   MODELHUM_TERMS?: string;
   /** The flavor of Modelhum in flavors.json that the relay is for. See flavor in RelayOptions. */
@@ -229,6 +230,7 @@ class MailboxObjectBase extends DurableObject<Env> implements MailboxCalls {
     this.account = ctx.id.name as AccountId;
     const sql = sqlOf(ctx);
     this.store = createMailboxes({
+      grokStorageKey: set(env.MODELHUM_GROK_STORAGE_KEY), waitUntil: (work) => ctx.waitUntil(work),
       sql, now: Date.now, maxWaitMs: LIMITS.waitSeconds * 1000, peers: () => mailboxObjects(env), watchers: hibernating(ctx), wakeNoLaterThan: (_owner, at) => this.wakeNoLaterThan(at),
     });
     this.moved = eachMovedOnce(async (account) => {

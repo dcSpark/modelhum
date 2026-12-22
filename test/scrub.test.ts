@@ -32,6 +32,16 @@ function envelopeOf(lines: unknown[]): Envelope {
   return { header: lines[0] as Record<string, unknown>, items };
 }
 
+test("a Grok routine URL, path and authorization stay out of traces", () => {
+  const path = "/automations/webhook/12345678-aaaa-4abc-8abc-aaaaaaaaaaaa";
+  const frame = envelopeText([{}, { type: "transaction" }, {
+    spans: [{ description: "POST https://api2.cursor.sh" + path, data: { "url.path": path, "http.target": path, headers: { authorization: "Bearer test-bot-key" } } }],
+  }]);
+  const cleaned = scrub(frame);
+  assert.ok(cleaned);
+  assert.doesNotMatch(cleaned, /12345678-aaaa|api2\.cursor\.sh|test-bot-key/);
+});
+
 for (const c of cases) {
   test(`scrub: ${c.name}`, () => {
     const input = c.raw ?? envelopeText(c.in!);

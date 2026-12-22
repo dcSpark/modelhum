@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { admitBatch } from "./wake-bucket.ts";
+import { admitBatch } from "../../relay/src/wake-bucket.ts";
 import { wakeLimit, type WakeLimit } from "./wake-limit.ts";
 import {
   atTerminal,
@@ -1722,6 +1722,12 @@ export async function sendRoomMessage(
       ...(resolvedNext !== undefined ? { next: resolvedNext } : {}),
       ...(wake !== undefined ? { wake } : {}),
     };
+    const notify = verified.current.members.filter((member) =>
+      member.sign !== config.keys.sign.public && !hasWake(config, roomId, member.sign) && shouldWake({
+        policy: verified.current.policy, members: verified.current.members, from, fromSeat, kind: draft.kind,
+        mentions, human: draft.human, next: resolvedNext, viewerAddress: member.address, viewerSeat: member.seat,
+        useChannelLimit: false, autoTurnsRemaining: 0,
+      }).wake).map((member) => keyHash(member.sign));
     const sealed = sealRoomMessage(
       payload,
       envelope,
@@ -1734,7 +1740,7 @@ export async function sendRoomMessage(
         config.relay,
         "POST",
         `/v1/rooms/${encodeURIComponent(roomId)}/messages`,
-        { token: config.token, body: { envelope, sealed } },
+        { token: config.token, body: { envelope, sealed, notify } },
       );
       await recordRoomWatermark(roomId, config.keys.sign.public, {
         epoch: verified.current.epoch,

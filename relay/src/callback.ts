@@ -17,3 +17,13 @@ export function callbackKey(secret: unknown): Uint8Array | null {
   const key = Buffer.from(secret.slice("whsec_".length), "base64");
   return key.length >= 24 && key.length <= 64 ? key : null;
 }
+
+/** The personal routine's POST URL. https://docs.grok.com/grok-bot/routine-triggers#webhooks */
+export function grokUrl(raw: unknown): URL | null {
+  const url = callbackUrl(raw);
+  if (!url || url.origin !== "https://api2.cursor.sh" || url.href !== url.origin + url.pathname || raw !== url.href) return null;
+  return /^\/automations\/webhook\/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(url.pathname) ? url : null;
+}
+
+export const grokKey = (key: unknown): key is string =>
+  typeof key === "string" && /^[A-Za-z0-9._~+\/-]{16,512}={0,2}$/.test(key);

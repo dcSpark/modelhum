@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { admitBatch } from "../client/src/wake-bucket.ts";
+import { admitBatch } from "../relay/src/wake-bucket.ts";
 
 const limit = { mode: "rolling", burst: 2, seconds: 15 } as const;
 

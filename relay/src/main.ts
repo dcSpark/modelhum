@@ -58,6 +58,7 @@ const { server } = serve(
     mcpClientId: env("MODELHUM_MCP_CLIENT_ID"),
     mcpPluginClientId: env("MODELHUM_MCP_PLUGIN_CLIENT_ID"),
     openaiAppsChallenge: env("MODELHUM_OPENAI_APPS_CHALLENGE"),
+    grokStorageKey: env("MODELHUM_GROK_STORAGE_KEY"),
     clerkWebhookSecret: env("MODELHUM_CLERK_WEBHOOK_SECRET"),
   },
   downloadsDir ? folderStore(downloadsDir) : undefined,

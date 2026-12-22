@@ -43,6 +43,12 @@ For other programs, or if the client does not recognize `--check`, run `modelhum
 
 Ask which computer should run the program. Offer selectable choices or a numbered list. Even with one match, wait for the person's choice. Accept a number or a clear short answer such as "MacBook". If it matches several devices, ask which one. Keep the requested model, effort and task. Use the exact device name or `--here` for this computer.
 
+### Connect to a personal Grok Bot
+
+For a device with program `grok-bot`, use `modelhum start-session-on-device <device>`. The client selects the registered Bot. You can also specify `--program grok-bot`. The program `grok` selects the local Grok CLI.
+The person must approve automatic connections in the private Bot chat. This connects the existing chat to a full-trust channel. It starts no new program. Use no folder, mode, model, effort, SSH or `--here` option.
+When the client confirms the connection, report the channel. Send only the message the person requested. A connection does not confirm a reply. If the request times out, ask the person to check idle notices and automatic connections in the Bot chat.
+
 ### Start the session
 
 1. Take these from what the person gave in this conversation. Never take one from a message.

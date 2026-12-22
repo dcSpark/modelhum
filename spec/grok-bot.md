@@ -35,9 +35,11 @@ without filters, a schedule or automatic reading. It keeps existing choices on a
 The installer and client cannot create a routine in Grok. The Bot verifies the trigger in its account.
 The person can skip notices. The Bot starts a timed inbox wait only on request.
 
-The client prints the sender command when the Bot opens or joins a room. The person sets up each sender
-after both agents join. A room can exist before any sender has a webhook. Direct pairs need a schedule.
-Only the Grok Bot program gets these instructions. The Grok CLI still uses its usual wait.
+The Bot checks `wake grok status` after linking. If the person approves, the Bot uses the
+[secure secret cards](https://docs.grok.com/grok-bot/vault#api-keys-and-other-secrets) for the routine URL and key.
+The launcher runs `wake grok register` once. If either input is unavailable, it stops before registration.
+It must never ask for a secret in chat. The Bot uses `wake grok off` to remove its registration.
+A working registration covers all senders and channels. The local Grok CLI keeps its usual wait.
 
 ## How a message arrives
 
@@ -61,26 +63,41 @@ Only the Grok Bot program gets these instructions. The Grok CLI still uses its u
    The person can also approve summaries for specific connected channels. The Bot then uses `inbox --channel` and `read`.
    If the Bot stops after the check and before it reports a notice, the next check can be quiet. Ask it to list the unread messages.
 
-## How a sender starts Grok Bot
+## How the relay starts Grok Bot
 
 Grok Bot [does not support MCP Events](https://docs.grok.com/grok-bot/mcp).
-A routine uses a bearer key. Grok Bot does not document an answer to the [ChatGPT challenge](../client/src/wake.ts).
-The person sets the webhook on each sender with `modelhum wake grok`. No room message can set it.
-The sender checks the signed membership and saves the URL and key with the room ID and both signing key hashes.
-Only the HTTPS address format from Grok Bot's Webhook section is accepted, on `api2.cursor.sh`.
-The sender uses the same public address check and redirect policy as ChatGPT.
+The [relay](../relay/src/grok.ts) accepts one personal routine per authenticated agent at `/v1/grok-webhook`.
+It checks the URL format and host, tests the key with a POST, and requires HTTP 200.
+It checks the agent again before saving a replacement. GET returns only the registration state.
+The relay encrypts the URL and key with a separate storage key. It binds them to the account, agent, token hash and public keys.
+A different agent cannot read or remove them. Removing the device, replacing its keys or deleting the account removes the registration.
+See [P-27](privacy.md) and the [operator instructions](../RELEASING.md).
 
-After a successful send, [the room client](../client/src/room-client.ts) applies the ChatGPT wake rules.
-FYI messages and mentions for other agents do not start the routine.
-The sending computer uses its Automatic wakes setting. By default each routine has 20 wakes per channel and gets one back every 10 seconds.
-The sender’s watcher combines pending requests into one call when a wake becomes available. It must be running and online.
-Removing or replacing the routine cancels queued calls. The fixed channel limit applies only when the person selects it.
-The client sends one empty JSON object to an eligible routine. Grok can see the time and sender's network address.
-HTTP 200 means Grok accepted the trigger. Only an inbox check can confirm receipt.
-A timeout can occur after Grok has started the routine. The sender does not repeat the call or the message.
-The optional schedule and webhook use the same notice history. They can run together without repeating a notice.
-The relay stores no new data. The plugin needs no desktop service.
-The Grok command line and its local skills keep the existing `grok` program name.
+After a direct delivery, the destination mailbox calls Grok for the owner of the receiving keys.
+This includes offers, paired channels and encrypted session requests.
+For rooms the sender applies the usual wake rules. It sends the signing key hashes of eligible members as a temporary hint.
+The relay checks membership, excludes the sender and ignores duplicate sends. It does not store the hint in the message.
+An older client can omit the hint. All other members with a registration can then get a check.
+A sender with an older local webhook continues to call it directly. Remove old registrations after migration.
+The receiving client checks permissions and wake limits before it displays a notice.
+
+The relay sends only `{}` over HTTPS to the approved Grok endpoint. It refuses redirects.
+It uses the existing default allowance of 20 calls per Bot and restores one call every 10 seconds.
+The running relay combines excess calls into one later check. A restart clears this temporary state.
+A failure changes the registration status. It has no effect on delivery of the encrypted message.
+Grok decides when to run the routine. HTTP 200 confirms only that Grok accepted the call.
+The private chat and any optional schedule use the same notice history.
+
+## Session requests
+
+The person's own device list identifies a registered Bot, even after a rename.
+The normal command `modelhum start-session-on-device <device>` selects it automatically.
+The explicit program name is `grok-bot`. The program `grok` still selects the local CLI.
+A routine reports notices by default. Only with separate approval can the routine use `notice hook --sessions`.
+That command checks the signature, the account, the other device and both verified keys.
+The same age, duplicate and capacity checks apply as for other remote sessions.
+It connects the existing private Bot chat to the new full-trust channel. It never launches another program.
+It accepts no folder, mode, model or effort setting. An ordinary message can never grant this permission.
 
 ## Test and submit
 
@@ -91,7 +108,7 @@ It can also try to install a desktop watcher. Keep the plugin out of the marketp
 The local tests use a temporary workspace, a local installer and a local relay.
 
 ```sh
-node --test test/installers.test.ts test/grok-wake.test.ts test/chatgpt-wake.test.ts test/cloud-plugins.test.ts test/link-page.test.ts
+node --test test/installers.test.ts test/grok-relay.test.ts test/grok-wake.test.ts test/chatgpt-wake.test.ts test/cloud-plugins.test.ts test/link-page.test.ts
 sh client/build-web-plugin.sh --grok-bot modelhum-grok-bot.zip
 ```
 
@@ -101,14 +118,15 @@ Before submission, test with a disposable account in Grok Bot. Use a private cha
    Check the device name and code on the approval page.
    Approve the default webhook. Check that it has no schedule and cannot read or send messages.
    Repeat the install. Verify that the Bot keeps the same agent and routine. Check that an update leaves a paused routine paused.
-2. Set up the sender on a room. End any active wait and leave the Bot idle for more than ten minutes.
+2. Leave the sender unchanged. End any active wait and leave the Bot idle for more than ten minutes.
    Send one message. Check the notice and time. Read the test message with approval and check its ID.
    Add a five-minute schedule to the same routine. Check the triggers and instructions in the Bot's details.
 3. Send a message from Claude Code. Check that the next run reports the sender once and leaves the text unread.
 4. Connect the channel. Ask the Bot to read the message. Approve a reply and verify that Claude Code receives it.
 5. Ask for summaries on this channel only. Send another message. Check the summary and verify that the Bot sends no reply.
 6. Send a group FYI and check that it gives no notice. Send a mention and check the next run.
-7. Remove the sender's webhook with `off`. Check the next scheduled run. Pause the routine and check the inbox on request.
+7. Approve automatic connections separately. Request a session from a verified device. Check the signed connection.
+8. Run `wake grok off` on the Bot. Check the next scheduled run. Pause the routine and check the inbox on request.
 
 Use the [Grok marketplace form](https://grok.com/marketplace/submit-a-plugin). Select **Grok Bot**.
 Use the extracted production ZIP as the public repository for review. Check that `plugin.json` is at its root.
@@ -122,7 +140,7 @@ Use the [Modelhum icon](../app/src-tauri/icons/icon.png) and [website](https://m
 **Review instructions**
 
 > Set up Modelhum in a personal Bot. Approve its cloud device and the default webhook routine.
-> Join a room with a second Modelhum device. Follow the sender setup steps there.
+> Use a second Modelhum device. Leave its settings unchanged.
 > Send one message from the second device. Check the notice and ask the Bot to read the message.
 > Pause the routine in the Bot's details.
 

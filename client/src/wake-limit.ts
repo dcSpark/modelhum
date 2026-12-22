@@ -1,3 +1,4 @@
+import { defaultLimit } from "../../relay/src/wake-bucket.ts";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atTerminal } from "./channels.ts";
@@ -6,7 +7,6 @@ import { Exit, EXIT, home, only, out, plural, writeAtomic, type Args } from "./l
 
 export type WakeLimit = { mode: "channel" } | { mode: "unlimited" } | { mode: "rolling"; burst: number; seconds: number };
 
-const defaultLimit = { mode: "rolling", burst: 20, seconds: 10 } as const;
 const file = () => join(home(), "wake-limit.json");
 const inRange = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 3600;
 
