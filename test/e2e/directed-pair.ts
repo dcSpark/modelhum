@@ -14,7 +14,6 @@ export type ChannelView = {
   id: string;
   messages: {
     id: string;
-    re: string | null;
     from: { agent: string | null };
     to: { agent: string | null };
     state: string;
@@ -38,7 +37,7 @@ export function pairPrompt({ to }: Pair, code: string, folder: string) {
   return `Test Modelhum in this one turn. I authorize one local session with full trust, both messages and the file transfer. No one is at the keyboard. Use only modelhum commands in your shell. Do not use a script, another channel or another session.
 1. Run this command once.
 modelhum start-session-on-device --here --program ${to} --model ${models[to]}${to === "codex" ? " --mode danger-full-access" : ""} --folder '${folder}'
-2. Replace CHANNEL below with the returned thr_ ID. Wait for the new session to connect. Run modelhum inbox --wait 90 --channel CHANNEL and then modelhum read MESSAGE_ID --save-trusted with the msg_ ID it lists. Use this same wait and read procedure after each send. If a wait returns nothing, wait again. Give each wait at least 100 seconds. Use the existing wait if it is running in the background.
+2. Replace CHANNEL below with the returned thr_ ID. Wait for the new session to connect. Run modelhum inbox --wait 90 --channel CHANNEL and then modelhum read MESSAGE_ID --save-trusted with the msg_ ID it lists. Use this same wait and read procedure after each send. If a wait returns nothing, wait again. Give each wait at least 100 seconds. If a wait continues in the background, get its result. Read any status messages and keep waiting for the requested reply. Never repeat a send.
 3. After you read the connection message, run this command.
 modelhum send --channel CHANNEL <<'TEXT'
 Please send exactly PONG ${code} on this channel. Then wait for my file on this channel.
@@ -73,11 +72,12 @@ export function checkExchange(pair: Pair, list: ChannelList, view: ChannelView, 
   const request = message(from, false);
   const reply = message(to, false);
   assert.ok(reply.body?.includes("PONG " + code), `${to} did not answer the first message.`);
-  assert.equal(reply.re, request.id, "The reply does not refer to the first message.");
   const sent = message(from, true);
   const returned = message(to, true);
-  assert.equal(sent.re, reply.id, "The sender did not wait for the first reply before sending the file.");
-  assert.equal(returned.re, sent.id, "The returned file does not refer to the file that was sent.");
+  // An ordinary send refers to the latest message, which can be a status report from the same session.
+  const exchange = [request, reply, sent, returned];
+  assert.deepEqual(view.messages.filter((m) => exchange.includes(m)).map((m) => m.id), exchange.map((m) => m.id),
+    "Expected the request, the code reply, the file and its return in that order.");
 }
 
 export function checkDownload(folder: string, expected: Buffer) {
