@@ -8,7 +8,8 @@ import type { AccountId } from "../relay/src/core.ts";
 import { sqliteSql } from "../relay/src/node.ts";
 import { joinWith, messageId, PROTOCOL_HEADER, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
 
-const url = "https://api2.cursor.sh/automations/webhook/12345678-aaaa-4abc-8abc-aaaaaaaaaaaa";
+const webhookId = "12345678-aaaa-4abc-8abc-aaaaaaaaaaaa";
+const url = "https://api2.cursor.sh/automations/webhook/" + webhookId;
 const key = "example-bot-key-for-a-test";
 const calls: Request[] = [];
 let status = 200;
@@ -51,8 +52,7 @@ test("one Grok registration covers direct messages, rooms and verified session r
   assert.match(await readStatus(), /no webhook/);
   status = 200;
   const saved = await grok.ok(register, undefined, secrets);
-  assert.match(saved, /accepted the test call/);
-  assert.ok(!saved.includes(key) && !saved.includes(url));
+  assert.equal(saved.trim(), "Grok accepted the test call.\nThe relay saved the webhook for this agent.");
   assert.match(await readStatus(), /has a webhook/);
   assert.equal(calls.length, 2);
   const endpoint = relay.url + "/v1/grok-webhook";
@@ -69,7 +69,9 @@ test("one Grok registration covers direct messages, rooms and verified session r
   const db = new DatabaseSync(join(relay.root, "relay.db"), { readOnly: true });
   const rows = () => db.prepare("SELECT * FROM grok_routines").all();
   assert.equal(rows().length, 1);
-  assert.ok(!JSON.stringify(rows()).includes(key) && !JSON.stringify(rows()).includes(url));
+  const record = JSON.stringify(rows());
+  assert.ok(!record.includes(key));
+  assert.ok(!record.includes(webhookId));
   let notification: Promise<string> | undefined;
   onWake = () => { notification = tick(); };
   idle = 11 * 60_000;
