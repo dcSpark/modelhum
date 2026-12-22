@@ -7,13 +7,14 @@ import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { installClient, messageId, relayAndMachines, threadId, until } from "../harness.ts";
 import { codexServer } from "./codex.mjs";
+import { grokBot } from "./grok.mjs";
 import { models } from "./models.mjs";
 
 assert.match(process.env.HOME, /^\/tmp\/modelhum-local\.\w+$/, "Use sh test/local-sessions/run.sh");
 const { machine } = relayAndMachines();
 const native = process.env.MODELHUM_CLAUDE_INBOX === "1";
 
-test("existing sessions exchange a question and a reply via " + (native ? "Claude inbox" : "asyncRewake") + " and Codex queue", { timeout: 80000 }, async (t) => {
+test("existing sessions exchange a question and a reply via " + (native ? "Claude inbox" : "asyncRewake") + " and Codex queue", { timeout: 120000 }, async (t) => {
   const box = machine("sandbox");
   const env = box.env({
     PATH: installClient(box, "0.0.0"),
@@ -85,25 +86,35 @@ test("existing sessions exchange a question and a reply via " + (native ? "Claud
     const sent = yield { command: "echo " + exchange.response + " | modelhum reply " + exchange.question };
     exchange.answer = messageId(sent);
     assert.notEqual(exchange.answer, exchange.question);
-    yield { text: "Answer sent" };
+    return yield { text: "Answer sent" };
   }
 
   const first = { request: "ALPHA", response: "BETA" };
   const second = { request: "GAMMA", response: "DELTA" };
   const active = { request: "EPSILON", response: "ZETA" };
+  const forClaude = { request: "ETA", response: "THETA" };
+  const forCodex = { request: "IOTA", response: "KAPPA" };
   function* codexSteps() {
     yield { text: "Codex ready" };
+    const listed = yield { command: "modelhum sessions --json" };
+    for (const peer of [claude, otherClaude]) assert.ok(listed.includes(peer.CLAUDE_CODE_SESSION_ID));
+    const joined = yield { command: "modelhum connect-session " + claude.CLAUDE_CODE_SESSION_ID + " --full-trust" };
+    assert.ok(joined.includes("Trust is full."), joined);
+    channel = threadId(joined);
+    assert.notEqual(channel, otherChannel);
     const notice = yield* ask("codex", first);
     yield* reply("codex", notice, second);
     const duringTool = yield { command: "echo task-complete" };
     assert.ok(duringTool.includes('"role":"developer"') && duringTool.includes("task-complete"));
-    yield* reply("codex", duringTool, active);
+    const fromBot = yield* reply("codex", duringTool, active);
+    yield* reply("codex", fromBot, forCodex);
   }
   function* claudeSteps() {
     const notice = yield { text: "Claude ready" };
     yield* reply("claude", notice, first);
     yield* ask("claude", second);
-    yield* ask("claude", active);
+    const fromBot = yield* ask("claude", active);
+    yield* reply("claude", fromBot, forClaude);
   }
   const scripts = { claude: claudeSteps(), codex: codexSteps() };
   const base = await models(t, async (agent, message) => {
@@ -130,7 +141,8 @@ test("existing sessions exchange a question and a reply via " + (native ? "Claud
   function startClaude(peer) {
     const child = start("claude", [
       "-p", "--verbose", "--session-id", peer.CLAUDE_CODE_SESSION_ID, "--input-format", "stream-json",
-      "--output-format", "stream-json", "--strict-mcp-config", "--no-chrome", "--allowedTools", "Bash", "--model", "claude-sonnet-4-6",
+      "--output-format", "stream-json", "--strict-mcp-config",
+      "--mcp-config", JSON.stringify({ mcpServers: { modelhum: { command: join(box.home, "bin/modelhum"), args: ["mcp", "--harness", "claude"] } } }), "--no-chrome", "--allowedTools", "Bash", "--model", "claude-sonnet-4-6",
     ], { ...env, ANTHROPIC_BASE_URL: base, ANTHROPIC_API_KEY: "local-test" });
     createInterface({ input: child.stdout }).on("line", (line) => {
       const event = JSON.parse(line);
@@ -144,8 +156,7 @@ test("existing sessions exchange a question and a reply via " + (native ? "Claud
 
   const codex = await startThread();
   const otherCodex = await startThread();
-  channel = await connect(codex, claude);
-  assert.notEqual(await connect(otherCodex, otherClaude), channel);
+  const otherChannel = await connect(otherCodex, otherClaude);
   const promptClaude = startClaude(claude);
   promptClaude("Start Claude");
   await codex.prompt("Start Codex");
@@ -154,13 +165,26 @@ test("existing sessions exchange a question and a reply via " + (native ? "Claud
   await otherCodex.prompt("Start the other session");
   await waitFor(() => claudeTurns.length === 2 && codexTurns.length === 2, "two idle sessions on another channel");
 
+  await waitFor(async () => {
+    const sessions = JSON.parse(await box.ok(["sessions", "--json"]));
+    return sessions.length === 2 && sessions.every((s) => s.persistent && s.wake);
+  }, "two idle, registered Claude Code sessions");
   await codex.prompt("Send a question to Claude");
   await waitFor(() => codexTurns.length === 4 && claudeTurns.length === 3, "Claude's automatic reply");
   promptClaude("Send a question to Codex");
   await waitFor(() => codexTurns.length === 5 && claudeTurns.length === 5, "the automatic reply from Codex");
   await codex.prompt("Run a task");
   await waitFor(() => codexTurns.length === 6 && claudeTurns.length === 7, "a reply from an active turn");
-  const expected = (main, other) => [main, other, main, main, main, main];
+  const bot = await grokBot(machine, box, channel, codex.id);
+  for (const [agent, exchange, turns] of [["claude", forClaude, claudeTurns], ["codex", forCodex, codexTurns]]) {
+    const count = turns.length;
+    exchange.question = await bot.ask(agent, exchange.request);
+    await waitFor(() => turns.length === count + 1, agent + " to reply to Grok Bot");
+    const answer = await bot.check(agent, exchange.question, exchange.response);
+    assert.equal(answer, exchange.answer);
+    t.diagnostic("Grok Bot asked " + exchange.question + " and read " + answer + " from " + agent);
+  }
+  const expected = (main, other) => [main, other, main, main, main, main, main];
   assert.deepEqual(codexTurns, expected(codex.id, otherCodex.id));
   assert.deepEqual(claudeTurns, [...expected(claude.CLAUDE_CODE_SESSION_ID, otherClaude.CLAUDE_CODE_SESSION_ID), claude.CLAUDE_CODE_SESSION_ID]);
   assert.ok(scripts.codex.next().done && scripts.claude.next().done);

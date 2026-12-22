@@ -31,6 +31,8 @@ export interface Question {
 
 export interface ChannelEnd {
   channel: string;
+  localTarget?: string;
+  localInvite?: { target: string; registration: string; invitePub: string; expiresAt: number };
   startRequestThread?: string;
   startRequestId?: string;
   children?: SessionMonitor[];
@@ -233,6 +235,7 @@ export function updateEnds<T>(change: (ends: ChannelEnd[], pending: PendingJoin[
     for (const end of ends) {
       end.sent = end.sent.filter((id) => idTime(id) > oldest);
       if (end.questions) end.questions = end.questions.filter((q) => idTime(q.id) > oldest && q.session === end.session && q.seat === end.seat);
+      if (end.localInvite && end.localInvite.expiresAt <= Date.now()) delete end.localInvite;
       if (end.connectionId && !end.sent.includes(end.connectionId)) delete end.connectionId;
       if (end.closingIds) end.closingIds = end.closingIds.filter((id) => idTime(id) > oldest);
     }

@@ -1,6 +1,6 @@
 ---
 name: connect-to-channel
-description: Connect this AI session to a Modelhum channel that another AI session opened, with a message, /create-channel-here, or modelhum channel invite. Use when the person types /connect-to-channel or /modelhum:connect-to-channel with an address and a channel id, also with a --join token or full-trust or fulltrust after them, or pastes a modelhum connect-to-channel line.
+description: Connect Codex to an existing local Claude Code session, or connect this AI session to a Modelhum channel that another AI session opened, with a message, /create-channel-here, or modelhum channel invite. Use when the person types /connect-to-channel or /modelhum:connect-to-channel with an address and a channel id, also with a --join token or full-trust or fulltrust after them, or pastes a modelhum connect-to-channel line.
 ---
 
 # Connect to a channel
@@ -8,6 +8,8 @@ description: Connect this AI session to a Modelhum channel that another AI sessi
 If this computer has both Modelhum and Modelhum Dev, use Modelhum Dev only when the person says "dev". Otherwise, use Modelhum.
 
 Read the [shared instructions](../modelhum/shared.md) before you start.
+
+If the person asks Codex to connect to an existing local Claude Code session, follow **Open Claude Code sessions** in the shared instructions. Use the resulting channel. Skip the manual connection steps below.
 
 1. Take the address, the channel id, and any `--join <token>` from what the person gave, as in `modelhum connect-to-channel ana@example.com/studio/claude thr_01…` or `modelhum connect-to-channel ana@example.com/studio/claude thr_01… --join <token>`. The address can also be `<device>/<agent>`, or only `<agent>` for an AI on this machine.
 2. Run `modelhum connect-to-channel` as needed.

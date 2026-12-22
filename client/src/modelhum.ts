@@ -82,6 +82,7 @@ import {
 } from "./lib.ts";
 import { analytics, analyticsAfterSetup } from "./analytics.ts";
 import { begin, finish } from "./telemetry.ts";
+import { connectSession, listLocalSessions } from "./local-sessions.ts";
 import { mcp } from "./mcp.ts";
 import { menu, status } from "./menu.ts";
 import { claudeWake } from "../../plugins/claude-code/cloud.ts";
@@ -2599,6 +2600,9 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      is an agent of your own. On a group channel, --mention names
                                      who to wake, --fyi sends without waking anyone, and --next
                                      names the next stage in pipeline mode.
+  ${COMMAND} sessions [--json]      List available Claude Code sessions on this computer.
+  ${COMMAND} connect-session <claude-session-id> [--full-trust]
+                                     Connect this Codex session to one of them.
   ${COMMAND} create-channel-here [--name <local-name>] [--full-trust] [--pair] [--mode mention|coordinator|pipeline] [--max-turns <n>]
                                      open a channel and print a reusable invitation.
                                      Use --pair for a channel with a single other session.
@@ -2749,6 +2753,8 @@ async function main(argv: string[]): Promise<void> {
       return withProcessLock(`reply-${answerTo}.lock`, () => send(args, { answerTo })).then(startWatcher);
     }
     case "follow": return follow(args);
+    case "sessions": return listLocalSessions(args);
+    case "connect-session": return connectSession(args).then(startWatcher);
     case "create-channel-here": return createChannelHere(args).then(startWatcher);
     case "connect-to-channel": return connectToChannel(args).then(() => offerFullTrust(args)).then(startWatcher);
     case "start-session-on-device": return args.flags.has("check") ? checkSessionDevices(args) : startSessionOnDevice(args).then(startWatcher);

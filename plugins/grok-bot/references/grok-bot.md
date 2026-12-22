@@ -92,6 +92,15 @@ Use the same installation method as before. For a marketplace installation, chec
 For a website installation, run the website installer again. Follow its instructions to update the existing private skills in place.
 Keep the device, rooms and personal routine. Never save private copies of marketplace skills.
 
+## Ask a session on a connected channel
+
+In a private chat, use the message-an-agent skill and get approval under the sending rules.
+For a group, run `sh scripts/modelhum.sh channel members <channel-id>` first.
+Send one question per recipient on standard input to `sh scripts/modelhum.sh ask --channel <channel-id> --mention <member>`.
+Use the exact member or seat. All members can read the question and reply.
+Keep each question ID. After a reply notice, run `sh scripts/modelhum.sh follow <question-id>` in the chat.
+Use the check-messages skill to read the matching reply. Keep the routine for notices only unless the person approved automatic reading.
+
 ## Check messages
 
 Use the check-messages skill for an inbox check. Checking the inbox gives no approval to connect or send.
