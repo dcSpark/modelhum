@@ -1,9 +1,9 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { callbackKey, callbackUrl } from "../../relay/src/callback.ts";
+import { callbackKey, callbackUrl, grokKey, grokUrl } from "../../relay/src/callback.ts";
 import { api, Exit, EXIT, harness, home, identities, settle, RelayError, withLock, writeAtomic, type Config } from "./lib.ts";
-import { admitBatch, type WakeBucket } from "./wake-bucket.ts";
+import { admitBatch, type WakeBucket } from "../../relay/src/wake-bucket.ts";
 import { wakeLimit, type WakeLimit } from "./wake-limit.ts";
 import { postPublic, type Post } from "./public-post.ts";
 import { keyHash, openWake, type KeyHash, type RoomEnvelope, type RoomPayload, type Wake } from "./seal.ts";
@@ -73,16 +73,9 @@ const peerIn = (stored: Stored, channel: string, sign: KeyHash) => stored.peers.
 const grokIn = (stored: Stored, owner: KeyHash, channel: string, sign: KeyHash) =>
   stored.grok?.find((g) => g.owner === owner && g.channel === channel && g.sign === sign);
 
-function grokUrl(raw: string): URL | null {
-  const url = callbackUrl(raw);
-  // The Webhook POST URL in Grok Bot's personal routine. https://docs.grok.com/grok-bot/routine-triggers
-  if (!url || url.origin !== "https://api2.cursor.sh" || url.href !== url.origin + url.pathname || raw !== url.href) return null;
-  return /^\/automations\/webhook\/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(url.pathname) ? url : null;
-}
-
 export async function setGrokRoutine(config: Config, channel: string, address: string, input: { sign: string; url: string; key: string } | null): Promise<void> {
   const owner = ownerOf(config);
-  if (input && (!grokUrl(input.url) || !/^[A-Za-z0-9._~+\/-]{16,512}={0,2}$/.test(input.key))) {
+  if (input && (!grokUrl(input.url) || !grokKey(input.key))) {
     throw new Exit(EXIT.usage, "The Grok Bot webhook URL or key is invalid.\n\nCopy the POST URL and key from the routine in Grok Bot.");
   }
   await change((stored) => {

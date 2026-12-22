@@ -21,6 +21,8 @@ export interface RelayOptions {
   openaiAppsChallenge?: string;
   /** The signing secret of the Clerk webhook that tells the relay of a deleted sign-in. When set, the relay takes Clerk's calls at /clerk/webhook. */
   clerkWebhookSecret?: string;
+  grokStorageKey?: string;
+  grokFetch?: typeof fetch;
   publicUrl?: string;
   /**
    * The address of the relay's web site, which serves the installers and the downloads too, as a
@@ -449,6 +451,7 @@ export interface RoomRef {
 }
 
 export interface RoomWake {
+  notifySigns?: string[];
   thread: string;
   seq: number;
   closesAt: number | null;
@@ -1176,9 +1179,10 @@ export const contactsView = (copy: Copy) => ({
   outgoing: copy.outgoing,
 });
 
-export function meView(copy: Copy, agent: OwnAgent) {
+export function meView(copy: Copy, agent: OwnAgent, bots?: Set<string>) {
   const { id, email, name, verified_at } = copy.account;
-  return { id, email, name, verified_at, ...agentView(email, agent), keys: keysOf(agent), statement: agent.statement, machine: agent.machine, agents: agentViews(copy) };
+  const agents = copy.agents.map((a) => bots?.has(a.id) ? { ...agentView(email, a), program: "grok-bot" } : agentView(email, a));
+  return { id, email, name, verified_at, ...agentView(email, agent), keys: keysOf(agent), statement: agent.statement, machine: agent.machine, agents };
 }
 
 export const noToken = () => new HttpError(401, "unauthorized", "run modelhum setup first");

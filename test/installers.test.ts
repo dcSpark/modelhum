@@ -108,6 +108,9 @@ test("the website installer selects Grok Bot only in its workspace and verifies 
     assert.equal(done.code, 0, done.err);
     assert.ok(done.out.includes(`sh ${dir}/bin/grok-bot.sh setup --agent grok --wait 0 --no-browser`));
     assert.match(done.out, /personal webhook routine/);
+    assert.ok(done.out.includes(`sh ${dir}/bin/grok-bot.sh wake grok status`));
+    assert.ok(done.out.includes(`sh ${dir}/bin/grok-bot.sh wake grok register`));
+    assert.doesNotMatch(done.out, /each approved sender|--as .* wake grok/);
     assert.match(done.out, /Ask before you create, change or resume/);
     assert.doesNotMatch(done.out, /private-marker|notices on\b|watch install|opens the relay|no skill was installed/);
     assert.deepEqual(readdirSync(home), []);

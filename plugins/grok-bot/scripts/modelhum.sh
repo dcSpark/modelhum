@@ -13,8 +13,14 @@ export MODELHUM_NO_APP=1 MODELHUM_PLUGIN_LATER=1
 unset MODELHUM_AGENT XDG_CONFIG_HOME
 client="$MODELHUM_HOME/bin/modelhum"
 
+if [ "${1:-} ${2:-} ${3:-}" != "wake grok register" ]; then
+  unset MODELHUM_GROK_WEBHOOK_URL MODELHUM_GROK_WEBHOOK_KEY
+fi
+
 case "${1:-}" in
-  app|notices|watch|wake)
+  wake)
+    if [ "${2:-}" != grok ]; then exit 1; fi ;;
+  app|notices|watch)
     printf '%s\n' "Grok Bot uses a personal routine for notices." "" "Follow the skill to set up a personal webhook for idle notices." >&2
     exit 1 ;;
 esac

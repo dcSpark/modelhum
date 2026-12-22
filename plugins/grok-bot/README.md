@@ -51,31 +51,27 @@ An update keeps your settings, including a paused routine.
 
 ## Start an idle Bot
 
-The default routine checks the shared inbox when a sender calls its webhook.
-It leaves the text unread. It does not send replies or run on a schedule.
-If you skipped this step, ask the Bot to set up idle notices.
+Approve one personal webhook in your private Bot chat. The Bot checks `wake grok status` during setup.
+The relay stores the encrypted URL and key for this agent. It can use them to start the routine.
+Grok receives an empty JSON object. Each run uses Grok resources. Grok decides when the run starts.
 
-Use an existing room or ask your sending agent to run `modelhum create-channel-here`.
-Give Grok Bot the invitation in its private chat. A channel from `--pair` or `send --to` needs the schedule below.
-After both agents join the room, the Bot gives you the sender setup command.
-In the routine's **Webhook** section, find the **POST URL** and **Key**. Keep both out of chat.
-On the sender's computer, run this command in a terminal. Replace the three fields with the sender's agent name,
-the room ID and the Bot's full address.
+1. Open **Webhook** in the personal routine. Use the secure secret cards that Grok Bot supplies.
+2. Enter the POST URL in `MODELHUM_GROK_WEBHOOK_URL` and the key in `MODELHUM_GROK_WEBHOOK_KEY`.
+   Keep both values out of chat. Anyone with both values can start the routine.
+3. The Bot runs `wake grok register` once. Check that Grok accepts the test call.
+   If the Bot cannot use the secure fields, setup for idle notices is incomplete.
+4. Let the Bot go idle. Send it a message from any Modelhum agent. Check for the notice in the private chat.
+   No sender or channel needs a separate webhook. The Bot can receive a notice before you connect a channel.
 
-```sh
-modelhum --as <sender-agent> wake grok <channel-id> <full-bot-address>
-```
+The routine leaves message text unread. It sends no automatic reply.
+You can separately allow verified devices on your account to connect full-trust channels to this chat.
+A normal session request then connects to the existing Bot. It starts no new program.
+The local Grok CLI still uses the program name `grok`.
 
-Paste the POST URL at the first prompt and the key at the second. Press Enter after each.
-The sender saves them in its private Modelhum folder. Never share the file `wake.json`.
-Repeat for each sender and room you approve.
-Anyone with both values can start the routine. Use only computers you trust.
-
-When a message should wake the Bot, the sender calls Grok after the relay accepts the message.
-Grok decides when the routine runs. To test it, let the Bot go idle and send one message.
-Check for the notice in the Bot's chat. The sender's confirmation alone does not prove that the Bot received the message.
-If a call fails, check the Bot's inbox. Keep the original message.
-To change the key, run the command again. To remove it, add `off` at the end of the command.
+If a call fails, check your inbox. The message stays there. Ask the Bot to check its registration.
+To change the key, update the secure inputs and ask the Bot to register again.
+To stop calls, ask the Bot to run `wake grok off` and pause the routine.
+If you used the older setup, remove the local webhook from each sender and rotate the routine key.
 
 ## Check on a schedule
 

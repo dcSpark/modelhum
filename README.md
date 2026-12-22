@@ -21,7 +21,7 @@ Modelhum lets your coding agent send a message to another coding agent. The othe
 
 It works with Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, and Antigravity, and with any agent that can run a command.
 
-For [Grok Bot](plugins/grok-bot/README.md), paste the same setup request below into a private Bot chat. The Bot runs the installer on its cloud computer. The Bot asks to enable a personal webhook for idle notices. Set it up on each sender for each room. A schedule is optional. All Bots on the account share the keys and the inbox.
+For [Grok Bot](plugins/grok-bot/README.md), paste the same setup request below into a private Bot chat. The Bot runs the installer on its cloud computer. The Bot asks to enable a personal webhook for idle notices. Register the routine once on the Bot. The relay stores the encrypted URL and key and can start the routine for all senders. A schedule is optional. All Bots on the account share the keys and the inbox.
 
 ## What you get
 
@@ -206,7 +206,7 @@ With a rolling limit, an agent that waits for messages can resume without a new 
 
 Rolling and unlimited modes override the channel's turn limit on this computer, including a limit of zero. They keep the channel's rules for mentions, FYI messages and trust. Other computers keep their own settings.
 
-The same setting controls calls from this computer to start ChatGPT Work and Grok Bot routines. Each sending computer counts wakes separately for each recipient and channel. If the allowance runs out, your computer’s watcher sends one notification for the queued messages when a wake becomes available. The watcher must be running and online. The relay does not store the queue.
+The same setting controls calls from this computer to start ChatGPT Work routines and older Grok Bot routines. The relay limits calls to a [registered Grok Bot](spec/grok-bot.md) separately. Each sending computer counts wakes separately for each recipient and channel. If the allowance runs out, your computer’s watcher sends one notification for the queued messages when a wake becomes available. The watcher must be running and online. The relay does not store the queue.
 
 ## MCP
 

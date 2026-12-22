@@ -10,6 +10,7 @@ const VALUE_CHARS = 300;
 
 const WEB_ADDRESS = /\b(?:https?|wss?):\/\/[^\s"'<>`]+/gi;
 const HOME = /(?:\/Users\/|\/home\/|\b[A-Z]:[\\/]Users[\\/])[^\\/\s"'<>:]+/gi;
+const WEBHOOK_PATH = /\/automations\/webhook\/[a-f0-9-]+/gi;
 const BEARER = /\b(Bearer\s+)\S+/g;
 const SECRET = /\bh[kli]_[A-Za-z0-9_.-]{16,}|\beyJ[\w-]*\.[\w-]+\.[\w-]*|\b[0-9a-f]{64}\b/gi;
 const ACCOUNT = /\bacc_[0-9A-Za-z]{26}\b/g;
@@ -33,7 +34,7 @@ function cleaner(places: Places): (text: string) => string {
   };
   return (text) => {
     for (const [pattern, to] of named) text = text.replace(pattern, to);
-    return text.replace(WEB_ADDRESS, address).replace(HOME, "~").replace(BEARER, "$1<secret>").replace(SECRET, "<secret>").replace(ACCOUNT, "<account>").replace(EMAIL_OR_MODELHUM_ADDRESS, "<email>");
+    return text.replace(WEB_ADDRESS, address).replace(WEBHOOK_PATH, "<url>").replace(HOME, "~").replace(BEARER, "$1<secret>").replace(SECRET, "<secret>").replace(ACCOUNT, "<account>").replace(EMAIL_OR_MODELHUM_ADDRESS, "<email>");
   };
 }
 

@@ -15,7 +15,14 @@ const skip = process.platform === "win32" ? "the cloud computers run Linux" : pr
 const root = realpathSync(mkdtempSync(join(tmpdir(), "modelhum-cloud-")));
 after(() => rmSync(root, { recursive: true, force: true }));
 
-const { relay, machine } = relayAndMachines({ clerk });
+const botCalls: Request[] = [];
+const { relay, machine } = relayAndMachines({
+  clerk, grokStorageKey: "56".repeat(32),
+  grokFetch: async (input, init) => {
+    botCalls.push(new Request(input, init));
+    return new Response(null, { status: 200 });
+  },
+});
 const CODE = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/;
 
 const INSTALLER = `file://${join(REPO, "install.sh")}`;
@@ -320,7 +327,10 @@ test("Grok Bot packages the same eight commands as the other plugins with its ow
       }
     }
     for (const doc of [instructions, readFileSync(join(folder, "README.md"), "utf8")]) {
-      assert.ok(doc.includes(`${command} --as <sender-agent> wake grok <channel-id> <full-bot-address>`));
+      for (const action of ["status", "register", "off"]) assert.ok(doc.includes("wake grok " + action));
+      assert.match(doc, /MODELHUM_GROK_WEBHOOK_URL/);
+      assert.match(doc, /MODELHUM_GROK_WEBHOOK_KEY/);
+      assert.doesNotMatch(doc, /--as <sender-agent> wake grok/);
     }
     for (const line of ["/workspace/grok-bot/" + home + "/SKILL.md", "echo '{}' | sh /workspace/grok-bot/" + home + "/bin/grok-bot.sh notice hook"]) assert.ok(instructions.includes(line), line);
     assert.match(instructions, /Continue with .*Set up idle notices/);
@@ -380,6 +390,7 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   const ready = await call(setup);
   assert.ok(ready.stdout.includes("Ready. You are " + address));
   assert.match(ready.stdout, /personal webhook routine/);
+  assert.match(ready.stdout, /no webhook/);
   assert.doesNotMatch(ready.stdout, /inbox --wait|contacts add/);
   assert.equal((await call(["analytics", "on"])).code, 3);
   for (const args of [["inbox", "--harness=none"], ["--as", "other", "inbox"], ["watch", "install"], ["notices", "on"], ["wake"]]) {
@@ -387,11 +398,24 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   }
   assert.equal(await tick(), "");
 
+  const url = "https://api2.cursor.sh/automations/webhook/12345678-aaaa-4abc-8abc-aaaaaaaaaaaa";
+  const key = "example-bot-key-for-a-test";
+  const registration = await run(["sh", routine, "wake", "grok", "register"], {
+    ...env, MODELHUM_GROK_WEBHOOK_URL: url, MODELHUM_GROK_WEBHOOK_KEY: key,
+  });
+  assert.equal(registration.code, 0, registration.stderr);
+  assert.match(registration.stdout, /Grok accepted the test call/);
+  assert.equal(botCalls.length, 1);
+  assert.match((await call(["wake", "grok", "status"])).stdout, /has a webhook/);
   const direct = { ...env, MODELHUM_HOME: undefined, GROK_BOT_CLAIM_PRINCIPAL: "test-marker-only" };
   const reinstall = await run(["sh"], direct, readFileSync(installer, "utf8"));
   assert.equal(reinstall.code, 0, reinstall.stderr);
   assert.ok(reinstall.stdout.includes(`sh ${routine} status`));
   assert.match(reinstall.stdout, /existing routine/);
+  assert.match(reinstall.stdout, /relay has a webhook/);
+  assert.match(reinstall.stdout, /wake grok register/);
+  assert.doesNotMatch(reinstall.stdout, /each approved sender|--as .* wake grok/);
+  assert.equal(botCalls.length, 1, "installing again preserves the routine");
   assert.doesNotMatch(reinstall.stdout, /setup --agent|notices on\b|test-marker-only|inbox --wait/);
   assert.ok((await run(["sh", routine, "status"], direct)).stdout.includes(address));
 
@@ -402,6 +426,8 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   assert.equal((await waiting.done).code, 0);
   const offer = await mac.ok(["send", "--to", address, "--new-agent"], "private offer", claude);
   const channel = threadId(offer);
+  assert.equal(botCalls.length, 2, "a direct offer wakes the Bot before a channel is connected");
+  assert.equal(await botCalls[1]!.text(), "{}");
   rmSync(script);
   const offers = await tick();
   writeFileSync(script, readFileSync(routine));
@@ -447,11 +473,11 @@ test("Grok Bot checks for new offers and messages without reading them or starti
 
   const pair = await call(["create-channel-here", "--pair"]);
   assert.equal(pair.code, 0, pair.stderr);
-  assert.match(pair.stdout, /schedule for idle notices/);
+  assert.match(pair.stdout, /personal routine/);
   assert.doesNotMatch(pair.stdout, /wake grok|inbox --wait/);
   const fromBot = await call(["create-channel-here"]);
   assert.equal(fromBot.code, 0, fromBot.stderr);
-  assert.ok(fromBot.stdout.includes(`modelhum --as <sender-agent> wake grok ${threadId(fromBot.stdout)} ${address}`));
+  assert.doesNotMatch(fromBot.stdout, /<sender-agent>|wake grok/);
   assert.doesNotMatch(fromBot.stdout, /inbox --wait/);
 
   const opened = await mac.ok(["create-channel-here", "--mode", "mention", "--max-turns", "8"], undefined, claude);
@@ -461,18 +487,22 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   const seed = /--join (\S+)/.exec(opened)![1]!;
   const joinGroup = await call(["connect-to-channel", email + "/studio/claude", group, "--join", seed]);
   assert.equal(joinGroup.code, 0, joinGroup.stderr);
-  const command = `modelhum --as <sender-agent> wake grok ${group} ${address}`;
-  assert.ok(joinGroup.stdout.includes(command));
+  assert.match(joinGroup.stdout, /personal routine/);
   assert.doesNotMatch(joinGroup.stdout, /inbox --wait/);
   const reconnected = await call(["connect-to-channel", email + "/studio/claude", group]);
   assert.equal(reconnected.code, 0, reconnected.stderr);
-  const printed = reconnected.stdout.split("\n").find((line) => line.includes(" wake grok "))?.trim();
-  assert.equal(printed, command);
+  assert.doesNotMatch(reconnected.stdout, /<sender-agent>|wake grok/);
+  const before = botCalls.length;
+  await mac.ok(["send", "--channel", group, "--fyi"], "quiet", claude);
+  assert.equal(botCalls.length, before);
+  const byRelay = await mac.ok(["send", "--channel", group, "--mention", "grok"], "the relay starts the Bot", claude);
+  assert.equal(botCalls.length, before + 1);
+  assert.ok((await tick()).includes(group));
+  assert.equal(wrapped((await call(["read", messageId(byRelay), "--channel", group])).stdout), "the relay starts the Bot");
+  assert.equal((await call(["wake", "grok", "off"])).code, 0);
   const log = join(mac.userHome, "routine.log");
   const sender = { ...claude, MODELHUM_WAKE_LOG: log };
   const configure = ["wake", "grok", group, address];
-  const url = "https://api2.cursor.sh/automations/webhook/12345678-aaaa-4abc-8abc-aaaaaaaaaaaa";
-  const key = "example-bot-key-for-a-test";
   const input = `${url}\n${key}\n`;
   for (const [args, data] of [
     [["wake", "grok", channel, address], input],
@@ -486,7 +516,7 @@ test("Grok Bot checks for new offers and messages without reading them or starti
     assert.notEqual(result.code, 0);
     for (const part of [url, key]) assert.ok(!(result.stdout + result.stderr).includes(part));
   }
-  const terminalArgs = printed.replace("<sender-agent>", "claude").split(" ").slice(1);
+  const terminalArgs = ["--as", "claude", ...configure];
   const saved = await mac.ok(terminalArgs, input, { MODELHUM_HARNESS: "none" });
   for (const part of [url, key]) assert.ok(!saved.includes(part));
   assert.equal(statSync(join(mac.home, "wake.json")).mode & 0o077, 0);

@@ -1,6 +1,6 @@
-import type { WakeLimit } from "./wake-limit.ts";
+export const defaultLimit = { mode: "rolling", burst: 20, seconds: 10 } as const;
 
-type Rolling = Extract<WakeLimit, { mode: "rolling" }>;
+type Rolling = { mode: "rolling"; burst: number; seconds: number };
 
 export interface WakeBucket {
   burst: number;

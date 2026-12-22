@@ -8,7 +8,7 @@
 set -eu
 : "${RUNNER_TEMP:?set RUNNER_TEMP}" "${WRANGLER_VERSION:?set WRANGLER_VERSION}"
 
-node --test --test-reporter=spec test/relay.test.ts test/mcp-web.test.ts test/site.test.ts test/downloads.test.ts test/relay-imports.test.ts test/relay-internal-errors.test.ts
+node --test --test-reporter=spec test/relay.test.ts test/grok-relay.test.ts test/mcp-web.test.ts test/site.test.ts test/downloads.test.ts test/relay-imports.test.ts test/relay-internal-errors.test.ts
 
 MODELHUM_TEST_WRANGLER=1 node --test --test-reporter=spec test/sentry-worker.test.ts
 

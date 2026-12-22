@@ -1,8 +1,9 @@
+import { grokRoutines } from "./grok.ts";
 import {
   agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, fullAddress, fullAddressIn, HOW_TO_UPDATE, HttpError, internalError, json, keyHash, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
   reached, readJson, replyOf, olderRelayLeft, sendIn, SOCKET_PATH, SOCKET_REFUSED, unknownToken, type AccountFacts, type AccountId, type Address, type ChannelPeerInfo, type ChannelPeersResult, type Contact, type Delivery,
   type Envelope, type FormerAgent, type Copy, type Mailbox, type Mailboxes, type OutboxEntry, type Outgoing, type OwnAgent, type PublicAgent, type PublicKeys,
-  type Receipt, type Refusal, type Reply, type RoomRef, type Sealed, type Sql, type WakeNoLaterThan, type Watcher, type Watchers,
+  type Receipt, type Refusal, type Reply, type RelayOptions, type RoomRef, type Sealed, type Sql, type WakeNoLaterThan, type Watcher, type Watchers,
 } from "./core.ts";
 
 const MESSAGES_TABLE = `CREATE TABLE IF NOT EXISTS messages (
@@ -149,7 +150,7 @@ interface Self {
   agent: OwnAgent;
 }
 
-interface MailboxOptions {
+interface MailboxOptions extends Pick<RelayOptions, "grokStorageKey" | "grokFetch" | "waitUntil"> {
   sql: Sql;
   now: () => number;
   maxWaitMs: number;
@@ -273,7 +274,8 @@ export function giveSendersRecords(sql: Sql): void {
   }
 }
 
-export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLaterThan = () => {} }: MailboxOptions): MailboxStore {
+export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLaterThan = () => {}, ...options }: MailboxOptions): MailboxStore {
+  const grok = grokRoutines(sql, options);
   for (const statement of [MESSAGES_TABLE, ROUTES_TABLE, ...MAILBOX_SCHEMA]) sql.run(statement);
   if (!olderRelayLeft(sql, "SELECT by_join FROM channel_routes LIMIT 1")) sql.run("ALTER TABLE channel_routes ADD COLUMN by_join INTEGER NOT NULL DEFAULT 1");
 
@@ -517,6 +519,14 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
       owner, envelope.id, envelope.thread, d.from.account, d.to.account, envelope.re, d.bytes, d.at, d.from.agent, d.to.agent, JSON.stringify(d.sealed), JSON.stringify(envelope),
     );
     wakeNoLaterThan(owner, d.at + LIMITS.keepDays * DAY);
+    if (options.grokStorageKey && d.to.account === owner && d.from.agent !== d.to.agent) {
+      afterTransaction(() => {
+        const recipient = knownOf(owner)?.copy.agents.find((a) => a.id === d.to.agent);
+        if (recipient && sql.all("SELECT 1 FROM messages WHERE owner = ? AND id = ?", owner, envelope.id).length) {
+          grok.wake(owner, [recipient]);
+        }
+      });
+    }
   }
 
   function withdraw(owner: AccountId, d: Delivery): void {
@@ -857,8 +867,11 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     if (method === "GET" && path === "/v1/inbox") return inbox(owner, tokenHash, url, request.signal);
     const me = authenticate(owner, tokenHash);
     const { copy } = me.known;
+    if (path === "/v1/grok-webhook" && (method === "GET" || method === "POST")) {
+      return grok.configure(owner, request, () => authenticate(owner, tokenHash).agent);
+    }
     if (method === "POST" && path === "/v1/inbox/signal") return signal(owner, tokenHash, request);
-    if (method === "GET" && path === "/v1/me") return json(200, meView(copy, me.agent));
+    if (method === "GET" && path === "/v1/me") return json(200, meView(copy, me.agent, grok.registered(owner)));
     if (method === "GET" && path === "/v1/agents") return json(200, agentsView(copy, me.agent));
     if (method === "GET" && path === "/v1/contacts") return json(200, contactsView(copy));
     if (method === "GET" && path === "/v1/keys") return keysFor(me, url);
@@ -887,6 +900,12 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
         const removed = new Set(before?.former.map((agent) => agent.id));
         const told = sql.tx(() => {
           sql.run("INSERT INTO copies (owner, version, copy) VALUES (?, ?, ?) ON CONFLICT (owner) DO UPDATE SET version = excluded.version, copy = excluded.copy", owner, copy.version, JSON.stringify(copy));
+          for (const old of before?.agents ?? []) {
+            const current = copy.agents.find((agent) => agent.id === old.id);
+            if (!current || current.old || old.sign_key !== current.sign_key || old.box_key !== current.box_key || old.token_hash !== current.token_hash) {
+              grok.remove(owner, old.id);
+            }
+          }
           const routes = copy.former.flatMap((agent) => dropRoutesOf(owner, agent.id));
           return [...routes, ...copy.former.filter((agent) => !removed.has(agent.id)).flatMap((agent) => reachesNobody(owner, agent.id))];
         });
@@ -1060,6 +1079,14 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
           );
         });
         notify(owner);
+        if (options.grokStorageKey && wake.notifySigns?.length) {
+          const signs = new Set(wake.notifySigns);
+          afterTransaction(() => {
+            const copy = knownOf(owner)?.copy;
+            if (copy) grok.wake(owner, copy.agents.filter((agent) =>
+              agent.sign_key && signs.has(keyHash(agent.sign_key)) && lowerAgents.includes(fullAddress(copy.account.email, agent).toLowerCase())));
+          });
+        }
       },
       async roomRead(thread, agent, readSeq) {
         const changed = sql.tx(() => {
@@ -1114,6 +1141,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
    * that it reaches nobody. Only those calls stay in the outbox, until they are carried.
    */
   function forgetSome(owner: AccountId): { told: OutboxEntry[]; done: boolean } {
+    sql.run("DELETE FROM grok_routines WHERE owner = ?", owner);
     sql.run("DELETE FROM copies WHERE owner = ?", owner);
     parsed.delete(owner);
     const routes = sql.all<{ rowid: number; thread: string; peer: AccountId | null }>(`SELECT rowid AS rowid, thread, peer FROM channel_routes WHERE owner = ? LIMIT ${FORGET_ROWS}`, owner);
