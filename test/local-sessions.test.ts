@@ -4,10 +4,52 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { BIN, BIN_ARGS, messageId, relayAndMachines, threadId, until } from "./harness.ts";
 
 const { machine } = relayAndMachines();
+
+for (const setup of ["agents_add", "CLI setup"]) {
+  test("a running Claude plugin becomes available after " + setup, { skip: process.platform === "win32", timeout: 30_000 }, async (t) => {
+    const box = machine(setup === "agents_add" ? "late" : "external");
+    const id = randomUUID();
+    const codex = { CODEX_THREAD_ID: randomUUID() };
+    const claude = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: id, CLAUDE_PID: String(process.pid) };
+    if (setup === "CLI setup") await box.ok(["setup", "--email", "external@example.test", "--name", "External"], undefined, claude);
+    const dir = join(box.userHome, ".claude", "sessions");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, process.pid + ".json"), JSON.stringify({ pid: process.pid, sessionId: id }), { mode: 0o600 });
+    const plugin = spawn(BIN, [...BIN_ARGS, "mcp", "--harness", "claude"], { env: box.env(claude) });
+    t.after(() => { plugin.kill(); });
+    const replies = createInterface({ input: plugin.stdout })[Symbol.asyncIterator]();
+    const call = async (id: number, method: string, params?: object) => {
+      plugin.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+      const line = await replies.next();
+      assert.ok(!line.done);
+      const reply = JSON.parse(line.value);
+      assert.equal(reply.id, id);
+      assert.ok(reply.result && !reply.result.isError, line.value);
+    };
+    await call(1, "ping");
+    const list = async () => JSON.parse(await box.ok(["sessions", "--json"], undefined, codex));
+    if (setup === "agents_add") {
+      await box.ok(["setup", "--email", "late@example.test", "--name", "Late"], undefined, codex);
+      assert.deepEqual(await list(), []);
+      await call(2, "tools/call", { name: "agents_add", arguments: {} });
+    } else {
+      await box.ok(["agents", "add"], undefined, codex);
+      const config = join(box.home, "config.json");
+      const original = readFileSync(config, "utf8");
+      writeFileSync(config, JSON.stringify({ ...JSON.parse(original), accountId: "acc_other" }));
+      assert.deepEqual(await list(), []);
+      writeFileSync(config, original);
+    }
+    assert.deepEqual(await list(), [{ id, harness: "claude", program: "Claude Code", persistent: true, wake: false }]);
+    const connected = await box.ok(["connect-session", id], undefined, codex);
+    assert.ok(connected.includes(id) && connected.includes("Trust is normal."), connected);
+  });
+}
 
 test("an existing Claude plugin accepts only a live local session and keeps trust scoped to the pair", { skip: process.platform === "win32" }, async (t) => {
   const box = machine("local");

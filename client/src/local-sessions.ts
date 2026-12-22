@@ -17,6 +17,7 @@ const JOIN_MS = 30_000;
 function directory() {
   const uid = process.getuid?.();
   if (uid === undefined) return;
+  mkdirSync(home(), { recursive: true, mode: 0o700 });
   const root = realpathSync(home());
   const local = join(root, "local-sessions");
   // macOS limits the whole Unix socket path to 104 bytes.
@@ -27,8 +28,7 @@ function directory() {
   if (stat.isDirectory() && stat.uid === uid && !(stat.mode & 0o077)) return path;
 }
 
-function identities() {
-  const stored = loadStored();
+function identities(stored = loadStored()) {
   if (!stored || !isSettled(stored)) return;
   const from = agentForProgram(stored, "codex");
   const to = agentForProgram(stored, "claude");
@@ -100,12 +100,17 @@ export function registerClaude(id: string, waiter?: () => boolean) {
   if (harness() !== "claude" || launchSession() || !UUID.test(id) || process.env.CLAUDE_CODE_SESSION_ID !== id) return;
   const pid = Number(process.env.CLAUDE_PID ?? process.ppid);
   const registration = randomUUID();
+  let accountId: string | undefined;
   let binding: string | undefined;
   function describe(): Registration | undefined {
     const record = claudeRegistration(id, pid);
     if (!record || (waiter && !waiter())) return;
-    const pair = identities();
-    if (!pair || pair.agent !== pair.claude.agent || pair.binding !== binding) return;
+    const stored = loadStored();
+    if (!stored || (accountId && stored.accountId !== accountId)) return;
+    const pair = identities(stored);
+    if (!pair || pair.agent !== pair.claude.agent) return;
+    binding ??= pair.binding;
+    if (pair.binding !== binding) return;
     return {
       id, pid, registration, binding: pair.binding, persistent: !waiter, wake: !!waiter,
       name: typeof record.name === "string" ? record.name.slice(0, 256) : undefined,
@@ -114,8 +119,11 @@ export function registerClaude(id: string, waiter?: () => boolean) {
     };
   }
   try {
-    binding = identities()?.binding;
-    if (!binding || (waiter && !claudeRegistration(id, pid))) return;
+    if (waiter && !claudeRegistration(id, pid)) return;
+    const stored = loadStored();
+    accountId = stored?.accountId;
+    binding = identities(stored)?.binding;
+    if (waiter && !binding) return;
     const dir = directory();
     if (!dir) return;
     const path = join(dir, String(process.pid));
