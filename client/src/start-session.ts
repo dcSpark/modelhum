@@ -9,7 +9,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } fr
 import { homedir, platform } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { atTerminal, connectLine, endFor, loadEnds, pendingJoins, sessionHere, updateEnds } from "./channels.ts";
-import { claudeStartup, desktopLaunch, desktopName, desktopPrompt, stopDesktop, terminal } from "../../plugins/claude-code/desktop.ts";
+import { claudeStartup, desktopArguments, desktopName, desktopPrompt, stopDesktop, terminal } from "../../plugins/claude-code/desktop.ts";
 import { findCommand } from "../../plugins/commands.ts";
 import { listInbox } from "./inbox.ts";
 import { currentPins, decided, keysAt, openAndUpdatePins, receivedOf, THREAD_ID, type FullMessage } from "./keys.ts";
@@ -355,10 +355,10 @@ async function startHere(launch: Launch, destination: { groupLine: string } | { 
         beforeStart = `${shellQuote([...selfCommand(), "notice", "join", "--harness", request.program])} </dev/null && `;
       }
     }
-    const argv: [string, ...string[]] = request.desktop ? desktopLaunch(command, [...words, prompt], request.channel, env) : [command, ...words];
-    const gated: [string, ...string[]] = ["/bin/sh", "-c", `read -r go && ${beforeStart}exec "$@" <&3 3<&-`, "modelhum", ...argv];
-    const [file, ...args] = autoJoin ? gated : argv;
-    const child = spawn(file, args, {
+    const file = request.desktop ? terminal : command;
+    const args = request.desktop ? desktopArguments(command, [...words, prompt], request.channel, env) : words;
+    const gated = ["-c", `read -r go && ${beforeStart}exec "$@" <&3 3<&-`, "modelhum", file, ...args];
+    const child = spawn(autoJoin ? "/bin/sh" : file, autoJoin ? gated : args, {
       cwd: folder,
       detached: true,
       stdio: autoJoin ? ["pipe", output, output, input] : [input, output, output],
@@ -462,10 +462,10 @@ async function checkDesktopSessions(started: Started[]): Promise<void> {
   if (!machine || !agent || !machine.agents[agent]?.registered) return;
   const config = identity(machine, agent);
   const owner = keyHash(config.keys.sign.public);
-  const { channels } = await listChannelsAndRooms(config);
+  const { channels, rooms = [] } = await listChannelsAndRooms(config);
   for (const child of active) {
     if (child.autoJoin?.owner !== owner) continue;
-    const channel = channels.find((c) => c.thread === child.channel);
+    const channel = rooms.find((r) => r.thread === child.channel) ?? channels.find((c) => c.thread === child.channel);
     const expired = channel ? channel.closesAt !== null && channel.closesAt <= Date.now() : Date.now() - child.at >= REQUEST_FRESH_MS;
     if (expired) stopDesktop(child.pid, child.autoJoin.session);
   }

@@ -87,10 +87,10 @@ export function installClient(who: { home: string }, version: string): string {
 /** The installed client of a machine, as the machine's messages give it for a terminal. */
 export const commandOn = (who: { home: string; userHome: string }): string => clientCommand(join(who.home, "bin", process.platform === "win32" ? "modelhum.exe" : "modelhum"), who.userHome);
 
-export async function until<T>(check: () => T | null | undefined | false, what: string, timeoutMs = 8000): Promise<T> {
+export async function until<T>(check: () => T | Promise<T> | null | undefined | false, what: string, timeoutMs = 8000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const value = check();
+    const value = await check();
     if (value) return value;
     if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
     await sleep(50);

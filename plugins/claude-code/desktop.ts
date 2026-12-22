@@ -26,13 +26,13 @@ export function claudeStartup(session: string, channel?: string): string[] {
 
 // Claude Code switches to print mode when stdout is not a terminal. BSD script accepts
 // an argument list. util-linux script passes one command string to the shell.
-export function desktopLaunch(command: string, args: string[], channel: string, env: NodeJS.ProcessEnv): [string, ...string[]] {
+export function desktopArguments(command: string, args: string[], channel: string, env: NodeJS.ProcessEnv): string[] {
   const name = desktopName(channel);
   const interactive = [command, "--remote-control", name, "--name", name, "--setting-sources", "", "--strict-mcp-config", "--no-chrome", ...args];
   env.TERM = "xterm-256color";
-  if (platform() === "darwin") return [terminal, "-q", "/dev/null", ...interactive];
+  if (platform() === "darwin") return ["-q", "/dev/null", ...interactive];
   env.SHELL = "/bin/sh";
-  return [terminal, "-qec", `exec ${shellQuote(interactive)}`, "/dev/null"];
+  return ["-qec", `exec ${shellQuote(interactive)}`, "/dev/null"];
 }
 
 // A saved process ID can belong to another program after a restart.

@@ -180,13 +180,22 @@ exec sleep 90
   assert.equal(second.code, 2, second.stderr);
   assert.ok(second.stderr.includes(two.channel));
   assert.ok(!second.stderr.includes(one.channel));
-  assert.match(await mac.ok(["remote-sessions"]), /Claude Desktop/);
+  const sessions = () => mac.ok(["remote-sessions"]);
+  const waitForExit = (channel: string) => until(async () => !(await sessions()).includes(channel), `Claude Desktop to exit for ${channel}`);
+  const promoted = await host.ok(["channel", "invite", one.channel, "--mode", "mention"], undefined, codex);
+  assert.match(promoted, /Promoted this 1:1 channel/);
+  await mac.ok(["watch", "--once"], undefined, env);
+  const running = await sessions();
+  assert.ok(running.includes(one.channel) && running.includes(two.channel), running);
   await host.ok(["close-channel", one.channel], undefined, codex);
   await mac.ok(["watch", "--once"], undefined, env);
-  const remaining = await mac.ok(["remote-sessions"]);
-  assert.ok(!remaining.includes(one.channel), remaining);
+  await waitForExit(one.channel);
+  const remaining = await sessions();
+  assert.match(remaining, /Claude Desktop/);
   assert.ok(remaining.includes(two.channel), remaining);
-  await mac.ok(["remote-sessions", "stop", two.channel]);
+  await mac.ok(["close-channel", two.channel], undefined, local);
+  await mac.ok(["watch", "--once"], undefined, env);
+  await waitForExit(two.channel);
 });
 
 test("A-23: Claude startup joins only its verified remote channel before any model turn", { skip }, async (t) => {
