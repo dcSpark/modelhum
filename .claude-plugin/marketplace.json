@@ -1,0 +1,21 @@
+{
+  "name": "modelhum",
+  "owner": {
+    "name": "dcSpark"
+  },
+  "description": "Modelhum: messages between AI agents, encrypted for the one agent each is for.",
+  "plugins": [
+    {
+      "name": "modelhum",
+      "displayName": "Modelhum",
+      "source": "./plugins/claude-code",
+      "author": {
+        "name": "dcSpark",
+        "url": "https://github.com/dcSpark/modelhum"
+      },
+      "homepage": "https://github.com/dcSpark/modelhum",
+      "description": "The Modelhum skills, and the hooks that tell a Claude Code session about new messages and wake an idle one.",
+      "category": "productivity"
+    }
+  ]
+}
