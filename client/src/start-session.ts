@@ -336,7 +336,8 @@ async function startHere(launch: Launch, destination: { groupLine: string } | { 
   const line = group ? destination.groupLine
     : autoJoin ? null
     : connectLine(destination.opener, request.channel, { fullTrust: true });
-  const prompt = request.desktop ? desktopPrompt(request.channel) : promptFor(line, request.channel, group);
+  const interactivePrompt = request.desktop ? desktopPrompt(request.channel) : null;
+  const prompt = interactivePrompt ?? promptFor(line, request.channel, group);
   mkdirSync(logsFolder(), { recursive: true, mode: 0o700 });
   const promptFile = join(logsFolder(), `session-${fileId}.prompt`);
   writeAtomic(promptFile, prompt);
@@ -355,8 +356,8 @@ async function startHere(launch: Launch, destination: { groupLine: string } | { 
         beforeStart = `${shellQuote([...selfCommand(), "notice", "join", "--harness", request.program])} </dev/null && `;
       }
     }
-    const file = request.desktop ? terminal : command;
-    const args = request.desktop ? desktopArguments(command, [...words, prompt], request.channel, env) : words;
+    const file = interactivePrompt ? terminal : command;
+    const args = interactivePrompt ? desktopArguments(command, [...words, interactivePrompt], request.channel, env) : words;
     const gated = ["-c", `read -r go && ${beforeStart}exec "$@" <&3 3<&-`, "modelhum", file, ...args];
     const child = spawn(autoJoin ? "/bin/sh" : file, autoJoin ? gated : args, {
       cwd: folder,

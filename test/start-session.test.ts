@@ -131,6 +131,7 @@ exec sleep 90
     assert.deepEqual(words.slice(0, 4), ["--remote-control", name, "--name", name]);
     assert.ok(!words.includes("-p"));
     assert.ok(!args.includes("--wait"));
+    assert.doesNotMatch(args, /connect-to-channel|desktop@acme\.test/);
     assert.ok(args.includes("modelhum inbox --channel " + channel));
     const value = (flag: string) => words[words.indexOf(flag) + 1]!;
     assert.equal(value("--model"), "sonnet");
