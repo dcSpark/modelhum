@@ -1165,7 +1165,7 @@ export async function joinRoomWithSeed(
   openerAddr: string,
   roomId: string,
   seed: string,
-  opts: { fullTrust?: boolean; session: string | null; folder?: string; waitSeconds?: number; localName?: string },
+  opts: { fullTrust?: boolean; session: string | null; folder?: string; waitSeconds?: number; localName?: string; localOpener?: { sign: string; current: () => boolean } },
 ): Promise<JoinRoomResult> {
   let invitePub: string;
   try {
@@ -1188,6 +1188,9 @@ export async function joinRoomWithSeed(
   const me = (await whoAmI(config)).address;
   const sameAccount = config.email.toLowerCase() === grant.body.autoEmail.toLowerCase();
 
+  if (opts.localOpener && (!sameAccount || grant.body.bySign !== opts.localOpener.sign || grant.body.by !== openerAddr || grant.body.maxUses !== 1)) {
+    throw new Exit(EXIT.refused, "This invitation is not from the local account.");
+  }
   if (sameAccount) {
     for (let attempt = 1; ; attempt++) {
       if (attempt > 1) {
@@ -1197,6 +1200,11 @@ export async function joinRoomWithSeed(
           throw new Exit(EXIT.refused, "this channel invite is no longer valid.");
         }
         assertNoMismatchedPins(verified.current.members);
+      }
+      if (opts.localOpener && (verified.current.policy.mode !== "direct" || verified.current.members.length !== 1 ||
+          verified.current.members[0]?.sign !== opts.localOpener.sign || verified.current.members[0].address !== openerAddr ||
+          grant.body.expiresAt <= Date.now() || !opts.localOpener.current())) {
+        throw new Exit(EXIT.refused, "The local session or its invitation changed.");
       }
       if (opts.fullTrust && !verified.current.members.every((m) => samePerson(m.address, config))) {
         throw new Exit(

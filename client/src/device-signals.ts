@@ -48,7 +48,7 @@ function envelopeTo(config: Config, peer: Peer, request?: Envelope): Envelope {
   };
 }
 
-export function responder(agent: string, token: string, handle: (config: Config, protocol: Protocol, body: string) => Promise<string | undefined>) {
+export function responder(agent: string, token: string, handle: (config: Config, protocol: Protocol, body: string, peer: Peer) => Promise<string | undefined>) {
   const seen = new Map<string, number>();
   async function answer(frame: unknown) {
     const stored = loadStored();
@@ -61,7 +61,7 @@ export function responder(agent: string, token: string, handle: (config: Config,
     for (const [id, expires] of seen) if (expires < now) seen.delete(id);
     if (seen.has(envelope.id) || seen.size >= 32) return;
     seen.set(envelope.id, Date.parse(envelope.at) + FRESH_MS);
-    const status = await handle(config, signal.protocol, body);
+    const status = await handle(config, signal.protocol, body, peer);
     if (!status) return;
     await send(config, peer, envelopeTo(config, peer, envelope), signal.protocol, status, 2000);
   }

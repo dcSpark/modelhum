@@ -473,7 +473,7 @@ export async function withLock<T>(lock: string, work: () => T, required = false)
   }
 }
 
-const isSettled = (stored: Stored): stored is Machine =>
+export const isSettled = (stored: Stored): stored is Machine =>
   stored.device !== undefined && stored.machine !== undefined && stored.accountId !== undefined && Object.values(stored.agents).every((agent) => agent.keys !== undefined && agent.registered === true);
 
 function deviceNames(chosen: string | undefined, devices: number): string[] {

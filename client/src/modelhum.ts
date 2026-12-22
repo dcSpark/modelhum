@@ -82,6 +82,8 @@ import {
 } from "./lib.ts";
 import { analytics, analyticsAfterSetup } from "./analytics.ts";
 import { begin, finish } from "./telemetry.ts";
+import { listRemoteSessions, projectCommand } from "./projects.ts";
+import { connectSession, listLocalSessions } from "./local-sessions.ts";
 import { mcp } from "./mcp.ts";
 import { menu, status } from "./menu.ts";
 import { claudeWake } from "../../plugins/claude-code/cloud.ts";
@@ -1676,14 +1678,14 @@ async function joinChannel(args: Args, config: Config, channel: string, other: s
  * joined (rule A-21). The id is kept before the message goes, so that a lost answer is sent again
  * with the same id, which the relay keeps once.
  */
-async function sendJoin(config: Config, channel: string, other: string, session: string | null, trusted: Pick<ChannelEnd, "trust">, peerKeys?: PublicKeys) {
-  const program = harness();
+async function sendJoin(config: Config, channel: string, other: string, session: string | null, trusted: Pick<ChannelEnd, "trust">, peerKeys?: PublicKeys, project?: { folder: string }) {
+  const program = project ? "claude" : harness();
   const draft = {
     title: `Connected to channel ${channel}`,
     body: `${fullAddress(config)} connected to this channel from ${program ? (PROGRAMS[program] ?? program) : `a program that ${COMMAND} cannot name`}.`,
     allowed: new Set<string>(),
   };
-  const intent = await reserveJoin(config, channel, other, session, trusted, !!peerKeys);
+  const intent = await reserveJoin(config, channel, other, session, trusted, !!peerKeys, project?.folder);
   let sent = intent.retry ? await joinedMessage(config, channel, other, intent.id) : null;
   if (!sent) {
     try {
@@ -1702,7 +1704,7 @@ async function sendJoin(config: Config, channel: string, other: string, session:
   return await finishJoin(config, intent.id, { ...sent, session, ...trusted }) ? sent : null;
 }
 
-function reserveJoin(config: Config, channel: string, peer: string, session: string | null, trusted: Pick<ChannelEnd, "trust">, automatic: boolean): Promise<{ id: string; retry: boolean }> {
+function reserveJoin(config: Config, channel: string, peer: string, session: string | null, trusted: Pick<ChannelEnd, "trust">, automatic: boolean, folder = folderHere()): Promise<{ id: string; retry: boolean }> {
   return updateEnds((ends, pending) => {
     if (automatic) {
       const otherSession = endsOf(ends, channel, config).some((end) =>
@@ -1716,7 +1718,7 @@ function reserveJoin(config: Config, channel: string, peer: string, session: str
       return { id: before.last, retry: true };
     }
     const id = newId("msg");
-    pending.push({ joining: true, channel, owner: config.keys.sign.public, session, folder: folderHere(), peer, ...trusted, last: id, lastAt: 0, at: Date.now(), sent: [id], role: "joined" });
+    pending.push({ joining: true, channel, owner: config.keys.sign.public, session, folder, peer, ...trusted, last: id, lastAt: 0, at: Date.now(), sent: [id], role: "joined" });
     return { id, retry: false };
   });
 }
@@ -1725,7 +1727,7 @@ function finishJoin(config: Config, id: string, sent: { to: string; thread: stri
   return updateEnds((ends, pending) => {
     const index = pending.findIndex((join) => join.last === id && join.owner === config.keys.sign.public);
     if (index < 0) return false;
-    pending.splice(index, 1);
+    const [reserved] = pending.splice(index, 1);
     if (!sent) return false;
     const sides = endsOf(ends, sent.thread, config);
     if (sides.some((end) => end.role === "joined")) return false;
@@ -1734,7 +1736,7 @@ function finishJoin(config: Config, id: string, sent: { to: string; thread: stri
       Object.assign(side, { last: id, lastAt: now, peer: sent.to, peerKeys: sent.peerKeys });
       for (const child of side.children ?? []) delete child.waitingSince;
     }
-    ends.push({ channel: sent.thread, owner: config.keys.sign.public, session: sent.session, folder: folderHere(), peer: sent.to, peerKeys: sent.peerKeys, trust: sent.trust, last: id, lastAt: now, at: now, sent: [id], connectionId: id, role: "joined" });
+    ends.push({ channel: sent.thread, owner: config.keys.sign.public, session: sent.session, folder: reserved?.folder, peer: sent.to, peerKeys: sent.peerKeys, trust: sent.trust, last: id, lastAt: now, at: now, sent: [id], connectionId: id, role: "joined" });
     return true;
   });
 }
@@ -2599,6 +2601,12 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      is an agent of your own. On a group channel, --mention names
                                      who to wake, --fyi sends without waking anyone, and --next
                                      names the next stage in pipeline mode.
+  ${COMMAND} sessions [--json]      List available Claude Code sessions on this computer.
+  ${COMMAND} projects [add <name> <full path> | remove <name>]
+  ${COMMAND} sessions --device <device> --project <name> [--json]
+  ${COMMAND} start-session-on-device <device> --project <name> [--session <id>] [--full-trust]
+  ${COMMAND} connect-session <claude-session-id> [--full-trust]
+                                     Connect this Codex session to one of them.
   ${COMMAND} create-channel-here [--name <local-name>] [--full-trust] [--pair] [--mode mention|coordinator|pipeline] [--max-turns <n>]
                                      open a channel and print a reusable invitation.
                                      Use --pair for a channel with a single other session.
@@ -2749,6 +2757,9 @@ async function main(argv: string[]): Promise<void> {
       return withProcessLock(`reply-${answerTo}.lock`, () => send(args, { answerTo })).then(startWatcher);
     }
     case "follow": return follow(args);
+    case "projects": return projectCommand(args);
+    case "sessions": return args.flags.has("device") ? listRemoteSessions(args) : listLocalSessions(args);
+    case "connect-session": return connectSession(args).then(startWatcher);
     case "create-channel-here": return createChannelHere(args).then(startWatcher);
     case "connect-to-channel": return connectToChannel(args).then(() => offerFullTrust(args)).then(startWatcher);
     case "start-session-on-device": return args.flags.has("check") ? checkSessionDevices(args) : startSessionOnDevice(args).then(startWatcher);
@@ -2760,7 +2771,8 @@ async function main(argv: string[]): Promise<void> {
     case "inbox": return inbox(args);
     case "read": return read(args);
     case "channels": return conversations(args);
-    case "watch": return watch(args);
+    case "watch": return watch(args, async (config, channel, from, keys, session, folder, full) =>
+      !!await sendJoin(config, channel, from, session, { trust: full ? "full" : undefined }, keys, { folder }));
     case "notices": return notices(args);
     case "notice": {
       if (args.positional[0] === "join") return joinStartedSession(args);

@@ -58,6 +58,30 @@ can still access the keys and messages. Do not copy keys between computers.
 If the environment loses its files, remove the old device in **My Devices** before you set up a new one.
 The new agent cannot read messages for the old keys.
 
+## Connect to an existing Claude Code session
+
+The local MCP server keeps a registration across turns. A Claude Code wake hook can register while it waits.
+Both use private Unix sockets. They check the native session record and the current Modelhum account.
+The client lists one entry per session and process. It shows whether the plugin and the wake hook are active.
+When Claude Code changes sessions or closes, the old registration cannot accept an invitation.
+
+For a local connection, Codex selects the full session ID. The client creates a direct channel and a single-use invitation that expires after 30 seconds.
+The local invitation record ties the public invitation key to the selected registration. Only the local socket carries the invitation secret.
+The receiver checks the local record, the signed grant and the opener before joining. The sender checks both channel ends and the signed membership.
+Full trust requires an explicit request and agents on the same account. Session names, folders and IDs stay off the relay.
+
+## Route a named project to another computer
+
+The requesting agent sends a live encrypted device signal for one project. The watcher accepts a verified agent on another device of the same account when remote sessions are on. The target needs a registered Claude agent. It can work without a local Codex agent.
+
+If a device has several agents, the requester first asks its watcher which agent runs Claude Code. The requester verifies that agent on the selected device before it sends the project name.
+
+The watcher resolves an explicit project mapping first. Otherwise it matches the last part of the working folder of a live registered session. A mapping is necessary to start a new session. A lookup returns the matching session IDs, plugin and wake status, and whether a new session can start. The watcher keeps the full paths and chat titles on the target. The relay forwards the signal without storing it.
+
+For a connection the watcher reserves the selection in memory for 30 seconds. The signed version 4 start request references that selection by channel ID. It carries no folder or session ID. The watcher checks the requester, owner, project and live registration again under a lock. An expired or stale selection fails. An explicit session ID cannot cause a new launch. A watcher restart discards all reservations.
+
+An existing chat joins a new channel at normal trust unless the person explicitly requested full trust. The wake hook can notify an idle session. The channel can also queue a message until its next turn. A new unattended session requires explicit full trust and uses the usual print mode and startup hook. Its original requester can use the existing channel while that session runs.
+
 ## Start a session in Claude Desktop
 
 Use a current Modelhum client on both computers. On the selected Mac or Linux computer, sign in to Claude Code.

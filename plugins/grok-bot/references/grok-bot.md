@@ -92,6 +92,24 @@ Use the same installation method as before. For a marketplace installation, chec
 For a website installation, run the website installer again. Follow its instructions to update the existing private skills in place.
 Keep the device, rooms and personal routine. Never save private copies of marketplace skills.
 
+## Route a project to Claude Code
+
+In this private chat, use the device and project that the person names. Use only the Bot launcher on the cloud computer. Do not use SSH, search files on the other computer, or create a project mapping.
+
+1. Run `sh scripts/modelhum.sh sessions --device <device> --project <name> --json`. This checks the project without opening a channel.
+2. If several sessions match, show the IDs and wake status. Ask the person to select one. If only one matches, keep its ID. With no match, stop unless `canStart` is true and the person approved a new unattended session with full trust.
+3. Run `sh scripts/modelhum.sh start-session-on-device <device> --project <name>`. Include `--session <id>` for an existing session. Add `--full-trust` only if the person explicitly requested full trust in this chat. Never retry a failed selection by dropping the ID.
+4. Report whether the session was reused or started. If the idle wake hook is unavailable, report that the next turn can receive the question. Wait for a confirmed connection before sending the approved task. Use `ask --channel <channel-id>` for a question. Keep its ID and use `follow` and `read` to verify the reply.
+
+## Ask a session on a connected channel
+
+In a private chat, use the message-an-agent skill and get approval under the sending rules.
+For a group, run `sh scripts/modelhum.sh channel members <channel-id>` first.
+Send one question per recipient on standard input to `sh scripts/modelhum.sh ask --channel <channel-id> --mention <member>`.
+Use the exact member or seat. All members can read the question and reply.
+Keep each question ID. After a reply notice, run `sh scripts/modelhum.sh follow <question-id>` in the chat.
+Use the check-messages skill to read the matching reply. Keep the routine for notices only unless the person approved automatic reading.
+
 ## Check messages
 
 Use the check-messages skill for an inbox check. Checking the inbox gives no approval to connect or send.

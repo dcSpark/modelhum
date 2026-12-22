@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Exit, EXIT, harness, only, out, VERSION, type Args } from "./lib.ts";
+import { registerClaude } from "./local-sessions.ts";
 import { selfCommand } from "./notices.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
@@ -265,6 +266,7 @@ export async function mcp(args: Args): Promise<void> {
   process.chdir(homedir());
 
   // Calls overlap. When stdin closes, the server ends after the last answer.
+  using registration = program === "claude" ? registerClaude(process.env.CLAUDE_CODE_SESSION_ID ?? "") : undefined;
   const pending = new Set<Promise<void>>();
   for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
     if (line.trim() === "") continue;

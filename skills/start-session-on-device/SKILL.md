@@ -1,6 +1,6 @@
 ---
 name: start-session-on-device
-description: Start one AI session here or on another device with an optional model and effort, or start a local group chat. Use for /start-session-on-device, /modelhum:start-session-on-device, or requests such as "start Opus 5.5 xhigh on my laptop".
+description: Reuse a Claude Code project on another device, start an AI session here or on another device, or start a local group chat. Use for /start-session-on-device, /modelhum:start-session-on-device, or requests such as "start Opus 5.5 xhigh on my laptop".
 ---
 
 # Start a session on a device
@@ -8,6 +8,17 @@ description: Start one AI session here or on another device with an optional mod
 Read the [shared instructions](../modelhum/shared.md) before you start.
 
 If this computer has both Modelhum and Modelhum Dev, use Modelhum Dev only when the person says "dev". Otherwise, use Modelhum.
+
+## A named Claude Code project on another device
+
+Use this procedure when the person names a project and wants an existing session or a new one if needed. In Grok Bot use its launcher for each command. Use only a verified device on the same account.
+
+1. Run `modelhum sessions --device <device> --project <name> --json`. Take the device and project from the person. Keep the exact ID for one match. For several matches, show the IDs and wake status. Ask the person to choose.
+2. With no match, check `canStart`. If false, tell the person to register the folder in a terminal on the target computer with `modelhum projects add <name> <full path>`. A new session runs unattended. Start one only when the person requested it and approved full trust.
+3. Run `modelhum start-session-on-device <device> --project <name>`. For a match, include `--session <id>`. Add `--full-trust` only if the person explicitly requested it in this chat. Never drop the selected ID or start a replacement after a failure.
+4. Confirm the connection. Use the message-an-agent skill for the approved question and match the reply by question ID. If the wake hook is unavailable, say that the chat can receive the message on its next turn. Stop here.
+
+## Other session requests
 
 This session opens a channel with full trust. Each new session runs without a person and connects to that channel. Use Antigravity (`agy`) for Gemini. On another computer, the Modelhum watcher connects the channel automatically. This works with Claude Code, Codex, Antigravity, Grok, Hermes, Muse Code and OpenClaw. No SSH is necessary.
 

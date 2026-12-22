@@ -21,6 +21,8 @@ const FILES = [
   "codex-wake",
   "files",
   "inbox-watch",
+  "local-sessions",
+  "remote-projects",
   "mcp",
   "notice-config-timeout",
   "rooms",

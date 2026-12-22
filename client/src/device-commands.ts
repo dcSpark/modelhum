@@ -2,6 +2,7 @@ import { ask, CLAUDE_CHECK, DEVICE_COMMAND, otherDevices, responder, type Peer, 
 import { COMMAND, FLAVOR } from "./flavor.ts";
 import { actingAgent, AGENT_NAME, Exit, EXIT, flag, harness, identities, markedBy, NOT_SET_UP, only, out, settle, whoAmI, type Args, type Config } from "./lib.ts";
 import { checkClaude, remoteSessions } from "./start-session.ts";
+import { projectSignal } from "./projects.ts";
 import { requestUpdate } from "./update.ts";
 
 const commands = {
@@ -25,12 +26,13 @@ const known = (name: string): name is Command => Object.hasOwn(commands, name);
 const noReply = (device: string) => new Exit(EXIT.network, `No reply from ${device}.\nCheck that its watcher is running, supports device commands and has verified your keys.`);
 
 export function deviceSignalResponder(agent: string, token: string) {
-  return responder(agent, token, async (config, protocol, body) => {
+  return responder(agent, token, async (config, protocol, body, peer) => {
     if (protocol === CLAUDE_CHECK) {
       if (!remoteSessions().on) return;
       return checkClaude(config, true, body === "default" ? null : body);
     }
     if (protocol === DEVICE_COMMAND && known(body)) return commands[body].run();
+    if (protocol === DEVICE_COMMAND && remoteSessions().on) return projectSignal(config, peer, body);
   });
 }
 

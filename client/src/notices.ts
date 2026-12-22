@@ -9,6 +9,7 @@ import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { cachedVersions, codexHome, codexPluginOn } from "../../plugins/chatgpt/desktop/profile.ts";
 import { onPath, runProgram } from "../../plugins/commands.ts";
 import { claudeDir, claudePluginOn, tidyClaudeSkills } from "../../plugins/claude-code/profile.ts";
+import { registerClaude } from "./local-sessions.ts";
 import { claudeInbox } from "../../plugins/claude-code/inbox.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { deviceSignalResponder } from "./device-commands.ts";
@@ -20,7 +21,7 @@ import { watcherAtLogin } from "./startup.ts";
 import { updateItself, updateNews } from "./update.ts";
 import { COMMAND, commandWord, FLAVOR } from "./flavor.ts";
 import { checkSessions } from "./session-health.ts";
-import { type JoinBot, answerStartRequests, mayAskToStart, reportRemoteSessionAlerts } from "./start-session.ts";
+import { type JoinBot, type JoinProject, answerStartRequests, mayAskToStart, reportRemoteSessionAlerts } from "./start-session.ts";
 
 const POLL_SECONDS = 25;
 const STALE_MS = 90_000;
@@ -350,7 +351,7 @@ async function activeRooms(agent: string, rooms: RoomSnap[]): Promise<TurnRoom[]
   return result;
 }
 
-async function runWatcher(once: boolean): Promise<void> {
+async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<void> {
   await readyAsMachine();
   const stored = loadStored()!;
   const previous = readWatch();
@@ -398,7 +399,7 @@ async function runWatcher(once: boolean): Promise<void> {
   async function tell(agent: string, arrived: Item[], freshRequests: number): Promise<void> {
     let fresh = arrived;
     if (mayAskToStart(arrived)) {
-      const result = await answerStartRequests(agent, arrived);
+      const result = await answerStartRequests(agent, arrived, undefined, joinProject);
       fresh = arrived.filter((i) => !result.requests.has(i.id) && !result.retry.has(i.id));
       const current = state.agents[agent];
       if (current && result.retry.size > 0) {
@@ -608,7 +609,7 @@ function watcherIsCurrent(): boolean {
  * with the new client. `modelhum watch stop` stops it and takes it out of login, until the next
  * send or connect-to-channel.
  */
-export async function watch(args: Args): Promise<void> {
+export async function watch(args: Args, joinProject?: JoinProject): Promise<void> {
   only(args, ["once"]);
   const [action, ...extra] = args.positional;
   if (extra.length > 0 || (action !== undefined && action !== "install" && action !== "stop")) throw new Exit(EXIT.usage, `usage: ${COMMAND} watch [--once]\n       ${COMMAND} watch install|stop`);
@@ -617,7 +618,7 @@ export async function watch(args: Args): Promise<void> {
     if (!stopService()) return out("The watcher was not installed, so nothing changed.");
     return out("Stopped the watcher.\nIt does not start at login now.\n\nIt starts again the next time an AI opens or joins a channel, or sends a message.");
   }
-  await runWatcher(flag(args, "once") === "true");
+  await runWatcher(flag(args, "once") === "true", joinProject);
 }
 
 function loadSession(id: string): SessionState {
@@ -1003,8 +1004,10 @@ async function hookWaiter(config: Config, session: string, target?: { codex: str
     writeAtomic(waiterFile(session), String(process.pid));
   }
   const inbox = !scope && harness() === "claude" && process.env.MODELHUM_CLAUDE_INBOX === "1" ? claudeInbox(session) : undefined;
-  const current = () => readText(waiterFile(session)) === String(process.pid) && (!inbox || inbox.current());
-  const seconds = codex ? CODEX_WAIT_SECONDS : inbox ? INBOX_WAIT_SECONDS : WAITER_SECONDS;
+  const holdsWait = () => readText(waiterFile(session)) === String(process.pid);
+  using registration = target ? undefined : registerClaude(session, holdsWait);
+  const current = () => holdsWait() && (inbox?.current() ?? registration?.current() ?? true);
+  const seconds = codex ? CODEX_WAIT_SECONDS : inbox || registration ? INBOX_WAIT_SECONDS : WAITER_SECONDS;
   const deadline = scope?.until ?? Date.now() + seconds * 1000;
   let freshSince = 0;
   while (Date.now() < deadline) {
