@@ -27,13 +27,18 @@ test("the app can find a verified agent, and never infers a reply from registrat
   const watcher = book.start(["watch"]);
   try {
     await until(() => relay.sockets() === 1, "the watcher to listen");
-    assert.match((await desk.run([...ask, "--as", "codex"])).stderr, /No reply/);
+    const refused = await desk.run([...ask, "--as", "codex"]);
+    assert.equal(refused.code, 3);
+    assert.match(refused.stderr, /^modelhum: laptop has not approved this computer, studio\.\n[\s\S]*\n {2}modelhum devices approve studio\n/);
     assert.match(await desk.ok(ask), /laptop reported Modelhum/);
     const own = join(desk.home, "keys.json");
     const stored = JSON.parse(readFileSync(own, "utf8"));
     for (const pin of stored.pins) pin.comparison = "unchecked";
     writeFileSync(own, JSON.stringify(stored));
-    assert.match((await desk.run(ask)).stderr, /Compare the agent keys/);
+    assert.match(await desk.ok(ask), /laptop reported Modelhum/, "keys at first use are enough to ask");
+    for (const pin of stored.pins) pin.comparison = "mismatched";
+    writeFileSync(own, JSON.stringify(stored));
+    assert.match((await desk.run(ask)).stderr, /The person reported a different key code for owner@acme\.test\/laptop\/claude\./);
   } finally {
     await watcher.stop();
   }
@@ -56,9 +61,9 @@ test("a verified route follows renames of both computers without accepting new k
     assert.equal(check.devices.find((d: { device: string }) => d.device === "new-book").online, true);
     const file = join(desk.home, "keys.json");
     const keys = JSON.parse(readFileSync(file, "utf8"));
-    for (const pin of keys.pins) pin.comparison = "unchecked";
+    for (const pin of keys.pins) pin.comparison = "mismatched";
     writeFileSync(file, JSON.stringify(keys));
-    assert.match((await desk.run(ask)).stderr, /Compare the agent keys/);
+    assert.match((await desk.run(ask)).stderr, /The person reported a different key code/);
   } finally {
     await watcher.stop();
   }

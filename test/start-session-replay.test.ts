@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { decideStart } from "../client/src/start-session.ts";
+import { decideApproved, type Pin } from "../client/src/trust.ts";
 import { readItfStates } from "./itf.ts";
 
 const QUINT = (process.env.QUINT ?? "quint").split(" ");
@@ -27,7 +28,8 @@ interface ModelFacts {
   startsLastHour: number;
 }
 interface State {
-  last: { what: string; asker: string; id: number; facts: ModelFacts; outcome: string };
+  pin: Record<string, "none" | Pin["comparison"]>;
+  last: { what: string; asker: string; id: number; facts: ModelFacts; outcome: string; byThePerson: boolean };
 }
 
 function histories(): State[][] {
@@ -41,13 +43,25 @@ function histories(): State[][] {
   }
 }
 
+/** The click on a device whose keys this machine remembers as `now`, or does not have. */
+function click(now: "none" | Pin["comparison"]): "none" | Pin["comparison"] | "refused" {
+  const agent = { address: "you@acme.test/laptop/claude", keys: { sign: "sign", box: "box" } };
+  const pins: Pin[] = now === "none" ? [] : [{ ...agent, email: "you@acme.test", statedAt: "", comparison: now }];
+  return decideApproved(pins, [agent])?.[0]!.comparison ?? "refused";
+}
+
 test("A-23: the watcher decides each request of the model's histories as the model does (spec/start-session.qnt)", { skip }, () => {
   const all = histories();
   assert.ok(all.length > 0, "quint wrote no history");
   const seen = new Map<string, number>();
   for (const [h, states] of all.entries()) {
     for (const [i, state] of states.entries()) {
-      const { what, facts, outcome, asker } = state.last;
+      const { what, facts, outcome, asker, byThePerson } = state.last;
+      if (what === "approvesDevice" && byThePerson && ["line", "signIn"].includes(asker)) {
+        const before = states[i - 1]!.pin[asker]!;
+        assert.equal(click(before), outcome === "approved" ? state.pin[asker] : "refused", `history ${h}, step ${i}, seed ${SEED}: the click on ${asker}, which was ${before}`);
+        seen.set(`click ${before}`, (seen.get(`click ${before}`) ?? 0) + 1);
+      }
       if (what !== "asks") continue;
       const { age, ...rest } = facts;
       const decided = decideStart({ ...rest, ageMs: age * 60_000 });
@@ -57,6 +71,6 @@ test("A-23: the watcher decides each request of the model's histories as the mod
     }
   }
   if (HISTORIES >= 5000) {
-    for (const outcome of ["start", "ignore", "not compared", "old", "mode", "answered", "too many running", "too many starts"]) assert.ok((seen.get(outcome) ?? 0) > 0, `no history had the answer ${outcome}`);
+    for (const outcome of ["start", "ignore", "not compared", "old", "mode", "answered", "too many running", "too many starts", "click none", "click unchecked", "click matched", "click mismatched"]) assert.ok((seen.get(outcome) ?? 0) > 0, `no history had the answer ${outcome}`);
   }
 });

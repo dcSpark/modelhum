@@ -693,7 +693,7 @@ test("Claude web uses one approved device across skills and exchanges messages w
   assert.ok((await check(["status"])).stdout.includes(address));
   assert.equal(statSync(state).mode & 0o777, 0o700);
   assert.ok(!existsSync(join(state, "SKILL.md")), "the web client uses only the bundled instructions");
-  for (const args of [["watch", "install"], ["notices", "on"], ["wake"], ["inbox", "--listen"], ["inbox", "--as=other"], ["--harness", "none", "status"], ["start-session-on-device", "--here"]]) {
+  for (const args of [["watch", "install"], ["notices", "on"], ["wake"], ["inbox", "--listen"], ["inbox", "--as=other"], ["devices", "remove", "studio-claude"], ["--harness", "none", "status"], ["start-session-on-device", "--here"]]) {
     assert.equal((await check(args)).code, 1, args.join(" "));
   }
   const remote = {
@@ -710,6 +710,8 @@ test("Claude web uses one approved device across skills and exchanges messages w
     return channel;
   };
   const channel = await openChannel(remote, "from the web");
+  assert.match((await check(["status"], undefined, remote)).stdout, /the person asks Claude web to run:\n {2}modelhum devices approve studio-claude\n/);
+  assert.match((await check(["devices", "approve", "studio-claude"], undefined, remote)).stdout, /^Approved studio-claude\.\n/);
   const otherChannel = await openChannel(second, "from a second chat");
   const webKey = await check(["status", "--key"]);
   const room = await launcher("create-channel-here")(["create-channel-here"], undefined, remote);

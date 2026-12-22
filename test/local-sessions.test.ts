@@ -47,7 +47,7 @@ for (const setup of ["agents_add", "CLI setup"]) {
     }
     assert.deepEqual(await list(), [{ id, harness: "claude", program: "Claude Code", persistent: true, wake: false }]);
     const connected = await box.ok(["connect-session", id], undefined, codex);
-    assert.ok(connected.includes(id) && connected.includes("Trust is normal."), connected);
+    assert.ok(connected.includes(id) && connected.includes("Trust is full."), connected);
   });
 }
 
@@ -76,11 +76,12 @@ test("an existing Claude plugin accepts only a live local session and keeps trus
   assert.notEqual((await box.run([...connect, "--as", "claude", "--full-trust"], undefined, codex)).code, 0);
   const [first, retry] = await Promise.all([box.ok(connect, undefined, codex), box.ok(connect, undefined, codex)]);
   assert.equal(threadId(first), threadId(retry));
-  assert.match(first, /Trust is normal/);
-  const full = await box.ok([...connect, "--full-trust"], undefined, codex);
-  assert.match(full, /Trust is full/);
-  assert.notEqual(threadId(full), threadId(first));
-  for (const [output, trust] of [[first, "normal"], [full, "full"]] as const) {
+  assert.match(first, /Trust is full/);
+  assert.equal(threadId(await box.ok([...connect, "--full-trust"], undefined, codex)), threadId(first));
+  const normal = await box.ok([...connect, "--normal-trust"], undefined, codex);
+  assert.match(normal, /Trust is normal/);
+  assert.notEqual(threadId(normal), threadId(first));
+  for (const [output, trust] of [[first, "full"], [normal, "normal"]] as const) {
     const channel = threadId(output);
     const q = messageId(await box.ok(["ask", "--channel", channel], "Test?", codex));
     const question = await box.ok(["read", q, "--save-trusted"], undefined, claude);
@@ -162,5 +163,5 @@ test("a standalone Stop hook can join, wake and retire without an MCP server", {
   const inbox = await box.ok(["inbox", "--channel", channel], undefined, claude);
   assert.ok(inbox.includes(question));
   assert.deepEqual(await list(), []);
-  assert.ok((await box.ok(["read", question, "--save-trusted"], undefined, claude)).includes("trust: normal"));
+  assert.ok((await box.ok(["read", question, "--save-trusted"], undefined, claude)).includes("trust: full"));
 });

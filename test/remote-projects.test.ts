@@ -39,18 +39,23 @@ test("project discovery and connection use the verified Claude agent after a ren
   await until(() => relay.sockets() === 2, "the watcher on both agents");
   await until(async () => (await mini.ok(["sessions", "--json"])).includes(session.id), "the renamed Claude session");
   const found = JSON.parse(await bot.ok(query, undefined, botEnv));
-  assert.deepEqual(found.sessions, [{ id: session.id, persistent: true, wake: false }]);
+  assert.deepEqual(found.sessions, [{ id: session.id, persistent: true, wake: false, name: "private title" }]);
   const connected = await bot.ok([...route, "--session", session.id], undefined, botEnv);
   const question = messageId(await bot.ok(["ask", "--channel", threadId(connected)], "Ready?", botEnv));
   assert.match(await mini.ok(["read", question, "--save-trusted"], undefined, session.claude), /Ready[?]/);
   const pins = join(bot.home, "keys.json");
-  const stored = JSON.parse(readFileSync(pins, "utf8"));
-  for (const pin of stored.pins) if (!pin.address?.endsWith("/codex")) pin.comparison = "unchecked";
-  writeFileSync(pins, JSON.stringify(stored));
-  for (const args of [query, [...route, "--full-trust"]]) {
+  const mark = (comparison: string) => {
+    const stored = JSON.parse(readFileSync(pins, "utf8"));
+    for (const pin of stored.pins) if (!pin.address?.endsWith("/codex")) pin.comparison = comparison;
+    writeFileSync(pins, JSON.stringify(stored));
+  };
+  mark("unchecked");
+  assert.equal(JSON.parse(await bot.ok(query, undefined, botEnv)).sessions[0].id, session.id, "keys at first use are enough to ask");
+  mark("mismatched");
+  for (const args of [query, route]) {
     const refused = await bot.run(args, undefined, botEnv);
     assert.equal(refused.code, 3);
-    assert.match(refused.stderr, /Verify the Claude Code agent/);
+    assert.match(refused.stderr, /^modelhum: The person reported a different key code for custom@acme\.test\/mini\/writer\.\n/);
   }
 });
 
@@ -72,10 +77,10 @@ test("Grok Bot routes to one registered Claude session on a different device wit
   const first = plugin(t, mini, process.pid, folder);
   await until(async () => (await list()).sessions.length === 1, "Claude on a device with no other agent");
   const found = await list();
-  assert.deepEqual(found.sessions, [{ id: first.id, persistent: true, wake: false }]);
-  assert.ok(!JSON.stringify(found).includes(folder) && !JSON.stringify(found).includes("private title"));
+  assert.deepEqual(found.sessions, [{ id: first.id, persistent: true, wake: false, name: "private title" }]);
+  assert.ok(!JSON.stringify(found).includes(folder), "the folder stays on the other computer");
   assert.doesNotMatch(await mini.ok(["inbox"]), /msg_/);
-  const normal = await bot.ok(route, undefined, botEnv);
+  const normal = await bot.ok([...route, "--normal-trust"], undefined, botEnv);
   assert.match(normal, /Reused/);
   assert.match(normal, /Trust is normal/);
   const channel = threadId(normal);
@@ -88,9 +93,9 @@ test("Grok Bot routes to one registered Claude session on a different device wit
   await until(async () => (await list()).sessions.length === 2, "both live sessions");
   const ambiguous = await bot.run(route, undefined, botEnv);
   assert.notEqual(ambiguous.code, 0);
-  assert.ok(ambiguous.stderr.includes(first.id) && ambiguous.stderr.includes(second.id), ambiguous.stderr);
+  for (const { id } of [first, second]) assert.ok(ambiguous.stderr.includes(`- "private title"  No idle wake hook.\n  ID: ${id}`), ambiguous.stderr);
   assert.notEqual((await bot.run([...route, "--session", randomUUID(), "--full-trust"], undefined, botEnv)).code, 0);
-  const full = await bot.ok([...route, "--session", second.id, "--full-trust"], undefined, botEnv);
+  const full = await bot.ok([...route, "--session", second.id], undefined, botEnv);
   assert.match(full, /Trust is full/);
   const secondChannel = threadId(full);
   assert.notEqual(channel, secondChannel);
@@ -104,7 +109,7 @@ test("Grok Bot routes to one registered Claude session on a different device wit
   assert.notEqual((await bot.run([...query, "--wait", "1"], undefined, botEnv)).code, 0);
 });
 
-test("only an explicitly registered folder can start a new project session", { skip, timeout: 35000 }, async (t) => {
+test("a registered folder can start a new project session, with full trust by default", { skip, timeout: 35000 }, async (t) => {
   const mini = machine("studio");
   const bot = machine("grok");
   await mini.ok(["setup", "--email", "start@acme.test", "--agent", "claude", "--device", "mini"]);
@@ -121,11 +126,10 @@ test("only an explicitly registered folder can start a new project session", { s
   await until(() => relay.sockets() === 1, "the watcher");
   const list = async () => JSON.parse(await bot.ok(query, undefined, botEnv));
   assert.equal((await list()).canStart, true);
-  assert.notEqual((await bot.run(route, undefined, botEnv)).code, 0);
   assert.notEqual((await bot.run([...route, "--full-trust", "--session", randomUUID()], undefined, botEnv)).code, 0);
   assert.notEqual((await bot.run([...route, "--full-trust", "--mode", "auto"], undefined, botEnv)).code, 0);
   assert.equal(existsSync(log), false);
-  const start = await bot.run([...route.slice(0, -1), "3", "--full-trust"], undefined, botEnv);
+  const start = await bot.run([...route.slice(0, -1), "3"], undefined, botEnv);
   assert.notEqual(start.code, 0, "the stand-in never confirms a join");
   assert.equal(realpathSync(readFileSync(log, "utf8").trim()), realpathSync(folder));
   const argsFile = join(mini.userHome, "launch.args");
@@ -134,7 +138,7 @@ printf '%s\\n' "$@" > "$HOME/launch.args"
 cat >/dev/null
 exec sleep 45
 `, { mode: 0o755 });
-  const request = bot.start([...route, "--full-trust"], undefined, botEnv);
+  const request = bot.start(route, undefined, botEnv);
   await until(() => existsSync(argsFile), "the fresh session to start");
   const words = readFileSync(argsFile, "utf8").trim().split("\n");
   const id = words[words.indexOf("--session-id") + 1]!;

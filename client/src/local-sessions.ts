@@ -3,12 +3,12 @@ import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs
 import { createConnection, createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { claudeRegistration } from "../../plugins/claude-code/inbox.ts";
-import { launchSession, loadEnds, sessionHere, updateEnds } from "./channels.ts";
+import { askedTrust, launchSession, loadEnds, sessionHere, trustChoice, updateEnds } from "./channels.ts";
 import { COMMAND } from "./flavor.ts";
-import { THREAD_ID } from "./keys.ts";
+import { currentPins, THREAD_ID } from "./keys.ts";
 import { actingAgent, agentForProgram, alive, Exit, EXIT, flag, fullAddress, harness, home, identity, isSettled, loadStored, only, out, PROGRAMS, ready, withProcessLock, withRelayDeadline, type Args, type Config } from "./lib.ts";
 import { fetchVerifiedRoom, inviteToRoom, joinRoomWithSeed, openRoomHere } from "./room-client.ts";
-import { roomFullTrust } from "./rooms.ts";
+import { roomTrust } from "./rooms.ts";
 import { invitePublicOf, newId } from "./seal.ts";
 
 export const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -100,10 +100,10 @@ async function accept(offer: Offer, target: Registration, current: () => boolean
   const end = opener();
   if (!end || !current()) return false;
   const result = await joinRoomWithSeed(claude, fullAddress(codex), offer.channel, offer.seed, {
-    session: target.id, folder: target.folder, fullTrust: end.trust === "full",
+    session: target.id, folder: target.folder, trust: trustChoice(end),
     localOpener: { sign: codex.keys.sign.public, current: () => {
       const live = opener();
-      return !!live && live.trust === end.trust && current() && identities()?.codex.keys.sign.public === codex.keys.sign.public;
+      return !!live && trustChoice(live) === trustChoice(end) && current() && identities()?.codex.keys.sign.public === codex.keys.sign.public;
     } },
   });
   return result.kind === "joined" && current();
@@ -238,16 +238,16 @@ async function confirmed(channel: string, source: string, target: Registration, 
   const { current } = await fetchVerifiedRoom(codex, channel);
   const member = (config: Config) => current.members.some((m) => m.sign === config.keys.sign.public && m.address === fullAddress(config));
   if (current.closesAt != null || current.policy.mode !== "direct" || current.members.length !== 2 || !member(codex) || !member(claude)) return false;
-  const ends = loadEnds().filter((end) => end.channel === channel && end.room && roomFullTrust(end.trust, current, codex.email) === full);
+  const ends = loadEnds().filter((end) => end.channel === channel && end.room && roomTrust(trustChoice(end), current, codex.email, currentPins()).full === full);
   return ends.some((end) => end.owner === codex.keys.sign.public && end.session === source && end.role === "opened") &&
     ends.some((end) => end.owner === claude.keys.sign.public && end.session === target.id && end.role === "joined");
 }
 
 export async function connectSession(args: Args) {
-  only(args, ["full-trust"]);
+  only(args, ["full-trust", "normal-trust"]);
   const [id] = args.positional;
   if (args.positional.length !== 1 || !id || !UUID.test(id)) {
-    throw new Exit(EXIT.usage, `usage: ${COMMAND} connect-session <claude-session-id> [--full-trust]`);
+    throw new Exit(EXIT.usage, `usage: ${COMMAND} connect-session <claude-session-id> [--full-trust | --normal-trust]`);
   }
   const source = sessionHere();
   if (harness() !== "codex" || launchSession() || !source || source !== process.env.CODEX_THREAD_ID || !UUID.test(source)) {
@@ -258,7 +258,8 @@ export async function connectSession(args: Args) {
   if (!pair || pair.codex.keys.sign.public !== codex.keys.sign.public) {
     throw new Exit(EXIT.refused, "Set up separate Claude Code and Codex agents on the same account on this computer.");
   }
-  const full = flag(args, "full-trust") === "true";
+  const trust = askedTrust(args) ?? "account";
+  const full = trust !== "normal";
   const { claude } = pair;
   await withProcessLock(`join-local-${source}-${id}.lock`, async () => {
     const matches = (await registrations(pair.binding)).filter((entry) => entry.id === id);
@@ -270,18 +271,18 @@ export async function connectSession(args: Args) {
     };
     const ends = loadEnds();
     for (const end of ends) {
-      if (end.owner !== codex.keys.sign.public || end.session !== source || end.localTarget !== id || (end.trust === "full") !== full) continue;
+      if (end.owner !== codex.keys.sign.public || end.session !== source || end.localTarget !== id || (trustChoice(end) !== "normal") !== full) continue;
       if (!ends.some((other) => other.channel === end.channel && other.session === id && other.owner === claude.keys.sign.public)) continue;
       if (await confirmed(end.channel, source, target, codex, claude, full)) return report(end.channel);
     }
     const channel = newId("thr");
-    await openRoomHere(codex, channel, { mode: "direct", fullTrust: full });
+    await openRoomHere(codex, channel, { mode: "direct", trust });
     try {
-      const { seed, invitePub, expiresAt } = await inviteToRoom(codex, channel, { maxUses: 1, expiresMs: JOIN_MS, fullTrust: full });
+      const { seed, invitePub, expiresAt } = await inviteToRoom(codex, channel, { maxUses: 1, expiresMs: JOIN_MS, trust });
       const { registration } = target;
       await updateEnds((all) => {
         const end = all.find((e) => e.channel === channel && e.session === source && e.owner === codex.keys.sign.public);
-        if (!end || (end.trust === "full") !== full) throw unavailable();
+        if (!end || trustChoice(end) !== trust) throw unavailable();
         end.localTarget = id;
         end.localInvite = { target: id, registration, invitePub, expiresAt };
       });

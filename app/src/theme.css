@@ -1612,6 +1612,14 @@ select:focus-visible,
   border-left: 1.5px solid var(--border-strong);
 }
 
+.device-approval {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
 .device-branches {
   padding: 0;
   margin: 0 0 0 20px;

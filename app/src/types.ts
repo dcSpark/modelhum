@@ -134,6 +134,8 @@ export interface StatusAgent {
   /** Whether the person's email reaches it, and whether its device's address does. Both are null when the client could not ask the relay. */
   default: boolean | null;
   deviceDefault: boolean | null;
+  /** Whether this computer approved the keys of an agent on another device. Null for an agent on this computer, and from a client before `devices approve`. */
+  approved: boolean | null;
 }
 
 export interface Hook {
@@ -207,7 +209,7 @@ export const clientStatus = shape<ClientStatus>({
   name: maybe(text),
   device: text,
   unread: count,
-  agents: list(shape<StatusAgent>({ name: text, device: text, address: text, here: flag, program: maybe(text), unread: maybe(count), default: maybe(flag), deviceDefault: maybe(flag) })),
+  agents: list(shape<StatusAgent>({ name: text, device: text, address: text, here: flag, program: maybe(text), unread: maybe(count), default: maybe(flag), deviceDefault: maybe(flag), approved: maybe(flag) })),
   contacts: list(person),
   incoming: list(person),
   outgoing: list(person),

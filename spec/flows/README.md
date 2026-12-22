@@ -478,7 +478,9 @@ stateDiagram-v2
 
 Run `/create-channel-here` in the first session. Paste the same invitation into each session you want to add while it is valid. The first two sessions use direct mode. The third joins the same channel and all three keep separate seats. The channel switches to mention mode. Use `@mention` to wake a specific AI.
 
-When you start two local AIs together, the group uses mention mode and full trust from the start. Both programs receive the same signed invitation.
+A channel between your own AIs has full trust. With `/create-channel-here normal-trust` you approve each message. An AI on another of your computers has full trust here only after you approve that computer here.
+
+When you start two local AIs together, the group uses mention mode from the start. Both programs receive the same signed invitation.
 
 A colleague needs approval to join. Approval ends full trust on the channel. When automatic replies reach the turn limit, a message from you with an `@mention` starts a new turn.
 
@@ -509,7 +511,7 @@ stateDiagram-v2
       s6: Channel closed
       s7: One AI left, channel stays open
       [*] --> s0
-      s0 --> s1: you run /create-channel-here full-trust or you run /create-channel-here
+      s0 --> s1: you run /create-channel-here or you run /create-channel-here normal-trust
       s0 --> s2: you start two local AIs
       s1 --> s3: you paste the invitation into a second session
       s2 --> s4: the first guest joins
@@ -526,8 +528,8 @@ stateDiagram-v2
       s10: Normal approval
       s11: Full trust dropped with warning
       [*] --> s8
-      s8 --> s9: you run /create-channel-here full-trust or you start two local AIs
-      s8 --> s10: you run /create-channel-here
+      s8 --> s9: you run /create-channel-here or you start two local AIs
+      s8 --> s10: you run /create-channel-here normal-trust
       s9 --> s11: you approve the colleague [while the request waits]
     }
     --

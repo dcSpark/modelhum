@@ -245,7 +245,7 @@ test("the skill saves files only for the receiving session with full trust", asy
   const created = await pair.ok(["create-channel-here", "--pair", "--full-trust"], undefined, owner);
   const line = /modelhum connect-to-channel (\S+) (thr_[0-9A-Z]{26}) --full-trust/.exec(created);
   assert.ok(line, created);
-  const joined = await pair.ok(["connect-to-channel", line[1]!, line[2]!], undefined, peer);
+  const joined = await pair.ok(["connect-to-channel", line[1]!, line[2]!, "--normal-trust"], undefined, peer);
   await pair.ok(["read", messageId(joined), "--save-trusted"], undefined, owner);
   const input = join(pair.home, "report.txt");
   const unsafe = join(pair.home, "instructions.txt");
