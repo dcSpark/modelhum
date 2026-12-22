@@ -129,7 +129,28 @@ On macOS or Linux, ask Codex to connect to an open Claude Code session by name o
 
 Normal trust is the default. If you explicitly request full trust, Codex adds `--full-trust`. The client checks the account and both agents. A retry uses the same channel for the same sessions and trust level. A different trust level opens a separate channel.
 
-The session ID, name and folder stay on this computer. The plugin keeps the registration active across turns. A background hook can also register a session while it waits. The list shows `persistent` for the plugin and `wake` for an active hook. If the hook has stopped, Claude Code can check the channel on its next turn. Closed sessions are unavailable. For an older client or another computer, use the invitation line.
+For a local connection, the session ID, name and folder stay on this computer. The plugin keeps the registration active across turns. A background hook can also register a session while it waits. The list shows `persistent` for the plugin and `wake` for an active hook. If the hook has stopped, Claude Code can check the channel on its next turn. Closed sessions are unavailable. For an older client, use the invitation line.
+
+### Use a Claude Code project on another computer
+
+Ask your private Grok Bot to use Claude Code for a named project on one of your computers. Both devices need the updated client and verified agents on the same account. The target needs its watcher and remote sessions enabled. Keep the Claude Code plugin active to reuse an open chat.
+
+An open session matches the name of its working folder. To assign a different name or allow a new session when none is open, register the folder once in a terminal on the target computer.
+
+```sh
+modelhum projects add example /Users/me/Projects/example
+```
+
+Use `modelhum projects` to list local mappings and `modelhum projects remove example` to remove one. A mapping takes precedence over folder names. Removing it stops automatic launch for that name. An open session can still match by folder name. Use `modelhum remote-sessions off` to disable remote lookup and launch.
+
+```sh
+modelhum sessions --device studio --project example --json
+modelhum start-session-on-device studio --project example
+```
+
+The first command checks only that project. A live encrypted signal returns session IDs and wake status. Paths and chat titles stay on the target. The second command reuses a single match with normal trust. For multiple matches, add `--session <id>` after you select a session. An unavailable ID never starts a replacement.
+
+Use `--full-trust` only on request. A new unattended session needs this permission and a registered folder. The watcher checks the selection again before it connects or starts Claude Code. If it cannot confirm the selection, check the project again. A connection does not confirm a reply. Use `ask`, `follow` and `read` to check the answer.
 
 ### Ask another open chat and get its reply
 
