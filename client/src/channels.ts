@@ -279,6 +279,12 @@ export const samePerson = (address: string, config: Config): boolean => emailOf(
 
 export const fullTrust = (end: ChannelEnd, config: Config): boolean => end.trust === "full" && (end.peer === null || samePerson(end.peer, config));
 
+export function requireHeldChannel(config: Config, channel: string): void {
+  if (!atTerminal() && !heldBy(loadEnds(), config, sessionHere()).some((end) => end.channel === channel)) {
+    throw new Exit(EXIT.refused, `this session holds no channel ${channel}.\n\nTo list the channels of this session, run:\n  ${COMMAND} status`);
+  }
+}
+
 export function requireFreeEnd(end: ChannelEnd, session: string | null): void {
   if (end.session === null || end.session === session) return;
   throw new Exit(EXIT.refused, `another session holds this end of channel ${end.channel}.\nNo connection changed.\n\nTo add a session, ask the channel admin for an invitation with --join.\nOnly if the person wants to replace the current session, use --end ${end.seat ?? "default"}.`);

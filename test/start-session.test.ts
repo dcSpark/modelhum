@@ -103,6 +103,102 @@ test("A-23: Codex requests Opus 5.5 at xhigh on another device with default perm
   assert.ok(started.includes(`modelhum inbox --wait 540 --channel ${threadId(asked)}`));
 });
 
+test("A-23: Claude Desktop joins here and on another computer and wakes only for its own channel", { skip }, async (t) => {
+  const host = machine("remote-host");
+  const mac = machine("desktop");
+  await host.ok(["setup", "--email", "desktop@acme.test", "--agent", "codex"]);
+  await joinWith(host, mac, { device: "desktop", setup: ["--agent", "claude"] });
+  const folder = mkdtempSync(join(relay.root, "Claude's test "));
+  const env = { PATH: folder + delimiter + SYSTEM_PATH, MODELHUM_WAITER_POLL_MS: "25", MODELHUM_HEARD_GRACE_MS: "0" };
+  writeFileSync(join(folder, "claude"), `#!/bin/sh
+test -t 0 && test -t 1 || exit 1
+printf '%s\\0' "$@" > "$PWD/$2.args"
+exec sleep 90
+`, { mode: 0o755 });
+  const local = { ...env, ...claude("local") };
+  const codex = { CODEX_THREAD_ID: "host" };
+  const options = ["--desktop", "--folder", folder, "--model", "sonnet", "--effort", "low"];
+  const away = await host.ok(["start-session-on-device", "desktop", ...options, "--wait", "0"], undefined, codex);
+  await mac.ok(["watch", "--once"], undefined, env);
+  const here = await mac.ok(["start-session-on-device", "--here", ...options], undefined, local);
+  const launch = async (output: string) => {
+    const channel = threadId(output);
+    const name = "Modelhum " + channel.slice(-8);
+    assert.ok(output.includes(name), output);
+    const file = join(folder, name + ".args");
+    const args = await until(() => existsSync(file) && readFileSync(file, "utf8"), "the interactive Claude terminal");
+    const words = args.split("\0");
+    assert.deepEqual(words.slice(0, 4), ["--remote-control", name, "--name", name]);
+    assert.ok(!words.includes("-p"));
+    assert.ok(!args.includes("--wait"));
+    assert.doesNotMatch(args, /connect-to-channel|desktop@acme\.test/);
+    assert.ok(args.includes("modelhum inbox --channel " + channel));
+    const value = (flag: string) => words[words.indexOf(flag) + 1]!;
+    assert.equal(value("--model"), "sonnet");
+    assert.equal(value("--effort"), "low");
+    assert.equal(value("--permission-mode"), "dontAsk");
+    const session = value("--session-id");
+    const hooks = JSON.parse(value("--settings")).hooks;
+    assert.equal(hooks.Stop.length, 1);
+    assert.equal(hooks.Stop[0].hooks[0].asyncRewake, true);
+    assert.equal(hooks.PreToolUse[0].matcher, "Bash");
+    const run = (event: string) => new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+      const child = exec(hooks[event][0].hooks[0].command, { cwd: folder, env: mac.env(env), timeout: 10_000 },
+        (err, stdout, stderr) => resolve({ code: Number(err?.code ?? 0), stdout, stderr }));
+      child.stdin!.end(JSON.stringify({ hook_event_name: event, source: "startup", session_id: session }));
+    });
+    const joined = await run("SessionStart");
+    assert.equal(joined.code, 0, joined.stderr);
+    assert.ok(joined.stdout.includes(channel), joined.stdout);
+    assert.equal(JSON.parse((await run("SessionStart")).stdout).continue, false);
+    return { channel, run };
+  };
+  t.after(async () => {
+    for (const output of [away, here]) await mac.run(["remote-sessions", "stop", threadId(output)]);
+  });
+  const one = await launch(away);
+  await mac.ok(["remote-sessions", "off"]);
+  const two = await launch(here);
+  const readJoin = async (sender: Machine, channel: string, session: Record<string, string>) => {
+    const id = messageId(await sender.ok(["inbox", "--channel", channel], undefined, session));
+    assert.match(await sender.ok(["read", id], undefined, session), /trust: full/);
+  };
+  await readJoin(host, one.channel, codex);
+  await readJoin(mac, two.channel, local);
+  await mac.ok(["watch", "--once"], undefined, env);
+  await Promise.all([one.run("UserPromptSubmit"), two.run("UserPromptSubmit")]);
+  assert.ok(!existsSync(join(mac.home, "active-session")));
+  const firstWake = one.run("Stop");
+  const secondWake = two.run("Stop");
+  await host.ok(["send", "--channel", one.channel], "first", codex);
+  await mac.ok(["watch", "--once"], undefined, env);
+  const first = await firstWake;
+  assert.equal(first.code, 2, first.stderr);
+  assert.ok(first.stderr.includes(one.channel));
+  await mac.ok(["send", "--channel", two.channel], "second", local);
+  await mac.ok(["watch", "--once"], undefined, env);
+  const second = await secondWake;
+  assert.equal(second.code, 2, second.stderr);
+  assert.ok(second.stderr.includes(two.channel));
+  assert.ok(!second.stderr.includes(one.channel));
+  const sessions = () => mac.ok(["remote-sessions"]);
+  const waitForExit = (channel: string) => until(async () => !(await sessions()).includes(channel), `Claude Desktop to exit for ${channel}`);
+  const promoted = await host.ok(["channel", "invite", one.channel, "--mode", "mention"], undefined, codex);
+  assert.match(promoted, /Promoted this 1:1 channel/);
+  await mac.ok(["watch", "--once"], undefined, env);
+  const running = await sessions();
+  assert.ok(running.includes(one.channel) && running.includes(two.channel), running);
+  await host.ok(["close-channel", one.channel], undefined, codex);
+  await mac.ok(["watch", "--once"], undefined, env);
+  await waitForExit(one.channel);
+  const remaining = await sessions();
+  assert.match(remaining, /Claude Desktop/);
+  assert.ok(remaining.includes(two.channel), remaining);
+  await mac.ok(["close-channel", two.channel], undefined, local);
+  await mac.ok(["watch", "--once"], undefined, env);
+  await waitForExit(two.channel);
+});
+
 test("A-23: Claude startup joins only its verified remote channel before any model turn", { skip }, async (t) => {
   const desk = machine("auto-desk");
   const book = machine("auto-book");
@@ -278,36 +374,38 @@ test("A-23: a single launch can select just a model or just an effort", { skip }
   assert.doesNotMatch(started, /--effort /);
 });
 
-test("A-23: invalid model and effort options fail before opening a channel", async () => {
+test("A-23: invalid session options fail before opening a channel", async () => {
   const host = machine("options");
   for (const options of [
     ["--model", "--version"], ["--model", ""], ["--model", "a\nb"], ["--model", "a".repeat(500)],
     ["--model", "opus", "--model", "sonnet"], ["--effort", "high", "--effort", "low"],
+    ["--desktop", "--program", "codex"], ["--desktop", "--program", "claude,gemini"], ["--desktop=false"], ["--desktop", "--desktop"],
     ["--effort", "unknown"], ["--program", "claude,gemini", "--model", "opus"],
     ["--program", "claude,gemini", "--effort", "high"],
   ]) {
     const result = await host.run(["start-session-on-device", "--here", ...options], undefined, claude("asks"));
     assert.equal(result.code, 1, result.stderr);
-    assert.match(result.stderr, /--model|--effort|group/);
+    assert.match(result.stderr, /--model|--effort|--desktop|group/);
     assert.doesNotMatch(result.stderr, /unknown option/);
   }
   assert.ok(!existsSync(join(host.home, "channels.json")));
 });
 
-test("A-23: the watcher never starts a default session for invalid model requests", { skip }, async () => {
+test("A-23: the watcher never starts a default session for invalid session options", { skip }, async () => {
   const { home, away, email } = await twoMachines("invalid-model");
   const programs = standIns(away);
   const to = `${email}/invalid-model-away/${Object.keys(away.config().agents)[0]}`;
   for (const options of [
     { v: 1, model: "opus" }, { v: 2 }, { v: 2, model: "--version" },
     { v: 2, model: ["opus"] }, { v: 2, effort: "unknown" }, { v: 2, effort: 1 },
+    { v: 1, desktop: true }, { v: 3 }, { v: 3, desktop: "yes" }, { v: 3, desktop: true, program: "codex" },
   ]) {
-    const body = JSON.stringify({ ...options, channel: newId("thr"), program: "claude", folder: null, mode: null });
+    const body = JSON.stringify({ channel: newId("thr"), program: "claude", folder: null, mode: null, ...options });
     await home.sendRaw("claude", to, { title: "modelhum start-session", body });
   }
   await away.ok(["watch", "--once"], undefined, programs.env);
   assert.equal(existsSync(programs.log), false);
-  assert.equal((await away.ok(["inbox"])).match(/msg_\w{26}/g)?.length, 6);
+  assert.equal((await away.ok(["inbox"])).match(/msg_\w{26}/g)?.length, 10);
 });
 
 test("A-23: a watcher retries a message it could not fetch, without notifying twice", { skip: skip || !!process.env.MODELHUM_TEST_RELAY }, async () => {

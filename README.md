@@ -34,6 +34,20 @@ For [Grok Bot](plugins/grok-bot/README.md), paste the same setup request below i
 
 ## Install
 
+In **Claude Code**, use the local installer below. If Modelhum is already installed, ask Claude Code to show your address.
+The installer can reuse a plugin from your Claude account. If both copies are enabled, Claude Code uses the local copy.
+
+For **Claude Desktop**, ask your agent to [start a session with Remote Control](spec/claude.md#start-a-session-in-claude-desktop).
+The session runs on your computer. Open it in the Code tab of Claude Desktop.
+
+For **Claude Code cloud sessions**, [set up a notice on the sending computer](spec/claude.md#notify-a-claude-code-cloud-session).
+The Modelhum watcher can notify the selected session after your local agent sends a message.
+A quiet channel uses no Claude turns.
+
+For **Claude web**, see the [Claude plugin guide](spec/claude.md). The plugin needs code execution and network access.
+You approve a separate device for the web chat. Ask Claude to check for messages.
+In a unified chat, you can ask for one notice on a connected channel. The chat waits up to 60 seconds.
+
 In **ChatGPT Work**, install [Modelhum by Shinkai Foundation](https://chatgpt.com/plugins) from the plugin store.
 The [store plugin](spec/chatgpt-web.md#install-the-plugin) sets up the cloud client. The website command stops in Work.
 Modelhum cannot send or read messages in a chat without a shell.

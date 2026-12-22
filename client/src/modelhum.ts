@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { grokKey, grokUrl } from "../../relay/src/callback.ts";
 import { wakeLimit, wakeLimitCommand, type WakeLimit } from "./wake-limit.ts";
-import { atTerminal, connectLine, fullTrust, fullTrustLine, offerLine, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, launchSession, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
+import { atTerminal, connectLine, fullTrust, fullTrustLine, offerLine, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, requireHeldChannel, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, launchSession, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { prepareFiles, readFileOffer, withFileNotice, type Save, type Upload } from "./files.ts";
 import { doctor } from "./doctor.ts";
@@ -83,9 +83,11 @@ import { analytics, analyticsAfterSetup } from "./analytics.ts";
 import { begin, finish } from "./telemetry.ts";
 import { mcp } from "./mcp.ts";
 import { menu, status } from "./menu.ts";
+import { claudeWake } from "../../plugins/claude-code/cloud.ts";
+import * as claudeWeb from "../../plugins/claude-code/web.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
-import { collectWakes, learnWakes, myWake, setGrokRoutine } from "./wake.ts";
+import { collectWakes, learnWakes, myWake, queueClaudeNotice, setGrokRoutine } from "./wake.ts";
 import { atOf, isSealedV5, keyCode, keyHash, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
 import {
   approveRoomJoin,
@@ -774,6 +776,7 @@ async function send(args: Args): Promise<void> {
   const alsoHeld = holds ? heldBy(loadEnds(), config, session).filter((e) => e.peer === sent.to) : [];
   if (holds) await updateEnds((ends) => void ends.push({ channel: sent.thread, owner: config.keys.sign.public, session, folder: folderHere(), peer: null, last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
   await noteSent(config, session, sent);
+  if (end) await queueClaudeNotice(config, sent.thread, sent.to, sent.peerKeys.sign);
   if (!holds) await noteOpened(config, sent);
   out(`Sent message ${sent.id} to ${sent.to} on the channel ${sent.thread}.`);
   if (opens) {
@@ -793,6 +796,7 @@ async function send(args: Args): Promise<void> {
 function channelWait(channel: string): string {
   const program = harness();
   if (program === "codex") return `${COMMAND} inbox --listen --channel ${channel}`;
+  if (program === claudeWeb.program) return claudeWeb.channelWait(channel);
   const seconds = program === "claude" ? 3600 : CHANNEL_WAIT_SECONDS;
   return `${COMMAND} inbox --wait ${seconds} --channel ${channel}`;
 }
@@ -1296,6 +1300,7 @@ async function grokWake(args: Args): Promise<void> {
 async function wakeHere(args: Args): Promise<void> {
   only(args, []);
   if (args.positional[0] === "grok") return grokWake(args);
+  if (args.positional[0] === "claude") return claudeWake(args, startWatcher);
   const usage = `usage: ${COMMAND} wake [<channel-id>]`;
   if (args.positional.length > 1) throw new Exit(EXIT.usage, usage);
   if (harness() !== "chatgpt-work") {
@@ -1675,7 +1680,11 @@ async function sendJoin(config: Config, channel: string, other: string, session:
 
 function reserveJoin(config: Config, channel: string, peer: string, session: string | null, trusted: Pick<ChannelEnd, "trust">, automatic: boolean): Promise<{ id: string; retry: boolean }> {
   return updateEnds((ends, pending) => {
-    if (automatic && endsOf(ends, channel, config).length) throw new Exit(EXIT.refused, "This channel already has a session.");
+    if (automatic) {
+      const otherSession = endsOf(ends, channel, config).some((end) =>
+        peer !== fullAddress(config) || end.role !== "opened" || end.peer !== null || end.session === session);
+      if (otherSession) throw new Exit(EXIT.refused, "This channel already has a session.");
+    }
     const before = pending.find((join) => join.channel === channel && join.owner === config.keys.sign.public);
     if (before) {
       if (automatic && before.session !== session) throw new Exit(EXIT.refused, "Another session is joining this channel.");
@@ -1902,12 +1911,6 @@ function refused(why: SendRefusal, asked: string, address: string, re: string | 
 }
 
 
-
-function requireHeldChannel(config: Config, channel: string): void {
-  if (!atTerminal() && !heldBy(loadEnds(), config, sessionHere()).some((end) => end.channel === channel)) {
-    throw new Exit(EXIT.refused, `this session holds no channel ${channel}.\n\nTo list the channels of this session, run:\n  ${COMMAND} status`);
-  }
-}
 
 async function channelClosedAt(config: Config, channel: string): Promise<number | null> {
   const { channels, rooms = [] } = await listChannelsAndRooms(config);
@@ -2578,6 +2581,8 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      in Grok Bot: check, test and save, or remove its relay webhook
   ${COMMAND} wake grok <channel-id> <full-address> [off]
                                      set or remove a Grok Bot webhook on this sender
+  ${COMMAND} wake claude <channel-id> <full-address> <cloud-session-id|off>
+                                     notify one Claude Code cloud session from this sender
   ${COMMAND} inbox [--wait <seconds>] [--channel <id>] [--all]
                                      unread messages, without their text. --wait waits until a
                                      waking message arrives, and --all includes quiet unread room
@@ -2612,10 +2617,12 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      too, or also delete it from this machine's view. Never for an agent
   ${COMMAND} start-session-on-device --check --program claude [--mode <mode>] [--json]
     Check which computers can start Claude Code now. This starts no session.
-  ${COMMAND} start-session-on-device --here [--program <programs>] [--model <id>] [--effort <level>] [--folder <folder>] [--mode <mode>]
-  ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity|grok|grok-bot|hermes|muse|openclaw] [--model <id>] [--effort <level>] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]
+  ${COMMAND} start-session-on-device --here [--program <programs>] [--desktop] [--model <id>] [--effort <level>] [--folder <folder>] [--mode <mode>]
+  ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity|grok|grok-bot|hermes|muse|openclaw] [--desktop] [--model <id>] [--effort <level>] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]
     Open a channel with full trust and start a session on another device.
     Use --here to start it on this machine.
+    Use --desktop for one Claude Code session with Remote Control in Claude Desktop.
+    Choose a folder that Claude Code trusts. The wake hook waits up to 3,500 seconds after each turn.
     For one session, you can request a model, an effort level, or both.
     For Opus 5.5 at xhigh, use --program claude --model claude-opus-5-5 --effort xhigh.
     To start a group on this machine, use --program claude,gemini. Gemini uses Antigravity.
@@ -2704,6 +2711,7 @@ async function main(argv: string[]): Promise<void> {
     case "notices": return notices(args);
     case "notice": {
       if (args.positional[0] === "join") return joinStartedSession(args);
+      if (program === claudeWeb.program) return claudeWeb.notice(args);
       const bot = harness() === "grok-bot" && launchSession() === "grok-bot" && args.positional[0] === "hook";
       return notice(args, bot ? async (config, channel, from, keys) => {
         const joined = await sendJoin(config, channel, from, "grok-bot", { trust: "full" }, keys);

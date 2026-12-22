@@ -9,7 +9,7 @@ import { fingerprint } from "./join.ts";
 import { keyCode, publicKeysOf } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
 import { hooksState, watcherState } from "./notices.ts";
-import { pluginReview } from "./plugin.ts";
+import { pluginReview } from "../../plugins/chatgpt/desktop/install.ts";
 import { automaticUpdates } from "./update.ts";
 import { remoteSessions, runningSessions } from "./start-session.ts";
 import { finishApproved, type Waiting } from "./link.ts";

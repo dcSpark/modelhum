@@ -13,12 +13,15 @@ interface PortableSkills {
 const shared = "../modelhum/shared.md";
 const intro = FLAVOR.name === "production" ? "" : `${FLAVOR.app}, the test version of ${flavorNamed("production").app}. `;
 
-function readSkill(path: string, name: string, outputName: string): string {
+function readSkill({ name, installed }: (typeof SKILLS)[number], outputName: string = name): string {
+  const path = "skills/" + name + "/" + installed;
   const source = readFileSync(new URL("../" + path, import.meta.url), "utf8");
   const header = `---\nname: ${name}\ndescription: `;
   if (!source.startsWith(header)) throw new Error(`${path} must start with the name "${name}" and a description.`);
   return `---\nname: ${outputName}\ndescription: ${intro}${renamed(source.slice(header.length))}`;
 }
+
+export const sharedInstructions = () => readSkill(SKILLS[0]);
 
 export function writeSkills(folder: string, layout: "desktop" | "standalone" | PortableSkills): string[] {
   const files: string[] = [];
@@ -29,9 +32,10 @@ export function writeSkills(folder: string, layout: "desktop" | "standalone" | P
     files.push(path);
   }
 
-  for (const { name, file, installed } of SKILLS) {
+  for (const skill of SKILLS) {
+    const { name, file, installed } = skill;
     const path = "skills/" + name + "/";
-    const text = readSkill(path + installed, name, layout === "standalone" ? skillFolder(FLAVOR, name) : name);
+    const text = readSkill(skill, layout === "standalone" ? skillFolder(FLAVOR, name) : name);
     if (layout === "standalone") {
       add(skillReleaseFile(FLAVOR, file), text.replaceAll(shared, `../${FLAVOR.command}/shared.md`));
       continue;
@@ -43,7 +47,7 @@ export function writeSkills(folder: string, layout: "desktop" | "standalone" | P
     if (installed === "shared.md") continue;
     if (!text.includes(shared)) throw new Error(file + " must link to the shared instructions.");
 
-    // ChatGPT and Grok Bot can give a chat one skill without the rest of the plugin.
+    // A cloud chat can receive one skill without the rest of the plugin.
     const command = text
       .replaceAll("/" + FLAVOR.command + ":", "/" + layout.plugin + ":")
       .replaceAll(shared, layout.guide)

@@ -22,3 +22,6 @@ export const renamed = (text: string) =>
     const groups = match.at(-1) as Record<string, string | undefined>;
     return NAMES[NAMES.findIndex((_, at) => groups[`n${at}`] !== undefined)]![1];
   });
+
+export const label = (text: string) => text.replaceAll(production.app, FLAVOR.app);
+export const named = (text: string) => label(renamed(text).replaceAll(production.installFrom, FLAVOR.installFrom));

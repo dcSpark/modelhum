@@ -57,6 +57,13 @@ These rules limit a relay in the middle to one chance, the first use, and give t
 
 - **P-27.** With the person's approval, the [Grok Bot](grok-bot.md) agent registers one personal routine. The relay encrypts its URL and key with a separate storage key. It can use them to call Grok. The POST body contains only an empty JSON object. Only the approved Grok HTTPS host and webhook path are valid. Redirects are forbidden. A failed call does not affect message delivery. The older sender option keeps its URL and key on the sending computer until removed or replaced.
 
+- **P-28.** A sender can ask its watcher to [notify an existing Claude Code cloud session](claude.md#notify-a-claude-code-cloud-session).
+  The sender stores the session ID, channel, recipient address and both signing key hashes in the local wake file.
+  A message cannot set or change the destination. A successful send can mark a notice for the watcher.
+  The Claude CLI sends Anthropic a fixed prompt with the channel ID. Anthropic sees the session, account, time and network address.
+  The notice contains no message text, attachment, sender address or key. The relay stores no new data.
+  A failed notice does not change the send. Turning off notices or resetting the client removes the local setting.
+
 ### Joining a computer
 
 Give the invitation directly to the new computer. It contains a secret and one fingerprint for both of the main computer's public keys. The new computer checks that fingerprint before it sends a join request.

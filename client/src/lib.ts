@@ -5,8 +5,9 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFil
 import { homedir, hostname, platform, userInfo } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { isBoxKey, isBoxSeed, isSignKey, isSignSeed, newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type PublicKeys, type Statement } from "./seal.ts";
-import { claudePluginOn, claudeSkillFiles, claudeSkills } from "./claude.ts";
-import { codexPluginOn } from "./codex.ts";
+import { CLOUD_PROGRAMS } from "../../relay/src/cloud.ts";
+import { claudePluginOn, claudeSkillFiles, claudeSkills } from "../../plugins/claude-code/profile.ts";
+import { codexPluginOn } from "../../plugins/chatgpt/desktop/profile.ts";
 import { report, timed, type Failure } from "./telemetry.ts";
 import { COMMAND, FLAVOR, SKILLS as SKILL_FILES, skillFolder } from "./flavor.ts";
 
@@ -49,7 +50,7 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["export", "release", "save-trusted", "help", "once", "sent", "sessions", "listen", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes", "pair", "full-trust", "fyi", "all", "here", "unless-kept", "local-only"]);
+const BOOLEAN_FLAGS = new Set(["export", "release", "save-trusted", "help", "once", "sent", "sessions", "listen", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes", "pair", "full-trust", "fyi", "all", "here", "desktop", "unless-kept", "local-only"]);
 export const GLOBAL_FLAGS = { as: "MODELHUM_AGENT", harness: "MODELHUM_HARNESS" } as const;
 
 export function parseArgs(argv: string[]): Args {
@@ -217,9 +218,9 @@ export function deviceName(): string {
   return fitDeviceName(hostname().split(".")[0] ?? "");
 }
 
-export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes", antigravity: "Antigravity", "chatgpt-work": "ChatGPT Work", "grok-bot": "Grok Bot" };
+export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes", antigravity: "Antigravity", ...CLOUD_PROGRAMS };
 
-export const cloudProgram = (program: string | null) => program === "chatgpt-work" || program === "grok-bot";
+export const cloudProgram = (program: string | null) => program !== null && Object.hasOwn(CLOUD_PROGRAMS, program);
 
 /** The folders that show that a program is on this machine: any one of them. */
 function foldersOf(program: string): string[] {
@@ -270,7 +271,7 @@ export function agentForProgram(stored: Stored, program: string): string | null 
   const bound = (name: string) => stored.agents[name]!.for;
   const own = names.find((name) => bound(name) === program) ??
     names.find((name) => name === program && bound(name) === undefined);
-  if (own !== undefined || program === "gemini" || program === "grok-bot") return own ?? null;
+  if (own !== undefined || program === "gemini" || (cloudProgram(program) && program !== "chatgpt-work")) return own ?? null;
   return names.find((name) => bound(name) === undefined && !(name in PROGRAMS)) ?? null;
 }
 
@@ -319,7 +320,7 @@ export function giveSkill(programs: string[]): { given: string[]; missing: strin
   for (const program of new Set(programs)) {
     if (program === "codex" && program !== running && !codexPluginOn()) plugin = true;
     const folder = SKILL_FOLDERS[program];
-    if (!folder || program === running || (program === "claude" && claudePluginOn())) continue;
+    if (!folder || program === running || (program === "claude" && claudePluginOn(home()))) continue;
     let gave = false;
     for (const { name, kept, installed } of SKILLS) {
       const file = join(homedir(), folder, name, installed);

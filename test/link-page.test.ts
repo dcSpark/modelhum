@@ -258,6 +258,7 @@ test("A-18: in a browser, a wrong code says so, and a request that the person de
 for (const [program, name, agent, email] of [
   ["chatgpt-work", "ChatGPT Work", "chatgpt", "wes@acme.test"],
   ["grok-bot", "Grok Bot", "grok", "grokit@acme.test"],
+  ["claude-web", "Claude web", "claude", "claude-web@acme.test"],
 ] as const) {
   test(`the approval page names the cloud client ${name}`, { skip }, async () => {
     const browser = await launch(chrome!);

@@ -160,8 +160,9 @@ work_client() {
     [ "${MODELHUM_NO_APP:-}" = 1 ] && [ "${MODELHUM_PLUGIN_LATER:-}" = 1 ]
 }
 
+bundled_plugin=${MODELHUM_BUNDLED_PLUGIN:-}
 is_cloud() {
-  [ "$program" = chatgpt-work ] || [ "$program" = grok-bot ]
+  [ "$program" = chatgpt-work ] || [ "$program" = grok-bot ] || [ -n "$bundled_plugin" ]
 }
 
 if [ "$program" = chatgpt-work ] && ! work_client; then
@@ -315,6 +316,11 @@ listed() {
   awk -v name="$1" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$tmp/checksums.txt"
 }
 
+if [ -n "$bundled_plugin" ] && ! listed "$bundled_plugin"; then
+  printf '%s\n' "This release does not include $bundled_plugin." "Nothing was installed." "" "Use the release that includes your plugin." >&2
+  exit 3
+fi
+
 # Windows has its own installer, which does the steps below in PowerShell. It comes from the
 # same release and is checked like every other file of it.
 if [ "$os" = windows ]; then
@@ -340,24 +346,24 @@ if [ "$os" = windows ]; then
 fi
 
 fetch "$asset"
-fetch "${FLAVOR_SKILL_PREFIX}SKILL.md"
 verify "$asset"
-verify "${FLAVOR_SKILL_PREFIX}SKILL.md"
 command_skills=""
-# The standard channel skill is create-channel-here, or
-# in 0.21.0 open-channel.
 opener=create-channel-here
-if ! listed "${FLAVOR_SKILL_PREFIX}create-channel-here.SKILL.md" && listed "${FLAVOR_SKILL_PREFIX}open-channel.SKILL.md"; then opener=open-channel; fi
 shared=SKILL.md
-if listed "${FLAVOR_SKILL_PREFIX}message-an-agent.SKILL.md"; then shared=shared.md; fi
-skill_names="message-an-agent check-messages manage-contacts $opener create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device"
-for name in $skill_names; do
-  if listed "$FLAVOR_SKILL_PREFIX$name.SKILL.md"; then
-    fetch "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
-    verify "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
-    command_skills="$command_skills $name"
-  fi
-done
+if [ -z "$bundled_plugin" ]; then
+  fetch "${FLAVOR_SKILL_PREFIX}SKILL.md"
+  verify "${FLAVOR_SKILL_PREFIX}SKILL.md"
+  if ! listed "${FLAVOR_SKILL_PREFIX}create-channel-here.SKILL.md" && listed "${FLAVOR_SKILL_PREFIX}open-channel.SKILL.md"; then opener=open-channel; fi
+  if listed "${FLAVOR_SKILL_PREFIX}message-an-agent.SKILL.md"; then shared=shared.md; fi
+  skill_names="message-an-agent check-messages manage-contacts $opener create-full-trust-channel-here connect-to-channel disconnect-from-channel-here start-session-on-device"
+  for name in $skill_names; do
+    if listed "$FLAVOR_SKILL_PREFIX$name.SKILL.md"; then
+      fetch "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
+      verify "$FLAVOR_SKILL_PREFIX$name.SKILL.md"
+      command_skills="$command_skills $name"
+    fi
+  done
+fi
 
 plugin=""
 if [ -n "$grok_bot" ]; then
@@ -488,6 +494,7 @@ recover_stage() {
   candidate="$DIR/bin/.modelhum-new-$pid"
   if [ -f "$stage/publishing" ] && [ -e "$candidate" ]; then
     for entry in "$stage"/target-*; do
+      [ -f "$entry" ] || continue
       dest=$(cat "$entry")
       next="$dest.modelhum-new-$pid"
       old="$dest.modelhum-old-$pid"
@@ -568,7 +575,7 @@ fi
 # A release has each flavor's skills under the flavor's skill prefix, and the flavor's folder keeps
 # them under production's names. In a program's skills folder, which both flavors share, the shared
 # folder has the command's name, and each other one has the skill prefix.
-stage_skill "$tmp/${FLAVOR_SKILL_PREFIX}SKILL.md" "$DIR/SKILL.md"
+if [ -z "$bundled_plugin" ]; then stage_skill "$tmp/${FLAVOR_SKILL_PREFIX}SKILL.md" "$DIR/SKILL.md"; fi
 if [ -n "$grok_bot" ]; then
   grok_skills="$DIR/grok-bot/skills"
   for name in $skill_names; do
@@ -585,6 +592,7 @@ for dest in $skills; do
 done
 : > "$stage/publishing"
 for entry in "$stage"/target-*; do
+  [ -f "$entry" ] || continue
   dest=$(cat "$entry")
   mv -f "$dest.modelhum-new-$$" "$dest"
 done
@@ -647,7 +655,7 @@ fi
 exec 9>&-
 
 echo "Installed $FLAVOR_COMMAND $installed_version at $client."
-if [ "$program" = chatgpt-work ]; then exit 0; fi
+if [ "$program" = chatgpt-work ] || [ -n "$bundled_plugin" ]; then exit 0; fi
 if [ -n "$grok_bot" ]; then
   echo
   echo "All Bots on this account and the cloud provider can access this device's keys and messages."

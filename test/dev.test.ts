@@ -16,6 +16,7 @@ import { test } from "node:test";
 const FILES = [
   "account-header",
   "analytics",
+  "claude-cloud-wake",
   "client",
   "codex-wake",
   "files",

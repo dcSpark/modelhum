@@ -1603,14 +1603,16 @@ async function unreadBefore(config: Config, roomId: string, end: ChannelEnd | un
 }
 
 export async function retryRoomWakes(): Promise<void> {
-  await flushRemoteWakes(async (config, channel, seq, recipient) => {
+  await flushRemoteWakes(async (config, channel, seq, recipient, address) => {
     const synced = await syncRoomEvents(config, channel, undefined, seq - 1);
     if (synced.closesAt !== null && synced.closesAt <= Date.now()) return null;
     const sender = keyHash(config.keys.sign.public);
     const { members } = synced.verified.current;
     if (!members.some((m) => m.sign === config.keys.sign.public)) return null;
     if (!synced.messages.some((msg) => msg.seq === seq && msg.envelope.fromSign === sender)) return null;
-    return members.find((m) => keyHash(m.sign) === recipient)?.sign ?? null;
+    const peers = members.filter((m) => keyHash(m.sign) === recipient);
+    if (address && (peers.length !== 1 || peers[0]?.address !== address)) return null;
+    return peers[0]?.sign ?? null;
   });
 }
 
@@ -1623,7 +1625,8 @@ async function startMembers(
   const { room } = verified.raw;
   const { policy, members } = verified.current;
   const limit = wakeLimit();
-  const able = members.filter((m) => m.sign !== config.keys.sign.public && hasWake(config, room, m.sign));
+  const able = members.filter((m) => m.sign !== config.keys.sign.public && hasWake(config, room, m.sign,
+    members.some((peer) => peer.sign === m.sign && peer.seat !== m.seat) ? undefined : m.address));
   if (able.length === 0) return [];
   const history = limit.mode === "channel" ? await fetchAllRoomEvents(config, room, 0).catch(() => null) : null;
   const earlier = history?.events.filter((e) => e.seq < seq) ?? [];

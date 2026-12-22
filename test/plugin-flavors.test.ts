@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
-import { tomlTables } from "../client/src/codex.ts";
+import { tomlTables } from "../plugins/chatgpt/desktop/profile.ts";
 import { COMMAND_SKILLS, flavorNamed, SKILLS } from "../client/src/flavor.ts";
 import { files, sources } from "./plugin-fixture.ts";
 
@@ -48,6 +48,42 @@ test("the production archive and standalone files use the same skills", { skip: 
     assert.deepEqual(readFileSync(join(folder, file)), original, file);
     for (const plugin of ["modelhum", "claude-code"]) {
       assert.deepEqual(readFileSync(join(unpacked, "plugins", plugin, path)), original, path);
+    }
+  }
+});
+
+test("every web plugin keeps the desktop skill body in both releases", { skip: onWindows }, () => {
+  for (const flavor of ["production", "dev"] as const) {
+    const { command, app } = flavorNamed(flavor);
+    const { unpacked } = release(flavor);
+    const folder = mkdtempSync(join(root, flavor + "-web-"));
+    const desktop = join(unpacked, "plugins/claude-code/skills");
+    for (const [source, guide, suffix] of [
+      ["chatgpt/store", "chatgpt", "web"],
+      ["grok-bot", "grok-bot", "grok-bot"],
+      ["claude-code", "claude", "claude"],
+    ] as const) {
+      const flags = guide === "chatgpt" ? [] : ["--" + guide];
+      execFileSync("sh", [join(REPO, "client/build-web-plugin.sh"), ...flags, "--release", folder, "1.0.0"], {
+        env: { ...process.env, MODELHUM_FLAVOR: flavor },
+      });
+      const web = join(folder, guide);
+      execFileSync("unzip", ["-q", join(folder, command + "-" + suffix + ".zip"), "-d", web]);
+      const manifest = guide === "claude" ? ".claude-plugin/plugin.json" : "plugin.json";
+      const { name } = json(join(web, manifest));
+      const entry = readFileSync(join(REPO, "plugins", source, "entry.md"), "utf8").trim()
+        .replaceAll("Modelhum", app).replaceAll("`modelhum`", "`" + command + "`");
+      for (const id of COMMAND_SKILLS) {
+        const skill = join(web, "skills", id);
+        const body = readFileSync(join(skill, "SKILL.md"), "utf8")
+          .replace(entry + "\n\n", "")
+          .replaceAll("references/" + guide + ".md", "../modelhum/shared.md")
+          .replaceAll("/" + name + ":", "/" + command + ":");
+        assert.equal(body, readFileSync(join(desktop, id, "SKILL.md"), "utf8"), skill);
+        if (guide === "claude") {
+          assert.equal(readFileSync(join(skill, "references/shared.md"), "utf8"), readFileSync(join(desktop, "modelhum/shared.md"), "utf8"), skill);
+        }
+      }
     }
   }
 });
@@ -206,6 +242,10 @@ function programs(): string {
 const path = require("node:path");
 const dir = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME, ".claude");
 const words = process.argv.slice(2);
+if (words.join(" ") === "plugin list --json") {
+  console.log("[]");
+  process.exit(0);
+}
 fs.mkdirSync(path.join(dir, "plugins"), { recursive: true });
 fs.appendFileSync(path.join(dir, "calls.log"), words.join(" ") + "\\n");
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return {}; } };

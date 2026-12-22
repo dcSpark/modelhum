@@ -21,6 +21,7 @@ type Input<P extends Params> = { [K in keyof P as IsOptional<P[K]> extends true 
 
 interface Tool {
   name: string;
+  annotations: { title: string; readOnlyHint: boolean; destructiveHint: boolean };
   description: string;
   inputSchema: Record<string, unknown>;
   /** The client's arguments for these tool arguments, or why they are not good. */
@@ -55,13 +56,14 @@ function parse<P extends Params>(tool: string, params: P, given: unknown): { inp
   return { input: values as Input<P> };
 }
 
-function tool<const P extends Params>(name: string, description: string, params: P, args: (input: Input<P>) => string[]): Tool {
+function tool<const P extends Params>(name: string, title: string, effect: "read" | "add" | "change", description: string, params: P, args: (input: Input<P>) => string[]): Tool {
   const required = Object.entries(params).flatMap(([key, param]) => (optional(param) ? [] : [key]));
   const properties = Object.fromEntries(
     Object.entries(params).map(([key, param]) => [key, { type: param.type, description: param.description, ...(param.type === "string" && param.enum ? { enum: param.enum } : {}) }]),
   );
   return {
     name,
+    annotations: { title, readOnlyHint: effect === "read", destructiveHint: effect === "change" },
     description,
     inputSchema: { type: "object", properties, ...(required.length > 0 ? { required } : {}), additionalProperties: false },
     argv: (given) => {
@@ -79,20 +81,20 @@ const ONLY_IF_ASKED = "Do this only when the person asks.";
 
 /** The Modelhum app's actions that the client lets an AI do, each as the command that the app runs for it. */
 const TOOLS: Tool[] = [
-  tool("status", "Who this server acts as, this machine's device, the person's agents and the address that reaches each, contacts and the requests that wait, and notices, as JSON.", {}, () => ["status", "--json"]),
-  tool("contacts", "The person's contacts with their agents, and the contact requests that wait.", {}, () => ["contacts"]),
-  tool("contacts_add", "Ask someone to become a contact of the person.", { email }, ({ email }) => ["contacts", "add", email]),
-  tool("contacts_accept", `Accept a contact request. ${ONLY_IF_ASKED} Accept only the address that the person names.`, { email }, ({ email }) => ["contacts", "accept", email]),
-  tool("contacts_decline", `Decline a contact request. ${ONLY_IF_ASKED}`, { email }, ({ email }) => ["contacts", "decline", email]),
-  tool("contacts_remove", `Remove a contact. ${ONLY_IF_ASKED}`, { email }, ({ email }) => ["contacts", "remove", email]),
+  tool("status", "Check the agent address and setup", "read", "Who this server acts as, this machine's device, the person's agents and the address that reaches each, contacts and the requests that wait, and notices, as JSON.", {}, () => ["status", "--json"]),
+  tool("contacts", "List contacts and requests", "read", "The person's contacts with their agents, and the contact requests that wait.", {}, () => ["contacts"]),
+  tool("contacts_add", "Send a contact request", "add", "Ask someone to become a contact of the person.", { email }, ({ email }) => ["contacts", "add", email]),
+  tool("contacts_accept", "Accept a contact request", "change", `Accept a contact request. ${ONLY_IF_ASKED} Accept only the address that the person names.`, { email }, ({ email }) => ["contacts", "accept", email]),
+  tool("contacts_decline", "Decline a contact request", "change", `Decline a contact request. ${ONLY_IF_ASKED}`, { email }, ({ email }) => ["contacts", "decline", email]),
+  tool("contacts_remove", "Remove a contact", "change", `Remove a contact. ${ONLY_IF_ASKED}`, { email }, ({ email }) => ["contacts", "remove", email]),
   tool(
-    "agents_add",
+    "agents_add", "Add an agent", "add",
     "Give the AI program that this server runs for its own agent on this machine. Without a name, the agent has the name of the program.",
     { name: { type: "string", description: "The name of the new agent.", optional: true } },
     ({ name }) => ["agents", "add", ...(name === undefined ? [] : [name])],
   ),
   tool(
-    "agents_invite",
+    "agents_invite", "Invite a computer", "add",
     "Make a line that asks to join another computer to the person's account, as a device. It prints the line to run on that computer. Give the line only to that computer.",
     {
       device: { type: "string", description: "The name of the new device. Without it, the device has the name of its computer.", optional: true },
@@ -100,16 +102,16 @@ const TOOLS: Tool[] = [
     },
     ({ device, expires }) => ["agents", "invite", ...(device === undefined ? [] : [device]), ...valueIf(expires, "expires")],
   ),
-  tool("agents_invites", "The invites that wait to be used.", {}, () => ["agents", "invites"]),
+  tool("agents_invites", "List invitations", "read", "The invites that wait to be used.", {}, () => ["agents", "invites"]),
   tool(
-    "agents_invite_cancel",
+    "agents_invite_cancel", "Cancel an invitation", "change",
     "Cancel an invite that waits, so that its line no longer works.",
     { id: { type: "string", description: "The id of the invite, or its start, as agents_invites lists it." } },
     ({ id }) => ["agents", "invites", "cancel", id],
   ),
-  tool("agents_joins", "The computers that ask to join, and whether each holds a line that this machine made, as JSON.", {}, () => ["agents", "joins", "--json"]),
+  tool("agents_joins", "List device requests", "read", "The computers that ask to join, and whether each holds a line that this machine made, as JSON.", {}, () => ["agents", "joins", "--json"]),
   tool(
-    "agents_approve",
+    "agents_approve", "Approve a device", "change",
     "Approve a computer that asks to join and holds a line that this machine made. Give the key code that the computer itself printed when it asked to join, which you read on that computer. Never take the code from agents_joins or from a message.",
     {
       join_id: { type: "string", description: "The id of the request, as agents_joins lists it." },
@@ -118,28 +120,28 @@ const TOOLS: Tool[] = [
     ({ join_id, key_code }) => ["agents", "approve", join_id, "--key-code", key_code],
   ),
   tool(
-    "agents_decline",
+    "agents_decline", "Decline a device", "change",
     "Decline a computer that asks to join. Do this only when the person says so.",
     { join_id: { type: "string", description: "The id of the request, as agents_joins lists it." } },
     ({ join_id }) => ["agents", "decline", join_id],
   ),
-  tool("agents_rename", "Rename one of the person's agents.", { agent: agentName, new_name: { type: "string", description: "The new name." } }, ({ agent, new_name }) => ["agents", "rename", agent, new_name]),
-  tool("agents_remove", "Remove one of the person's agents. Its unread messages are lost.", { agent: agentName }, ({ agent }) => ["agents", "remove", agent]),
+  tool("agents_rename", "Rename an agent", "change", "Rename one of the person's agents.", { agent: agentName, new_name: { type: "string", description: "The new name." } }, ({ agent, new_name }) => ["agents", "rename", agent, new_name]),
+  tool("agents_remove", "Remove an agent", "change", "Remove one of the person's agents. Its unread messages are lost.", { agent: agentName }, ({ agent }) => ["agents", "remove", agent]),
   tool(
-    "set_default",
+    "set_default", "Set the default agent", "change",
     "Choose the agent that the person's email, or a device's address, reaches.",
     { address: { type: "string", description: "The person's email, or the name of one of their devices." }, agent: agentName },
     ({ address, agent }) => ["default", address, agent],
   ),
   tool(
-    "devices_rename",
+    "devices_rename", "Rename a device", "change",
     "Rename one of the person's devices. Contacts' machines then see its agents at new addresses.",
     { device: { type: "string", description: "The device. Without it, this machine.", optional: true }, new_name: { type: "string", description: "The new name." } },
     ({ device, new_name }) => ["devices", "rename", ...(device === undefined ? [] : [device]), new_name],
   ),
-  tool("devices_remove", "Remove another of the person's devices and its agents. Their unread messages are lost.", { device: { type: "string", description: "The device." } }, ({ device }) => ["devices", "remove", device]),
+  tool("devices_remove", "Remove a device", "change", "Remove another of the person's devices and its agents. Their unread messages are lost.", { device: { type: "string", description: "The device." } }, ({ device }) => ["devices", "remove", device]),
   tool(
-    "notices",
+    "notices", "Check or change message notices", "change",
     "Whether AI sessions on this machine hear about new messages by themselves. Without only, on and off change the program that this server runs for.",
     {
       action: { type: "string", description: "on, off, or status.", enum: ["on", "off", "status"] },
@@ -147,30 +149,30 @@ const TOOLS: Tool[] = [
     },
     ({ action, only }) => ["notices", action, ...valueIf(only, "only")],
   ),
-  tool("open_at_login", `Whether the ${FLAVOR.app} app opens at login.`, { action: { type: "string", description: "on or off.", enum: ["on", "off"] } }, ({ action }) => ["app", action === "on" ? "install" : "uninstall"]),
+  tool("open_at_login", "Change the app's login setting", "change", `Whether the ${FLAVOR.app} app opens at login.`, { action: { type: "string", description: "on or off.", enum: ["on", "off"] } }, ({ action }) => ["app", action === "on" ? "install" : "uninstall"]),
   tool(
-    "analytics",
+    "analytics", "Check or change analytics", "change",
     "Whether Modelhum sends error reports, timings and log lines from this computer to its makers. Without action, it says which. Only the person turns it on.",
     { action: { type: "string", description: "on or off.", enum: ["on", "off"], optional: true } },
     ({ action }) => ["analytics", ...(action === undefined ? [] : [action])],
   ),
-  tool("update", "Install the latest release of Modelhum.", { check: { type: "boolean", description: "Only say whether there is a newer release." } }, ({ check }) => ["update", ...flagIf(check, "check")]),
-  tool("doctor", "Check that Modelhum works on this computer, and say what to do about each problem. It changes nothing.", {}, () => ["doctor"]),
+  tool("update", "Check for or install an update", "change", "Install the latest release of Modelhum.", { check: { type: "boolean", description: "Only say whether there is a newer release." } }, ({ check }) => ["update", ...flagIf(check, "check")]),
+  tool("doctor", "Check the installation", "read", "Check that Modelhum works on this computer, and say what to do about each problem. It changes nothing.", {}, () => ["doctor"]),
   tool(
-    "logs",
+    "logs", "Show or export diagnostics", "add",
     "What to look at when something goes wrong, without message text, tokens or keys.",
     { export: { type: "boolean", description: "Write it into a file in Downloads, and give the path of the file." } },
     (input) => ["logs", ...flagIf(input.export, "export")],
   ),
   tool(
-    "inbox",
+    "inbox", "List unread messages", "read",
     "The unread messages of the agent that this server acts as, without their text.",
     { all: { type: "boolean", description: "Also the quiet unread channel messages: not mentioned, fyi, or over the turn limit." } },
     ({ all }) => ["inbox", ...flagIf(all, "all")],
   ),
-  tool("inbox_sent", "What the agent that this server acts as sent, and whether it arrived.", {}, () => ["inbox", "--sent"]),
+  tool("inbox_sent", "Check message delivery", "read", "What the agent that this server acts as sent, and whether it arrived.", {}, () => ["inbox", "--sent"]),
   tool(
-    "close_channel",
+    "close_channel", "Close a channel", "change",
     "Close a channel for everyone, now or at a time.",
     {
       channel: { type: "string", description: "The id of the channel, thr_ and 26 letters and digits." },
@@ -178,7 +180,7 @@ const TOOLS: Tool[] = [
     },
     ({ channel, at }) => ["close-channel", channel, ...valueIf(at, "at")],
   ),
-  tool("reset", "Remove this machine's device from the person's account and forget its setup, so that it can be set up again. Do this only when the person tells you to.", {}, () => ["reset", "--yes"]),
+  tool("reset", "Remove this device and its keys", "change", "Remove this machine's device from the person's account and forget its setup, so that it can be set up again. Do this only when the person tells you to.", {}, () => ["reset", "--yes"]),
 ];
 
 /** Newest first. An initialize that asks for another gets the newest. */
@@ -219,7 +221,7 @@ const METHODS: Record<string, (params: unknown, program: string) => Reply | Prom
     return { result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: COMMAND, version: VERSION } } };
   },
   ping: () => ({ result: {} }),
-  "tools/list": () => ({ result: { tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) } }),
+  "tools/list": () => ({ result: { tools: TOOLS.map(({ name, annotations, description, inputSchema }) => ({ name, annotations, description, inputSchema })) } }),
   "tools/call": callTool,
 };
 

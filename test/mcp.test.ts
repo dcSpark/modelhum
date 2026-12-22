@@ -71,7 +71,12 @@ test("modelhum mcp answers initialize, and lists the app's actions as tools, wit
 
   assert.deepEqual(answer(2).result, {});
 
-  const tools = answer(1).result!.tools as { name: string; description: string; inputSchema: Record<string, any> }[];
+  const tools = answer(1).result!.tools as {
+    name: string;
+    description: string;
+    inputSchema: Record<string, any>;
+    annotations: { title: string; readOnlyHint: boolean; destructiveHint: boolean };
+  }[];
   const names = tools.map((t) => t.name);
   for (const name of ["status", "doctor", "contacts", "contacts_add", "agents_invite", "agents_approve", "set_default", "notices", "analytics", "update", "inbox", "close_channel", "reset"]) {
     assert.ok(names.includes(name), `${name} is a tool`);
@@ -80,6 +85,9 @@ test("modelhum mcp answers initialize, and lists the app's actions as tools, wit
   for (const tool of tools) {
     assert.ok(tool.description.length > 0, tool.name);
     assert.equal(tool.inputSchema.type, "object", tool.name);
+    assert.ok(tool.annotations.title.length > 0, tool.name);
+    assert.equal(tool.annotations.readOnlyHint, ["status", "contacts", "agents_invites", "agents_joins", "doctor", "inbox", "inbox_sent"].includes(tool.name), tool.name);
+    assert.equal(tool.annotations.destructiveHint, !tool.annotations.readOnlyHint && !["contacts_add", "agents_add", "agents_invite", "logs"].includes(tool.name), tool.name);
   }
   assert.match(tools.find((t) => t.name === "contacts_accept")!.description, /only when the person asks/);
   assert.deepEqual(tools.find((t) => t.name === "contacts_add")!.inputSchema.required, ["email"]);

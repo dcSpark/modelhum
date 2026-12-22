@@ -251,6 +251,8 @@ exec sleep 60
   await away.ok(["connect-to-channel", "remote@acme.test/origin/codex", channel, "--full-trust"], undefined, claude);
   const inbox = () => home.ok(["inbox", "--channel", channel], undefined, codex);
   await home.ok(["read", messageId(await inbox())], undefined, codex);
+  const log = join(away.home, "logs", `session-${channel}.log`);
+  await until(() => readFileSync(log, "utf8").includes(claudeBlock), "Claude Code to log the block");
   await watch();
   const listed = await inbox();
   assert.match(listed, /msg_/);

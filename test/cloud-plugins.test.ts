@@ -5,16 +5,20 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { COMMAND_SKILLS, flavorNamed, SKILLS } from "../client/src/flavor.ts";
+import { memoryStore } from "../relay/src/downloads.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { lyingRelay } from "./lying-relay.ts";
-import { messageId, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
+import { installClient, messageId, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
+import { builtPlugin } from "./plugin-fixture.ts";
 
 const REPO = join(import.meta.dirname, "..");
 const skip = process.platform === "win32" ? "the cloud computers run Linux" : process.env.MODELHUM_TEST_RELAY ? "needs the test's own relay, with sign-in" : false;
 const root = realpathSync(mkdtempSync(join(tmpdir(), "modelhum-cloud-")));
 after(() => rmSync(root, { recursive: true, force: true }));
 
+const downloads: Record<string, Uint8Array> = {};
 const botCalls: Request[] = [];
 const { relay, machine } = relayAndMachines({
   clerk, grokStorageKey: "56".repeat(32),
@@ -22,7 +26,7 @@ const { relay, machine } = relayAndMachines({
     botCalls.push(new Request(input, init));
     return new Response(null, { status: 200 });
   },
-});
+}, memoryStore(downloads));
 const CODE = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/;
 
 const INSTALLER = `file://${join(REPO, "install.sh")}`;
@@ -45,12 +49,12 @@ function scriptFor(workspace: string, installer = INSTALLER, skill = "check-mess
 }
 
 /** A release whose client is this repository's source. */
-function release(archive?: string): string {
+function release(...archives: string[]): string {
   const folder = mkdtempSync(join(root, "release-"));
   const client = `#!/bin/sh\nexec '${process.execPath}' '${join(REPO, "client", "src", "modelhum.ts")}' "$@"\n`;
   writeFileSync(join(folder, `modelhum-${process.platform}-${process.arch}`), client);
   for (const { name, file, installed } of SKILLS) writeFileSync(join(folder, file), readFileSync(join(REPO, "skills", name, installed)));
-  if (archive) writeFileSync(join(folder, basename(archive)), readFileSync(archive));
+  for (const archive of archives) writeFileSync(join(folder, basename(archive)), readFileSync(archive));
   const sums = readdirSync(folder).map((name) => `${createHash("sha256").update(readFileSync(join(folder, name))).digest("hex")}  ${name}\n`);
   writeFileSync(join(folder, "checksums.txt"), sums.join(""));
   return folder;
@@ -281,12 +285,12 @@ test("the plugin reports a missing desktop client or a failed cloud download", {
   assert.deepEqual([readdirSync(workspace), readdirSync(home)], [[], []]);
 });
 
-function grokPackage(flavor: "production" | "dev") {
-  const folder = mkdtempSync(join(root, "grok-"));
+function cloudPackage(target: "grok-bot" | "claude", flavor: "production" | "dev") {
+  const folder = mkdtempSync(join(root, target + " plugin-"));
   const { command } = flavorNamed(flavor);
-  const name = command + "-grok-bot";
+  const name = command + "-" + target;
   const version = flavor === "production" ? "1.0.0" : "1.0.0-dev.1";
-  execFileSync("sh", [join(REPO, "client", "build-web-plugin.sh"), "--grok-bot", "--release", folder, version], { env: { ...process.env, MODELHUM_FLAVOR: flavor } });
+  execFileSync("sh", [join(REPO, "client", "build-web-plugin.sh"), "--" + target, "--release", folder, version], { env: { ...process.env, MODELHUM_FLAVOR: flavor } });
   execFileSync("unzip", ["-q", join(folder, name + ".zip"), "-d", folder]);
   const skill = join(folder, "skills", "check-messages");
   return { folder, name, version, skill, script: join(skill, "scripts", "modelhum.sh") };
@@ -294,7 +298,7 @@ function grokPackage(flavor: "production" | "dev") {
 
 test("Grok Bot packages the same eight commands as the other plugins with its own guide and launcher", { skip }, () => {
   for (const flavor of ["production", "dev"] as const) {
-    const { folder, name, version, skill, script } = grokPackage(flavor);
+    const { folder, name, version, skill, script } = cloudPackage("grok-bot", flavor);
     const { home, command, installFrom, icons } = flavorNamed(flavor);
     const manifest = JSON.parse(readFileSync(join(folder, "plugin.json"), "utf8"));
     assert.equal(manifest.name, name);
@@ -306,7 +310,6 @@ test("Grok Bot packages the same eight commands as the other plugins with its ow
     const store = join(REPO, "plugins/grok-bot");
     assert.deepEqual(readdirSync(join(folder, "skills")).sort(), commands);
     const instructions = readFileSync(join(skill, "references/grok-bot.md"), "utf8");
-    const entry = readFileSync(join(REPO, "plugins/grok-bot/entry.md"), "utf8").trim();
     for (const id of commands) {
       const path = join(folder, "skills", id);
       const text = readFileSync(join(path, "SKILL.md"), "utf8");
@@ -317,10 +320,6 @@ test("Grok Bot packages the same eight commands as the other plugins with its ow
       assert.equal(readFileSync(join(path, "references/grok-bot.md"), "utf8"), instructions);
       assert.deepEqual(readFileSync(join(path, "scripts/modelhum.sh")), readFileSync(script));
       if (flavor === "production") {
-        const body = text.replace(entry + "\n\n", "")
-          .replace("references/grok-bot.md", "../modelhum/shared.md")
-          .replaceAll("/modelhum-grok-bot:", "/modelhum:");
-        assert.equal(body, readFileSync(join(REPO, "skills", id, "SKILL.md"), "utf8"), id);
         for (const file of ["references/grok-bot.md", "scripts/modelhum.sh"]) {
           assert.deepEqual(readFileSync(join(store, file)), readFileSync(join(path, file)), id + "/" + file);
         }
@@ -343,14 +342,14 @@ test("Grok Bot packages the same eight commands as the other plugins with its ow
 });
 
 test("Grok Bot checks for new offers and messages without reading them or starting a desktop watcher", { skip }, async (t) => {
-  const plugin = grokPackage("production");
+  const plugin = cloudPackage("grok-bot", "production");
   const script = join(mkdtempSync(join(root, "skill file-")), "modelhum.sh");
   const workspace = mkdtempSync(join(root, "bot workspace-"));
   const start = readFileSync(plugin.script, "utf8");
   assert.ok(start.includes("https://modelhum.com/install.sh"));
   const installer = join(plugin.folder, "install.sh");
   writeFileSync(installer, readFileSync(join(REPO, "install.sh"), "utf8").replaceAll("/workspace", workspace));
-  writeFileSync(script, start.replaceAll("/workspace", workspace).replace("https://modelhum.com/install.sh", "file://" + installer));
+  writeFileSync(script, start.replaceAll("/workspace", workspace).replace("https://modelhum.com/install.sh", pathToFileURL(installer).href));
   for (const id of readdirSync(join(plugin.folder, "skills"))) {
     writeFileSync(join(plugin.folder, "skills", id, "scripts/modelhum.sh"), readFileSync(script));
   }
@@ -570,4 +569,281 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   assert.equal(calls().length, 13, "turning off the routine cancels the pending wake");
   assert.deepEqual(readdirSync(join(workspace, "grok-bot")), [".modelhum"]);
   assert.deepEqual(readdirSync(bot.userHome), [".modelhum"]);
+});
+
+test("the Claude ZIP keeps the local plugin identity, hooks, MCP server and eight skills", { skip }, () => {
+  const local = join(REPO, "plugins/claude-code");
+  for (const flavor of ["production", "dev"] as const) {
+    const { unpacked } = builtPlugin(root, flavor);
+    const desktop = JSON.parse(readFileSync(join(unpacked, "plugins/claude-code/.claude-plugin/plugin.json"), "utf8"));
+    const { folder, version } = cloudPackage("claude", flavor);
+    const { app, command, home, icons, relay } = flavorNamed(flavor);
+    const read = (path: string) => readFileSync(join(folder, path), "utf8");
+    const plugin = JSON.parse(read(".claude-plugin/plugin.json"));
+    assert.equal(plugin.name, desktop.name, "Claude Code resolves the two copies by manifest name");
+    assert.deepEqual([plugin.name, plugin.displayName, plugin.version], [command, app, version]);
+    assert.equal(plugin.author.name, "Shinkai Foundation");
+    assert.equal(plugin.license, "MIT OR Apache-2.0");
+    for (const file of ["LICENSE-MIT", "LICENSE-APACHE"]) assert.equal(read(file), readFileSync(join(REPO, file), "utf8"));
+    assert.deepEqual(plugin.network.hosts, [new URL(relay).hostname]);
+    for (const link of [new URL(relay).hostname, plugin.supportUrl, plugin.termsOfServiceUrl, plugin.privacyPolicyUrl]) {
+      assert.ok(read("README.md").includes(link), link);
+    }
+    assert.deepEqual(Object.keys(plugin.mcpServers), [command]);
+    assert.deepEqual(plugin.mcpServers, desktop.mcpServers);
+    assert.equal(plugin.hooks, desktop.hooks);
+    assert.deepEqual(readFileSync(join(folder, plugin.icon)), readFileSync(join(REPO, "app/src-tauri", icons, "128x128@2x.png")));
+    assert.ok(statSync(join(folder, "hooks/claude.sh")).mode & 0o100);
+    if (flavor === "production") {
+      const web = JSON.parse(read("hooks/claude.json"));
+      const { Interrupt, ...shared } = web.hooks;
+      assert.deepEqual(shared, JSON.parse(readFileSync(join(local, "hooks/claude.json"), "utf8")).hooks);
+      assert.match(Interrupt[0].hooks[0].command, /CLAUDE_CODE_REMOTE.*claude\.sh" interrupt$/);
+      assert.equal(read("hooks/local.sh"), readFileSync(join(local, "hooks/claude.sh"), "utf8"));
+    }
+    assert.deepEqual(readdirSync(join(folder, "skills")).sort(), [...COMMAND_SKILLS].sort());
+    for (const id of COMMAND_SKILLS) {
+      const skill = (file: string) => read("skills/" + id + "/" + file);
+      const commandText = skill("SKILL.md");
+      assert.match(commandText, /\(references\/claude\.md\)/);
+      assert.match(skill("references/claude.md"), /\(shared\.md\)/);
+      assert.equal(skill("scripts/install.sh"), readFileSync(join(REPO, "install.sh"), "utf8"));
+      const script = skill("scripts/modelhum.sh");
+      assert.ok(script.includes('MODELHUM_RELAY="' + relay + '"'));
+      assert.ok(script.includes('/download/v' + version + '"'));
+      assert.ok(script.includes('MODELHUM_BUNDLED_PLUGIN="' + command + '-claude.zip"'));
+      assert.ok(script.includes('MODELHUM_HOME="$HOME/' + home + '"'));
+      assert.ok(script.includes('/bin/' + command + '"'));
+    }
+  }
+});
+
+test("Claude web uses one approved device across skills and exchanges messages with the local Claude Code agent", { skip }, async () => {
+  const { folder, version } = cloudPackage("claude", "production");
+  const local = machine("studio-claude");
+  const env = local.env({ MODELHUM_AGENT: "other", CODEX_THREAD_ID: "another-chat" });
+  const archive = join(folder, "modelhum-plugin.tar.gz");
+  writeFileSync(archive, "a cloud installation must skip the desktop archive");
+  const files = release(archive, join(folder, "modelhum-claude.zip"));
+  for (const file of ["checksums.txt", `modelhum-${process.platform}-${process.arch}`]) {
+    downloads["v" + version + "/" + file] = readFileSync(join(files, file));
+  }
+  const launcher = (skill: string) => {
+    const script = join(folder, "skills", skill, "scripts/modelhum.sh");
+    const source = readFileSync(script, "utf8");
+    const host = flavorNamed("production").relay;
+    assert.ok(source.includes('MODELHUM_RELAY="' + host + '"'));
+    writeFileSync(script, source.replaceAll(host, relay.url));
+    return (args: string[], input?: string, environment = env) => run(["sh", script, ...args], environment, input);
+  };
+  const manage = launcher("manage-contacts");
+  const check = launcher("check-messages");
+  const send = launcher("message-an-agent");
+  const web = join(local.userHome, ".claude-web");
+  const state = join(web, ".modelhum");
+  const email = "claude@acme.test";
+  const address = email + "/claude-web/claude";
+  const code = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "studio" };
+  installClient(local, "1.0.0");
+  const waiting = local.start(["setup", "--agent", "claude"], undefined, code);
+  await approve(email, await until(() => CODE.exec(waiting.output().stdout)?.[1], "local approval"));
+  assert.equal((await waiting.done).code, 0);
+  const localKey = await local.ok(["status", "--key"], undefined, code);
+  const status = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "status" } };
+  const mcp = await run(["sh", join(folder, "hooks/claude.sh"), "mcp"], local.env(code), JSON.stringify(status) + "\n");
+  assert.equal(mcp.code, 0, mcp.stderr);
+  assert.equal(JSON.parse(JSON.parse(mcp.stdout).result.content[0].text).device, "studio-claude");
+  const script = join(folder, "skills/manage-contacts/scripts/modelhum.sh");
+  assert.equal((await run(["sh", script, "setup"], { ...env, ...code })).code, 3);
+  assert.equal((await check(["status"])).code, 3);
+  assert.equal((await check(["inbox"])).code, 3);
+  assert.equal((await manage(["update"])).code, 3);
+  assert.equal((await manage(["setup", "--agent", "codex"])).code, 1);
+  assert.ok(!existsSync(web));
+
+  const sums = "v" + version + "/checksums.txt";
+  const published = downloads[sums]!;
+  downloads[sums] = readFileSync(join(release(), "checksums.txt"));
+  assert.match((await manage(["setup"])).stderr, /does not include modelhum-claude\.zip/);
+  assert.ok(!existsSync(join(state, "bin/modelhum")));
+  downloads[sums] = published;
+
+  const binary = `v${version}/modelhum-${process.platform}-${process.arch}`;
+  const client = downloads[binary]!;
+  downloads[binary] = Buffer.from("damaged download");
+  assert.match((await manage(["setup"])).stderr, /does not match the release's checksum/);
+  assert.ok(!existsSync(join(state, "bin/modelhum")));
+  downloads[binary] = client;
+
+  const stage = join(state, ".install-stage");
+  const candidate = join(state, "bin/.modelhum-new-42");
+  mkdirSync(stage, { recursive: true, mode: 0o700 });
+  mkdirSync(join(state, "bin"), { recursive: true });
+  writeFileSync(join(stage, "pid"), "42");
+  writeFileSync(join(stage, "publishing"), "");
+  writeFileSync(candidate, "interrupted web install");
+  const asked = await manage(["setup"]);
+  assert.ok(!existsSync(stage) && !existsSync(candidate), asked.stderr);
+  assert.match(asked.stdout, /^To set up Claude web /, asked.stderr);
+  assert.deepEqual((await approve(email, CODE.exec(asked.stdout)![1]!)).map(a => [a.address, a.program]), [[address, "claude-web"]]);
+  const ready = await manage(["setup"]);
+  assert.equal(ready.code, 0, ready.stderr);
+  assert.ok(ready.stdout.includes(address));
+  assert.doesNotMatch(ready.stderr, /Installing/);
+  assert.ok((await check(["status"])).stdout.includes(address));
+  assert.equal(statSync(state).mode & 0o777, 0o700);
+  assert.ok(!existsSync(join(state, "SKILL.md")), "the web client uses only the bundled instructions");
+  for (const args of [["watch", "install"], ["notices", "on"], ["wake"], ["inbox", "--listen"], ["inbox", "--as=other"], ["--harness", "none", "status"], ["start-session-on-device", "--here"]]) {
+    assert.equal((await check(args)).code, 1, args.join(" "));
+  }
+  const remote = {
+    ...env, CLAUDECODE: "1", CLAUDE_CODE_REMOTE: "true", CLAUDE_CODE_SESSION_ID: "test-chat",
+    MODELHUM_WAITER_RELAY_MS: "100", MODELHUM_WAITER_POLL_MS: "100", MODELHUM_HEARD_GRACE_MS: "100",
+  };
+  const second = { ...remote, CLAUDE_CODE_SESSION_ID: "second-chat" };
+  const openChannel = async (chat: typeof remote, text: string) => {
+    const sent = await send(["send", "--to", "studio-claude/claude", "--new-agent"], text, chat);
+    assert.equal(sent.code, 0, sent.stderr);
+    const channel = threadId(sent.stdout);
+    await local.ok(["connect-to-channel", "claude-web/claude", channel], undefined, code);
+    assert.equal(wrapped(await local.ok(["read", messageId(sent.stdout)], undefined, code)), text);
+    return channel;
+  };
+  const channel = await openChannel(remote, "from the web");
+  const otherChannel = await openChannel(second, "from a second chat");
+  const webKey = await check(["status", "--key"]);
+  const room = await launcher("create-channel-here")(["create-channel-here"], undefined, remote);
+  assert.equal(room.code, 0, room.stderr);
+  assert.ok(room.stdout.includes("wait-for-reply --channel " + threadId(room.stdout)));
+  assert.equal((await manage(["update"])).code, 0);
+  assert.deepEqual(await check(["status", "--key"]), webKey);
+  const wait = (id: string, chat = remote, ...options: string[]) =>
+    check(["wait-for-reply", "--channel", id, ...options], undefined, chat);
+  const stop = (chat = remote, event = "Stop", session = chat.CLAUDE_CODE_SESSION_ID) =>
+    run(["sh", join(folder, "hooks/claude.sh"), event === "Interrupt" ? "interrupt" : "waiter"], chat, JSON.stringify({ hook_event_name: event, session_id: session }));
+  const quiet = { code: 0, stdout: "", stderr: "" };
+  assert.deepEqual(await stop(), quiet, "an ordinary turn starts no wait");
+  const fallback = await check(["wait-for-reply", "--channel", channel]);
+  assert.equal(fallback.code, 3);
+  assert.ok(fallback.stderr.includes("inbox --wait 60 --channel " + channel));
+  assert.equal((await wait("thr_" + "0".repeat(26))).code, 3);
+  assert.equal((await wait(channel)).code, 0);
+  assert.equal((await wait(channel, second)).code, 3, "another chat cannot wait on this chat's channel");
+  const session = join(state, "sessions/test-chat.json");
+  const expired = JSON.parse(readFileSync(session, "utf8"));
+  expired.channelWait.until = Date.now() - 1;
+  writeFileSync(session, JSON.stringify(expired));
+  assert.deepEqual(await stop(), quiet, "the chat cannot start an expired wait");
+  assert.equal((await wait(channel)).code, 0);
+  assert.deepEqual(await stop(second), quiet);
+  assert.equal((await wait(otherChannel, second)).code, 0);
+  assert.deepEqual(await stop(remote, "Stop", "second-chat"), quiet, "a mismatched hook cannot take the second wait");
+  assert.deepEqual(await stop(remote, "UserPromptSubmit"), quiet);
+  assert.deepEqual(await stop(), quiet, "a new prompt cancels a pending wait");
+  assert.equal((await wait(channel)).code, 0);
+  const waiter = join(state, "sessions/test-chat.waiter");
+  const otherWaiter = join(state, "sessions/second-chat.waiter");
+  const notice = stop();
+  const otherNotice = stop({ ...second, CLAUDE_CODE_SESSION_ID: "" }, "Stop", "second-chat");
+  await until(() => existsSync(waiter) && existsSync(otherWaiter), "both chats to wait on the same web device");
+  assert.deepEqual(await stop(), quiet, "only one Stop hook takes the request");
+  const reply = await local.ok(["send", "--channel", channel], "from Claude Code", code);
+  const woke = await notice;
+  assert.equal(woke.code, 2, woke.stderr);
+  assert.equal(woke.stdout, "");
+  assert.ok(woke.stderr.includes(channel));
+  assert.doesNotMatch(woke.stderr, /from Claude Code|@acme.test|msg_|--save-trusted/);
+  assert.deepEqual(await stop(), quiet, "the notice does not start another wait");
+  assert.ok(existsSync(otherWaiter), "the first reply leaves the second chat waiting");
+  await local.ok(["send", "--channel", otherChannel], "for the second chat", code);
+  const otherWoke = await otherNotice;
+  assert.equal(otherWoke.code, 2, otherWoke.stderr);
+  assert.ok(otherWoke.stderr.includes(otherChannel));
+  assert.ok(!otherWoke.stderr.includes(channel));
+  assert.ok(!woke.stderr.includes(otherChannel));
+  assert.ok(!(await check(["inbox"], undefined, second)).stdout.includes(messageId(reply)), "the first reply stays in the first chat");
+  const list = await check(["inbox", "--wait", "5", "--channel", channel], undefined, remote);
+  assert.equal(messageId(list.stdout), messageId(reply));
+  assert.equal(wrapped((await check(["read", messageId(reply)], undefined, remote)).stdout), "from Claude Code");
+
+  for (const invalid of ["0", "3.5", "3501", "forever"]) {
+    assert.equal((await wait(channel, remote, "--watch", invalid)).code, 1);
+  }
+  assert.equal((await wait(channel, remote, "--watch", "10", "--watch", "30")).code, 1);
+  assert.equal((await wait(channel, second, "--watch", "120")).code, 3);
+  assert.equal((await wait(channel, remote, "--watch", "1")).code, 0);
+  assert.deepEqual(await stop(), quiet, "a quiet watch ends without another turn");
+  assert.deepEqual(await stop(), quiet, "an expired watch stays off");
+  assert.equal((await wait(channel, remote, "--watch", "120")).code, 0);
+  const deadline = JSON.parse(readFileSync(session, "utf8")).channelWait.until;
+  for (const body of ["first reply", "second reply"]) {
+    const listening = stop();
+    await until(() => existsSync(waiter), "the next wait in the same chat");
+    assert.deepEqual(await stop(second, "UserPromptSubmit"), quiet);
+    assert.ok(existsSync(waiter));
+    await local.ok(["send", "--channel", channel], body, code);
+    const result = await listening;
+    assert.equal(result.code, 2, result.stderr);
+    assert.equal(result.stderr, woke.stderr);
+    assert.equal(JSON.parse(readFileSync(session, "utf8")).channelWait.until, deadline);
+  }
+  const interrupted = stop();
+  await until(() => existsSync(waiter), "the last wait");
+  assert.deepEqual(await stop(remote, "UserPromptSubmit"), quiet);
+  assert.deepEqual(await interrupted, quiet);
+  assert.deepEqual(await stop(), quiet, "a cancelled watch stays off");
+
+  const keepWatching = () => wait(channel, remote, "--watch", "until-stopped");
+  assert.equal((await keepWatching()).code, 0);
+  const clock = join(folder, "clock.cjs");
+  const advance = join(folder, "advance");
+  writeFileSync(clock, `const now = Date.now;
+    const { existsSync } = require("node:fs");
+    Date.now = () => now() + (existsSync(${JSON.stringify(advance)}) ? 8 * 60_000 : 0);
+    setTimeout(() => { throw new Error("No renewal after eight quiet minutes"); }, 8000).unref();`);
+  const fast = { ...remote, NODE_OPTIONS: "--require=" + JSON.stringify(clock) };
+  for (let cycle = 0; cycle < 2; cycle++) {
+    const renewing = stop(fast);
+    await until(() => existsSync(waiter), "the quiet watch");
+    assert.deepEqual(await stop(), quiet, "a duplicate Stop cannot start a second watch");
+    writeFileSync(advance, "");
+    const tick = await renewing;
+    rmSync(advance);
+    assert.equal(tick.code, 2, tick.stderr);
+    assert.match(tick.stderr, /watch renewal/);
+    assert.doesNotMatch(tick.stderr, /New messages|thr_|msg_/);
+  }
+  assert.deepEqual(await stop(remote, "UserPromptSubmit"), quiet);
+  const next = stop();
+  await until(() => existsSync(waiter), "the renewed watch");
+  assert.equal((await check(["stop-watching"], undefined, second)).code, 0);
+  await local.ok(["send", "--channel", channel], "after renewal", code);
+  assert.deepEqual(await next, woke, "a new reply after renewal gives one real notice");
+  const active = stop();
+  await until(() => existsSync(waiter), "the watch after the notice");
+  assert.equal((await check(["stop-watching"], undefined, remote)).code, 0);
+  assert.deepEqual(await active, quiet);
+  assert.deepEqual(await stop(), quiet, "an explicit stop also cancels renewal");
+  for (const event of ["Interrupt", "StopFailure"]) {
+    assert.equal((await keepWatching()).code, 0);
+    assert.deepEqual(await stop(remote, event), quiet);
+    assert.deepEqual(await stop(), quiet, event + " stops the watch");
+  }
+
+  const roomId = threadId(room.stdout);
+  assert.equal((await wait(roomId, remote, "--watch", "until-stopped")).code, 0);
+  const disconnected = stop();
+  await until(() => existsSync(waiter), "the room wait");
+  const other = messageId(await local.ok(["send", "--channel", channel], "another channel", code));
+  await until(() => existsSync(join(state, "relay-check.json")) && readFileSync(join(state, "relay-check.json"), "utf8").includes(other), "the waiter to see the other channel");
+  const leave = await check(["leave-channel", roomId], undefined, remote);
+  assert.equal(leave.code, 0, leave.stderr);
+  assert.deepEqual(await disconnected, quiet, "leaving the channel ends the wait");
+  assert.deepEqual(await stop(), quiet, "the disconnected channel stays off");
+  assert.ok(!existsSync(waiter));
+  assert.deepEqual(readdirSync(web), [".modelhum"], "no watcher or desktop skills");
+  assert.equal((await wait(channel)).code, 0);
+  assert.equal(JSON.parse((await manage(["reset", "--yes", "--json"])).stdout).relay, "removed");
+  assert.deepEqual(await stop(), quiet, "the device has been removed");
+  assert.equal(await local.ok(["status", "--key"], undefined, code), localKey);
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -26,6 +26,8 @@ const packages = (modules: Map<string, string[]>) =>
 test("the self-hosted relay imports only its own files and Node's modules, so it runs with no npm install, as relay/Dockerfile runs it", () => {
   const modules = reached("relay/src/main.ts");
   for (const file of ["relay/src/node.ts", "relay/src/core.ts", "relay/src/directory.ts", "relay/src/mailbox.ts"]) assert.ok(modules.has(resolve(ROOT, file)), `${file} is not reached`);
+  const source = resolve(ROOT, "relay/src") + sep;
+  assert.deepEqual([...modules.keys()].filter((file) => !file.startsWith(source)), []);
   assert.deepEqual(packages(modules), []);
 });
 
