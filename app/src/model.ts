@@ -1215,7 +1215,7 @@ export class AppModel {
     addingAI: false,
     aiCode: null,
     makingAICode: false,
-    aiCodeMinutes: 15,
+    aiCodeMinutes: 24 * 60,
     waitingCodes: [],
     aiLineAgent: "",
     aiLineDevice: "",

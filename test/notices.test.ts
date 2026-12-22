@@ -108,6 +108,22 @@ test("without a watcher, a hook asks the relay itself, at most once a minute", a
   assert.match(await hook("session-4", "UserPromptSubmit"), /^Modelhum notice: 1 new message from "omar@acme\.test\/omar\/main", on this session's channel /);
 });
 
+test("a hook asks the relay again when the computer's clock was set back after the last check", async () => {
+  const reader = machine("clock-reader");
+  const asker = machine("clock-asker");
+  await reader.ok(["setup", "--email", "clock-reader@acme.test"]);
+  await asker.ok(["setup", "--email", "clock-asker@acme.test"]);
+  const prompt = () => reader.ok(["notice", "hook"], hookInput("session-1", "UserPromptSubmit"));
+  assert.equal(await prompt(), "");
+
+  const file = join(reader.home, "relay-check.json");
+  const checks = JSON.parse(readFileSync(file, "utf8")) as Record<string, { at: number }>;
+  checks.main!.at += 8 * 60_000;
+  writeFileSync(file, JSON.stringify(checks));
+  await asker.ok(["contacts", "add", "clock-reader@acme.test"]);
+  assert.match(await prompt(), /^Modelhum notice: 1 new contact request/);
+});
+
 type Machine = ReturnType<typeof machine>;
 
 async function longPollsDuring(during: () => Promise<void>): Promise<number> {

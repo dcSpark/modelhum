@@ -2568,7 +2568,7 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   ${COMMAND} agents add [<name>]        give the program this runs in its own agent on this machine
   ${COMMAND} agents invite [<device>] [--expires 15m|2h|7d|never] [--json]
                                      a line that asks to join another machine, as that device or
-                                     one named after it. It lasts 15 minutes unless --expires says
+                                     one named after it. It lasts one day unless --expires says
   ${COMMAND} agents invites [cancel <id>]
                                      the invites that wait to be used, or cancel one
   ${COMMAND} agents joins [--json]      the computers that ask to join, and whether each holds a line
