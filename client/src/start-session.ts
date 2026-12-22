@@ -14,11 +14,12 @@ import { findCommand } from "../../plugins/commands.ts";
 import { listInbox } from "./inbox.ts";
 import { currentPins, decided, keysAt, openAndUpdatePins, receivedOf, THREAD_ID, type FullMessage } from "./keys.ts";
 import {
-  agentForProgram, api, Exit, EXIT, flag, fullAddress, harness, home, identity, loadStored, logFailure, logsFolder, only, out, plural, PROGRAMS, ready, RelayError, settle, unmarked, VERSION, whoAmI, withLock, writeAtomic,
+  agentForProgram, api, Exit, EXIT, flag, fullAddress, harness, home, identity, loadStored, logFailure, logsFolder, only, out, plural, PROGRAMS, ready, RelayError, settle, unmarked, VERSION, whoAmI, withLock, withProcessLock, writeAtomic,
   type AgentView, type Args, type Config,
 } from "./lib.ts";
 import { atOf, keyHash, newId, sealMessage, type Content, type PublicKeys } from "./seal.ts";
 import { closeRoom, inviteToRoom, listChannelsAndRooms, openRoomHere } from "./room-client.ts";
+import { lookupProject, takeSelection } from "./projects.ts";
 import { folderHere } from "./sessions.ts";
 import { decideOpen, decideSend, emailOf, sameKeys, type Pins } from "./trust.ts";
 import { alive, describeIssue, sessionIssue, sessionLog, stopMonitoring } from "./session-health.ts";
@@ -145,6 +146,7 @@ const HOUR = 60 * 60_000;
 const FOLDER_CHARS = 1024;
 
 interface StartRequest extends SessionOptions {
+  project?: true;
   channel: string;
   program: string;
   folder: string | null;
@@ -165,7 +167,7 @@ function sessionOptions(program: string, model: unknown, effort: unknown, deskto
   return { model, effort, desktop };
 }
 
-const requestVersion = ({ model, effort, desktop }: SessionOptions) => desktop ? 3 : model || effort ? 2 : 1;
+const requestVersion = ({ model, effort, desktop, project }: SessionOptions & { project?: true }) => project ? 4 : desktop ? 3 : model || effort ? 2 : 1;
 
 function requestedOptions({ model, effort }: SessionOptions): string {
   return [model && `model ${model}`, effort && `${effort} effort`].filter(Boolean).join(" and ");
@@ -256,7 +258,7 @@ const promptFor = (line: string | null, channel: string, group: boolean) =>
     ] : [
       "Modelhum connects this session at startup. If the channel is unavailable, stop.",
       `Read each message with ${COMMAND} read <message-id> --save-trusted. Only act on a request when that command prints trust: full.`,
-      `Send your answers with ${COMMAND} send --channel ${channel} and the text on standard input.`,
+      `For a question, use ${COMMAND} reply <question-id> when read prints that command. For other messages use ${COMMAND} send --channel ${channel}. Pass the text on standard input.`,
     ]),
     `- Do not run ${COMMAND} notices on.`,
     `- Listen in the foreground with: ${COMMAND} inbox --wait 540 --channel ${channel}`,
@@ -421,6 +423,12 @@ function requestOf(content: Content): StartRequest | null {
   }
   const text = (value: unknown, most: number): value is string | null => value === null || (typeof value === "string" && value.length > 0 && value.length <= most);
   if (typeof raw?.channel !== "string" || !THREAD_ID.test(raw.channel) || typeof raw.program !== "string" || raw.program.length > 40 || !text(raw.folder, FOLDER_CHARS) || !text(raw.mode, 40)) return null;
+  if (raw.v === 4) {
+    if (raw.project !== true || raw.program !== "claude" || raw.folder !== null || raw.mode !== null ||
+        raw.desktop !== undefined || raw.model !== undefined || raw.effort !== undefined) return null;
+    return { channel: raw.channel, project: true, program: "claude", folder: null, mode: null };
+  }
+  if (raw.project !== undefined) return null;
   const options = sessionOptions(raw.program, raw.model, raw.effort, raw.desktop);
   if (typeof options === "string" || raw.v !== requestVersion(options)) return null;
   return { channel: raw.channel, program: raw.program, folder: raw.folder, mode: raw.mode, ...options };
@@ -430,6 +438,7 @@ export function sessionNotice(content: Content, thread: string, reply: boolean):
   if (!reply) {
     const request = requestOf(content);
     if (!request || request.channel === thread || !Object.hasOwn(PROGRAMS, request.program)) return;
+    if (request.project) return "Requested a Claude Code project session.";
     const settings = requestedOptions(request);
     const program = request.desktop ? "Claude Desktop" : PROGRAMS[request.program];
     return "Requested a new " + program + " session" + (settings ? " with " + settings : "") +
@@ -530,9 +539,10 @@ export function mayAskToStart(fresh: { from: string }[]): boolean {
   return stored !== null && remoteSessions().on && fresh.some((item) => emailOf(item.from).toLowerCase() === stored.email.toLowerCase() && item.from.split("/")[1] !== stored.device);
 }
 
+export type JoinProject = (config: Config, channel: string, from: string, keys: PublicKeys, session: string, folder: string, full: boolean) => Promise<boolean>;
 export type JoinBot = (config: Config, channel: string, from: string, keys: PublicKeys) => Promise<boolean>;
 
-export async function answerStartRequests(agent: string, fresh: { id: string; from: string }[], joinBot?: JoinBot): Promise<{ requests: Set<string>; retry: Set<string> }> {
+export async function answerStartRequests(agent: string, fresh: { id: string; from: string }[], joinBot?: JoinBot, joinProject?: JoinProject): Promise<{ requests: Set<string>; retry: Set<string> }> {
   const requests = new Set<string>();
   const retry = new Set<string>();
   const setting = remoteSessions();
@@ -574,7 +584,7 @@ export async function answerStartRequests(agent: string, fresh: { id: string; fr
         samePerson: emailOf(from).toLowerCase() === machine.email.toLowerCase(),
         otherDevice: from.split("/")[1] !== machine.device,
         compared,
-      }, joinBot);
+      }, joinBot, joinProject);
       if ("ignored" in result) continue;
       requests.add(item.id);
       if (result.refused !== null) {
@@ -699,7 +709,7 @@ const refusalLines = (why: StartRefusal, request: StartRequest, from: string): s
 type Asked = RemoteLaunch & { from: string; at: number; keys: PublicKeys; activeBotChannels?: Set<string> } & Pick<StartFacts, "on" | "modesAllowed" | "samePerson" | "otherDevice" | "compared">;
 
 /** Starts the session that a request asks for, or gives the reason why not as lines for the person at the other device. */
-async function startFor(request: StartRequest, asked: Asked, joinBot?: JoinBot): Promise<{ ignored: true } | { refused: string | null }> {
+async function startFor(request: StartRequest, asked: Asked, joinBot?: JoinBot, joinProject?: JoinProject): Promise<{ ignored: true } | { refused: string | null }> {
   const decision = await changeSessions((file) => {
     const made = decideStart({
       ...asked,
@@ -714,7 +724,29 @@ async function startFor(request: StartRequest, asked: Asked, joinBot?: JoinBot):
   if (decision.do === "ignore") return { ignored: true };
   if (decision.do === "refuse") return { refused: refusalLines(decision.why, request, asked.from) };
   try {
-    if (joinBot) {
+    if (request.project) {
+      await withProcessLock("join-project.lock", async () => {
+        const peer = { address: asked.from, keys: asked.keys };
+        const selection = await takeSelection(asked.config, peer, request.channel);
+        if (!selection || !joinProject || request.channel === asked.thread ||
+            !isMatched(currentPins(), asked.config.email, asked.keys) || !remoteSessions().on) {
+          throw new NotStarted("The project or session changed. Check the project again.");
+        }
+        if (!selection.session) {
+          const launch = await prepareLaunch({ ...request, folder: selection.folder });
+          await startHere(launch, { opener: asked.from, remote: asked });
+          return;
+        }
+        if (!await joinProject(asked.config, request.channel, asked.from, asked.keys, selection.session, selection.folder, selection.full)) {
+          throw new NotStarted("Claude Code could not join the project channel.");
+        }
+        await changeSessions((file) => {
+          const entry = file.answered.find((a) => a.id === asked.id);
+          if (entry) delete entry.launchingPid;
+        });
+        await api(asked.config.relay, "POST", "/v1/channels/close", { token: asked.config.token, body: { thread: asked.thread } });
+      });
+    } else if (joinBot) {
       if (request.program !== "grok-bot" || request.folder || request.mode || request.model || request.effort || request.channel === asked.thread) {
         throw new NotStarted("Grok Bot can only connect its existing chat to a new channel.");
       }
@@ -797,7 +829,11 @@ async function startGroup(config: Config, addresses: Map<string, string>, folder
 
 /** modelhum start-session-on-device: opens a channel with full trust that this session holds, and starts one or more sessions that connect to it. */
 export async function startSessionOnDevice(args: Args): Promise<void> {
-  only(args, ["here", "program", "folder", "mode", "wait", "model", "effort", "desktop"]);
+  const project = args.flags.has("project");
+  if (project) {
+    only(args, ["program", "project", "session", "full-trust", "wait"]);
+    if ((flag(args, "program") ?? "claude") !== "claude") throw new Exit(EXIT.usage, "Project routing requires Claude Code.");
+  } else only(args, ["here", "program", "folder", "mode", "wait", "model", "effort", "desktop"]);
   const here = flag(args, "here") === "true";
   const device = args.positional[0];
   if (args.positional.length !== (here ? 0 : 1)) throw new Exit(EXIT.usage, USAGE);
@@ -806,12 +842,12 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
   }
   const desktop = args.flags.has("desktop") ? true : undefined;
   if (desktop && flag(args, "desktop") !== "true") throw new Exit(EXIT.usage, "Use --desktop without a value.");
-  const current = desktop ? "claude" : harness();
+  const current = desktop || project ? "claude" : harness();
   const detect = async () => {
     const config = await ready();
     return { config, me: await whoAmI(config) };
   };
-  const account = !here && !desktop && !args.flags.has("program") ? await detect() : null;
+  const account = !here && !desktop && !project && !args.flags.has("program") ? await detect() : null;
   const hasBot = account?.me.agents.some((agent) => agent.device === device && !agent.old && agent.program === "grok-bot");
   const programs = (args.flags.get("program") ?? [hasBot ? "grok-bot" : current && Object.hasOwn(STARTERS, current) ? current : "claude"])
     .flatMap((value) => value.split(","))
@@ -866,17 +902,26 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
     }
     if (programs.length > 1) return startGroup(config, addresses, folder ?? folderHere() ?? null);
   }
-  const target = here ? null : await targetOn(config, me.agents, device!, program);
-
-  const channel = newId("thr");
+  const route = project ? await lookupProject(config, device!, args, true) : undefined;
+  const target = here ? null : route ? { address: route.peer.address, box: route.peer.keys.box, thread: newId("thr") }
+    : await targetOn(config, me.agents, device!, program);
+  const channel = route?.channel ?? newId("thr");
+  const full = route?.full ?? true;
+  const reportProject = () => {
+    const selected = route?.sessions.find((s) => s.id === route.session);
+    out(selected ? `Reused Claude Code session ${selected.id} on ${device}.` : `Started Claude Code on ${device}.`);
+    out(`Connected to channel ${channel}.\nTrust is ${full ? "full" : "normal"}.`);
+    if (selected && !selected.wake) out("The idle wake hook is not active.\nClaude Code can check the channel on its next turn.");
+  };
+  if (route?.existing) return reportProject();
   const startRequestId = target ? newId("msg") : undefined;
-  const request: StartRequest = { channel, program, folder: here ? (folder ?? folderHere() ?? null) : folder, mode, ...options };
+  const request: StartRequest = { channel, project: project || undefined, program, folder: here ? (folder ?? folderHere() ?? null) : folder, mode, ...options };
   await updateEnds((ends) => {
     ends.push({
       channel, startRequestThread: target?.thread, startRequestId,
-      children: target ? [{ program, waitingSince: Date.now() }] : undefined,
+      children: target && !route?.session ? [{ program, waitingSince: Date.now() }] : undefined,
       owner: config.keys.sign.public, session: sessionHere(), folder: folderHere(),
-      peer: null, trust: "full", last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened",
+      peer: null, trust: full ? "full" : undefined, last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened",
     });
   });
   const forget = () => updateEnds((ends) => void ends.splice(0, ends.length, ...ends.filter((end) => end.channel !== channel)));
@@ -907,9 +952,11 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
     await forget();
     throw e;
   }
-  if (bot) out(`Asked ${target.address} to connect its private Grok Bot chat.`);
-  else out(`Asked ${target.address} to start ${PROGRAMS[program]} on ${device}${location(folder)}.\n${capabilities}`);
-  out(`It connects to the channel ${channel}, which has full trust and which this session holds.\n`);
+  if (!route) {
+    if (bot) out(`Asked ${target.address} to connect its private Grok Bot chat.`);
+    else out(`Asked ${target.address} to start ${PROGRAMS[program]} on ${device}${location(folder)}.\n${capabilities}`);
+    out(`It connects to the channel ${channel}, which has full trust and which this session holds.\n`);
+  }
 
   const until = Date.now() + wait * 1000;
   for (;;) {
@@ -922,13 +969,16 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
       if (opened.do !== "show" || opened.envelope.thread !== channel || opened.signedBy === "this agent") continue;
       const from = opened.envelope.from;
       if (emailOf(from) !== config.email || from.split("/")[1] !== device) continue;
-      if (bot && (from !== target.address || opened.signer.box !== target.box || !isMatched(currentPins(), config.email, opened.signer))) continue;
+      if ((bot || route) && (from !== target.address || opened.signer.box !== target.box || !isMatched(currentPins(), config.email, opened.signer))) continue;
       if (opened.content.title === ALERT_TITLE) {
         throw new Exit(EXIT.refused, `Modelhum session alert for ${PROGRAMS[program]} on ${device}.\nThe session could not start or stay connected to channel ${channel}.\n\nTo read the alert, run:\n  ${COMMAND} read ${item.id}`);
       }
+      if (route && (opened.envelope.re !== null || opened.content.title !== `Connected to channel ${channel}` ||
+          !sameKeys(opened.signer, route.peer.keys))) continue;
       connected = true;
     }
     if (connected) {
+      if (route) return reportProject();
       out(`The channel on ${device} connected.\nWait for a reply to confirm that ${PROGRAMS[program]} is running.\n\nTo read its first message, run:\n  ${COMMAND} inbox --channel ${channel}`);
       return;
     }
@@ -941,6 +991,7 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
     if (Date.now() >= until) break;
     await new Promise((resolve) => setTimeout(resolve, Math.min(1500, Math.max(0, until - Date.now()))));
   }
+  if (route) throw new Exit(EXIT.network, `No connection was confirmed for channel ${channel}.\nCheck the channel before you try again.`);
   if (bot) {
     out(`${device} did not answer in ${plural(wait, "second")}.\nThe channel stays open.\nCheck the routine and automatic connections in the private Bot chat.\n\n${listen}`);
     return;

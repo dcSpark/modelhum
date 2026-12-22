@@ -11,7 +11,7 @@ import { fetchVerifiedRoom, inviteToRoom, joinRoomWithSeed, openRoomHere } from 
 import { roomFullTrust } from "./rooms.ts";
 import { invitePublicOf, newId } from "./seal.ts";
 
-const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+export const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const JOIN_MS = 30_000;
 
 function directory() {
@@ -28,18 +28,31 @@ function directory() {
   if (stat.isDirectory() && stat.uid === uid && !(stat.mode & 0o077)) return path;
 }
 
+function claudeIdentity(stored = loadStored()) {
+  if (!stored || !isSettled(stored)) return;
+  const to = agentForProgram(stored, "claude");
+  if (!to) return;
+  const claude = identity(stored, to);
+  const binding = createHash("sha256").update(JSON.stringify([
+    COMMAND, stored.accountId, stored.email, stored.machine, stored.relay, claude.keys.sign.public,
+  ])).digest("hex");
+  return { claude, binding };
+}
+
 function identities(stored = loadStored()) {
   if (!stored || !isSettled(stored)) return;
+  const target = claudeIdentity(stored);
   const from = agentForProgram(stored, "codex");
-  const to = agentForProgram(stored, "claude");
-  if (!from || !to || from === to) return;
+  if (!target || !from) return;
   const codex = identity(stored, from);
-  const claude = identity(stored, to);
-  if (codex.keys.sign.public === claude.keys.sign.public) return;
-  const binding = createHash("sha256").update(JSON.stringify([
-    COMMAND, stored.accountId, stored.email, stored.machine, stored.relay, codex.keys.sign.public, claude.keys.sign.public,
-  ])).digest("hex");
-  return { codex, claude, binding, agent: actingAgent(stored) };
+  if (codex.keys.sign.public === target.claude.keys.sign.public) return;
+  return { ...target, codex };
+}
+
+export async function registeredClaude(config: Config) {
+  const target = claudeIdentity();
+  if (!target || target.claude.keys.sign.public !== config.keys.sign.public) return;
+  return registrations(target.binding);
 }
 
 interface Registration {
@@ -102,13 +115,17 @@ export function registerClaude(id: string, waiter?: () => boolean) {
   const registration = randomUUID();
   let accountId: string | undefined;
   let binding: string | undefined;
+  let codexKey: string | undefined;
   function describe(): Registration | undefined {
     const record = claudeRegistration(id, pid);
     if (!record || (waiter && !waiter())) return;
     const stored = loadStored();
     if (!stored || (accountId && stored.accountId !== accountId)) return;
-    const pair = identities(stored);
-    if (!pair || pair.agent !== pair.claude.agent) return;
+    const pair = claudeIdentity(stored);
+    if (!pair || actingAgent(stored) !== pair.claude.agent) return;
+    const key = identities(stored)?.codex.keys.sign.public;
+    codexKey ??= key;
+    if (codexKey !== key) return;
     binding ??= pair.binding;
     if (pair.binding !== binding) return;
     return {
@@ -122,7 +139,8 @@ export function registerClaude(id: string, waiter?: () => boolean) {
     if (waiter && !claudeRegistration(id, pid)) return;
     const stored = loadStored();
     accountId = stored?.accountId;
-    binding = identities(stored)?.binding;
+    binding = claudeIdentity(stored)?.binding;
+    codexKey = identities(stored)?.codex.keys.sign.public;
     if (waiter && !binding) return;
     const dir = directory();
     if (!dir) return;
@@ -199,7 +217,7 @@ async function registrations(binding: string) {
 export async function listLocalSessions(args: Args) {
   only(args, ["json"]);
   if (args.positional.length) throw new Exit(EXIT.usage, `usage: ${COMMAND} sessions [--json]`);
-  const pair = identities();
+  const pair = claudeIdentity();
   const sessions = pair ? await registrations(pair.binding) : [];
   const list = sessions.map(({ id, name, folder, status, persistent, wake }) => ({
     id, harness: "claude", program: PROGRAMS.claude, name, folder, status, persistent, wake,
@@ -215,7 +233,8 @@ function unavailable() {
 }
 
 async function confirmed(channel: string, source: string, target: Registration, codex: Config, claude: Config, full: boolean) {
-  if (identities()?.binding !== target.binding) return false;
+  const pair = identities();
+  if (!pair || pair.binding !== target.binding || pair.codex.keys.sign.public !== codex.keys.sign.public) return false;
   const { current } = await fetchVerifiedRoom(codex, channel);
   const member = (config: Config) => current.members.some((m) => m.sign === config.keys.sign.public && m.address === fullAddress(config));
   if (current.closesAt != null || current.policy.mode !== "direct" || current.members.length !== 2 || !member(codex) || !member(claude)) return false;
