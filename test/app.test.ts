@@ -1695,22 +1695,29 @@ test("The Account screen offers Delete account to a person signed in on the app,
   }
 });
 
-test("Escape closes the visible notice and Return accepts the error underneath after focus leaves OK", { skip: onlyWithPictures }, async () => {
+test("a notice is a toast that leaves the window usable, stays when Return accepts an error, and closes with its button", { skip: onlyWithPictures }, async () => {
   const who = machine("offline");
   mkdirSync(who.home, { recursive: true });
-  writeFileSync(join(who.home, "plugin-review"), "Review the plugin.");
+  const review = join(who.home, "plugin-review");
+  writeFileSync(review, "Review the plugin.");
   browser ??= launch(chrome!);
   served ??= windowServer();
   const url = (await served).page(environment(who, "", { MODELHUM_RELAY: "http://127.0.0.1:1" }), null, null);
-  const page = await (await browser).open(url);
+  const page = await (await browser).open(url, { width: 1040, height: 680 });
   try {
-    await eventually(() => page.run<boolean>('document.querySelectorAll("[role=alertdialog]").length === 2'), "the notice and error");
-    const visible = () => page.run<string>('document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest(".scrim")?.querySelector("h2")?.textContent');
-    assert.equal(await visible(), "One more step");
-    await page.run('window.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}))');
-    await eventually(() => visible().then((title) => title === "Modelhum could not do that"), "the error to be revealed");
+    const toast = () => page.run<string>('document.querySelector("[role=status] .toast")?.innerText ?? ""');
+    const middle = () => page.run<boolean>('document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest(".scrim, .toast-region") !== null');
+    await eventually(async () => (await toast()).startsWith("One more step") && (await page.run<number>('document.querySelectorAll("[role=alertdialog]").length')) === 1, "the notice and the error");
+    assert.equal(await page.run<string>('document.querySelector("[role=alertdialog] h2").textContent'), "Modelhum could not do that");
     await page.run('document.activeElement.blur(); document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}))');
-    await eventually(() => page.run<boolean>('!document.querySelector("[role=alertdialog]")'), "Return to dismiss the message");
+    await eventually(() => page.run<boolean>('!document.querySelector("[role=alertdialog]")'), "Return to dismiss the error");
+    assert.match(await toast(), /^One more step/);
+    assert.equal(await middle(), false, "nothing covers the middle of the window");
+    if (SHOTS) writeFileSync(join(SHOTS, "notice.png"), await page.shot());
+    assert.equal(existsSync(review), true);
+    await page.run(`document.querySelector('.toast button[aria-label="Close"]').click()`);
+    await eventually(async () => (await toast()) === "", "the notice to close");
+    await eventually(async () => !existsSync(review), "the client to forget the plugin's review");
   } finally {
     await page.close();
   }

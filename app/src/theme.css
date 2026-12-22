@@ -781,6 +781,57 @@ select:focus-visible,
   border-top: 0;
 }
 
+/* Over the window and its menus, and under a sheet or a question. */
+.toast-region {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 15;
+  width: 340px;
+  max-width: calc(100% - 32px);
+}
+
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-height: calc(100vh - var(--top) - 32px);
+  padding: 14px 12px 14px 16px;
+  background: var(--raised);
+  border: 1px solid var(--border-strong);
+  border-radius: calc(var(--radius) * 1.6);
+  box-shadow: 0 10px 28px rgb(var(--shade) / 0.14);
+  overflow-y: auto;
+}
+
+.toast > .body {
+  flex: 1;
+  min-width: 0;
+}
+
+.toast h2 {
+  font-size: 13px;
+}
+
+.toast p {
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+
+.toast > .close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+}
+
+.toast > .close:hover {
+  background: var(--sunken);
+}
+
 .danger-text {
   color: var(--danger);
 }

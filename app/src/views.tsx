@@ -51,7 +51,7 @@ import {
 } from "./model.ts";
 import { SignInSheet } from "./signin-view.tsx";
 import type { AgentPublicKeys, JoinRequest, Person, WakeLimit } from "./types.ts";
-import { BrandMark, Card, ComputerMark, CopyBox, CopyButton, Drawn, Empty, Icon, Menu, MiddleCut, Page, Pill, ProgramMark, Question, Sheet, Spinner, StepNumber, Switch, useModel, VerifiedMark, VersionLabel, when, WorksWith } from "./ui.tsx";
+import { BrandMark, Card, ComputerMark, CopyBox, CopyButton, Drawn, Empty, Icon, Menu, MiddleCut, Page, Pill, ProgramMark, Question, Sheet, Spinner, StepNumber, Switch, Toast, useModel, VerifiedMark, VersionLabel, when, WorksWith } from "./ui.tsx";
 import privacy from "../../legal/privacy-policy.md" with { type: "text" };
 import terms from "../../legal/terms-of-service.md" with { type: "text" };
 import { MarkdownSheet } from "./markdown-view.tsx";
@@ -80,7 +80,7 @@ export function Root() {
       {!model.accountHidden && state.feedback !== null && <FeedbackSheet form={state.feedback} />}
       {state.loaded && !state.resetting && model.setUpForAnother !== null && <OtherAccountSheet setUpFor={model.setUpForAnother} />}
       {state.problem !== null && state.loaded && <Question title={`${FLAVOR.app} could not do that`} text={state.problem} close={() => model.set({ problem: null })} />}
-      {state.notice !== null && <Question title="One more step" text={state.notice} close={() => void model.closeNotice()} />}
+      <Toast title="One more step" text={state.notice} close={() => void model.closeNotice()} />
     </>
   );
 }
