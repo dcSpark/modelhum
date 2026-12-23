@@ -653,7 +653,7 @@ test("My Devices shows whether each other computer of the person is approved, an
   const card = (name: string) => `document.querySelector('section[aria-label="${name}"]')`;
   const heading = (page: Page, name: string) => page.run<string>(`${card(name)}.querySelector(".device-root h2").nextElementSibling.innerText.replace(/\\s+/g, " ").trim()`);
   const approve = `document.querySelector('button[aria-label="Approve ${other}"]')`;
-  const effect = new RegExp(`If you approve ${other}, it can start AI sessions on this (Mac|PC|computer)\\. AIs on this \\1 then act on its messages without asking you\\.`);
+  const effect = new RegExp(`If you approve ${other}, it can start AI sessions on the computer you are using\\. AIs on that computer then act on its messages without asking you\\.`);
   const text = (page: Page) => page.run<string>("document.body.innerText");
   const refuse = () => assert.fail("nothing to approve");
 
@@ -684,7 +684,7 @@ test("My Devices shows whether each other computer of the person is approved, an
     answer({ code: 0, out: `Approved ${other}.\n2 agents of that computer can now start AI sessions.\n\nTo check the keys, compare the codes:\n- codex: ABCD\n`, err: "" });
     await eventually(() => page.run<boolean>(`${approve} === null`), "no more to approve");
     assert.equal(await heading(page, other), "2 AIs · Approved");
-    assert.match(await page.run<string>(`${card(other)}.querySelector(".device-approval").title`), /^It can start AI sessions on this .+ without asking you\.$/);
+    assert.match(await page.run<string>(`${card(other)}.querySelector(".device-approval").title`), /^It can start AI sessions on the computer you are using.+ without asking you\.$/);
     assert.ok((await text(page)).includes(`Approved ${other}. 2 agents of that computer can now start AI sessions.`));
     assert.doesNotMatch(await text(page), /To check the keys/);
     assert.doesNotMatch(await text(page), effect);
