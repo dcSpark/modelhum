@@ -314,7 +314,7 @@ for (const [name, auth, trusted, shown] of [
     const [started] = await until(() => program.launches().length === 1 && program.launches(), "the session", 20_000);
     const words = await program.words();
     assert.equal(words[0], folder);
-    const desktop = `Modelhum ${started!.channel.slice(-8)}`;
+    const desktop = `example from ${basename(book.home)} (${started!.channel.slice(-4)})`;
     assert.equal(words.includes("in a terminal") && words.includes(desktop), shown);
     await joinStarted(t, mac, started!);
     const done = await request.done;
@@ -322,6 +322,58 @@ for (const [name, auth, trusted, shown] of [
     assert.equal(done.stdout.includes(desktop), shown, done.stdout);
   });
 }
+
+test("setup starts the watcher, so that a computer answers the person's other devices before it sends a message", { skip, timeout: 60_000 }, async () => {
+  const mac = machine("fresh");
+  const book = machine("fresh-book");
+  const bot = machine("fresh-bot");
+  await signIn(mac, "fresh@acme.test", ["--agent", "claude"]);
+  assert.match(await mac.ok(["status"]), /^Watcher: .*, starts at login\.$/m);
+
+  const line = await mac.ok(["agents", "invite", "fresh-book"]);
+  const joining = book.start(["setup", "--invite", /hi_[\w.-]+/.exec(line)![0], "--agent", "claude"]);
+  const id = await until(async () => (JSON.parse(await mac.ok(["agents", "joins", "--json"])) as { joins: { id: string }[] }).joins[0]?.id, "the request to join");
+  await mac.ok(["agents", "approve", id!]);
+  assert.equal((await joining.done).code, 0);
+  assert.match(await book.ok(["status"]), /^Watcher: .*, starts at login\.$/m);
+
+  await signIn(bot, "fresh@acme.test", ["--agent", "grok"], botEnv);
+  assert.doesNotMatch(await bot.ok(["status"], undefined, botEnv), /starts at login/, "a program in the cloud has no watcher");
+
+  await mac.ok(["watch", "stop"]);
+  assert.match(await mac.ok(["status"]), /^Watcher: not running\.$/m, "it stays stopped");
+});
+
+test("a computer that was set up again: the other computer says that its keys changed, and goes on after the person accepts them", { skip, timeout: 90_000 }, async (t) => {
+  const email = "again@acme.test";
+  const mac = machine("again");
+  const bot = machine("again-bot");
+  await signIn(mac, email, ["--agent", "claude"]);
+  await signIn(bot, email, [], botEnv);
+  const setUp = async () => {
+    await mac.ok(["devices", "approve", "again-bot"]);
+    return watch(t, mac);
+  };
+  const list = (...rest: string[]) => bot.run(["sessions", "--device", "again", "--project", "example", ...rest], undefined, botEnv);
+  const first = await setUp();
+  assert.equal((await list()).code, 0);
+
+  await first.stop();
+  await mac.ok(["reset", "--yes"]);
+  await signIn(mac, email, ["--agent", "claude"]);
+  await setUp();
+  const checked = JSON.parse(await bot.ok(["start-session-on-device", "--check", "--program", "claude", "--wait", "2", "--json"], undefined, botEnv));
+  assert.equal(checked.devices.find((d: { device: string }) => d.device === "again").status, "verify");
+  const changed = /^modelhum: The relay now gives other keys for again@acme\.test\/again\/claude than this computer remembers\.\n[\s\S]*\n {2}modelhum contacts trust again@acme\.test\/again\/claude\n$/;
+  for (const refused of [await list("--wait", "2"), await bot.run(["devices", "command", "again", "version", "--wait", "2"])]) {
+    assert.equal(refused.code, 3, refused.stderr);
+    assert.match(refused.stderr, changed);
+  }
+
+  await bot.ok(["contacts", "trust", `${email}/again/claude`], undefined, botEnv);
+  const after = await list();
+  assert.equal(after.code, 0, after.stderr);
+});
 
 test("devices approve: all agents of an own device or none, and never a contact, this computer, changed keys or keys that differ", { skip, timeout: 60_000 }, async () => {
   const mac = machine("rules");

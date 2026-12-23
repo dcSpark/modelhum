@@ -1,6 +1,6 @@
 import { COMMAND } from "./flavor.ts";
 import { openSocket } from "./inbox.ts";
-import { currentPins, envelopeOf, howToApprove, howToTrust, keysToUse, wouldSend } from "./keys.ts";
+import { currentPins, envelopeOf, howToApprove, howToTrust, keysToUse, standingOf, wouldSend } from "./keys.ts";
 import { AGENT_NAME, api, Exit, EXIT, fullAddress, identity, loadStored, VERSION, withRelayDeadline, type AgentView, type Config } from "./lib.ts";
 import { atOf, isSealed, keyHash, newId, openMessage, sealMessage, signedBy, type Envelope, type PublicKeys, type Sealed } from "./seal.ts";
 import { emailOf, sameKeys, type SendRefusal } from "./trust.ts";
@@ -145,6 +145,16 @@ export function usable(device: string, found: Peer | Unusable | undefined): Peer
   if (found.why === "changed") throw new Exit(EXIT.refused, `The relay now gives other keys for ${found.address} than this computer remembers.\n${howToTrust(found.address)}`);
   if (found.why === "mismatched") throw new Exit(EXIT.refused, `The person reported a different key code for ${found.address}.\n\nTo compare the codes again, run:\n  ${COMMAND} contacts verify ${found.address}`);
   throw new Exit(EXIT.network, `Could not get valid keys for ${device}.\nTry again in a moment.`);
+}
+
+/** A device that was set up again cannot open what is for its old keys, and gives no answer to it. */
+export async function hasNewKeys(config: Config, { address }: Peer): Promise<boolean> {
+  return (await withRelayDeadline(5000, () => standingOf(config, address)).catch(() => null)) === "changed";
+}
+
+/** Refuses with the reason when a device gave no answer because it has new keys. */
+export async function refuseNewKeys(config: Config, device: string, peer: Peer): Promise<void> {
+  if (await hasNewKeys(config, peer)) usable(device, unusable(peer.address, "changed"));
 }
 
 export const notApprovedThere = (config: Config, device: string) => `${device} has not approved this computer, ${config.device}.\n\n${howToApprove(config.device, device)}`;

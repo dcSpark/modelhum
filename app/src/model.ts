@@ -814,6 +814,7 @@ function sessionSender(message: Message, channel?: ChannelItem | null): string |
   return sideAI(sender) + " · " + (unique ? name : sender.role === "opened" ? "Session 1" : "Session 2");
 }
 
+const HAS_SIGNED_IN = "modelhum.signed-in";
 const labelPrefix = "modelhum.channel.";
 export const channelLabelKey = (id: string) => labelPrefix + id;
 
@@ -1245,6 +1246,8 @@ export class AppModel {
   private reopening = false;
   /** Whether the relay deleted the person's account in this run, so that no request as the person makes a new one there. */
   private accountGone = false;
+  /** Whether the person has signed in to this app since the computer was last reset. */
+  private hasSignedIn = typeof window !== "undefined" && window.localStorage.getItem(HAS_SIGNED_IN) !== null;
   /** Whether the problem on show came from loading, which the next good load clears. One that came from something the person did stays until they have seen it. */
   private loadingFailed = false;
   private session = 0;
@@ -1343,11 +1346,16 @@ export class AppModel {
     return this.state.signedIn && !this.state.email && !this.loadingFailed && !this.state.problem;
   }
 
+  /**
+   * Whether the window shows nothing of the account. A computer that is set up shows what its
+   * client knows, with no second sign-in. Once the person has signed in to the app, signing out hides it.
+   */
   get accountHidden(): boolean {
     const { config, signedIn, email } = this.state;
     if (signedIn) return !email || this.setUpForAnother !== null;
     if (this.state.status?.setUp && !this.onSetupRelay) return true;
-    return config?.signUp !== "open" && config?.signUp !== "join-code";
+    if (config?.signUp === "open" || config?.signUp === "join-code") return false;
+    return !this.state.status?.setUp || this.hasSignedIn;
   }
 
   /** What this computer's agents have not read, as the client counts it. */
@@ -1444,7 +1452,7 @@ export class AppModel {
     if (id === "open-at-login") return this.setOpenAtLogin(!(this.state.status?.menu.atLogin ?? false));
   }
 
-  /** Leaves the setup screen for the window's sections, on the person's computers. */
+  /** Leaves the setup screen for the window's sections, on the person's computers: when the person presses Done, or set this computer up at a terminal. */
   finishOnboarding(): void {
     this.set({ onboarding: false, section: "devices" });
   }
@@ -1786,9 +1794,17 @@ export class AppModel {
     }
   }
 
+  private rememberSignIn(signedIn: boolean): void {
+    this.hasSignedIn = signedIn;
+    if (typeof window === "undefined") return;
+    if (signedIn) window.localStorage.setItem(HAS_SIGNED_IN, "yes");
+    else window.localStorage.removeItem(HAS_SIGNED_IN);
+  }
+
   private syncSession(): void {
     this.session++;
     const signedIn = this.launch.personToken !== null || this.clerk?.signedIn === true;
+    if (signedIn) this.rememberSignIn(true);
     this.set({
       signedIn,
       email: null,
@@ -1854,10 +1870,14 @@ export class AppModel {
   }
 
   private async refreshState(): Promise<void> {
+    const wasSetUp = this.state.status?.setUp;
     await this.readStatus();
+    const setUpElsewhere = wasSetUp !== true && this.state.status?.setUp === true && this.state.settingUp === null;
+    if (this.state.onboarding && !this.state.signedIn && setUpElsewhere) this.finishOnboarding();
     this.set({ noticesOff: await this.backend.noticesOff(), loginItemOff: await this.backend.loginItemOff() });
     const status = this.state.status;
     if (this.state.signedIn) {
+      this.rememberSignIn(true);
       const session = this.session;
       let profileLoaded = false;
       try {
@@ -1881,6 +1901,7 @@ export class AppModel {
         }
       }
     } else if (this.accountHidden) {
+      if (status?.setUp === false) this.rememberSignIn(false);
       this.set({ email: null, name: null, people: { contacts: [], incoming: [], outgoing: [] } });
     } else if (status) {
       this.set({ email: status.email, name: status.name, people: { contacts: status.contacts, incoming: status.incoming, outgoing: status.outgoing } });

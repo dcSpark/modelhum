@@ -2769,6 +2769,7 @@ async function main(argv: string[]): Promise<void> {
   switch (command) {
     case "setup":
       if ((await setup(args)) === "made-ready") {
+        await startWatcher();
         await analyticsAfterSetup();
         if (program === "grok-bot") {
           try {

@@ -1,4 +1,4 @@
-import { ask, CLAUDE_CHECK, DEVICE_COMMAND, NEEDS_APPROVAL, notApprovedThere, otherDevices, responder, unusable, usable, type Peer, type Target } from "./device-signals.ts";
+import { ask, CLAUDE_CHECK, DEVICE_COMMAND, NEEDS_APPROVAL, notApprovedThere, otherDevices, refuseNewKeys, responder, unusable, usable, type Peer, type Target } from "./device-signals.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 import { decided, howToApproveHere, keysToUse } from "./keys.ts";
 import { actingAgent, AGENT_NAME, cloudProgram, Exit, EXIT, flag, fullAddress, harness, identities, loadStored, markedBy, NOT_SET_UP, only, out, plural, readyAsMachine, settle, whoAmI, type Args, type Config } from "./lib.ts";
@@ -129,7 +129,10 @@ export async function deviceCommand(args: Args): Promise<void> {
   try {
     if (senders.length > 1) {
       const route = await findSender(senders, peer, deadline);
-      if (!route) throw noReply(device);
+      if (!route) {
+        await refuseNewKeys(first, device, peer);
+        throw noReply(device);
+      }
       sender = route.config;
       if (name === "version") result = route;
     }
@@ -138,7 +141,10 @@ export async function deviceCommand(args: Args): Promise<void> {
     if (e instanceof NotApproved) throw new Exit(EXIT.refused, `${notApprovedThere(first, device)}\n\nThen run this command again.`);
     throw e;
   }
-  if (!result) throw noReply(device);
+  if (!result) {
+    await refuseNewKeys(first, device, peer);
+    throw noReply(device);
+  }
   const { status, version, message } = result;
   if (flag(args, "json") === "true") return out(JSON.stringify({ device, command: name, status, version }));
   out([`${device} reported Modelhum ${version}.`, message].filter(Boolean).join("\n"));

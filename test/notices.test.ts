@@ -639,7 +639,7 @@ test("two agents on one machine: a message between them opens a channel that no 
   await pia.ok(["agents", "add", "grok"]);
   await until(() => unread("grok"), "the watcher to pick up the new agent", 20_000);
   assert.deepEqual(unread("grok"), []);
-  assert.equal(await pia.ok(["notices", "status"]), "Watcher: running.\n");
+  assert.equal(await pia.ok(["notices", "status"]), "Watcher: running, starts at login.\n");
   assert.match(await pia.ok(["status"]), /\nAgents: claude \(1 unread\), codex \(1 unread\), grok \(0 unread\)\n/);
   await watcher.stop();
 });

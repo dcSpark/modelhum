@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
-import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import { askedTrust, atTerminal, connectLine, endFor, endTrust, loadEnds, pendingJoins, sessionHere, trustChoice, updateEnds } from "./channels.ts";
 import { claudeStartup, desktopArguments, desktopName, desktopPrompt, stopDesktop, terminal } from "../../plugins/claude-code/desktop.ts";
 import { claudeTrusts } from "../../plugins/claude-code/profile.ts";
@@ -157,6 +157,8 @@ interface StartRequest extends SessionOptions {
   mode: string | null;
 }
 
+const placeOf = (folder: string | null) => folder === null || folder === homedir() ? null : basename(folder);
+
 function sessionOptions(program: string, model: unknown, effort: unknown, desktop?: unknown): SessionOptions | string {
   if (desktop !== undefined && (desktop !== true || program !== "claude")) return "Use --desktop only for one Claude Code session.";
   if (program === "claude" && typeof model === "string" && /^opus 5\.5$/i.test(model)) model = "claude-opus-5-5";
@@ -189,6 +191,8 @@ interface Started {
   at: number;
   alertId?: string;
   desktop?: true;
+  /** What Claude Desktop shows a desktop session as. */
+  name?: string;
   normalTrust?: true;
   autoJoin?: { session: string; signer: string; owner: string };
 }
@@ -285,7 +289,7 @@ interface RemoteLaunch {
   id: string;
 }
 
-async function prepareLaunch(request: StartRequest) {
+async function prepareLaunch(request: StartRequest, project?: string) {
   const starter = Object.hasOwn(STARTERS, request.program) && STARTERS[request.program];
   if (!starter) throw new NotStarted(`Modelhum cannot start ${request.program}.\nIt starts ${Object.keys(STARTERS).map((p) => PROGRAMS[p] ?? p).join(", ")}.`);
   // A .cmd, as npm installs on Windows, runs only through cmd, and a detached cmd gets a window.
@@ -299,7 +303,7 @@ async function prepareLaunch(request: StartRequest) {
   const command = await findCommand(starter.command);
   if (!command) throw new NotStarted(`this machine has no ${starter.command} command, which starts ${PROGRAMS[request.program]}.`);
 
-  return { request, starter, folder, command };
+  return { request, starter, folder, command, place: project ?? placeOf(folder) };
 }
 
 type Launch = Awaited<ReturnType<typeof prepareLaunch>>;
@@ -338,7 +342,7 @@ export function launchChannel(config: Config, program: string, session: string) 
 }
 
 async function startHere(launch: Launch, destination: { groupLine: string } | { opener: string; remote: Asked } | { opener: string; host: Config }): Promise<Started> {
-  const { request, starter, folder, command } = launch;
+  const { request, starter, folder, command, place } = launch;
   const group = "groupLine" in destination;
   const remote = "remote" in destination ? destination.remote : undefined;
   const signer = remote?.signer ?? (request.desktop && "host" in destination ? keyHash(destination.host.keys.sign.public) : undefined);
@@ -347,6 +351,7 @@ async function startHere(launch: Launch, destination: { groupLine: string } | { 
   const line = group ? destination.groupLine
     : autoJoin ? null
     : connectLine(destination.opener, request.channel, { trust: launchTrust(request) });
+  const name = request.desktop ? desktopName(request.channel, place, remote ? remote.from.split("/")[1]! : null) : undefined;
   const interactivePrompt = request.desktop ? desktopPrompt(request.channel, request.normalTrust) : null;
   const prompt = interactivePrompt ?? promptFor(line, request.channel, group, request.normalTrust);
   mkdirSync(logsFolder(), { recursive: true, mode: 0o700 });
@@ -368,7 +373,7 @@ async function startHere(launch: Launch, destination: { groupLine: string } | { 
       }
     }
     const file = interactivePrompt ? terminal : command;
-    const args = interactivePrompt ? desktopArguments(command, [...words, interactivePrompt], request.channel, env) : words;
+    const args = interactivePrompt && name ? desktopArguments(command, [...words, interactivePrompt], name, env) : words;
     const gated = ["-c", `read -r go && ${beforeStart}exec "$@" <&3 3<&-`, "modelhum", file, ...args];
     const child = spawn(autoJoin ? "/bin/sh" : file, autoJoin ? gated : args, {
       cwd: folder,
@@ -387,7 +392,7 @@ async function startHere(launch: Launch, destination: { groupLine: string } | { 
       }
       const started: Started = {
         channel: request.channel, pid, program: request.program, folder, from: remote?.from ?? null,
-        at: Date.now(), desktop: request.desktop, normalTrust: request.normalTrust, alertId: remote ? newId("msg") : undefined, autoJoin,
+        at: Date.now(), desktop: request.desktop, name, normalTrust: request.normalTrust, alertId: remote ? newId("msg") : undefined, autoJoin,
       };
       await changeSessions((file) => {
         file.started.push(started);
@@ -760,7 +765,7 @@ async function startFor(request: StartRequest, asked: Asked, joinBot?: JoinBot, 
           throw new NotStarted("The project or session changed. Check the project again.");
         }
         if (!selection.session) {
-          const launch = await prepareLaunch({ ...request, folder: selection.folder, desktop: selection.desktop, normalTrust: selection.normalTrust });
+          const launch = await prepareLaunch({ ...request, folder: selection.folder, desktop: selection.desktop, normalTrust: selection.normalTrust }, selection.name);
           await startHere(launch, { opener: asked.from, remote: asked });
           return;
         }
@@ -938,11 +943,12 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
   const target = peer && { ...peer, thread: newId("thr") };
   const channel = route?.channel ?? newId("thr");
   const trust = launchTrust({ normalTrust });
+  const named = desktopName(channel, project ? flag(args, "project")! : placeOf(folder), config.device);
   const reportProject = () => {
     const selected = route?.sessions.find((s) => s.id === route.session);
     out(selected ? `Reused Claude Code session ${selected.id} on ${device}.` : `Started Claude Code on ${device}.`);
     out(`Connected to channel ${channel}.\nTrust is ${trust}.`);
-    if (!selected && route?.desktop) out(`In Claude Desktop on ${device}, open "${desktopName(channel)}" in Code.`);
+    if (!selected && route?.desktop) out(`In Claude Desktop on ${device}, open "${named}" in Code.`);
     if (selected && !selected.wake) out("The idle wake hook is not active.\nClaude Code can check the channel on its next turn.");
   };
   if (route?.existing) return reportProject();
@@ -958,7 +964,7 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
   });
   const forget = () => updateEnds((ends) => void ends.splice(0, ends.length, ...ends.filter((end) => end.channel !== channel)));
   const location = (path: string | null) => desktop
-    ? ` with Remote Control${path ? " in " + path : ""}.\nIn Claude Desktop, open "${desktopName(channel)}" in Code`
+    ? ` with Remote Control${path ? " in " + path : ""}.\nIn Claude Desktop, open "${here ? desktopName(channel, placeOf(path), null) : named}" in Code`
     : `, with no person at it${path ? ", in " + path : ""}`;
   const listen = `To wait for its first message, run:\n  ${COMMAND} inbox --wait 120 --channel ${channel}`;
 
@@ -987,7 +993,7 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
   if (!route) {
     if (bot) out(`Asked ${target.address} to connect its private Grok Bot chat.`);
     else out(`Asked ${target.address} to start ${PROGRAMS[program]} on ${device}${location(folder)}.\n${capabilities}`);
-    if (program === "claude" && !desktop && mode === null) out(`If the session shows in Claude Desktop on ${device}, its name in Code is "${desktopName(channel)}".`);
+    if (program === "claude" && !desktop && mode === null) out(`If the session shows in Claude Desktop on ${device}, its name in Code is "${named}".`);
     out(`It connects to the channel ${channel}, which has ${trust} trust and which this session holds.\n`);
   }
 

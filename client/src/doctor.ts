@@ -401,7 +401,7 @@ async function checkMcpServer(): Promise<Found> {
 async function checkWatcher(): Promise<Found> {
   const watcher = watcherState();
   if (!watcher.running) {
-    if (!watcher.service) return fine("not started yet. It starts when an AI opens or joins a channel, or sends a message.");
+    if (!watcher.service) return fine(`not running, so this computer does not answer the person's other devices. ${COMMAND} watch install starts it, and so does an AI that opens or joins a channel, or sends a message.`);
     return problem(
       "installed as a background service, and not running",
       `The watcher is installed as a background service, and it does not run.\nWithout it, no notification shows when a message arrives.\n\nTo start it again, run:\n  ${COMMAND} watch install`,

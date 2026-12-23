@@ -1,10 +1,9 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { desktopName } from "../../plugins/claude-code/desktop.ts";
 import { claudeProjects } from "../../plugins/claude-code/profile.ts";
 import { askedTrust, endFor, fullTrust, loadEnds, sessionHere } from "./channels.ts";
-import { ask, DEVICE_COMMAND, NEEDS_APPROVAL, notApprovedThere, otherDevices, usable, type Peer, type Target } from "./device-signals.ts";
+import { ask, DEVICE_COMMAND, NEEDS_APPROVAL, notApprovedThere, otherDevices, refuseNewKeys, usable, type Peer, type Target } from "./device-signals.ts";
 import { COMMAND } from "./flavor.ts";
 import { THREAD_ID } from "./keys.ts";
 import { agentForProgram, AGENT_NAME, Exit, EXIT, flag, harness, home, loadStored, markedBy, only, out, ready, whoAmI, withLock, writeAtomic, type AgentView, type Args, type Config } from "./lib.ts";
@@ -83,7 +82,7 @@ async function matches(config: Config, name: string) {
   for (const child of launched) {
     const id = child.autoJoin!.session;
     const known = live.find((item) => item.id === id);
-    const title = known?.name || sessionName(id) || (child.desktop ? desktopName(child.channel) : null);
+    const title = known?.name || sessionName(id) || (child.name ?? null);
     candidates.push({ id, folder: child.folder, persistent: true, wake: true, registration: child.channel, launched: child.channel, name: title, status: known?.status });
   }
   for (const item of live) {
@@ -209,7 +208,10 @@ function asker(config: Config, device: string, replyMs: number, until: number) {
       await ask(config, [target], DEVICE_COMMAND, payload, Date.now() + replyMs);
       const body = target.reply?.body;
       if (body !== undefined && body !== NEEDS_APPROVAL) return body;
-      if (body === undefined && !told) throw noReply(device);
+      if (body === undefined && !told) {
+        await refuseNewKeys(config, device, peer);
+        throw noReply(device);
+      }
       const left = until - Date.now();
       if (told && left < ASK_AGAIN_MS) throw new Exit(EXIT.refused, `${notApprovedThere(config, device)}\n\nThen run this command again.`);
       if (!told && left < WORTH_WAITING_MS) throw new Exit(EXIT.refused, `${notApprovedThere(config, device)}\n\nThen run this command again.\nWith --wait ${MOST_APPROVAL_SECONDS}, this command waits for the approval.`);

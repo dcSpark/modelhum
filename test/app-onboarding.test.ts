@@ -338,6 +338,27 @@ test("opening signed in on an unconfigured computer shows preparing immediately 
   assert.equal(flashedIdleAfterLoad, false, "never renders the idle setup button after load while auto-setup is preparing");
 });
 
+test("setting this computer up at a terminal takes the open app from its setup screen to My Devices", async () => {
+  let setUp = false;
+  const { model } = makeHarness({
+    launch: { personToken: null },
+    client: async ([command]) => ok(command === "status" ? statusJson({ setUp, email: setUp ? "ana@acme.test" : null }) : "{}"),
+  });
+  try {
+    await model.start();
+    await model.refresh();
+    assert.equal(model.state.onboarding, true);
+    setUp = true;
+    await model.refresh();
+    assert.deepEqual([model.state.signedIn, model.state.onboarding, model.state.section], [false, false, "devices"]);
+    model.set({ onboarding: true });
+    await model.refresh();
+    assert.equal(model.state.onboarding, true, "only the setup itself leaves the screen");
+  } finally {
+    model.stop();
+  }
+});
+
 test("Settings ties sign-out to the local account, relay and current sign-in even if contacts fail", async () => {
   const local = "ana@acme.test";
   const relay = "https://one.invalid";
@@ -359,7 +380,7 @@ test("Settings ties sign-out to the local account, relay and current sign-in eve
   try {
     await model.start();
     assert.equal(model.state.status?.email, local);
-    assert.equal(model.state.email, null);
+    assert.equal(model.state.email, local, "the setup of the computer is enough until the person signs in");
     model.launch = { ...model.launch, personToken: "second" };
     await model.sessionChanged();
     assert.equal(model.state.email, profile);

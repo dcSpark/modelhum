@@ -544,7 +544,7 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
             {device.thisComputer && `${here(model.platform, true)} · `}{ais(device.agents.length)}
             {device.approval && " · "}
             {device.approval === "approved" && (
-              <span className="device-approval" title={`It can start AI sessions on ${here(model.platform)}. AIs on ${here(model.platform)} act on its messages without asking you.`}>
+              <span className="device-approval" title="It can start AI sessions on the computer you are using. AIs on that computer act on its messages without asking you.">
                 <Icon name="check" size={11} /> Approved
               </span>
             )}
@@ -565,7 +565,7 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
       </div>
       {device.approval === "notApproved" && (
         <div className="device-version column" style={{ gap: 10 }}>
-          <span className="small secondary">{notApproved.length < device.agents.length && `${spoken(notApproved)} ${notApproved.length === 1 ? "is" : "are"} not approved. `}If you approve {device.name}, it can start AI sessions on {here(model.platform)}. AIs on {here(model.platform)} then act on its messages without asking you.</span>
+          <span className="small secondary">{notApproved.length < device.agents.length && `${spoken(notApproved)} ${notApproved.length === 1 ? "is" : "are"} not approved. `}If you approve {device.name}, it can start AI sessions on the computer you are using. AIs on that computer then act on its messages without asking you.</span>
           <button type="button" className="button wide" aria-label={`Approve ${device.name}`} disabled={approving} onClick={approve}>
             {approving ? <Spinner /> : "Approve"}
           </button>
