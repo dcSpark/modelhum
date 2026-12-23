@@ -373,6 +373,30 @@ export function Question({
   );
 }
 
+/**
+ * Something the app tells in a corner of the window, which stays usable. It stays until the person
+ * closes it, because they can need its text while they work in another program.
+ */
+export function Toast({ title, text, close }: { title: string; text: string | null; close: () => void }) {
+  // A screen reader announces what changes inside a live region that is already on the page:
+  // https://developer.mozilla.org/docs/Web/Accessibility/ARIA/Guides/Live_regions
+  return (
+    <div className="toast-region" role="status">
+      {text !== null && (
+        <div className="toast">
+          <div className="body">
+            <h2 className="display select">{title}</h2>
+            <p className="secondary select as-written">{text}</p>
+          </div>
+          <button type="button" className="close" aria-label="Close" title="Close" onClick={close}>
+            <Icon name="close" size={11} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export interface MenuItem {
   title: string;
   run?: () => void;
