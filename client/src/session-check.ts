@@ -1,5 +1,5 @@
 import { COMMAND } from "./flavor.ts";
-import { ask, CLAUDE_CHECK, NEEDS_APPROVAL, otherDevices, type Target } from "./device-signals.ts";
+import { ask, CLAUDE_CHECK, hasNewKeys, NEEDS_APPROVAL, otherDevices, type Target } from "./device-signals.ts";
 import { Exit, EXIT, flag, only, out, ready, whoAmI, type Args } from "./lib.ts";
 import { checkClaude, CLAUDE_STATUS, isClaudeMode, type ClaudeStatus } from "./start-session.ts";
 
@@ -40,15 +40,16 @@ export async function checkSessionDevices(args: Args): Promise<void> {
   const local = checkClaude(config, false, mode).then((status) => { here.status = status; });
   const checks = Promise.all([local, ask(config, targets, CLAUDE_CHECK, mode ?? "default", deadline)]);
   await Promise.race([checks, new Promise<void>((done) => setTimeout(done, Math.max(0, deadline - Date.now())).unref())]);
-  for (const { device, sent, reply } of targets) {
+  await Promise.all(targets.map(async ({ device, peer, sent, reply }) => {
     if (reply && Object.hasOwn(CLAUDE_STATUS, reply.body)) {
       device.online = true;
       device.status = reply.body as ClaudeStatus;
     } else if (reply?.body === NEEDS_APPROVAL) {
       device.online = true;
       device.status = "approve";
-    } else if (sent) device.status = "noReply";
-  }
+    } else if (await hasNewKeys(config, peer)) device.status = "verify";
+    else if (sent) device.status = "noReply";
+  }));
   const rows = devices.map((d) => ({ ...d, label: LABEL[d.status] }));
   if (flag(args, "json") === "true") return out(JSON.stringify({ devices: rows }));
   out("Claude Code availability:");
