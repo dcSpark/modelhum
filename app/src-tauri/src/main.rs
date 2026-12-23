@@ -178,10 +178,19 @@ pub fn came(app: &AppHandle, url: &str) {
     if url.starts_with(&format!("{}://callback", place::SCHEME)) {
         tell(app, Told::Callback { url: url.to_string() });
     } else {
-        // A notification's address names the section it opens, such as io.dcspark.modelhum://devices. The window knows the sections.
-        let named = url.split_once("://").map_or("", |(_, rest)| rest).split(['/', '?', '#']).next().unwrap_or("");
-        let section = if named.is_empty() || named == "conversations" { "channels" } else { named };
-        tell(app, Told::Show { section: section.to_string() });
+        tell(app, Told::Show { section: section_of(url) });
+    }
+}
+
+/// The section that a notification's address opens, such as io.dcspark.modelhum://devices, or one
+/// channel, as in io.dcspark.modelhum://channels/thr_… The window knows the sections.
+fn section_of(url: &str) -> String {
+    let path = url.split_once("://").map_or("", |(_, rest)| rest).split(['?', '#']).next().unwrap_or("");
+    let mut parts = path.split('/').filter(|part| !part.is_empty());
+    match (parts.next(), parts.next()) {
+        (Some("channels"), Some(channel)) => format!("channels/{channel}"),
+        (None | Some("conversations"), _) => "channels".into(),
+        (Some(section), _) => section.into(),
     }
 }
 
@@ -573,4 +582,23 @@ fn main() {
             let _ = app;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::section_of;
+
+    #[test]
+    fn a_click_opens_the_section_or_the_channel_that_its_address_names() {
+        for (address, section) in [
+            ("io.dcspark.modelhum://channels/thr_01ABC", "channels/thr_01ABC"),
+            ("io.dcspark.modelhum://channels/thr_01ABC/?x=1", "channels/thr_01ABC"),
+            ("io.dcspark.modelhum://channels/", "channels"),
+            ("io.dcspark.modelhum://devices/", "devices"),
+            ("io.dcspark.modelhum://conversations", "channels"),
+            ("io.dcspark.modelhum://", "channels"),
+        ] {
+            assert_eq!(section_of(address), section, "{address}");
+        }
+    }
 }

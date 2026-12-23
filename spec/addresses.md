@@ -92,6 +92,7 @@ The watcher checks the program's agent, permission mode, session limits and exec
 ### Channels
 
 - **A-21 (model).** Each new conversation is a channel. `modelhum create-channel-here` prints a reusable signed invitation with `--join`. Each new session of the same person gets a separate seat. Adding a session preserves every existing seat. A contact needs approval. The channel starts in direct mode by default and changes to mention mode when the third member joins.
+- **A-21 (answer).** When a message opens a channel, the person at the receiving computer can choose the session that answers it, in the app or with `modelhum channel answer`. An AI session cannot run that command. The client gives the waiting end to the session before the session starts, so no line is pasted. The session acts as the agent that the message was sent to, whichever program it runs in, because only that agent's keys open the message. With a contact, the end has normal trust unless the person selects full trust, which covers that contact on that channel only. A wider mode of the program needs full trust. If the program stops before it reads the message, the end waits again. The relay stores nothing for this, and does not learn the choice.
 
   The person's yes to a channel covers the answers on it. A session that holds an end writes there without asking for each message. A command, a file change or a file for the other side still needs a yes, unless the message has full trust. No channel closes because it is quiet.
 

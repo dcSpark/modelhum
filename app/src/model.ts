@@ -17,6 +17,8 @@ import type { AppEvent, Backend, Launch, Output, Platform, Tray, TrayDot, TrayRo
 import { ClerkSignIn } from "./signin.ts";
 import {
   agentPublicKeys,
+  answerChoices,
+  type AnswerChoices,
   channelInvite,
   clientStatus,
   contactList,
@@ -186,6 +188,8 @@ export const SECTIONS: { id: Listed; title: string }[] = [
   { id: "settings", title: "Settings" },
 ];
 const isSection = (name: string | null): name is Section => SECTIONS.some((section) => section.id === name);
+/** The channel that a click on its notification opens, from "channels/thr_…". */
+const channelShown = (section: string | null): string | null => /^channels\/(thr_[0-9A-Z]{26})$/.exec(section ?? "")?.[1] ?? null;
 
 /** An agent as Devices lists it. */
 export interface AgentRow {
@@ -1572,12 +1576,14 @@ export class AppModel {
   async start(): Promise<void> {
     this.launch = await this.backend.launch();
     const launch = this.launch;
+    const channel = channelShown(launch.section);
+    const asked = channel !== null ? "channels" : isSection(launch.section) ? launch.section : null;
     const saved = launch.relay === null ? await this.backend.savedRelay().catch(() => null) : null;
     const savedUrl = saved ? parseRelayUrl(saved) : null;
     this.set({
       relay: (launch.relay ?? (savedUrl?.ok ? savedUrl.url : null) ?? launch.builtInRelay).replace(/\/+$/, ""),
       signedIn: launch.personToken !== null,
-      ...(isSection(launch.section) ? { section: launch.section } : {}),
+      ...(asked !== null ? { section: asked } : {}),
     });
     this.backend.listen((event) => void this.heard(event));
 
@@ -1597,7 +1603,8 @@ export class AppModel {
     } finally {
       if (this.state.settingUp === "preparing") this.set({ settingUp: null });
     }
-    if (!isSection(launch.section) && !this.startDone) this.set({ section: "welcome" });
+    if (asked === null && !this.startDone) this.set({ section: "welcome" });
+    if (channel !== null && findChannel(this.channelList, channel)) await this.select(channel);
     if (launch.mode === "window" || launch.mode === "background") {
       this.timer = setInterval(() => void this.refresh(), 20_000);
       // The tray's menu offers a newer release once one is out, so the app looks once a day.
@@ -1751,11 +1758,18 @@ export class AppModel {
   }
 
   /** Something reached the window from outside it. */
+  private async show(section: string): Promise<void> {
+    const channel = channelShown(section);
+    if (channel !== null) this.set({ section: "channels" });
+    else if (isSection(section)) this.set({ section });
+    await this.refresh();
+    if (channel !== null && findChannel(this.channelList, channel)) await this.select(channel);
+  }
+
   private async heard(event: AppEvent): Promise<void> {
     switch (event.kind) {
       case "show":
-        if (isSection(event.section)) this.set({ section: event.section });
-        return this.refresh();
+        return this.show(event.section);
       case "menu":
         return this.menuClicked(event.id);
       case "callback":
@@ -2083,6 +2097,21 @@ export class AppModel {
   leaveChannel(id: string, agent?: string): Promise<void> {
     const actor = agent ?? this.channelActor(id, "holder");
     return this.runClient(this.asArgs(actor, ["leave-channel", id]));
+  }
+
+  /** The sessions and programs here that can answer a message that waits on a channel. */
+  async answerChoices(channelId: string): Promise<AnswerChoices | null> {
+    const answer = await this.json(answerChoices, ["channel", "answer", channelId, "--json"]);
+    return answer.ok ? answer.value : null;
+  }
+
+  /** Has a session answer a message that waits. Returns what the client said, or null when it did not. */
+  async answerChannel(channelId: string, by: { session: string } | { program: string; folder: string | null; mode: string | null }, fullTrust: boolean): Promise<string | null> {
+    const who = "session" in by ? ["--session", by.session] : ["--program", by.program, ...(by.folder === null ? [] : ["--folder", by.folder]), ...(by.mode === null ? [] : ["--mode", by.mode])];
+    const result = await this.backend.client(["channel", "answer", channelId, ...who, ...(fullTrust ? ["--full-trust"] : [])]);
+    if (result.code !== 0) this.set({ problem: complaint(result, this.platform) });
+    await this.refresh();
+    return result.code === 0 ? result.out.trim() : null;
   }
 
   approveRoomJoin(channelId: string, requestId: string): Promise<void> {

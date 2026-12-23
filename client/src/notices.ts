@@ -272,7 +272,8 @@ const WINDOWS_TOAST = [
   "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($page))",
 ].join("; ");
 
-function desktopNotify(text: string): Promise<void> {
+/** `section` is what a click opens in the Modelhum app: "devices", "people", or a channel as "channels/<id>". */
+function desktopNotify(text: string, section = "channels"): Promise<void> {
   if (process.env.MODELHUM_NO_DESKTOP) return Promise.resolve();
   const log = process.env.MODELHUM_NOTIFY_LOG;
   const plain = () => {
@@ -304,7 +305,7 @@ function desktopNotify(text: string): Promise<void> {
       resolve();
     };
     try {
-      const child = spawn(app, ["--notify", text], { stdio: "ignore", windowsHide: true });
+      const child = spawn(app, ["--notify", text, "--section", section], { stdio: "ignore", windowsHide: true });
       child.on("error", () => settle(false));
       child.on("exit", (code) => settle(code === 0));
     } catch {
@@ -405,7 +406,7 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
     for (const [known, at] of toldOf) if (Date.now() - at > APPROVAL_NOTICE_MS) toldOf.delete(known);
     if (toldOf.has(device) || toldOf.size >= MOST_APPROVAL_NOTICES) return;
     toldOf.set(device, Date.now());
-    const told = desktopNotify(`${device} asks to use this computer. Approve it in ${FLAVOR.app}, under My Devices.`);
+    const told = desktopNotify(`${device} asks to use this computer. Approve it in ${FLAVOR.app}, under My Devices.`, "devices");
     if (once) notifying.push(told);
   }
 
@@ -426,8 +427,10 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
     if (fresh.length > 0 || freshRequests > 0) {
       const owner = stored.agents[agent]?.keys?.sign.public;
       const ends = loadEnds().filter((end) => end.owner === owner);
-      const offered = fresh.filter((i) => !ends.some((end) => end.channel === i.thread)).length;
-      await desktopNotify(`${describe(fresh, freshRequests)}${offered > 0 ? `. Connect an AI session to ${offered === 1 ? "it" : "them"} in Modelhum` : ""}`);
+      const waiting = fresh.filter((i) => !ends.some((end) => end.channel === i.thread));
+      const offered = waiting.length;
+      const newest = (offered > 0 ? waiting : fresh).reduce<Item | null>((a, b) => (a && a.at >= b.at ? a : b), null);
+      await desktopNotify(`${describe(fresh, freshRequests)}${offered > 0 ? `. Connect an AI session to ${offered === 1 ? "it" : "them"} in Modelhum` : ""}`, newest ? `channels/${newest.thread}` : "people");
     }
   }
 
@@ -669,6 +672,16 @@ export async function heardHere(session: string, ids: string[]): Promise<void> {
   mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
   await updateSession(session, (state) => {
     state.heard = [...new Set([...state.heard, ...ids])];
+  });
+}
+
+/** The person gave this session a channel whose messages it may have been told of before, so it is told again and can read them. */
+export async function hearAgain(session: string, ids: string[]): Promise<void> {
+  mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
+  await updateSession(session, (state) => {
+    state.heard = state.heard.filter((id) => !ids.includes(id));
+    state.woken = false;
+    state.lastWake = 0;
   });
 }
 

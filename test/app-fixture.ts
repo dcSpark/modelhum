@@ -186,7 +186,7 @@ if (folder === undefined) {
     await save(page, section);
   }
   // The channel that Bob's briefing opened, which waits for Ana to connect a session of the AI it went to.
-  const offered = (JSON.parse(await studio.run(null, ["channels", "--json"])) as { channels: { id: string; role: string }[] }).channels.find((c) => c.role === "offered");
+  const offered = (JSON.parse(await studio.run(null, ["channels", "--json"])) as { channels: { id: string; role: string; peer: string | null }[] }).channels.find((c) => c.role === "offered" && c.peer?.startsWith("bob@"));
   if (!offered) throw new Error("the briefing opened no channel that waits for a session");
   const waits = await browser.open(served.page(asAna, "channels", ["thread", offered.id]), size);
   await ready(waits);

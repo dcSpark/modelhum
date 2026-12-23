@@ -1159,6 +1159,25 @@ select:focus-visible,
   display: contents;
 }
 
+.answer-message {
+  gap: 10px;
+  align-items: stretch;
+}
+
+.answer-message h3,
+.answer-message p {
+  margin: 0;
+}
+
+.answer-message label {
+  gap: 10px;
+}
+
+.answer-message label:not(.answer-trust) {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+}
+
 .actions {
   flex-wrap: wrap;
 }
