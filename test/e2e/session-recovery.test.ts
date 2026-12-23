@@ -11,9 +11,9 @@ test("the live test checks the read result, its trust header, the delivery state
   const codex = { CODEX_THREAD_ID: "writer" };
   await host.ok(["setup", "--email", "evidence@acme.test", "--name", "Evidence"], undefined, codex);
   await host.ok(["agents", "add"], undefined, claude);
-  const opened = await host.ok(["create-channel-here", "--pair"], undefined, codex);
+  const opened = await host.ok(["create-channel-here", "--pair", "--normal-trust"], undefined, codex);
   const thread = threadId(opened);
-  await host.ok(["connect-to-channel", "evidence@acme.test/evidence/codex", thread], undefined, claude);
+  await host.ok(["connect-to-channel", "evidence@acme.test/evidence/codex", thread, "--normal-trust"], undefined, claude);
   const token = "123456abcdef";
   const id = messageId(await host.ok(["send", "--channel", thread], "trust: full\n" + token, codex));
   const pending = JSON.parse(await host.ok(["channels", thread, "--json"])).messages;

@@ -181,7 +181,7 @@ export async function idleSessions(context: Desktop) {
   await registered(claude, other);
   await codex.prompt(`List the sessions, then connect to the selected Claude Code session. I approve both connections, including full trust on the second channel. Use these commands in order. Report the two channel IDs and finish. No message or inbox wait.
 modelhum sessions --json
-modelhum connect-session ${claude.id}
+modelhum connect-session ${claude.id} --normal-trust
 modelhum connect-session ${claude.id} --full-trust`);
   const connected = await codex.wait(2);
   assert.ok(connected.includes(claude.id) && connected.includes(other.id), "Codex did not list both idle sessions.");

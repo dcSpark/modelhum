@@ -49,6 +49,7 @@ jobs:
           - recovery
           - idle
           - projects
+          - own-devices
           - claude-to-codex
           - codex-to-claude
           - claude-to-antigravity

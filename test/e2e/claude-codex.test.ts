@@ -5,7 +5,7 @@
 //     node --test --test-reporter=spec test/e2e/claude-codex.test.ts
 //
 // Without MODELHUM_E2E_RELEASE, as in CI, the run is skipped. With it, each other input must be
-// there, or the run fails. MODELHUM_E2E_SUITE selects recovery, idle sessions, projects or one directed pair. The
+// there, or the run fails. MODELHUM_E2E_SUITE selects recovery, idle sessions, projects, own devices or one directed pair. The
 // checks that judge the end of a run always run, on channels that the client of this checkout
 // makes.
 //
@@ -33,6 +33,8 @@ import { shellQuote } from "../../client/src/notices.ts";
 import { checkDownload, checkExchange, models, pairFor, pairPrompt, type ChannelList, type ChannelView } from "./directed-pair.ts";
 import { idleSessions } from "./desktop.ts";
 import { projectSessions } from "./projects.ts";
+import { ownDevices } from "./own-devices.ts";
+import { clerk } from "../fake-clerk.ts";
 import { botLauncher, deviceEnv, joinDevice, type Client, type Env, type Result as Ran } from "./devices.ts";
 import { sessionRecovery } from "./session-recovery.ts";
 
@@ -281,7 +283,7 @@ test(
   async (t) => {
     const env = process.env;
     const remote = suite.startsWith("remote-");
-    const pair = ["recovery", "idle", "projects"].includes(suite) ? undefined : pairFor(suite.replace(/^remote-/, ""));
+    const pair = ["recovery", "idle", "projects", "own-devices"].includes(suite) ? undefined : pairFor(suite.replace(/^remote-/, ""));
     assert.ok(RELEASE);
     const tag = env.MODELHUM_E2E_TAG ?? "";
     assert.match(tag, /^v\d[\w.-]*$/, `MODELHUM_E2E_TAG is "${tag}", which is not a release tag. A release tag starts with v and a number.`);
@@ -336,7 +338,7 @@ test(
     writeFileSync(join(downloads, "latest"), `${tag}\n`);
 
     const sql = sqliteSql(join(work, "relay.db"));
-    const { server } = serve({ sql, attachments: new Bucket(), installScript: readFileSync(new URL("../../install.sh", import.meta.url), "utf8") }, folderStore(downloads));
+    const { server } = serve({ sql, ...(suite === "own-devices" ? { clerk } : {}), attachments: new Bucket(), installScript: readFileSync(new URL("../../install.sh", import.meta.url), "utf8") }, folderStore(downloads));
     // Node's closeAllConnections leaves upgraded inbox sockets open if a listener outlives its CLI.
     const sockets = new Set<Socket>();
     server.on("connection", (socket) => {
@@ -412,7 +414,7 @@ test(
     };
     const client = (device: Env): Client => (args, input) => run("modelhum", args, device, { input });
     const host = client(base);
-    const watch = (device: Env) => start("modelhum", ["watch"], device, work, join(transcripts, "watch.jsonl"), () => {}, () => "");
+    const watch = (device: Env, name = "watch") => start("modelhum", ["watch"], device, work, join(transcripts, name + ".jsonl"), () => {}, () => "");
 
     await step("the installer from the relay installs the release", () => install(base));
 
@@ -428,6 +430,15 @@ test(
         `Codex does not have the Modelhum plugin on.\n${codexPlugins}`,
       );
     });
+
+    if (suite === "own-devices") {
+      await step("the person's own devices need one approval, and say when a device has new keys", async (check) => {
+        const { script, env } = botLauncher(work, base);
+        const bot: Client = (args, input) => run("sh", [script, ...args], env, { input });
+        await ownDevices({ t: check, relay, host, bot, env: base, watch: (name) => watch({ ...claudeEnv, ANTHROPIC_MODEL: CLAUDE_MODEL }, name) });
+      });
+      return;
+    }
 
     await step("Modelhum sets up an agent for Claude Code and one for Codex", async () => {
       await must("modelhum", ["setup", "--email", "e2e@modelhum.test", "--name", "Modelhum e2e", "--device", "e2e", "--relay", relay], { ...base, MODELHUM_HARNESS: "claude" });
@@ -633,7 +644,7 @@ test(
     });
 
     await sessionRecovery({
-      server, step,
+      server, project, step,
       modelhum: (args) => must("modelhum", args, base),
       channel: async (thread) => (await channelOf((args) => run("modelhum", args, base), thread)).view,
       codex: (name, prompt, session) => play(name, "codex", [...codexArgs, ...(session ? ["resume", session] : []), prompt], codexEnv),

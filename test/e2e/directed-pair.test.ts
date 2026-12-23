@@ -11,7 +11,7 @@ test("E2E runs each direction once on one device and once across two devices", (
   const suites = [...workflow.matchAll(/^          - ([a-z-]+)$/gm)].map((m) => m[1]!);
   const names = Object.keys(models);
   const expected = names.flatMap((from) => names.filter((to) => from !== to).map((to) => from + "-to-" + to));
-  assert.deepEqual(suites.sort(), ["recovery", "idle", "projects", ...expected, ...expected.map((s) => "remote-" + s)].sort());
+  assert.deepEqual(suites.sort(), ["recovery", "idle", "projects", "own-devices", ...expected, ...expected.map((s) => "remote-" + s)].sort());
   for (const suite of expected) assert.equal(Object.values(pairFor(suite)).join("-to-"), suite);
   assert.throws(() => pairFor("claude-to-claude"), /Unknown/);
 });
