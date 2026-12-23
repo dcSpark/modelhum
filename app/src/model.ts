@@ -1788,7 +1788,7 @@ export class AppModel {
       case "show":
         return this.show(event.section);
       case "focused":
-            if (this.state.loaded) await this.refresh();
+        if (this.state.loaded) await this.refresh();
         return;
       case "menu":
         return this.menuClicked(event.id);
