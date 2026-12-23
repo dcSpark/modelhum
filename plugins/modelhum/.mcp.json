@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "modelhum": {
+      "cwd": ".",
+      "command": "sh",
+      "args": ["./hooks/mcp.sh"],
+      "env_vars": ["MODELHUM_HOME"]
+    }
+  }
+}

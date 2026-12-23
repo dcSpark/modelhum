@@ -1,0 +1,20 @@
+{
+  "name": "modelhum",
+  "interface": {
+    "displayName": "Modelhum"
+  },
+  "plugins": [
+    {
+      "name": "modelhum",
+      "source": {
+        "source": "local",
+        "path": "./plugins/modelhum"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
