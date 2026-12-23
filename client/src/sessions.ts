@@ -85,11 +85,20 @@ function nameIn(line: Buffer, pick: (record: Record<string, unknown>) => unknown
     return null;
   }
   if (typeof record !== "object" || record === null || Array.isArray(record)) return null;
-  const name = pick(record as Record<string, unknown>);
+  return cleanName(pick(record as Record<string, unknown>));
+}
+
+/** A name as people read it, or null when it is none. `fits` can set a limit of its own. */
+export function cleanName(name: unknown, fits: (shown: string) => boolean = () => true): string | null {
   if (typeof name !== "string") return null;
-  const shown = [...name.replace(INVISIBLE, "").replace(/\s+/g, " ").trim()];
-  if (shown.length === 0) return null;
-  return shown.length > NAME_CHARS ? `${shown.slice(0, NAME_CHARS - 1).join("")}…` : shown.join("");
+  const all = [...name.replace(INVISIBLE, "").replace(/\s+/g, " ").trim()];
+  if (all.length === 0) return null;
+  if (all.length <= NAME_CHARS && fits(all.join(""))) return all.join("");
+  for (let length = Math.min(all.length, NAME_CHARS) - 1; length > 0; length--) {
+    const cut = `${all.slice(0, length).join("")}…`;
+    if (fits(cut)) return cut;
+  }
+  return null;
 }
 
 /** The folder that this command runs in, which is the folder that the AI session that runs it works in. */

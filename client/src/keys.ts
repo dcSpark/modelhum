@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { api, Exit, EXIT, FULL_ADDRESS, fullAddress, home, loadStored, locked, RelayError, writeAtomic, type Config, type MessageInfo, type Stored } from "./lib.ts";
+import { api, cloudProgram, Exit, EXIT, FULL_ADDRESS, fullAddress, harness, home, loadStored, locked, PROGRAMS, RelayError, writeAtomic, type Config, type MessageInfo, type Stored } from "./lib.ts";
 import { AT, isDigest, isPublicKeys, isSealed, isStatement, MESSAGE_ID, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
-import { decideOpen, decideSend, sameKeys, type KeyAnswer, type OpenDecision, type Pin, type Pins, type Received, type RelaySays } from "./trust.ts";
-import { COMMAND } from "./flavor.ts";
+import { decideOpen, decideSend, emailOf, sameKeys, type KeyAnswer, type OpenDecision, type Pin, type Pins, type Received, type RelaySays, type SendDecision } from "./trust.ts";
+import { COMMAND, FLAVOR } from "./flavor.ts";
 
 
 const pinsFile = () => join(home(), "keys.json");
@@ -73,16 +73,7 @@ function writePins(own: Pins, pins: Pins): void {
   writeAtomic(pinsFile(), `${JSON.stringify({ v: PINS_VERSION, pins: pins.filter((pin) => pin.comparison === "mismatched" || !isOwn(own, pin)) }, null, 2)}\n`);
 }
 
-/**
- * Changes the pins in one step under the lock of config.json, as when a computer that joined
- * remembers the keys that its approval vouched for (rule A-13). For a caller that does not hold
- * the lock.
- */
-export async function updatePins(change: (pins: Pins) => Pins): Promise<void> {
-  await locked(async () => updatePinsLocked(change));
-}
-
-/** Caller holds the config lock until the associated enrollment is saved. */
+/** Remembers the keys that an approval vouched for (rule A-13). Caller holds the config lock until what depends on them is saved. */
 export function updatePinsLocked(change: (pins: Pins) => Pins): void {
   const own = ownPins(loadStored());
   writePins(own, change(pinsWith(own, readPins())));
@@ -133,6 +124,12 @@ export async function keysOfKey(config: Asker, sign: string): Promise<KeyAnswer 
   }
 }
 
+/** The keys to use for an agent. A first use needs no confirmation when the agent is the person's own (rule P-9). */
+export async function keysToUse(config: Config, address: string) {
+  const answer = await keysAt(config, address);
+  return decided(config, (pins, incumbent) => decideSend(pins, address, answer, { newAgent: emailOf(answer.address) === config.email, incumbent }));
+}
+
 export type FullMessage = MessageInfo & { sealed?: unknown; envelope?: unknown; fromAnswer?: unknown; title?: unknown; body?: unknown };
 
 export { MESSAGE_ID };
@@ -174,6 +171,14 @@ export function openAndUpdatePins(config: Config, m: FullMessage, id = m.id): Pr
   return decided(config, (pins, incumbent) => decideOpen(pins, me, received, { plainAllowed: allowed, incumbent }));
 }
 
+export async function wouldSend(asker: Asker, address: string, newAgent: boolean): Promise<SendDecision> {
+  const answer = await keysAt(asker, address);
+  const pins = currentPins();
+  const decision = decideSend(pins, address, answer, { newAgent });
+  if (decision.do !== "look up") return decision;
+  return decideSend(pins, address, answer, { newAgent, incumbent: await keysOfKey(asker, decision.keys.sign) });
+}
+
 /**
  * How the keys that the relay gives for an address now stand to what this machine remembers. It
  * is what a send there would decide (rules P-7 to P-9), and it saves nothing.
@@ -181,10 +186,7 @@ export function openAndUpdatePins(config: Config, m: FullMessage, id = m.id): Pr
 export type Standing = "remembered" | "never written to" | "changed" | "mismatched" | "not signed";
 
 export async function standingOf(asker: Asker, address: string): Promise<Standing> {
-  const answer = await keysAt(asker, address);
-  const pins = currentPins();
-  let decision = decideSend(pins, address, answer, { newAgent: false });
-  if (decision.do === "look up") decision = decideSend(pins, address, answer, { newAgent: false, incumbent: await keysOfKey(asker, decision.keys.sign) });
+  const decision = await wouldSend(asker, address, false);
   if (decision.do === "send") return "remembered";
   if (decision.do === "look up") return "changed";
   if (decision.why === "first use") return "never written to";
@@ -196,6 +198,15 @@ export const howToTrust = (address: string) =>
   "This happens when the agent's machine was set up again, or when another agent got its name.\n" +
   "A relay that wants to read the messages can also do this.\n\n" +
   `Only if the person says that the change is expected, run:\n  ${COMMAND} contacts trust ${address}`;
+
+export const howToApprove = (device: string, there: string) =>
+  `To approve ${device}, the person does one of these on ${there}:\n` +
+  `- In the ${FLAVOR.app} app, open My Devices and select Approve.\n- At a terminal, run:\n  ${COMMAND} devices approve ${device}`;
+
+export function howToApproveHere(config: Pick<Config, "device">, device: string): string {
+  const program = harness();
+  return cloudProgram(program) ? `To approve ${device}, the person asks ${PROGRAMS[program!]} to run:\n  ${COMMAND} devices approve ${device}` : howToApprove(device, config.device);
+}
 
 export function whyHeld(held: Extract<Opened, { do: "hold" }>): string {
   const { about } = held;

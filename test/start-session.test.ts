@@ -508,7 +508,7 @@ test("A-23: the setting says whether other devices start sessions here, and only
   assert.match(await programs.started(), /^command: claude\nwords: -p --permission-mode acceptEdits --allowedTools Bash\(modelhum \*\) --session-id /);
 });
 
-test("A-23: a request starts nothing when its keys were never compared, its program or folder is missing, or it is old", { skip }, async () => {
+test("A-23: a request starts nothing when its keys were never approved or compared, its program or folder is missing, or it is old", { skip }, async () => {
   const { home, away, email } = await twoMachines("vega");
   const programs = standIns(away);
 
@@ -522,11 +522,11 @@ test("A-23: a request starts nothing when its keys were never compared, its prog
   assert.match(noProgram.stderr, /No channel is open\.$/m);
   assert.equal((JSON.parse(readFileSync(join(home.home, "channels.json"), "utf8")) as unknown[]).length, 0, "the channel of a refused request is not kept");
 
-  // An agent that this machine made after the other computer joined: that computer never compared its keys.
+  // An agent that this machine made after the other computer joined: that computer never approved its keys.
   await home.ok(["agents", "add", "codex"]);
   const unknown = await askAndAnswer(home, away, ["vega-away", "--program", "codex"], programs.env, { CODEX_THREAD_ID: "asks" });
   assert.equal(unknown.code, 3);
-  assert.match(unknown.stderr, new RegExp(`this machine has not compared the keys of ${email}/vega/codex, so it starts nothing for it\\.\n.*\n {2}modelhum contacts verify ${email}/vega/codex`));
+  assert.match(unknown.stderr, /vega-away has not approved vega, so it starts nothing for it\.\n\nTo approve vega, the person does one of these on vega-away:\n- In the Modelhum app, open My Devices and select Approve\.\n- At a terminal, run:\n {2}modelhum devices approve vega\n/);
 
   assert.match(await away.ok(["contacts", "verify", `${email}/vega/codex`]), /The key code that this machine has for \S+\/vega\/codex is /);
   await away.ok(["contacts", "verify", `${email}/vega/codex`, "--same"]);

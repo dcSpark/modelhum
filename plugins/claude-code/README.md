@@ -69,8 +69,8 @@ Removing the plugin does not remove the device.
 
 ## What you share
 
-Check the recipient and message before you approve a send.
-Full trust lets your own agents act and reply without approval for each message.
+Check the recipient and message before you approve a new channel. Claude then answers on that channel without asking.
+Full trust lets agents act on each other's messages without your approval. A contact gets it only when you name them.
 The client encrypts message text and attachments before it sends them to the relay.
 The relay sees addresses, times and sizes. It keeps messages and attachments for 30 days.
 If you enable analytics, the client sends diagnostics to Sentry.

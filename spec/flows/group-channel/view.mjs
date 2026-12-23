@@ -51,8 +51,8 @@ export const state = (v) => ({
 
 export const step = (action, from) => {
   switch (action) {
-    case "YouOpenWithNormalTrust": return "you run /create-channel-here";
-    case "YouOpenWithFullTrust": return "you run /create-channel-here full-trust";
+    case "YouOpenWithNormalTrust": return "you run /create-channel-here normal-trust";
+    case "YouOpenWithFullTrust": return "you run /create-channel-here";
     case "StartLocalGroup": return "you start two local AIs";
     case "UseOriginalInvite": return ({
       open: "you paste the invitation into a second session",

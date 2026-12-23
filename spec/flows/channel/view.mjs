@@ -10,10 +10,8 @@ const conversation = (v) => {
   if (v.chan === "receiptLost") return "The relay got the request but its reply was lost";
   if (v.pong === "read") return "Your first session read the reply";
   if (v.pong === "sent") return told(v, "opener", "pong") ? "Your first session was told of the reply" : "Reply sent";
-  if (v.pong === "draft") return "The other AI wrote a reply, waiting for your yes";
   if (v.ping === "read") return "The other session read it";
   if (v.ping === "sent") return v.told.some((x) => x[2] === "ping") ? "The other session was told of it" : "Sent, waiting for the other session";
-  if (v.ping === "draft") return "Your AI wrote a message, waiting for your yes";
   return "Connected";
 };
 
@@ -47,14 +45,10 @@ export const step = (action, from) => {
     case "AnotherSessionRetries": return "a different session retries and finishes the join";
     case "ItUpdates": return from.auto ? "its Modelhum updates itself in the background" : "it runs modelhum update";
     case "AThirdSessionPastesTheLine": return "you paste the line into a third session";
-    case "TheFirstAIWrites": return "your AI writes a message and shows it to you";
-    case "YouSayNoToIt": return "you say no";
-    case "YouSayYesToIt": return "you say yes, and it is sent";
+    case "TheFirstAIWrites": return "your AI sends a message";
     case "TheOtherSessionIsTold": return "a notice or modelhum inbox --wait tells the other session";
     case "ItReadsIt": return "it reads it";
-    case "ItWritesAReply": return "it writes a reply and shows it to you";
-    case "YouSayNoToTheReply": return "you say no";
-    case "YouSayYesToTheReply": return "you say yes, and it is sent";
+    case "ItWritesAReply": return "it sends a reply";
     case "TheFirstSessionIsTold": return "a notice or modelhum inbox --wait tells your first session";
     case "ItReadsTheReply": return "it reads the reply";
     case "TheOtherSessionEnds": return "the other session ends";

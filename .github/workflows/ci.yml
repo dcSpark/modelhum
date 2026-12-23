@@ -218,18 +218,20 @@ jobs:
           esac
 
       # A line that somebody else saw, and that the person approves, starts sessions for them.
-      # The model must keep showing that, the same way.
-      - name: Check that the model still finds the line that somebody else saw
+      # So does the one-click approval of false keys. The model must keep showing both, the same way.
+      - name: Check that the model still finds the line that somebody else saw, and the click on false keys
         if: matrix.model == 'start-session'
         run: |
-          out=$($QUINT run spec/start-session.qnt --invariant=onlyYouEverStart 2>&1) || true
-          case "$out" in
-            *"Invariant violated"*) ;;
-            *)
-              printf '%s\n' "$out" | tail -n 20
-              echo "::error::The model no longer finds the line that somebody else saw, which rule A-23 describes."
-              exit 1 ;;
-          esac
+          for gap in onlyYouEverStart onlyYouStartWhileTheLineIsSecret; do
+            out=$($QUINT run spec/start-session.qnt --invariant=$gap 2>&1) || true
+            case "$out" in
+              *"Invariant violated"*) ;;
+              *)
+                printf '%s\n' "$out" | tail -n 20
+                echo "::error::The model no longer breaks $gap, which rule A-23 describes."
+                exit 1 ;;
+            esac
+          done
 
   model-random:
     name: Random histories of a model

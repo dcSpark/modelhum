@@ -13,7 +13,7 @@ async function connected(name: string, pair: boolean, trust = true) {
   const claude = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: randomUUID() };
   await m.ok(["setup", "--email", name + "@acme.test", "--name", name], undefined, codex);
   await m.ok(["agents", "add"], undefined, claude);
-  const opened = await m.ok(["create-channel-here", ...(pair ? ["--pair"] : []), ...(trust ? ["--full-trust"] : [])], undefined, codex);
+  const opened = await m.ok(["create-channel-here", ...(pair ? ["--pair"] : []), ...(trust ? [] : ["--normal-trust"])], undefined, codex);
   const channel = threadId(opened);
   const line = /modelhum (connect-to-channel [^\n]+)/.exec(opened)![1]!;
   const joined = await m.ok(line.split("  #")[0]!.trim().split(" "), undefined, claude);
@@ -67,11 +67,11 @@ for (const kind of ["pair", "room"]) {
     assert.doesNotMatch(readFileSync(join(m.home, "channels.json"), "utf8"), /First question|Answer one/);
   });
 
-  test(kind + " retains the approval step for questions on normal channels", async () => {
+  test(kind + " lets the session answer a question on a normal channel, and asks before it acts", async () => {
     const { m, claude, ask } = await connected(kind + "normal", kind === "pair", false);
     const question = await ask("What is the status?");
     const text = await m.ok(["read", question], undefined, claude);
-    assert.match(text, /after the person agrees/);
+    assert.match(text, /You can answer on this channel without asking the person\.\nAsk the person before you run a command/);
     assert.ok(text.includes("modelhum reply " + question));
   });
 }
@@ -116,7 +116,7 @@ test("a held question must pass the read gate before reply can use it", async ()
   assert.equal((await m.run(["reply", id], "Too soon", claude)).code, 3);
   const released = await m.ok(["read", id, "--release"], undefined, claude);
   assert.ok(released.includes("modelhum reply " + id));
-  assert.match(released, /after the person agrees/);
+  assert.match(released, /Ask the person before you run a command/);
 });
 
 test("the other session of one agent can answer, and a move does not transfer the question record", async () => {

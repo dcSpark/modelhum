@@ -64,7 +64,7 @@ Grok receives an empty JSON object. Each run uses Grok resources. Grok decides w
    No sender or channel needs a separate webhook. The Bot can receive a notice before you connect a channel.
 
 The routine leaves message text unread. It sends no automatic reply.
-You can separately allow verified devices on your account to connect full-trust channels to this chat.
+You can separately allow devices of your account that you approved in this chat to connect full-trust channels to this chat.
 A normal session request then connects to the existing Bot. It starts no new program.
 The local Grok CLI still uses the program name `grok`.
 
