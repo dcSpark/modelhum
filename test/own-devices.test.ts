@@ -344,6 +344,37 @@ test("setup starts the watcher, so that a computer answers the person's other de
   assert.match(await mac.ok(["status"]), /^Watcher: not running\.$/m, "it stays stopped");
 });
 
+test("a computer that was set up again: the other computer says that its keys changed, and goes on after the person accepts them", { skip, timeout: 90_000 }, async (t) => {
+  const email = "again@acme.test";
+  const mac = machine("again");
+  const bot = machine("again-bot");
+  await signIn(mac, email, ["--agent", "claude"]);
+  await signIn(bot, email, [], botEnv);
+  const setUp = async () => {
+    await mac.ok(["devices", "approve", "again-bot"]);
+    return watch(t, mac);
+  };
+  const list = (...rest: string[]) => bot.run(["sessions", "--device", "again", "--project", "example", ...rest], undefined, botEnv);
+  const first = await setUp();
+  assert.equal((await list()).code, 0);
+
+  await first.stop();
+  await mac.ok(["reset", "--yes"]);
+  await signIn(mac, email, ["--agent", "claude"]);
+  await setUp();
+  const checked = JSON.parse(await bot.ok(["start-session-on-device", "--check", "--program", "claude", "--wait", "2", "--json"], undefined, botEnv));
+  assert.equal(checked.devices.find((d: { device: string }) => d.device === "again").status, "verify");
+  const changed = /^modelhum: The relay now gives other keys for again@acme\.test\/again\/claude than this computer remembers\.\n[\s\S]*\n {2}modelhum contacts trust again@acme\.test\/again\/claude\n$/;
+  for (const refused of [await list("--wait", "2"), await bot.run(["devices", "command", "again", "version", "--wait", "2"])]) {
+    assert.equal(refused.code, 3, refused.stderr);
+    assert.match(refused.stderr, changed);
+  }
+
+  await bot.ok(["contacts", "trust", `${email}/again/claude`], undefined, botEnv);
+  const after = await list();
+  assert.equal(after.code, 0, after.stderr);
+});
+
 test("devices approve: all agents of an own device or none, and never a contact, this computer, changed keys or keys that differ", { skip, timeout: 60_000 }, async () => {
   const mac = machine("rules");
   const book = machine("rules-book");
