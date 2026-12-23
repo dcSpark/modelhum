@@ -359,7 +359,7 @@ test("Settings ties sign-out to the local account, relay and current sign-in eve
   try {
     await model.start();
     assert.equal(model.state.status?.email, local);
-    assert.equal(model.state.email, null);
+    assert.equal(model.state.email, local, "the setup of the computer is enough until the person signs in");
     model.launch = { ...model.launch, personToken: "second" };
     await model.sessionChanged();
     assert.equal(model.state.email, profile);
