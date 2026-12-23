@@ -264,7 +264,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
         },
         {
           label: "Talk",
-          say: "Ask your first AI in your own words. Your own AIs work together without asking you about each message.",
+          say: "Ask your first AI in your own words. The AIs answer each other without asking you.",
           screen: {
             kind: "chat",
             place: yours,

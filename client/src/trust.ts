@@ -210,7 +210,20 @@ export function decideTrust(pins: Pins, asked: string, answer: KeyAnswer): Trust
 export const isApproved = (pins: Pins, email: string, keys: PublicKeys) => pins.some((pin) => pin.email === email && pin.comparison === "matched" && sameKeys(pin.keys, keys));
 
 /** The trust that a channel end follows. "account" is the default: full trust while each agent on the channel is the person's own and approved here. */
-export type TrustChoice = "full" | "account" | "normal";
+export type TrustChoice = "full" | "account" | "normal" | FullTrustWith;
+
+/** Full trust with the person's own agents and with these contacts, which the person named by email. */
+export interface FullTrustWith {
+  contacts: string[];
+}
+
+export type AskedTrust = "full" | "normal" | FullTrustWith;
+
+/** Whether this choice can give full trust to an agent at this address. */
+export function trustCovers(choice: TrustChoice, address: string, ownEmail: string): boolean {
+  const email = emailOf(address).toLowerCase();
+  return ownEmail !== "" && choice !== "normal" && [ownEmail, ...(typeof choice === "object" ? choice.contacts : [])].some((covered) => covered.toLowerCase() === email);
+}
 
 export interface TrustNow {
   full: boolean;
@@ -220,9 +233,8 @@ export interface TrustNow {
 
 /** The trust that a channel with these agents has here now. An agent whose keys are not known yet counts by the keys at its address. */
 export function trustWith(choice: TrustChoice, email: string, agents: { address: string; keys?: PublicKeys }[], pins: Pins): TrustNow {
-  const own = (address: string) => emailOf(address).toLowerCase() === email.toLowerCase();
-  if (choice === "normal" || !agents.length || !agents.every((a) => own(a.address))) return { full: false, unapproved: [] };
-  if (choice === "full") return { full: true, unapproved: [] };
+  if (!agents.length || !agents.every((a) => trustCovers(choice, a.address, email))) return { full: false, unapproved: [] };
+  if (choice !== "account") return { full: true, unapproved: [] };
   const waiting = agents.filter(({ address, keys = pinAt(pins, address)?.keys }) => !keys || !isApproved(pins, email, keys));
   return { full: !waiting.length, unapproved: [...new Set(waiting.map((a) => a.address.split("/")[1]!))] };
 }

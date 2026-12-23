@@ -18,9 +18,8 @@ stateDiagram-v2
   s5: A session of the AI it went to holds Guille's end
   s6: Guille has the line, and knows which AI to paste it into
   s7: Guille's session read it
-  s8: Guille's AI wrote an answer, for Guille to say yes to
-  s9: Guille's answer is on its way to Nico's session
-  s10: Nico's session read the answer
+  s8: Guille's answer is on its way to Nico's session
+  s9: Nico's session read the answer
   [*] --> s0
   s0 --> s1: Nico's AI writes a message to Guille
   s1 --> s0: Nico says no
@@ -31,10 +30,8 @@ stateDiagram-v2
   s4 --> s6: he pastes it into another AI, which says which AI to use
   s5 --> s7: that session reads it
   s6 --> s5: he pastes it into a session of the AI it went to
-  s7 --> s8: it writes an answer
-  s8 --> s7: Guille says no
-  s8 --> s9: Guille says yes, and it goes on the channel
-  s9 --> s10: it reads the answer
+  s7 --> s8: it answers on the channel
+  s8 --> s9: it reads the answer
   class s0 blue
   class s1 blue
   class s2 yellow
@@ -45,4 +42,3 @@ stateDiagram-v2
   class s7 teal
   class s8 teal
   class s9 teal
-  class s10 teal
