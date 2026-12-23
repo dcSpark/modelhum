@@ -10,7 +10,7 @@ import { keyCode, publicKeysOf, statementHolds } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
 import { currentPins, howToApproveHere, keysAt } from "./keys.ts";
 import { isApproved, pinAt, type TrustNow } from "./trust.ts";
-import { hooksState, watcherState } from "./notices.ts";
+import { hooksState, tryStartWatcher, watcherState } from "./notices.ts";
 import { pluginReview } from "../../plugins/chatgpt/desktop/install.ts";
 import { automaticUpdates } from "./update.ts";
 import { remoteSessions, runningSessions } from "./start-session.ts";
@@ -92,7 +92,12 @@ async function approvedAgents(config: Config, agents: AgentView[]): Promise<Set<
 }
 
 async function gather(): Promise<Status> {
-  const asking = await finishApproved().catch(() => null);
+  const { asking, madeReady } = await finishApproved().catch(() => ({ asking: null, madeReady: false }));
+  if (madeReady) {
+    const note = await tryStartWatcher();
+    // Standard output holds only the answer, which is JSON for the app.
+    if (note) process.stderr.write(`${note}\n`);
+  }
   const watcher = watcherState();
   const analytics = analyticsState(home());
   const before = loadStored();

@@ -114,6 +114,29 @@ test("A-18: a machine is set up when the person approves its code in a browser o
   assert.match(twinDone.stdout, /You are pat@acme\.test\/pat-2\/claude .*\n\nThis machine is the device pat-2, because another machine of yours is pat\.\nIf pat was this machine before a new setup, take the name back with:\n {2}modelhum devices remove pat\n {2}modelhum devices rename pat\n/);
 });
 
+test("status that finishes a setup starts the watcher, as setup does, and later ones leave a stopped watcher alone", { skip }, async () => {
+  const ora = machine("ora");
+  const asked = await ora.run(["setup", "--agent", "claude", "--no-browser", "--wait", "0"]);
+  assert.equal(asked.code, 3);
+  const watcher = async () => (JSON.parse(await ora.ok(["status", "--json"])) as { setUp: boolean; watcher: { service: boolean } });
+  const waiting = await watcher();
+  assert.deepEqual([waiting.setUp, waiting.watcher.service], [false, false], "a computer that nobody approved has no watcher");
+
+  await personAnswers("ora@acme.test", CODE_SHOWN.exec(asked.stdout)![1]!);
+  const done = await watcher();
+  assert.deepEqual([done.setUp, done.watcher.service], [true, true]);
+
+  await ora.ok(["watch", "stop"]);
+  assert.equal((await watcher()).watcher.service, false, "it stays stopped");
+
+  const bot = machine("ora-bot");
+  const cloud = { MODELHUM_HARNESS: "grok-bot", MODELHUM_LAUNCH: "grok-bot:grok-bot" };
+  const botAsked = await bot.run(["setup", "--agent", "grok", "--wait", "0"], undefined, cloud);
+  await personAnswers("ora@acme.test", CODE_SHOWN.exec(botAsked.stdout)![1]!);
+  const botDone = JSON.parse(await bot.ok(["status", "--json"], undefined, cloud)) as { setUp: boolean; watcher: { service: boolean } };
+  assert.deepEqual([botDone.setUp, botDone.watcher.service], [true, false], "a program in the cloud has no watcher");
+});
+
 test("A-18: two programs that set one machine up at the same time share one code when the machine has both", { skip }, async () => {
   const una = machine("una");
   withPrograms(una, ".claude", ".codex");

@@ -568,15 +568,21 @@ async function serviceInstall(): Promise<void> {
 }
 
 /**
- * Starts the watcher, unless one of this version runs. setup runs this, so that the person's
- * other devices get an answer from this one, and so do send and connect-to-channel after they
- * succeed, which starts it again after `modelhum watch stop`.
+ * Starts the watcher, unless one of this version runs. setup runs this, or the status that
+ * finishes a setup, so that the person's other devices get an answer from this one. So do send
+ * and connect-to-channel after they succeed, which starts it again after `modelhum watch stop`.
  * A watcher that does not start does not fail the command. It is said only the first time, when
  * no definition was there yet, and client.log has each time.
  */
 export async function startWatcher(): Promise<void> {
-  if (cloudProgram(harness())) return;
-  if (watcherIsCurrent()) return;
+  const note = await tryStartWatcher();
+  if (note) out(`\n${note}`);
+}
+
+/** Does what startWatcher does, and returns what to say instead of printing it. */
+export async function tryStartWatcher(): Promise<string | null> {
+  if (cloudProgram(harness())) return null;
+  if (watcherIsCurrent()) return null;
   const first = !serviceInstalled();
   let note: string | null;
   try {
@@ -585,7 +591,7 @@ export async function startWatcher(): Promise<void> {
     logFailure("watch start", 0, e);
     note = e instanceof Exit ? e.message : `The watcher did not start.\n${e instanceof Error ? e.message : String(e)}`;
   }
-  if (note && first) out(`\n${note}`);
+  return first ? note : null;
 }
 
 /** Stops the background watcher and removes its definition. Returns whether it was installed. */
