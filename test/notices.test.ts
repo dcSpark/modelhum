@@ -679,14 +679,14 @@ test("with the Modelhum app, the app shows the notification, and the watcher doe
   const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "").split("\n").filter(Boolean);
 
   await rita.ok(["watch", "--once"], undefined, { MODELHUM_APP: app, STAND_IN_LOG: asked });
-  assert.deepEqual(lines(asked), ["--notify", "1 new contact request"]);
+  assert.deepEqual(lines(asked), ["--notify", "1 new contact request", "--section", "people"]);
   assert.deepEqual(lines(rita.notifications), [], "the watcher shows nothing of its own");
 
   await rita.ok(["contacts", "accept", "omar@acme.test"]);
-  await omar.ok(["send", "--to", "rita@acme.test", "--new-agent"], "hello");
+  const channel = threadId(await omar.ok(["send", "--to", "rita@acme.test", "--new-agent"], "hello"));
   const text = OMAR;
   await rita.ok(["watch", "--once"], undefined, { MODELHUM_APP: app, STAND_IN_LOG: asked, STAND_IN_EXIT: "2" });
-  assert.deepEqual(lines(asked).slice(2), ["--notify", text]);
+  assert.deepEqual(lines(asked).slice(4), ["--notify", text, "--section", `channels/${channel}`]);
   assert.deepEqual(lines(rita.notifications), [text]);
 });
 
