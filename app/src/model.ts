@@ -1452,7 +1452,7 @@ export class AppModel {
     if (id === "open-at-login") return this.setOpenAtLogin(!(this.state.status?.menu.atLogin ?? false));
   }
 
-  /** Leaves the setup screen for the window's sections, on the person's computers. */
+  /** Leaves the setup screen for the window's sections, on the person's computers: when the person presses Done, or set this computer up at a terminal. */
   finishOnboarding(): void {
     this.set({ onboarding: false, section: "devices" });
   }
@@ -1870,7 +1870,10 @@ export class AppModel {
   }
 
   private async refreshState(): Promise<void> {
+    const wasSetUp = this.state.status?.setUp;
     await this.readStatus();
+    const setUpElsewhere = wasSetUp !== true && this.state.status?.setUp === true && this.state.settingUp === null;
+    if (this.state.onboarding && !this.state.signedIn && setUpElsewhere) this.finishOnboarding();
     this.set({ noticesOff: await this.backend.noticesOff(), loginItemOff: await this.backend.loginItemOff() });
     const status = this.state.status;
     if (this.state.signedIn) {
