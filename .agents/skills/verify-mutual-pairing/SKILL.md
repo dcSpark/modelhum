@@ -47,9 +47,9 @@ Sync commit `760853d72bbf1d55c1da52e2e2c7ad8edc08bf91`
 | --- | --- |
 | spec/joining.qnt and spec/privacy.md | P-17 through P-22, P-24 and P-25, especially checksBeforeSending, saveInviterPin, publishApproval and authenticatedPairs |
 | client/src/join.ts | fingerprint, inviterKeys, sealJoin, openJoin, proofOf, verify, approvable, approvedAgent, listedAgents, statementFor, signApproval, checkApproval and pinsOf must cover both components and one unambiguous signer |
-| client/src/invites.ts | makeInvite, fetchInviter, ask, waitingOf, approveJoin and finish must use local and authenticated addresses. Save pins before releasing approval or activating the new agent |
+| client/src/invites.ts | makeInvite, fetchInviter, ask, waitingOf, approveJoin, sendApproval and joinLocked must use local and authenticated addresses. Save pins before releasing approval or activating the new agent. An approval sent again must be the statement that the person approved |
 | relay/src/directory.ts and test/relay.test.ts | inviteKeys, requestJoin, joinView and approvalIn must keep new keys and proof encrypted in waiting requests. Only the signed approval supplies the new public keys for registration |
-| client/src/keys.ts and client/src/lib.ts | updatePins, updatePinsLocked, enrollLocked and settleLocked must preserve pins and the approved address on retry |
+| client/src/keys.ts and client/src/lib.ts | updatePinsLocked, enrollLocked and settleLocked must preserve pins and the approved address on retry |
 | client/src/seal.ts and client/src/trust.ts | hpkeSeal, hpkeOpen, publicKeysOf, registration, sameKeys, decideSend and decideOpen. The independent spec/keys.qnt treats each pair as a single identity |
 | test/join.test.ts and test/join-replay.test.ts | Check names, both key components, signed list and refusal reasons. Replay both sets of pins after each transition |
 | test/harness.ts, test/lying-relay.ts and test/client.test.ts | The local proxy observes approval before forwarding to either Node or Workers. P-25 verifies each key independently and rejects plaintext. joinWith and P-24 exercise actual storage, registration, refusal of changed pairs and encrypted messages in both directions |
@@ -59,7 +59,7 @@ Review `git diff 760853d72bbf1d55c1da52e2e2c7ad8edc08bf91 -- client/src relay/sr
 
 For P-25, omit one key at a time from fingerprint in a scratch client. The client test must catch the extra request. In the model, compare only the signing key in inviterKeys and confirm checksBeforeSending fails. Restore the original code.
 
-For a negative control in a scratch copy, move the inviter's updatePins call after the approval POST. P-24 must fail at publication. Separately omit the signer entry check in checkApproval. P-17 must reject the resulting behavior. For the model, allow publishApproval before saveInviterPin and confirm authenticatedPairs fails. Restore each change and repeat the normal run.
+For a negative control in a scratch copy, move the inviter's updatePinsLocked call after the approval POST. P-24 must fail at publication. Separately omit the signer entry check in checkApproval. P-17 must reject the resulting behavior. For the model, allow publishApproval before saveInviterPin and confirm authenticatedPairs fails. Restore each change and repeat the normal run.
 
 The client tests also cover upgrades on both computers, renamed inviters, cancellation and fixed ciphertext length. A locally recorded fingerprint requires encrypted pairing. Only a pre-upgrade invitation record can allow a legacy plaintext request. The joining client may poll a saved legacy request but must never send a plaintext request.
 

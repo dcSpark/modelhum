@@ -99,7 +99,7 @@ const TOOLS: Tool[] = [
     "Make a line that asks to join another computer to the person's account, as a device. It prints the line to run on that computer. Give the line only to that computer.",
     {
       device: { type: "string", description: "The name of the new device. Without it, the device has the name of its computer.", optional: true },
-      expires: { type: "string", description: "How long the line works: 15m, 2h, 7d, or never. Without it, 15 minutes.", optional: true },
+      expires: { type: "string", description: "How long the line works: 15m, 2h, 7d, or never. Without it, one day.", optional: true },
     },
     ({ device, expires }) => ["agents", "invite", ...(device === undefined ? [] : [device]), ...valueIf(expires, "expires")],
   ),

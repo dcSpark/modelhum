@@ -73,16 +73,7 @@ function writePins(own: Pins, pins: Pins): void {
   writeAtomic(pinsFile(), `${JSON.stringify({ v: PINS_VERSION, pins: pins.filter((pin) => pin.comparison === "mismatched" || !isOwn(own, pin)) }, null, 2)}\n`);
 }
 
-/**
- * Changes the pins in one step under the lock of config.json, as when a computer that joined
- * remembers the keys that its approval vouched for (rule A-13). For a caller that does not hold
- * the lock.
- */
-export async function updatePins(change: (pins: Pins) => Pins): Promise<void> {
-  await locked(async () => updatePinsLocked(change));
-}
-
-/** Caller holds the config lock until the associated enrollment is saved. */
+/** Remembers the keys that an approval vouched for (rule A-13). Caller holds the config lock until what depends on them is saved. */
 export function updatePinsLocked(change: (pins: Pins) => Pins): void {
   const own = ownPins(loadStored());
   writePins(own, change(pinsWith(own, readPins())));

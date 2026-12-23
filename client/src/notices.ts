@@ -686,7 +686,7 @@ async function currentSnapshot(config: Config, every = RELAY_CHECK_EVERY_MS): Pr
   type Check = Partial<Snapshot> & { at?: number; email?: string; failed?: boolean };
   const checks = readJson<Record<string, Check>>(cacheFile()) ?? {};
   const cached = checks[config.agent];
-  if (cached && cached.email === config.email && Date.now() - (cached.at ?? 0) < every) {
+  if (cached && cached.email === config.email && Math.abs(Date.now() - (cached.at ?? 0)) < every) {
     return cached.failed ? null : cleanSnapshot(cached);
   }
   const keep = (check: Check) => writeAtomic(cacheFile(), JSON.stringify({ ...(readJson<Record<string, Check>>(cacheFile()) ?? {}), [config.agent]: { at: Date.now(), email: config.email, ...check } }));

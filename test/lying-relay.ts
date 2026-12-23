@@ -10,6 +10,9 @@ export interface Asked {
   body: unknown;
 }
 
+/** Given in place of an answer, the connection breaks: from pre before the relay gets the request, and from post after. */
+export const LOST = Symbol("lost");
+
 export interface Lies {
   pre?: (asked: Asked) => unknown;
   post?: (asked: Asked, answer: Record<string, unknown>) => unknown;
@@ -40,6 +43,7 @@ export function lyingRelay() {
         answer = await lies.post(asked, answer);
       }
     }
+    if (answer === LOST) return void req.socket.destroy();
     res.writeHead(status, { "content-type": "application/json", ...PROTOCOL_HEADER });
     res.end(JSON.stringify(answer));
   });
