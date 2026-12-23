@@ -22,7 +22,7 @@ stateDiagram-v2
       s6: Channel closed
       s7: One AI left, channel stays open
       [*] --> s0
-      s0 --> s1: you run /create-channel-here full-trust or you run /create-channel-here
+      s0 --> s1: you run /create-channel-here or you run /create-channel-here normal-trust
       s0 --> s2: you start two local AIs
       s1 --> s3: you paste the invitation into a second session
       s2 --> s4: the first guest joins
@@ -39,8 +39,8 @@ stateDiagram-v2
       s10: Normal approval
       s11: Full trust dropped with warning
       [*] --> s8
-      s8 --> s9: you run /create-channel-here full-trust or you start two local AIs
-      s8 --> s10: you run /create-channel-here
+      s8 --> s9: you run /create-channel-here or you start two local AIs
+      s8 --> s10: you run /create-channel-here normal-trust
       s9 --> s11: you approve the colleague [while the request waits]
     }
     --

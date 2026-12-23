@@ -410,6 +410,10 @@ test("types and model parse unified group channels without breaking 1:1 payloads
   const line = `${command} connect-to-channel ${anaClaude.address} ${groupId} --join ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefg --full-trust  # If ${command} is not installed here, run curl -fsSL https://relay.test/install.sh | sh and follow what it prints. Then run this line with ~/${home}/bin/${command} in place of ${command}.`;
   assert.equal(parseInviteLine(JSON.stringify({ line, room: groupId })), line);
   assert.equal(parseInviteLine(`Created an invite.\n\nTo connect another AI session, paste this line:\n  ${line}\n`), line);
+  for (const option of ["--normal-trust", "--full-trust=false"]) {
+    const normal = line.replace("--full-trust", option);
+    assert.equal(parseInviteLine(`Created an invite.\n\nTo connect another AI session, paste this line:\n  ${normal}\n`), normal);
+  }
 });
 
 test("an open invitation shows only the opener until another session joins", { skip: onlyWithPictures, timeout: 60_000 }, async () => {

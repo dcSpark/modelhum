@@ -351,6 +351,9 @@ async function activeRooms(agent: string, rooms: RoomSnap[]): Promise<TurnRoom[]
   return result;
 }
 
+const APPROVAL_NOTICE_MS = 10 * 60_000;
+const MOST_APPROVAL_NOTICES = 5;
+
 async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<void> {
   await readyAsMachine();
   const stored = loadStored()!;
@@ -395,11 +398,23 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
     return current;
   }
 
+  const toldOf = new Map<string, number>();
+
+  /** The relay can invent devices, so the number of notifications has a limit too. */
+  function asksApproval(device: string): void {
+    for (const [known, at] of toldOf) if (Date.now() - at > APPROVAL_NOTICE_MS) toldOf.delete(known);
+    if (toldOf.has(device) || toldOf.size >= MOST_APPROVAL_NOTICES) return;
+    toldOf.set(device, Date.now());
+    const told = desktopNotify(`${device} asks to use this computer. Approve it in ${FLAVOR.app}, under My Devices.`);
+    if (once) notifying.push(told);
+  }
+
   /** Tells the person of what is new, after the requests to start a session that other devices of theirs sent are answered: those are no news. */
   async function tell(agent: string, arrived: Item[], freshRequests: number): Promise<void> {
     let fresh = arrived;
     if (mayAskToStart(arrived)) {
       const result = await answerStartRequests(agent, arrived, undefined, joinProject);
+      for (const device of result.unapproved) asksApproval(device);
       fresh = arrived.filter((i) => !result.requests.has(i.id) && !result.retry.has(i.id));
       const current = state.agents[agent];
       if (current && result.retry.size > 0) {
@@ -419,7 +434,7 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
   const revoked = new Map<string, string>();
 
   async function follow(agent: string, token: string): Promise<void> {
-    const mail = watchInbox(stored.relay, token, deviceSignalResponder(agent, token));
+    const mail = watchInbox(stored.relay, token, deviceSignalResponder(agent, token, asksApproval));
     let revision: string | undefined;
     const recordRevision = (listing: InboxListing) => {
       revision = listing.revision;
