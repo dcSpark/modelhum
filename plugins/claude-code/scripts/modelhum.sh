@@ -14,6 +14,11 @@ unset MODELHUM_AGENT XDG_CONFIG_HOME CLAUDE_CONFIG_DIR CODEX_HOME
 client="$MODELHUM_HOME/bin/modelhum"
 
 case "${1:-}" in
+  devices)
+    if [ "${2:-}" != approve ]; then
+      printf '%s\n' "Claude web can only approve a device." "" "Use Claude Code on your computer for other changes to devices." >&2
+      exit 1
+    fi ;;
   notice-waiter)
     [ "${CLAUDE_CODE_REMOTE:-}" = true ] && [ -x "$client" ] || exit 0
     exec "$client" notice waiter ;;

@@ -264,7 +264,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
         },
         {
           label: "Talk",
-          say: "Ask your first AI in your own words. It shows you each message before it sends it.",
+          say: "Ask your first AI in your own words. The AIs answer each other without asking you.",
           screen: {
             kind: "chat",
             place: yours,
@@ -275,12 +275,10 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
               you("Ask Codex to review the migration before I merge."),
               ai(
                 <>
-                  I will send Codex:
+                  I sent Codex:
                   <div className="how-draft">Please review migrations/0042_backfill.sql. It skips 2024 on purpose.</div>
-                  Send it?
                 </>,
               ),
-              you("Yes"),
             ],
           },
           result: "Codex gets the message. Its answer comes back to you.",

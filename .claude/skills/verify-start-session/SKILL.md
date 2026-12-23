@@ -1,13 +1,13 @@
 ---
 name: verify-start-session
-description: Check a change against rule A-23, which says when Modelhum's watcher starts an AI session with no person at it for another device. Use before you finish any change to client/src/start-session.ts, to the approval of a computer that asks to join (modelhum agents approve, approveJoin in client/src/invites.ts), to how keys become compared (client/src/trust.ts, modelhum contacts verify), to modelhum remote-sessions, or to spec/start-session.qnt.
+description: Check a change against rule A-23, which says when Modelhum's watcher starts an AI session with no person at it for another device. Use before you finish any change to client/src/start-session.ts, to the approval of a computer that asks to join (modelhum agents approve, approveJoin in client/src/invites.ts), to how keys become approved or compared (client/src/trust.ts, modelhum devices approve, modelhum contacts verify), to modelhum remote-sessions, or to spec/start-session.qnt.
 ---
 
 # Verify the start of a session on another device
 
 ## The promise
 
-The watcher on a machine starts an AI session with no person at it only for a request from another device of the same person, signed with keys that the person made this machine remember as compared, while the person did not turn the feature off.
+The watcher on a machine starts an AI session with no person at it only for a request from another device of the same person, signed with keys that the person approved or compared on this machine, while the person did not turn the feature off.
 
 The harm when it breaks: somebody else's computer, or a contact's agent, runs an AI program on the person's machine, which can read the person's files and send them out.
 
@@ -17,18 +17,22 @@ A Quint model, `spec/start-session.qnt`, holds the decision and the events aroun
 
 | Rule in the model | In plain words | Code that it describes |
 | --- | --- | --- |
-| `onlyComparedKeysStart` | No session starts for keys that the person never compared. | `decideStart` in `client/src/start-session.ts`; `isMatched` there |
+| `onlyComparedKeysStart` | No session starts for keys that the person neither approved nor compared. | `decideStart` in `client/src/start-session.ts`; `isApproved` in `client/src/trust.ts` |
 | `nothingStartsWhileOff` | No session starts after `modelhum remote-sessions off`. | `decideStart`; `remoteSessions` |
 | `onlyThePersonsOtherDevicesStart` | No session starts for a contact's agent or for an agent of this machine. | `decideStart`; `samePerson` and `otherDevice` in `answerStartRequests` |
 | `onlyAFreshRequestStarts` | No session starts for a request that is more than 5 minutes old. | `decideStart`; `REQUEST_FRESH_MS` |
 | `aRequestStartsOnce` | A request that arrives two times starts one session. | `decideStart`; `answered` in `startFor` |
 | `aModeOnlyWhereThePersonAllowedIt` | A wider mode needs `modelhum remote-sessions modes on`, which no AI can run. | `decideStart`; `remoteSessionsCommand` |
 | `withinTheLimits` | At most 3 sessions run, and at most 10 start in an hour. | `decideStart`; `MOST_RUNNING`, `MOST_STARTS_AN_HOUR` |
-| `signInAloneGivesNoTrust` | A computer that joined by the sign-in in a browser starts nothing until the person compares its key code. | no pin is made for it; `comparesCodes` is `modelhum contacts verify` |
+| `signInAloneGivesNoTrust` | A computer that joined by the sign-in in a browser starts nothing until the person approves it or compares its key code. | keys at first use stay `unchecked`; `approvesDevice` is `modelhum devices approve`, `comparesCodes` is `modelhum contacts verify` |
+| `onlyThePersonClicks` | An AI session on a computer cannot approve a device with the one-click approval. | the `harness()` and `markedBy()` check in `approveDevice` in `client/src/device-commands.ts` |
+| `comparingFindsSomebodyElsesKeys` | A comparison of the key codes finds false keys, also after a click. | `decideCompared` in `client/src/trust.ts` |
 | `anAiApprovesOnlyAComputerItReached` | An AI session approves a computer only with the key code that the computer itself printed, so it cannot approve a computer that somebody else joined with the line. | the `atTerminal()` and `--key-code` check of `agents approve` in `client/src/modelhum.ts`; the code check in `approveJoin` |
-| `onlyYouStartWhileTheLineIsSecret` | While nobody else saw the invite line, each session that starts is the person's own. | `approveJoin` in `client/src/invites.ts`, which remembers the new computer's keys as compared |
+| `onlyYouStartWithASecretLineAndTrueKeys` | While nobody else saw the invite line, and the relay gave out the keys of the person's own computer, each session that starts is the person's own. | `approveJoin` in `client/src/invites.ts`; `decideApproved` in `client/src/trust.ts` |
 
 `onlyYouEverStart` is not a rule, and it must break. When somebody else sees the invite line and the person approves their request with no key code, their computer can start sessions. The person accepted this on 2026-12-11: a computer is added by hand or through the person's AI, and the line is the proof. An AI's approval does not have this gap, because it is for one key code. The check fails if the model stops showing this path, so that nobody thinks it is closed.
+
+`onlyYouStartWhileTheLineIsSecret` is not a rule either since the one-click approval, and it must break. The click compares no codes, so it trusts the keys that the relay gives at that moment. `spec/privacy.md` says this under "What this does not protect".
 
 ## Run it
 
@@ -43,7 +47,7 @@ The last line of a pass is: `Rule A-23 holds in the model, and the client decide
 ## Read a failure
 
 - **Step 1 fails with "Invariant violated".** The model itself breaks a rule. If you changed only the model, your change is wrong or the rule must change: stop and tell the person which rule, in the plain words of the table. To see the path, run `quint run spec/start-session.qnt --invariant=<rule> --verbosity=3`, and tell it as a list of events: who joined how, what the person did, which request arrived.
-- **Step 2 fails.** The model no longer shows the leaked-line path. Either the design closed it, which is a decision of the person and needs the table and rule A-23 in `spec/addresses.md` changed, or the model lost an event.
+- **Step 2 fails.** The model no longer shows the leaked-line path or the click on false keys. Either the design closed it, which is a decision of the person and needs the table and rule A-23 in `spec/addresses.md` changed, or the model lost an event.
 - **Step 3 fails.** The client's `decideStart` and the model's `decideStart` give different answers for the facts that the message prints. One of them changed and the other did not. Read both definitions next to each other. If the code change was intended, it changes the rule: tell the person before you change the model to agree.
 - **Step 4 fails.** A test with two machines fails. These tests hold what the model cannot: that the watcher reads the facts correctly from a real signed message, that an approval makes the keys compared, and that an AI session approves only with the code that the computer printed.
 

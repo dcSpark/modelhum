@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { exec } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { test } from "node:test";
 import { atOf, keyHash, newId, sealMessage, type PublicKeys } from "../client/src/seal.ts";
 import { joinWith, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, threadId, until, waitingJoin } from "./harness.ts";
@@ -108,7 +108,7 @@ test("A-23: Claude Desktop joins here and on another computer and wakes only for
   const mac = machine("desktop");
   await host.ok(["setup", "--email", "desktop@acme.test", "--agent", "codex"]);
   await joinWith(host, mac, { device: "desktop", setup: ["--agent", "claude"] });
-  const folder = mkdtempSync(join(relay.root, "Claude's test "));
+  const folder = mkdtempSync(join(relay.root, "Claude's $(touch injected) `touch injected` test "));
   const env = { PATH: folder + delimiter + SYSTEM_PATH, MODELHUM_WAITER_POLL_MS: "25", MODELHUM_HEARD_GRACE_MS: "0" };
   writeFileSync(join(folder, "claude"), `#!/bin/sh
 test -t 0 && test -t 1 || exit 1
@@ -121,9 +121,9 @@ exec sleep 90
   const away = await host.ok(["start-session-on-device", "desktop", ...options, "--wait", "0"], undefined, codex);
   await mac.ok(["watch", "--once"], undefined, env);
   const here = await mac.ok(["start-session-on-device", "--here", ...options], undefined, local);
-  const launch = async (output: string) => {
+  const launch = async (output: string, from: string) => {
     const channel = threadId(output);
-    const name = "Modelhum " + channel.slice(-8);
+    const name = `${basename(folder)}${from} (${channel.slice(-4)})`;
     assert.ok(output.includes(name), output);
     const file = join(folder, name + ".args");
     const args = await until(() => existsSync(file) && readFileSync(file, "utf8"), "the interactive Claude terminal");
@@ -156,9 +156,9 @@ exec sleep 90
   t.after(async () => {
     for (const output of [away, here]) await mac.run(["remote-sessions", "stop", threadId(output)]);
   });
-  const one = await launch(away);
+  const one = await launch(away, " from remote-host");
   await mac.ok(["remote-sessions", "off"]);
-  const two = await launch(here);
+  const two = await launch(here, "");
   const readJoin = async (sender: Machine, channel: string, session: Record<string, string>) => {
     const id = messageId(await sender.ok(["inbox", "--channel", channel], undefined, session));
     assert.match(await sender.ok(["read", id], undefined, session), /trust: full/);
@@ -197,6 +197,7 @@ exec sleep 90
   await mac.ok(["close-channel", two.channel], undefined, local);
   await mac.ok(["watch", "--once"], undefined, env);
   await waitForExit(two.channel);
+  assert.ok(!existsSync(join(folder, "injected")), "a folder name never runs as a command");
 });
 
 test("A-23: Claude startup joins only its verified remote channel before any model turn", { skip }, async (t) => {
@@ -508,7 +509,7 @@ test("A-23: the setting says whether other devices start sessions here, and only
   assert.match(await programs.started(), /^command: claude\nwords: -p --permission-mode acceptEdits --allowedTools Bash\(modelhum \*\) --session-id /);
 });
 
-test("A-23: a request starts nothing when its keys were never compared, its program or folder is missing, or it is old", { skip }, async () => {
+test("A-23: a request starts nothing when its keys were never approved or compared, its program or folder is missing, or it is old", { skip }, async () => {
   const { home, away, email } = await twoMachines("vega");
   const programs = standIns(away);
 
@@ -522,11 +523,11 @@ test("A-23: a request starts nothing when its keys were never compared, its prog
   assert.match(noProgram.stderr, /No channel is open\.$/m);
   assert.equal((JSON.parse(readFileSync(join(home.home, "channels.json"), "utf8")) as unknown[]).length, 0, "the channel of a refused request is not kept");
 
-  // An agent that this machine made after the other computer joined: that computer never compared its keys.
+  // An agent that this machine made after the other computer joined: that computer never approved its keys.
   await home.ok(["agents", "add", "codex"]);
   const unknown = await askAndAnswer(home, away, ["vega-away", "--program", "codex"], programs.env, { CODEX_THREAD_ID: "asks" });
   assert.equal(unknown.code, 3);
-  assert.match(unknown.stderr, new RegExp(`this machine has not compared the keys of ${email}/vega/codex, so it starts nothing for it\\.\n.*\n {2}modelhum contacts verify ${email}/vega/codex`));
+  assert.match(unknown.stderr, /vega-away has not approved vega, so it starts nothing for it\.\n\nTo approve vega, the person does one of these on vega-away:\n- In the Modelhum app, open My Devices and select Approve\.\n- At a terminal, run:\n {2}modelhum devices approve vega\n/);
 
   assert.match(await away.ok(["contacts", "verify", `${email}/vega/codex`]), /The key code that this machine has for \S+\/vega\/codex is /);
   await away.ok(["contacts", "verify", `${email}/vega/codex`, "--same"]);

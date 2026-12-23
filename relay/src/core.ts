@@ -226,10 +226,12 @@ export const LIMITS = {
   nameChars: 40,
   agentChars: 24,
   agentsPerAccount: 10,
-  inviteMinutes: 15,
+  inviteMinutes: 24 * 60,
   inviteLongestMinutes: 365 * 24 * 60,
-  /** The longest a computer's request to join waits for the person, and then for the computer to collect its agent (rule A-13): its invite's time, at most a day. */
+  /** The longest a computer's request to join waits for the person (rule A-13): its invite's time, at most a day. */
   joinLongestMinutes: 24 * 60,
+  /** How long a computer can collect its agent after the approval, also when its request would have ended before. */
+  joinCollectMinutes: 10,
   /** How long the text of an approval may be. It names the account's agents, ten at most. */
   approvalChars: 64 * 1024,
   linkMinutes: 10,

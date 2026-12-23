@@ -516,6 +516,12 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
   const version = model.versionSaid(email, device.name);
   const [pending, setPending] = useState(false);
   const [reply, setReply] = useState<{ ok: boolean; text: string } | null>(null);
+  const notApproved = device.agents.filter((agent) => agent.approved === false).map((agent) => agentLabel(agent, device));
+  const [approving, setApproving] = useState(false);
+  const approve = () => {
+    setApproving(true);
+    void model.approveDevice(device.name).finally(() => setApproving(false));
+  };
   async function request(command: "version" | "update") {
     setPending(true);
     try {
@@ -534,7 +540,16 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
         </span>
         <div className="column fill">
           <h2 className="display select">{device.name}</h2>
-          <span className="small secondary">{device.thisComputer && `${here(model.platform, true)} · `}{ais(device.agents.length)}</span>
+          <span className="small secondary">
+            {device.thisComputer && `${here(model.platform, true)} · `}{ais(device.agents.length)}
+            {device.approval && " · "}
+            {device.approval === "approved" && (
+              <span className="device-approval" title="It can start AI sessions on the computer you are using. AIs on that computer act on its messages without asking you.">
+                <Icon name="check" size={11} /> Approved
+              </span>
+            )}
+            {device.approval === "notApproved" && <span className="device-approval warn">Not approved</span>}
+          </span>
         </div>
         <button className="link" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? "Hide details" : "Details"}</button>
         {model.hasAgentHere && (
@@ -548,6 +563,14 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
           ]} />
         )}
       </div>
+      {device.approval === "notApproved" && (
+        <div className="device-version column" style={{ gap: 10 }}>
+          <span className="small secondary">{notApproved.length < device.agents.length && `${spoken(notApproved)} ${notApproved.length === 1 ? "is" : "are"} not approved. `}If you approve {device.name}, it can start AI sessions on the computer you are using. AIs on that computer then act on its messages without asking you.</span>
+          <button type="button" className="button wide" aria-label={`Approve ${device.name}`} disabled={approving} onClick={approve}>
+            {approving ? <Spinner /> : "Approve"}
+          </button>
+        </div>
+      )}
       {(details || version.older) && !reply?.ok && (
         <div className="device-version">
           <VersionLabel email={email} device={device.name} />
@@ -565,7 +588,7 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
           </li>
         ))}
       </ul>
-      <button type="button" className="button add-device-ai" aria-label={`Add an AI to ${device.name}`} onClick={() => setAdding(true)}>
+      <button type="button" className={`button add-device-ai ${device.approval === "notApproved" ? "quiet" : ""}`} aria-label={`Add an AI to ${device.name}`} onClick={() => setAdding(true)}>
         <Icon name="plus" size={17} />
         Add an AI
       </button>
@@ -629,22 +652,27 @@ function AgentIcon({ program }: { program: string }) {
   );
 }
 
+/** The program of an agent, with the agent's own name when its device has another one of that program. */
+function agentLabel(agent: AgentRow, device: DeviceGroup): string {
+  const name = aiName(agent.program, agent.name);
+  return device.agents.some((other) => other.address !== agent.address && aiName(other.program, other.name) === name) ? `${name} · ${agent.name}` : name;
+}
+
 function AgentLine({ agent, device, change, details }: { agent: AgentRow; device: DeviceGroup; change: (wanted: DeviceChange) => void; details: boolean }) {
   const { model, state } = useModel();
-  const name = aiName(agent.program, agent.name);
+  const name = agentLabel(agent, device);
   const [showKeys, setShowKeys] = useState(false);
-  const duplicate = device.agents.some((other) => other.address !== agent.address && aiName(other.program, other.name) === name);
   return (
     <div className="row agent-node">
       <AgentIcon program={agent.program ?? agent.name} />
       <div className="column fill">
         <div className="row agent-label">
-          <span className="select">{duplicate ? `${name} · ${agent.name}` : name}</span>
+          <span className="select">{name}</span>
           {agent.default && <Pill text="Default" tone="accent" title="Receives messages sent to your email" />}
           {device.thisComputer && !agent.here && <Pill text={`no key on ${here(model.platform)}`} tone="warn" />}
         </div>
         {details && <span className="mono secondary select agent-address">{agent.address}</span>}
-        {details && agent.here && <button type="button" className="link agent-keys" aria-label={`Public keys for ${duplicate ? agent.name : name}`} onClick={() => setShowKeys(true)}>Public keys</button>}
+        {details && agent.here && <button type="button" className="link agent-keys" aria-label={`Public keys for ${name}`} onClick={() => setShowKeys(true)}>Public keys</button>}
       </div>
       {showKeys && agent.here && <PublicKeysSheet agent={agent} close={() => setShowKeys(false)} />}
       {/* The client makes these changes as an agent of this computer. Without one, a signed-in person can still remove an agent. */}
@@ -679,7 +707,7 @@ function PublicKeysSheet({ agent, close }: { agent: AgentRow; close: () => void 
       {problem ? <span className="warn">{problem}</span> : keys ? <>
         <div className="column">
           <span className="label">Key code</span>
-          <span className="small secondary">Compare this code with the one shown for this AI on another computer.</span>
+          <span className="small secondary">Compare this code with the one shown for this AI on another computer. Between your own computers, this check is optional.</span>
           <CopyBox text={keys.keyCode} />
         </div>
         <div className="column">

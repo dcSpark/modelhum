@@ -23,7 +23,7 @@ test("a failed connection keeps its message id, and only the session that comple
   proxy.honest();
 
   const retries = [claude("first"), claude("second")];
-  const results = await Promise.all(retries.map((session) => m.run(connect, undefined, session)));
+  const results = await Promise.all(retries.map((session) => m.run([...connect, "--normal-trust"], undefined, session)));
   assert.deepEqual(results.map((r) => r.code).sort(), [0, 3], JSON.stringify(results));
   const winner = results.findIndex((r) => r.code === 0);
   assert.equal(messageId(await m.ok(["inbox"], undefined, opener)), messageId(failed.stderr));

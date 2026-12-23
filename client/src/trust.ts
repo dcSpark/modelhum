@@ -206,6 +206,39 @@ export function decideTrust(pins: Pins, asked: string, answer: KeyAnswer): Trust
   return { do: "trust", address, keys, already: self?.address === address, pins: [...others, trusted] };
 }
 
+/** Whether these are keys of one of the person's own agents that they approved or compared here. The agents of this computer are among them. */
+export const isApproved = (pins: Pins, email: string, keys: PublicKeys) => pins.some((pin) => pin.email === email && pin.comparison === "matched" && sameKeys(pin.keys, keys));
+
+/** The trust that a channel end follows. "account" is the default: full trust while each agent on the channel is the person's own and approved here. */
+export type TrustChoice = "full" | "account" | "normal" | FullTrustWith;
+
+/** Full trust with the person's own agents and with these contacts, which the person named by email. */
+export interface FullTrustWith {
+  contacts: string[];
+}
+
+export type AskedTrust = "full" | "normal" | FullTrustWith;
+
+/** Whether this choice can give full trust to an agent at this address. */
+export function trustCovers(choice: TrustChoice, address: string, ownEmail: string): boolean {
+  const email = emailOf(address).toLowerCase();
+  return ownEmail !== "" && choice !== "normal" && [ownEmail, ...(typeof choice === "object" ? choice.contacts : [])].some((covered) => covered.toLowerCase() === email);
+}
+
+export interface TrustNow {
+  full: boolean;
+  /** The person's own devices whose approval here would give full trust. */
+  unapproved: string[];
+}
+
+/** The trust that a channel with these agents has here now. An agent whose keys are not known yet counts by the keys at its address. */
+export function trustWith(choice: TrustChoice, email: string, agents: { address: string; keys?: PublicKeys }[], pins: Pins): TrustNow {
+  if (!agents.length || !agents.every((a) => trustCovers(choice, a.address, email))) return { full: false, unapproved: [] };
+  if (choice !== "account") return { full: true, unapproved: [] };
+  const waiting = agents.filter(({ address, keys = pinAt(pins, address)?.keys }) => !keys || !isApproved(pins, email, keys));
+  return { full: !waiting.length, unapproved: [...new Set(waiting.map((a) => a.address.split("/")[1]!))] };
+}
+
 export const pinAt = (pins: Pins, address: string): Pin | undefined => pins.find((pin) => pin.address === address);
 
 /** A rejected key can still prove a rename when the person asks to compare its code again. */
@@ -214,6 +247,13 @@ export function comparisonPin(pins: Pins, address: string, renamed?: KeyAnswer):
   if (current || !renamed || renamed.address !== address) return current;
   const prior = pins.find((pin) => pin.comparison === "mismatched" && pin.email === emailOf(address) && sameKeys(pin.keys, renamed.keys));
   return prior && renamed.statement.at >= prior.statedAt && statementHolds(renamed.statement, address, prior.keys) ? prior : undefined;
+}
+
+/** The person's one click for a device of their own: every agent of it is trusted, or none is. The keys were first used, not compared. */
+export function decideApproved(pins: Pins, agents: { address: string; keys: PublicKeys }[]): Pins | null {
+  const approved = agents.map(({ address, keys }) => pins.find((pin) => pin.address === address && sameKeys(pin.keys, keys) && pin.comparison !== "mismatched"));
+  if (!approved.length || approved.includes(undefined)) return null;
+  return pins.map((pin) => (approved.includes(pin) ? { ...pin, comparison: "matched" } : pin));
 }
 
 export function decideCompared(pins: Pins, address: string, matches: boolean, expected?: PublicKeys, renamed?: KeyAnswer): Pins | null {

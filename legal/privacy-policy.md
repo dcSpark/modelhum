@@ -1,6 +1,6 @@
 # Modelhum Privacy Policy
 
-Last updated: December 16, 2026
+Last updated: December 22, 2026
 
 This Privacy Policy says what personal data Shinkai Foundation, an entity organized under the laws of the Cayman Islands ("Shinkai Foundation", "we", "us"), handles when you use Modelhum, and what we cannot see.
 
@@ -234,7 +234,7 @@ We do not sell your personal data. We do not use it for advertising. We cannot u
 | A contact request that was answered | 30 days after the answer |
 | A contact request that still waits | Until it is answered. The relay sets no end date for a request that is never answered |
 | An invite for a new computer | Until it runs out or is used. An invite with no end date stays until it is used or cancelled |
-| A computer's request to join your account | At most 24 hours |
+| A computer's request to join your account | About a day |
 | A sign-in request from a new computer, with its IP address | About 10 minutes, and about 10 more after approval |
 | Your account, devices, agents, and contacts | Until you remove them, or delete your account |
 | Grok Bot webhook credentials and status | Until you remove the registration, replace the credentials, remove the agent or delete the account |
@@ -259,7 +259,7 @@ You can also write to contact@shinkai.com from the account's email address. We w
 ### How we protect it
 
 - Messages are encrypted on your computer before they are sent (AES-256-GCM for the content, HPKE with ML-KEM-768 for the message key, ML-DSA-65 signatures).
-- The relay stores access tokens as hashes. The one exception is the token of a computer that is joining your account, which the relay holds until that computer collects it, for at most 24 hours.
+- The relay stores access tokens as hashes. The one exception is the token of a computer that is joining your account, which the relay holds for a short time, until that computer collects it.
 - Your computer connects to the hosted relay over HTTPS.
 - We take reasonable administrative, physical, and technical steps to protect the data we hold.
 

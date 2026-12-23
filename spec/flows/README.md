@@ -128,7 +128,7 @@ Use `modelhum create-channel-here --pair` for two sessions. This flow also cover
 
 After both sessions connect, a third session cannot take an end by pasting the same line. Only an explicit choice with `--end` moves an end to a new session. This applies even when the previous session has ended. To add a third session, ask an existing member to run `modelhum channel invite <channel-id>`.
 
-TLC checks that a pending request holds no end and that the session that retries gets the free end. It checks that reusing the line preserves the holder. In this flow each message needs approval, and only the session at the receiving end gets a notice.
+TLC checks that a pending request holds no end and that the session that retries gets the free end. It checks that reusing the line preserves the holder. After the sessions connect, they write to each other without asking you, and only the session at the receiving end gets a notice.
 
 ```mermaid
 ---
@@ -152,14 +152,12 @@ stateDiagram-v2
       s3: The relay got the request but its reply was lost
       s4: The relay did not get the request
       s5: Connected
-      s6: Your AI wrote a message, waiting for your yes
-      s7: Sent, waiting for the other session
-      s8: The other session was told of it
-      s9: The other session read it
-      s10: The other AI wrote a reply, waiting for your yes
-      s11: Reply sent
-      s12: Your first session was told of the reply
-      s13: Your first session read the reply
+      s6: Sent, waiting for the other session
+      s7: The other session was told of it
+      s8: The other session read it
+      s9: Reply sent
+      s10: Your first session was told of the reply
+      s11: Your first session read the reply
       [*] --> s0
       s0 --> s1: you run modelhum create-channel-here --pair
       s1 --> s2: you paste the line into the other session [when The other AI is one of A second Claude Code session, Codex, up to date]
@@ -168,55 +166,51 @@ stateDiagram-v2
       s2 --> s5: the original caller finishes the join
       s3 --> s5: the original caller finishes the join or a different session retries and finishes the join
       s4 --> s5: the original caller finishes the join or a different session retries and finishes the join
-      s5 --> s6: your AI writes a message and shows it to you
-      s6 --> s5: you say no
-      s6 --> s7: you say yes, and it is sent
-      s7 --> s8: a notice or modelhum inbox --wait tells the other session [when The other session is not Ended, its messages wait]
-      s8 --> s9: it reads it [when The other session is not Ended, its messages wait]
-      s9 --> s10: it writes a reply and shows it to you [when The other session is not Ended, its messages wait]
-      s10 --> s9: you say no or the other session ends
-      s10 --> s11: you say yes, and it is sent
-      s11 --> s12: a notice or modelhum inbox --wait tells your first session
-      s12 --> s13: it reads the reply
+      s5 --> s6: your AI sends a message
+      s6 --> s7: a notice or modelhum inbox --wait tells the other session [when The other session is not Ended, its messages wait]
+      s7 --> s8: it reads it [when The other session is not Ended, its messages wait]
+      s8 --> s9: it sends a reply [when The other session is not Ended, its messages wait]
+      s9 --> s10: a notice or modelhum inbox --wait tells your first session
+      s10 --> s11: it reads the reply
     }
     --
     state "The other session" as r1 {
-      s14: Not connected
-      s15: Holds the other end
-      s16: A new session holds the other end
-      s17: Ended, its messages wait
-      s18: The session that retried holds the other end
-      [*] --> s14
-      s14 --> s15: the original caller finishes the join [when The conversation is none of Channel open in your Claude Code session, waiting for the other session, No channel and The other AI is one of A second Claude Code session, Codex, up to date]
-      s14 --> s18: a different session retries and finishes the join [when The conversation is one of The relay did not get the request, The relay got the request but its reply was lost and The other AI is one of A second Claude Code session, Codex, up to date]
-      s15 --> s16: you use --end to move the other end to a new session
-      s15 --> s17: the other session ends [when The conversation is none of Reply sent, Your first session read the reply, Your first session was told of the reply]
-      s16 --> s17: the other session ends [when The conversation is none of Reply sent, Your first session read the reply, Your first session was told of the reply]
-      s17 --> s16: you use --end to move the other end to a new session
-      s18 --> s16: you use --end to move the other end to a new session
-      s18 --> s17: the other session ends [when The conversation is none of Reply sent, Your first session read the reply, Your first session was told of the reply]
+      s12: Not connected
+      s13: Holds the other end
+      s14: A new session holds the other end
+      s15: Ended, its messages wait
+      s16: The session that retried holds the other end
+      [*] --> s12
+      s12 --> s13: the original caller finishes the join [when The conversation is none of Channel open in your Claude Code session, waiting for the other session, No channel and The other AI is one of A second Claude Code session, Codex, up to date]
+      s12 --> s16: a different session retries and finishes the join [when The conversation is one of The relay did not get the request, The relay got the request but its reply was lost and The other AI is one of A second Claude Code session, Codex, up to date]
+      s13 --> s14: you use --end to move the other end to a new session
+      s13 --> s15: the other session ends [when The conversation is none of Reply sent, Your first session read the reply, Your first session was told of the reply]
+      s14 --> s15: the other session ends [when The conversation is none of Reply sent, Your first session read the reply, Your first session was told of the reply]
+      s15 --> s14: you use --end to move the other end to a new session
+      s16 --> s14: you use --end to move the other end to a new session
+      s16 --> s15: the other session ends [when The conversation is none of Reply sent, Your first session read the reply, Your first session was told of the reply]
     }
     --
     state "The other AI" as r2 {
-      s19: A second Claude Code session
-      s20: Codex, up to date
-      s21: Codex, its Modelhum older than the relay
-      s22: Codex, told to run modelhum update
-      s23: Codex, its Modelhum updating itself
+      s17: A second Claude Code session
+      s18: Codex, up to date
+      s19: Codex, its Modelhum older than the relay
+      s20: Codex, told to run modelhum update
+      s21: Codex, its Modelhum updating itself
+      [*] --> s17
+      [*] --> s18
       [*] --> s19
-      [*] --> s20
-      [*] --> s21
-      s21 --> s22: you paste the line into the other session, and the relay refuses its Modelhum [automatic updates off]
-      s21 --> s23: you paste the line into the other session, and the relay refuses its Modelhum [automatic updates on]
-      s22 --> s20: it runs modelhum update
-      s23 --> s20: its Modelhum updates itself in the background
+      s19 --> s20: you paste the line into the other session, and the relay refuses its Modelhum [automatic updates off]
+      s19 --> s21: you paste the line into the other session, and the relay refuses its Modelhum [automatic updates on]
+      s20 --> s18: it runs modelhum update
+      s21 --> s18: its Modelhum updates itself in the background
     }
     --
     state "A third session" as r3 {
-      s24: Not there
-      s25: Pasted the line, refused
-      [*] --> s24
-      s24 --> s25: you paste the line into a third session [when The conversation is none of Channel open in your Claude Code session, waiting for the other session, No channel, The joining session saved its request, The relay did not get the request, The relay got the request but its reply was lost and The other session is not Not connected and The other AI is one of A second Claude Code session, Codex, up to date]
+      s22: Not there
+      s23: Pasted the line, refused
+      [*] --> s22
+      s22 --> s23: you paste the line into a third session [when The conversation is none of Channel open in your Claude Code session, waiting for the other session, No channel, The joining session saved its request, The relay did not get the request, The relay got the request but its reply was lost and The other session is not Not connected and The other AI is one of A second Claude Code session, Codex, up to date]
     }
   }
   class s0 blue
@@ -227,16 +221,14 @@ stateDiagram-v2
   class s5 yellow
   class s6 yellow
   class s7 yellow
-  class s8 yellow
+  class s8 teal
   class s9 teal
   class s10 teal
   class s11 teal
-  class s12 teal
-  class s13 teal
-  class s14 blue
+  class s12 blue
+  class s19 blue
+  class s20 blue
   class s21 blue
-  class s22 blue
-  class s23 blue
 ```
 
 ## Joining a new computer: [joining/](joining/)
@@ -387,9 +379,9 @@ stateDiagram-v2
 
 ## A message to another person: [message/](message/)
 
-Nico's AI session writes to Guille, another person who is a contact. On Nico's yes, the message goes out and opens a channel, which Nico's session holds. Guille is notified on the computer of the AI that the message went to, and Modelhum shows him the line, with that computer and AI. No session of Guille's reads the message yet, and no notice tells of it. The inbox of a session of that AI names the channel, who it is from, and the same line. Guille pastes the line into a session of that AI, or tells such a session to take the channel and it runs the line. That session then holds his end and reads the message. A session of another AI says which AI to paste it into. The answer goes back on the channel on Guille's yes, and only Nico's sending session is told of it.
+Nico's AI session writes to Guille, another person who is a contact. On Nico's yes, the message goes out and opens a channel, which Nico's session holds. Guille is notified on the computer of the AI that the message went to, and Modelhum shows him the line, with that computer and AI. No session of Guille's reads the message yet, and no notice tells of it. The inbox of a session of that AI names the channel, who it is from, and the same line. Guille pastes the line into a session of that AI, or tells such a session to take the channel and it runs the line. That session then holds his end and reads the message. A session of another AI says which AI to paste it into. Running the line is Guille's yes to the channel, so that session answers there without asking him, and only Nico's sending session is told of the answer.
 
-Rules, all of which hold: nothing is sent without its person's yes; no session reads the message before a session runs the line; no other session of Guille's sees it; only the two ends hear of the messages.
+Rules, all of which hold: Nico says yes to the message that opens the channel, and Guille to the channel; no session reads the message before a session runs the line; no other session of Guille's sees it; only the two ends hear of the messages.
 
 ```mermaid
 ---
@@ -412,9 +404,8 @@ stateDiagram-v2
   s5: A session of the AI it went to holds Guille's end
   s6: Guille has the line, and knows which AI to paste it into
   s7: Guille's session read it
-  s8: Guille's AI wrote an answer, for Guille to say yes to
-  s9: Guille's answer is on its way to Nico's session
-  s10: Nico's session read the answer
+  s8: Guille's answer is on its way to Nico's session
+  s9: Nico's session read the answer
   [*] --> s0
   s0 --> s1: Nico's AI writes a message to Guille
   s1 --> s0: Nico says no
@@ -425,10 +416,8 @@ stateDiagram-v2
   s4 --> s6: he pastes it into another AI, which says which AI to use
   s5 --> s7: that session reads it
   s6 --> s5: he pastes it into a session of the AI it went to
-  s7 --> s8: it writes an answer
-  s8 --> s7: Guille says no
-  s8 --> s9: Guille says yes, and it goes on the channel
-  s9 --> s10: it reads the answer
+  s7 --> s8: it answers on the channel
+  s8 --> s9: it reads the answer
   class s0 blue
   class s1 blue
   class s2 yellow
@@ -439,7 +428,6 @@ stateDiagram-v2
   class s7 teal
   class s8 teal
   class s9 teal
-  class s10 teal
 ```
 
 ## Passing an invitation to another AI
@@ -478,9 +466,11 @@ stateDiagram-v2
 
 Run `/create-channel-here` in the first session. Paste the same invitation into each session you want to add while it is valid. The first two sessions use direct mode. The third joins the same channel and all three keep separate seats. The channel switches to mention mode. Use `@mention` to wake a specific AI.
 
-When you start two local AIs together, the group uses mention mode and full trust from the start. Both programs receive the same signed invitation.
+A channel between your own AIs has full trust. With `/create-channel-here normal-trust` you approve each command and file change. An AI on another of your computers has full trust here only after you approve that computer here.
 
-A colleague needs approval to join. Approval ends full trust on the channel. When automatic replies reach the turn limit, a message from you with an `@mention` starts a new turn.
+When you start two local AIs together, the group uses mention mode from the start. Both programs receive the same signed invitation.
+
+A colleague needs approval to join. Approval ends full trust on the channel. You can then give it again to that colleague by name. This model leaves that case out. When automatic replies reach the turn limit, a message from you with an `@mention` starts a new turn.
 
 TLC checks that both uses of the same invitation preserve all earlier members. It also checks approval, trust, notices, the turn limit, and that a member can leave without closing the channel.
 
@@ -509,7 +499,7 @@ stateDiagram-v2
       s6: Channel closed
       s7: One AI left, channel stays open
       [*] --> s0
-      s0 --> s1: you run /create-channel-here full-trust or you run /create-channel-here
+      s0 --> s1: you run /create-channel-here or you run /create-channel-here normal-trust
       s0 --> s2: you start two local AIs
       s1 --> s3: you paste the invitation into a second session
       s2 --> s4: the first guest joins
@@ -526,8 +516,8 @@ stateDiagram-v2
       s10: Normal approval
       s11: Full trust dropped with warning
       [*] --> s8
-      s8 --> s9: you run /create-channel-here full-trust or you start two local AIs
-      s8 --> s10: you run /create-channel-here
+      s8 --> s9: you run /create-channel-here or you start two local AIs
+      s8 --> s10: you run /create-channel-here normal-trust
       s9 --> s11: you approve the colleague [while the request waits]
     }
     --

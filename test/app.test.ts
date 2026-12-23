@@ -83,7 +83,7 @@ interface Seen {
   contacts: { email: string; verified: boolean; agents: { address: string; default: boolean }[] }[];
   incoming: { email: string; verified: boolean }[];
   outgoing: string[];
-  devices: { name: string; thisComputer: boolean; agents: string[]; modelhum: string }[];
+  devices: { name: string; thisComputer: boolean; approval: "approved" | "notApproved" | null; agents: string[]; modelhum: string }[];
   agents: { name: string; device: string; address: string; here: boolean; program: string; default: boolean | null; deviceDefault: boolean | null }[];
   hooks: { program: string; on: boolean }[];
   programs: string[];
@@ -276,7 +276,7 @@ test("signed in, the app shows the person's agents on this computer's device, an
   await ana.ok(["agents", "add", "codex"]);
   const second = await press(ana, anaToken(), "show");
   assert.deepEqual(second.agents.map((a) => [a.address, a.program, a.default]), [["ana@acme.test/ana/claude", "claude", true], ["ana@acme.test/ana/codex", "codex", false]]);
-  assert.deepEqual(second.devices, [{ name: "ana", thisComputer: true, agents: ["claude", "codex"], modelhum: "Modelhum dev" }]);
+  assert.deepEqual(second.devices, [{ name: "ana", thisComputer: true, approval: null, agents: ["claude", "codex"], modelhum: "Modelhum dev" }]);
   assert.deepEqual(second.prompts, ["claude", "codex", "grok", "muse", "openclaw", "hermes", "antigravity"], "the install lines for the seven programs come from the relay");
 
   const renamed = await press(ana, anaToken(), "rename-agent", "ana/codex", "codex-laptop");
@@ -371,7 +371,7 @@ test("devices: the person sets this computer up in the app, and approves another
   assert.deepEqual([devices.onboarding, devices.sheet], [false, ""]);
   // Devices says which AI each address reaches. This computer has one, so there is nothing to choose.
   assert.deepEqual(devices.routes, ["hal@acme.test → Claude Code on hal", "hal@acme.test/hal → Claude Code (only AI)"]);
-  assert.deepEqual(devices.devices, [{ name: "hal", thisComputer: true, agents: ["claude"], modelhum: "Modelhum dev" }]);
+  assert.deepEqual(devices.devices, [{ name: "hal", thisComputer: true, approval: null, agents: ["claude"], modelhum: "Modelhum dev" }]);
   const adding = await step(hal, token(), "devices-2-add-device", "open-add-device");
   assert.equal(adding.sheet, "addDevice");
 
@@ -388,7 +388,7 @@ test("devices: the person sets this computer up in the app, and approves another
 
   const listed = await step(hal, token(), "devices-5-box-listed", "show");
   // No message from the other computer opened here, so its version of Modelhum is not known (rule P-23).
-  assert.deepEqual(listed.devices, [
+  assert.deepEqual(listed.devices.map(({ approval: _, ...device }) => device), [
     { name: "hal", thisComputer: true, agents: ["claude"], modelhum: "Modelhum dev" },
     { name: "box", thisComputer: false, agents: ["claude"], modelhum: "Modelhum version not known" },
   ]);
@@ -472,7 +472,7 @@ test("the app lists the person's agents that this computer holds no key for, and
   rmSync(dan.home, { recursive: true, force: true });
   const after = await press(dan, token(), "show");
   assert.deepEqual(byAddress(after), [["dan@acme.test/dan/claude", false, ""]], "the app lists it, and this computer does not hold it");
-  assert.deepEqual(after.devices, [{ name: "dan", thisComputer: false, agents: ["claude"], modelhum: "Modelhum version not known" }]);
+  assert.deepEqual(after.devices, [{ name: "dan", thisComputer: false, approval: null, agents: ["claude"], modelhum: "Modelhum version not known" }]);
 
   assert.equal((await asPerson(token(), "/v1/agents", { device: "laptop", agent: "codex" })).status, 201);
   assert.deepEqual(byAddress(await press(dan, token(), "show")), [["dan@acme.test/dan/claude", false, ""], ["dan@acme.test/laptop/codex", false, ""]]);
@@ -511,12 +511,10 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
 
   const out = await press(ana, "", "show");
   assert.equal(out.signedIn, false);
-  assert.equal(out.email, "");
-  assert.equal(out.unread, 0);
-  assert.deepEqual([out.devices, out.agents, out.contacts, out.channels, out.conversations, out.messages, out.menu], [[], [], [], [], [], [], []]);
 
   const seen = await press(ana, anaToken(), "show");
   assert.deepEqual([seen.signedIn, seen.channelsProblem], [true, ""]);
+  assert.deepEqual([out.email, out.unread, out.conversations, out.channels], [seen.email, seen.unread, seen.conversations, seen.channels], "the setup of the computer is enough to see its conversations");
   assert.deepEqual(seen.conversations.map((c) => [c.with, c.messages, c.unread, c.title, c.text, c.held !== ""]), [
     ["Bob Lee", 1, 1, "", "", true],
     ["ana/claude and ana/codex", 1, 1, "", "between Ana's own agents", false],
@@ -582,7 +580,7 @@ test("settings: the person chooses the default agents, and renames and removes a
   const defaults = (seen: Seen) => seen.agents.map((a) => [`${a.device}/${a.name}`, a.default, a.deviceDefault]);
 
   const start = await press(eva, token(), "show");
-  assert.deepEqual(start.devices, [
+  assert.deepEqual(start.devices.map(({ approval: _, ...device }) => device), [
     { name: "eva", thisComputer: true, agents: ["claude", "codex"], modelhum: "Modelhum dev" },
     { name: "laptop", thisComputer: false, agents: ["claude"], modelhum: "Modelhum version not known" },
   ]);
@@ -604,11 +602,138 @@ test("settings: the person chooses the default agents, and renames and removes a
 
   assert.deepEqual((await press(eva, token(), "rename-device", "laptop", "travel")).devices.map((d) => d.name), ["studio", "travel"]);
   const removed = await press(eva, token(), "remove-device", "travel");
-  assert.deepEqual(removed.devices, [{ name: "studio", thisComputer: true, agents: ["claude", "codex"], modelhum: "Modelhum dev" }]);
+  assert.deepEqual(removed.devices, [{ name: "studio", thisComputer: true, approval: null, agents: ["claude", "codex"], modelhum: "Modelhum dev" }]);
   assert.deepEqual(defaults(removed), [["studio/claude", true, false], ["studio/codex", false, true]]);
   const own = await run(eva, token(), ["--do", "remove-device", "studio"]);
   assert.equal(own.code, 3);
   assert.match(seenIn(own.out).problem, /is this machine's device/);
+});
+
+/** The real client of a machine, with a status that says what `approved` gives for each agent elsewhere, and a stand-in for `devices approve`. */
+function withApprovals(env: Record<string, string | undefined>, approved: (agent: string) => boolean | undefined, approve: () => Promise<{ code: number; out: string; err: string }>, agentHere = true) {
+  const backend = standIn(env, { mode: "picture", section: "devices", action: ["show"] });
+  const client = backend.client;
+  const approvals: string[][] = [];
+  let clicked = false;
+  backend.client = async (args, options) => {
+    if (args[0] === "devices" && args[1] === "approve") {
+      approvals.push(args);
+      const answer = await approve();
+      if (answer.code === 0) clicked = true;
+      return { ...answer, launched: true };
+    }
+    const result = await client(args, options);
+    if (args[0] !== "status" || result.code !== 0) return result;
+    const said = JSON.parse(result.out) as { agents: { name: string; here: boolean; approved?: boolean | null }[] };
+    for (const agent of said.agents) {
+      agent.approved = agent.here ? null : clicked || approved(agent.name);
+      agent.here &&= agentHere;
+    }
+    return { ...result, out: JSON.stringify(said) };
+  };
+  return { backend, approvals };
+}
+
+test("My Devices shows whether each other computer of the person is approved, and approves one with one click", { skip: onlyWithPictures }, async () => {
+  const mira = machine("miras-macbook-pro");
+  const token = person("mira@acme.test", "Mira Sol");
+  await setUp(mira, token, "claude", { CLAUDECODE: "1" });
+  const other = "guest-macbook-pro-16";
+  for (const agent of ["codex", "grok"]) assert.equal((await asPerson(token, "/v1/agents", { device: other, agent })).status, 201);
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const env = environment(mira, token);
+  const open = async (backend: ReturnType<typeof standIn>) => {
+    const page = await (await browser!).open((await served!).pageFor(backend), { width: 940, height: 620 });
+    await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1" && document.querySelectorAll(".device-tree").length === 2`).catch(() => false), "both computers", 60_000);
+    return page;
+  };
+  const card = (name: string) => `document.querySelector('section[aria-label="${name}"]')`;
+  const heading = (page: Page, name: string) => page.run<string>(`${card(name)}.querySelector(".device-root h2").nextElementSibling.innerText.replace(/\\s+/g, " ").trim()`);
+  const approve = `document.querySelector('button[aria-label="Approve ${other}"]')`;
+  const effect = new RegExp(`If you approve ${other}, it can start AI sessions on the computer you are using\\. AIs on that computer then act on its messages without asking you\\.`);
+  const text = (page: Page) => page.run<string>("document.body.innerText");
+  const refuse = () => assert.fail("nothing to approve");
+
+  let answer = (_: { code: number; out: string; err: string }) => {};
+  const asks = withApprovals(env, () => false, () => new Promise((resolve) => (answer = resolve)));
+  const page = await open(asks.backend);
+  try {
+    assert.equal(await heading(page, other), "2 AIs · Not approved");
+    assert.match(await heading(page, "miras-macbook-pro"), /^This (Mac|PC|computer) · 1 AI$/);
+    assert.match(await text(page), effect);
+    assert.doesNotMatch(await text(page), /(is|are) not approved\./);
+    assert.ok(await page.run(`(() => {
+      const state = ${card(other)}.querySelector(".device-approval").getBoundingClientRect();
+      const box = ${card(other)}.getBoundingClientRect();
+      return state.width > 0 && state.left >= box.left && state.right <= box.right && state.bottom <= innerHeight;
+    })()`), "the state is in view beside a long name");
+
+    await page.run(`${approve}.click()`);
+    await eventually(() => page.run<boolean>(`${approve}.disabled && !!${approve}.querySelector(".spinner")`), "the spinner");
+    answer({ code: 1, out: "", err: "The keys could not be read.\n" });
+    await eventually(() => page.run<boolean>(`document.querySelector("[role=alertdialog]")?.innerText.includes("The keys could not be read.") === true`), "the reason");
+    await page.run(`document.querySelector("[role=alertdialog] button").click()`);
+    await eventually(() => page.run<boolean>(`!${approve}.disabled`), "Approve, to try again");
+    assert.equal(await heading(page, other), "2 AIs · Not approved");
+
+    await page.run(`${approve}.click()`);
+    await eventually(async () => asks.approvals.length === 2, "the second approval");
+    answer({ code: 0, out: `Approved ${other}.\n2 agents of that computer can now start AI sessions.\n\nTo check the keys, compare the codes:\n- codex: ABCD\n`, err: "" });
+    await eventually(() => page.run<boolean>(`${approve} === null`), "no more to approve");
+    assert.equal(await heading(page, other), "2 AIs · Approved");
+    assert.match(await page.run<string>(`${card(other)}.querySelector(".device-approval").title`), /^It can start AI sessions on the computer you are using.+ without asking you\.$/);
+    assert.ok((await text(page)).includes(`Approved ${other}. 2 agents of that computer can now start AI sessions.`));
+    assert.doesNotMatch(await text(page), /To check the keys/);
+    assert.doesNotMatch(await text(page), effect);
+    assert.deepEqual(asks.approvals, [["devices", "approve", other], ["devices", "approve", other]]);
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
+
+  const partly = await open(withApprovals(env, (agent) => agent !== "grok", refuse).backend);
+  try {
+    assert.equal(await heading(partly, other), "2 AIs · Not approved");
+    assert.match(await text(partly), new RegExp(`Grok is not approved\\. ${effect.source}`));
+    assert.equal(await partly.run(`${approve} !== null`), true);
+  } finally {
+    await partly.close();
+  }
+
+  for (const [why, backend] of [
+    ["an older client", withApprovals(env, () => undefined, refuse).backend],
+    ["no agent here", withApprovals(env, () => false, refuse, false).backend],
+  ] as const) {
+    const quiet = await open(backend);
+    try {
+      assert.equal(await heading(quiet, other), "2 AIs", why);
+      assert.equal(await quiet.run(`${approve} === null`), true, why);
+      assert.doesNotMatch(await text(quiet), effect, why);
+    } finally {
+      await quiet.close();
+    }
+  }
+});
+
+test("approve-device approves a computer that needs it, and refuses any other", { skip }, async () => {
+  const noor = machine("noor");
+  const token = person("noor@acme.test", "Noor Aziz");
+  await setUp(noor, token, "claude", { CLAUDECODE: "1" });
+  assert.equal((await asPerson(token, "/v1/agents", { device: "laptop", agent: "claude" })).status, 201);
+  const { backend, approvals } = withApprovals(environment(noor, token), () => false, async () => ({ code: 0, out: "Approved laptop.\n", err: "" }));
+  const act = async (...action: string[]) => runOnce(new AppModel(backend), action[0]!, action.slice(1));
+  const states = (out: string) => seenIn(out).devices.map((device) => [device.name, device.approval]);
+
+  assert.deepEqual(states((await act("show")).out), [["noor", null], ["laptop", "notApproved"]]);
+  assert.equal((await act("approve-device", "noor")).code, 1);
+  assert.deepEqual(approvals, []);
+  const approved = await act("approve-device", "laptop");
+  assert.equal(approved.code, 0, approved.err);
+  assert.deepEqual(states(approved.out), [["noor", null], ["laptop", "approved"]]);
+  assert.equal(seenIn(approved.out).approvedElsewhere, "Approved laptop.");
+  assert.deepEqual(approvals, [["devices", "approve", "laptop"]]);
+  assert.equal((await act("approve-device", "laptop")).code, 1);
 });
 
 test("settings: Restore to factory settings takes this computer off the account, signs the person out, and opens the setup screen", { skip }, async () => {
@@ -796,6 +921,43 @@ test("signing out of the account switch hides both identities and keeps local se
   }
 });
 
+/** Opens the window again as one where the person has, or has never, signed in. The pages of one browser share this. */
+async function signedInBefore(page: Page, before: boolean): Promise<void> {
+  await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), "the window");
+  await page.run(`${before ? `localStorage.setItem("modelhum.signed-in", "yes")` : `localStorage.removeItem("modelhum.signed-in")`}; document.documentElement.dataset.ready = ""; location.reload()`);
+  await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), "the window again");
+}
+
+test("a computer that was set up at a terminal shows its devices with no sign-in, until the person signs in and out", { skip: onlyWithPictures }, async () => {
+  const local = machine("terminal-setup");
+  const email = "terminal@acme.test";
+  const token = person(email, "Terminal Owner");
+  await setUp(local, token, "claude", { CLAUDECODE: "1" });
+  assert.equal((await asPerson(token, "/v1/agents", { device: "cloud-bot", agent: "grok" })).status, 201);
+  const service = fakeClerk({ [email]: "Terminal Owner" });
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const env = environment(local, "");
+  const page = await (await browser).open((await served).page(env, "devices", null, { clerk: service, builtInRelay: relay.url }, "window"), { width: 1040, height: 680 });
+  const text = () => page.run<string>("document.body.innerText");
+  try {
+    await signedInBefore(page, false);
+    await eventually(() => page.run<boolean>(`document.querySelectorAll(".device-tree").length === 2`), "both devices");
+    assert.equal(await page.run(`document.querySelector(".signed-out")`), null);
+    if (SHOTS) writeFileSync(join(SHOTS, "set-up-not-signed-in.png"), await page.shot());
+    assert.match(await text(), new RegExp(`is set up as\\s+(Terminal Owner\\s+)?${email.slice(0, 8)}`));
+    await page.run(`document.querySelector(".account button").click()`);
+    await enterSignInCode(page, email, service.CODE);
+    await eventually(async () => /Signed in/.test(await text()), "the sign-in");
+    service.endSession();
+    await signedInBefore(page, true);
+    await eventually(() => page.run<boolean>(`!!document.querySelector(".signed-out")`), "the sign-in screen");
+    assert.doesNotMatch(await text(), /terminal@acme|terminal-setup|cloud-bot/);
+  } finally {
+    await page.close();
+  }
+});
+
 for (const signedIn of [true, false]) {
   test(`local reset ${signedIn ? "from the switch dialog signs out" : "while signed out returns to setup"} without the old account`, { skip: onlyWithPictures }, async () => {
     const local = machine(signedIn ? "reset-switch" : "reset-out");
@@ -826,6 +988,7 @@ for (const signedIn of [true, false]) {
           return true;
         })()`), label);
       };
+      await signedInBefore(page, true);
       // The Dev client tests also run against the production window in CI.
       const app = await eventually(() => page.run<string>(`document.querySelector(".signed-out h1")?.textContent ?? ""`), "signed-out window");
       assert.match(app, /^Modelhum(?: Dev)?$/);
@@ -1802,6 +1965,7 @@ test("Doctor reads a block as the client prints it: paragraphs, choices, and the
 test("Check in Settings opens the Doctor screen, which shows each problem with its commands to copy and each part it checked, and Back goes to Settings again", { skip: onlyWithPictures || (process.platform === "win32" ? "the installed client of this test is a sh script" : false) }, async () => {
   const who = plain.machine("doctor");
   await who.ok(["setup", "--email", "doctor@acme.test", "--name", "Doctor"]);
+  await who.ok(["watch", "stop"]);
   browser ??= launch(chrome!);
   served ??= windowServer();
   /** Opens Settings, presses Check in the Doctor row, reads the Doctor screen once the report is in, and presses Back. */
@@ -2536,7 +2700,7 @@ test("My Devices groups connected AIs by computer and keeps available programs s
     await more(1);
     assert.deepEqual(await actions(), ["Check version", "Check for updates now", "Rename…", "Remove…"]);
     await page.run(`document.querySelectorAll(".device-root [role=menuitem]")[1].click()`);
-    await eventually(() => page.run<boolean>(`document.querySelector('.device-version[role=status]')?.innerText.includes("Compare the agent keys")`), "the remote command requires verified keys");
+    await eventually(() => page.run<boolean>(`document.querySelector('.device-version[role=status]')?.innerText.includes("Could not get valid keys for studio")`), "the remote command requires the keys of the other computer");
     assert.equal(await page.run(`document.querySelectorAll(".device-tree > .add-device-ai").length`), 2);
     assert.equal(await page.run(`getComputedStyle(document.querySelector(".add-device-tile")).borderStyle`), "dotted");
     await page.run(`document.querySelector('[aria-label="Add an AI to studio"]').click()`);

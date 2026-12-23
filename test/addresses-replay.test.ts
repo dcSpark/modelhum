@@ -299,7 +299,7 @@ async function step(world: World, codes: Map<number, Code>, links: Map<number, {
     }
     // As the maker's client approves: a statement for the request that the relay lists, signed
     // with the maker's keys. One that does not wait is answered before anything is looked at. The
-    // machine then collects its agent once.
+    // machine then collects its agent and gives the relay its keys.
     case "approveJoin": {
       const asked = joins.get(p.which)!;
       const maker = before.invites.find((x) => x.n === p.which)!.maker;
@@ -312,6 +312,8 @@ async function step(world: World, codes: Map<number, Code>, links: Map<number, {
       if (answer.status === 200) {
         const collected = await call("/v1/joins/poll", null, { id: asked.id, machine: asked.machine });
         assert.equal(collected.body.state, "approved", JSON.stringify(collected.body));
+        const registered = await call("/v1/agents/keys", collected.body.token!, registration(asked.keys, collected.body.address!));
+        assert.equal(registered.status, 200, JSON.stringify(registered.body));
         tokens.set(fresh, collected.body.token!);
         world.keys.set(fresh, asked.keys);
       }

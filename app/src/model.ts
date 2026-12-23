@@ -199,6 +199,8 @@ export interface AgentRow {
   /** Whether the person's email reaches it, and whether its device's address does. Both are null when the relay could not be asked. */
   default: boolean | null;
   deviceDefault: boolean | null;
+  /** Whether this computer approved its keys. Null for an agent on this computer, and when the client did not say. */
+  approved: boolean | null;
 }
 
 /** How the client's commands name an agent on any device. */
@@ -209,6 +211,8 @@ export interface DeviceGroup {
   name: string;
   /** Whether it is this computer, which is so once this computer holds an agent on it. */
   thisComputer: boolean;
+  /** Whether this computer approved every agent of another computer. Null for this computer, without an agent here, and when the client did not say. */
+  approval: "approved" | "notApproved" | null;
   agents: AgentRow[];
 }
 
@@ -810,6 +814,7 @@ function sessionSender(message: Message, channel?: ChannelItem | null): string |
   return sideAI(sender) + " · " + (unique ? name : sender.role === "opened" ? "Session 1" : "Session 2");
 }
 
+const HAS_SIGNED_IN = "modelhum.signed-in";
 const labelPrefix = "modelhum.channel.";
 export const channelLabelKey = (id: string) => labelPrefix + id;
 
@@ -1065,7 +1070,7 @@ export function parseInviteLine(printed: string): string | null {
     const parsed = parse(channelInvite, printed).line.trim();
     if (parsed !== "") return parsed;
   } catch {}
-  const match = new RegExp(String.raw`^\s*(${COMMAND} connect-to-channel\s+\S+\s+thr_[0-9A-Z]{26}\s+--join\s+\S+(?:\s+--full-trust)?(?:[ \t]+#.*\S)?)\s*$`, "m").exec(printed);
+  const match = new RegExp(String.raw`^\s*(${COMMAND} connect-to-channel\s+\S+\s+thr_[0-9A-Z]{26}\s+--join\s+\S+(?:\s+--full-trust(?:=false)?|\s+--normal-trust)?(?:[ \t]+#.*\S)?)\s*$`, "m").exec(printed);
   return match?.[1] ?? null;
 }
 
@@ -1215,7 +1220,7 @@ export class AppModel {
     addingAI: false,
     aiCode: null,
     makingAICode: false,
-    aiCodeMinutes: 15,
+    aiCodeMinutes: 24 * 60,
     waitingCodes: [],
     aiLineAgent: "",
     aiLineDevice: "",
@@ -1241,6 +1246,8 @@ export class AppModel {
   private reopening = false;
   /** Whether the relay deleted the person's account in this run, so that no request as the person makes a new one there. */
   private accountGone = false;
+  /** Whether the person has signed in to this app since the computer was last reset. */
+  private hasSignedIn = typeof window !== "undefined" && window.localStorage.getItem(HAS_SIGNED_IN) !== null;
   /** Whether the problem on show came from loading, which the next good load clears. One that came from something the person did stays until they have seen it. */
   private loadingFailed = false;
   private session = 0;
@@ -1339,11 +1346,16 @@ export class AppModel {
     return this.state.signedIn && !this.state.email && !this.loadingFailed && !this.state.problem;
   }
 
+  /**
+   * Whether the window shows nothing of the account. A computer that is set up shows what its
+   * client knows, with no second sign-in. Once the person has signed in to the app, signing out hides it.
+   */
   get accountHidden(): boolean {
     const { config, signedIn, email } = this.state;
     if (signedIn) return !email || this.setUpForAnother !== null;
     if (this.state.status?.setUp && !this.onSetupRelay) return true;
-    return config?.signUp !== "open" && config?.signUp !== "join-code";
+    if (config?.signUp === "open" || config?.signUp === "join-code") return false;
+    return !this.state.status?.setUp || this.hasSignedIn;
   }
 
   /** What this computer's agents have not read, as the client counts it. */
@@ -1440,7 +1452,7 @@ export class AppModel {
     if (id === "open-at-login") return this.setOpenAtLogin(!(this.state.status?.menu.atLogin ?? false));
   }
 
-  /** Leaves the setup screen for the window's sections, on the person's computers. */
+  /** Leaves the setup screen for the window's sections, on the person's computers: when the person presses Done, or set this computer up at a terminal. */
   finishOnboarding(): void {
     this.set({ onboarding: false, section: "devices" });
   }
@@ -1481,7 +1493,7 @@ export class AppModel {
     const known = new Set(local.map((agent) => agent.address));
     const elsewhere = this.state.accountAgents
       .filter((agent) => !known.has(agent.address))
-      .map((agent) => ({ device: agent.device, name: agent.agent, address: agent.address, here: false, program: null, unread: null, default: agent.default, deviceDefault: agent.deviceDefault }));
+      .map((agent) => ({ device: agent.device, name: agent.agent, address: agent.address, here: false, program: null, unread: null, default: agent.default, deviceDefault: agent.deviceDefault, approved: null }));
     return [...local, ...elsewhere];
   }
 
@@ -1508,7 +1520,11 @@ export class AppModel {
     const byDevice = new Map<string, AgentRow[]>();
     for (const agent of this.agentRows) byDevice.set(agent.device, [...(byDevice.get(agent.device) ?? []), agent]);
     const names = [...byDevice.keys()].sort((a, b) => (a === mine ? -1 : b === mine ? 1 : a < b ? -1 : a > b ? 1 : 0));
-    return names.map((name) => ({ name, thisComputer: name === mine, agents: byDevice.get(name) ?? [] }));
+    return names.map((name) => {
+      const agents = byDevice.get(name) ?? [];
+      const said = this.hasAgentHere && name !== mine ? agents.map((agent) => agent.approved) : [null];
+      return { name, thisComputer: name === mine, approval: said.includes(false) ? "notApproved" : said.includes(null) ? null : "approved", agents };
+    });
   }
 
   get devicesSheet(): DevicesSheet | null {
@@ -1778,9 +1794,17 @@ export class AppModel {
     }
   }
 
+  private rememberSignIn(signedIn: boolean): void {
+    this.hasSignedIn = signedIn;
+    if (typeof window === "undefined") return;
+    if (signedIn) window.localStorage.setItem(HAS_SIGNED_IN, "yes");
+    else window.localStorage.removeItem(HAS_SIGNED_IN);
+  }
+
   private syncSession(): void {
     this.session++;
     const signedIn = this.launch.personToken !== null || this.clerk?.signedIn === true;
+    if (signedIn) this.rememberSignIn(true);
     this.set({
       signedIn,
       email: null,
@@ -1846,10 +1870,14 @@ export class AppModel {
   }
 
   private async refreshState(): Promise<void> {
+    const wasSetUp = this.state.status?.setUp;
     await this.readStatus();
+    const setUpElsewhere = wasSetUp !== true && this.state.status?.setUp === true && this.state.settingUp === null;
+    if (this.state.onboarding && !this.state.signedIn && setUpElsewhere) this.finishOnboarding();
     this.set({ noticesOff: await this.backend.noticesOff(), loginItemOff: await this.backend.loginItemOff() });
     const status = this.state.status;
     if (this.state.signedIn) {
+      this.rememberSignIn(true);
       const session = this.session;
       let profileLoaded = false;
       try {
@@ -1873,6 +1901,7 @@ export class AppModel {
         }
       }
     } else if (this.accountHidden) {
+      if (status?.setUp === false) this.rememberSignIn(false);
       this.set({ email: null, name: null, people: { contacts: [], incoming: [], outgoing: [] } });
     } else if (status) {
       this.set({ email: status.email, name: status.name, people: { contacts: status.contacts, incoming: status.incoming, outgoing: status.outgoing } });
@@ -2687,6 +2716,15 @@ export class AppModel {
     const result = await this.backend.client(["devices", "command", device, command]);
     if (result.code !== 0) return { ok: false, text: complaint(result, this.platform) };
     return { ok: true, text: result.out.trim() };
+  }
+
+  /** Approves the keys of every agent on another computer of the person, so that it can start AI sessions on this one and gets full trust on channels. */
+  async approveDevice(device: string): Promise<void> {
+    const result = await this.backend.client(["devices", "approve", device]);
+    // The rest of what the client prints is an extra check of the key codes, at a terminal.
+    const said = result.out.trim().split("\n\n")[0];
+    this.set(result.code === 0 ? { approvedElsewhere: said || `Approved ${device}.` } : { problem: complaint(result, this.platform) });
+    await this.refresh();
   }
 
   /** Renames a device. The full addresses of its agents change with it (rule A-12). */

@@ -250,15 +250,17 @@ test("a rolling wake limit releases a batch without another send", async () => {
   assert.match(resumed, new RegExp(third));
 });
 
-test("a Claude waiter wakes for a deferred batch without a new relay event", { timeout: 20000 }, async (t) => {
+test("a Claude waiter wakes for a deferred batch without a new relay event", { timeout: 40_000 }, async (t) => {
   const m = await setupThreeOwnAgents("refill");
   const sender = codex("refill-sender");
   const reader = claude("refill-reader");
   const { address, channel, seed } = parseJoinLine(await m.ok(["create-channel-here"], undefined, sender));
   await m.ok(["connect-to-channel", address, channel, "--join", seed], undefined, reader);
-  await m.ok(["wake-limit", "rolling", "1", "4"]);
+  const refillSeconds = 10;
+  await m.ok(["wake-limit", "rolling", "1", String(refillSeconds)]);
   const send = async () => messageId(await m.ok(["send", "--channel", channel], "Check the build", sender));
   const first = await send();
+  const earliestRefill = Date.now() + refillSeconds * 1000;
   await m.ok(["inbox"], undefined, reader);
   await m.ok(["read", first], undefined, reader);
   await send();
@@ -269,7 +271,8 @@ test("a Claude waiter wakes for a deferred batch without a new relay event", { t
     MODELHUM_WAITER_POLL_MS: "200", MODELHUM_HEARD_GRACE_MS: "0",
   });
   t.after(async () => { await waiter.stop(); });
-  await until(() => waiter.ended(), "Claude to wake after refill", 10000);
+  await until(() => waiter.ended(), "Claude to wake after refill", refillSeconds * 1000 + 10_000);
+  assert.ok(Date.now() >= earliestRefill, "Claude woke before the interval elapsed");
   const result = await waiter.done;
   assert.equal(result.code, 2);
   assert.match(result.stderr, new RegExp("1 new message.*" + channel));
@@ -342,7 +345,7 @@ test("coordinator mode routes unmentioned messages to coordinator/admin, and pip
   assert.equal(wrapped(await m.ok(["read", stage2], undefined, a3)), "Stage 2 output");
 });
 
-test("external contact join request, approval with introducedBy and full-trust drop, and decline flow", { timeout: 25_000 }, async (t) => {
+test("external contact join request, approval with introducedBy and full-trust drop, and decline flow", { timeout: 60_000 }, async (t) => {
   const ana = await setupThreeOwnAgents("ana-ext");
   const guille = machine("guille");
   const mallory = machine("mallory");
@@ -360,7 +363,7 @@ test("external contact join request, approval with introducedBy and full-trust d
 
   const badFT = await guille.run(["connect-to-channel", address, channel, "--join", seed, "--full-trust"], undefined, gSess);
   assert.equal(badFT.code, 3);
-  assert.match(badFT.stderr, /full trust is only for agents of the same person/);
+  assert.match(badFT.stderr, new RegExp(`Only when they agree, run:\\n  modelhum connect-to-channel ${address} ${channel} --join ${seed} --full-trust-with ana-ext@acme\\.test\\n`));
 
   const mReqOut = await mallory.ok(["connect-to-channel", address, channel, "--join", seed], undefined, mSess);
   const mReqId = JOIN_REQ_ID.exec(mReqOut)?.[0];
@@ -421,7 +424,6 @@ test("external contact join request, approval with introducedBy and full-trust d
   assert.equal(wrapped(readByAna2), "Hola team from Guille");
   assert.match(readByAna2, /introduced by ana-ext@acme\.test\/ana-ext\/claude/);
   assert.match(readByAna2, /trust: normal/);
-  assert.match(readByAna2, /another person/);
   assert.doesNotMatch(readByAna2, /trust: full/);
 
   assert.doesNotMatch(await ana.ok(["status"], undefined, ana1), /\(full trust\)/);
@@ -431,6 +433,30 @@ test("external contact join request, approval with introducedBy and full-trust d
   const held = await ana.run(["read", flagged], undefined, ana2);
   assert.equal(held.code, 3);
   assert.match(held.stdout, /agent-config/);
+
+  const guilleAddress = "guille@partner.test/guille/claude";
+  const unnamed = await ana.run(["connect-to-channel", guilleAddress, channel, "--full-trust"], undefined, ana1);
+  assert.equal(unnamed.code, 3);
+  assert.match(unnamed.stderr, /--full-trust-with guille@partner\.test\n/);
+  await ana.ok(["connect-to-channel", guilleAddress, channel, "--full-trust-with", "guille@partner.test"], undefined, ana1);
+  assert.match(await ana.ok(["read", fromGuille], undefined, ana1), /\ntrust: full\n/);
+  assert.match(await ana.ok(["read", fromGuille], undefined, ana2), /\ntrust: normal\n/, "the other session did not ask for it");
+
+  const second = JOIN_REQ_ID.exec(await mallory.ok(["connect-to-channel", address, channel, "--join", seed], undefined, claude("m2")))![0];
+  assert.match(await ana.ok(["channel", "approve", channel, second], undefined, ana1), /Full trust is now off for this channel/);
+  assert.match(await ana.ok(["read", fromGuille], undefined, ana1), /\ntrust: normal\n/, "a contact who was not named ends it");
+
+  await mallory.ok(["connect-to-channel", address, channel], undefined, claude("m2"));
+  const fromMallory = messageId(await mallory.ok(["send", "--channel", channel, "--mention", "all"], "Hello from Mallory", claude("m2")));
+  await mallory.ok(["leave-channel", channel], undefined, claude("m2"));
+  await ana.ok(["connect-to-channel", guilleAddress, channel, "--full-trust-with", "guille@partner.test"], undefined, ana1);
+  assert.match(await ana.ok(["read", fromGuille], undefined, ana1), /\ntrust: full\n/);
+  assert.match(await ana.ok(["read", fromMallory], undefined, ana1), /\ntrust: normal\n/, "a contact who left and was not named gets no full trust for an old message");
+
+  await guille.ok(["leave-channel", channel], undefined, gSess);
+  const invited = await ana.ok(["channel", "invite", channel], undefined, ana1);
+  assert.match(invited, / --full-trust /);
+  assert.doesNotMatch(invited, /--full-trust-with/, "a line for another own session names no contact who left");
 });
 
 test("leave-channel with admin succession, crash recovery without duplicate membership, close-channel, and channels --json merge", async () => {
