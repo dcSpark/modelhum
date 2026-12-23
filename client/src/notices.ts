@@ -565,8 +565,9 @@ async function serviceInstall(): Promise<void> {
 }
 
 /**
- * Starts the watcher, unless one of this version runs. send and connect-to-channel run this
- * after they succeed, so that the answer is heard, and nothing else starts it.
+ * Starts the watcher, unless one of this version runs. setup runs this, so that the person's
+ * other devices get an answer from this one, and so do send and connect-to-channel after they
+ * succeed, which starts it again after `modelhum watch stop`.
  * A watcher that does not start does not fail the command. It is said only the first time, when
  * no definition was there yet, and client.log has each time.
  */

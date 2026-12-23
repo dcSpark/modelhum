@@ -24,6 +24,7 @@ function write(file: string, text: string, mode = 0o644): void {
 
 async function setUp(who: Machine, version = "dev"): Promise<string> {
   await who.ok(["setup", "--email", `${who.home.split(/[\\/]/).at(-1)}@acme.test`]);
+  await who.ok(["watch", "stop"]);
   return installClient(who, version);
 }
 
@@ -120,7 +121,7 @@ test("on a computer where everything works, doctor finds no problems and lists w
       "- Codex: not on this computer",
       "- other AI programs: none of them is on this computer",
       "- MCP server: answers, with N tools",
-      "- watcher: not started yet. It starts when an AI opens or joins a channel, or sends a message.",
+      "- watcher: not running, so this computer does not answer the person's other devices. modelhum watch install starts it, and so does an AI that opens or joins a channel, or sends a message.",
       "",
     ].join("\n"),
   );

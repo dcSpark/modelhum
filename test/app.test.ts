@@ -1929,6 +1929,7 @@ test("Doctor reads a block as the client prints it: paragraphs, choices, and the
 test("Check in Settings opens the Doctor screen, which shows each problem with its commands to copy and each part it checked, and Back goes to Settings again", { skip: onlyWithPictures || (process.platform === "win32" ? "the installed client of this test is a sh script" : false) }, async () => {
   const who = plain.machine("doctor");
   await who.ok(["setup", "--email", "doctor@acme.test", "--name", "Doctor"]);
+  await who.ok(["watch", "stop"]);
   browser ??= launch(chrome!);
   served ??= windowServer();
   /** Opens Settings, presses Check in the Doctor row, reads the Doctor screen once the report is in, and presses Back. */
