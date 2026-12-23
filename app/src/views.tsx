@@ -230,7 +230,7 @@ function Sidebar() {
         {FLAVOR.app}
       </div>
       {SECTIONS.map((section) => (
-        <button type="button" key={section.id} className={`nav ${marked === section.id ? "on" : ""}`} onClick={() => model.set({ section: section.id })}>
+        <button type="button" key={section.id} className={`nav ${marked === section.id ? "on" : ""}`} onClick={() => model.openSection(section.id)}>
           {SECTION_ICONS[section.id]}
           {section.title}
           {badge(section.id) > 0 && <span className="count">{badge(section.id)}</span>}
@@ -1768,7 +1768,7 @@ function Settings() {
             {state.signedIn ? <Pill text="Signed in" tone="good" /> : model.relayHasSignIn && <Pill text="Not signed in" />}
             <span className="spacer" />
             {model.clerk?.signedIn === true && (
-              <button type="button" className="button quiet" onClick={() => model.set({ section: "account" })}>
+              <button type="button" className="button quiet" onClick={() => model.openSection("account")}>
                 Manage account
               </button>
             )}
@@ -1859,7 +1859,7 @@ function Settings() {
             type="button"
             className="button quiet"
             onClick={() => {
-              model.set({ section: "doctor" });
+              model.openSection("doctor");
               void model.checkThisComputer();
             }}
           >

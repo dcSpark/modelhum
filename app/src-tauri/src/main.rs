@@ -107,6 +107,8 @@ pub fn one_action() -> bool {
 pub enum Told {
     /// A notification was clicked, or the app was asked for a section.
     Show { section: String },
+    /// The window came to the front.
+    Shown,
     /// A row of the tray's menu was clicked, by its id.
     Menu { id: String },
     /// A sign-in service came back to the app, with the address it came back on.
@@ -526,11 +528,9 @@ fn main() {
             #[cfg(target_os = "macos")]
             {
                 window = window.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
-                // WebKit can suspend a hidden view before a client reply. A --do window never becomes visible to resume it.
+                // WebKit can suspend a hidden view. The page behind a closed window still keeps the tray current and tells of computers that ask to join.
                 // https://developer.apple.com/documentation/webkit/wkpreferences/inactiveschedulingpolicy
-                if mode == "do" {
-                    window = window.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
-                }
+                window = window.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
             }
             window.build()?;
             if mode != "do" {
@@ -555,13 +555,15 @@ fn main() {
         })
         .on_window_event(|window, event| {
             // Closing the window leaves the app in the tray.
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if !one_action() {
+            match event {
+                WindowEvent::CloseRequested { api, .. } if !one_action() => {
                     api.prevent_close();
                     let _ = window.hide();
                     #[cfg(target_os = "macos")]
                     in_the_dock(window.app_handle(), false);
                 }
+                WindowEvent::Focused(true) if !one_action() => tell(window.app_handle(), Told::Shown),
+                _ => {}
             }
         })
         .build(tauri::generate_context!())

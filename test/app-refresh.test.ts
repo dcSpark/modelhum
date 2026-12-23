@@ -1,8 +1,33 @@
 import assert from "node:assert/strict";
-import { test, type TestContext } from "node:test";
-import type { AppEvent } from "../app/src/backend.ts";
+import { after, test, type TestContext } from "node:test";
+import type { AppEvent, Backend } from "../app/src/backend.ts";
 import type { AppModel } from "../app/src/model.ts";
+import { fakeClerk, windowBuilt, windowServer, type WindowServer } from "./app-backend.ts";
 import { deferred, makeHarness, ok, statusJson } from "./app-model.ts";
+import { eventually, findChrome, launch, type Browser, type Page } from "./browser.ts";
+
+const chrome = findChrome();
+const onlyWithPictures = chrome === null ? "no Chrome on this machine" : !windowBuilt() ? "the window is not built: (cd app && npm ci && npm run build)" : false;
+let browser: Promise<Browser> | null = null;
+let served: Promise<WindowServer> | null = null;
+after(async () => {
+  try {
+    await (await browser)?.close();
+  } finally {
+    await (await served)?.close();
+  }
+});
+
+async function windowWith(backend: Backend): Promise<Page> {
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).pageFor(backend), { width: 1040, height: 680 });
+  await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), "the window", 60_000);
+  return page;
+}
+
+const shows = (page: Page, words: string) => eventually(() => page.run<boolean>(`document.body.innerText.includes(${JSON.stringify(words)})`), words);
+const press = (page: Page, label: string) => page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent.includes(${JSON.stringify(label)})).click()`);
 
 const agent = { name: "claude", program: "claude", device: "studio", address: "ana@acme.test/studio/claude", here: true, default: true, deviceDefault: true };
 const setUp = (overrides: Record<string, unknown> = {}) => statusJson({ setUp: true, email: "ana@acme.test", relay: "https://relay.modelhum.com", agents: [agent], ...overrides });
@@ -204,4 +229,57 @@ test("a list of invitations from before a new one was made does not take the new
   held.resolve();
   await listing;
   assert.equal(model.state.aiCode?.id, "inv_new");
+});
+
+test("the form for a message that waits lists a session that opened after the form", { skip: onlyWithPictures }, async () => {
+  const waits = { ...channelEnd(FIRST), role: "offered", peer: "bob@acme.test/desk/main", line: `modelhum connect-to-channel bob@acme.test/desk/main ${FIRST}` };
+  const session = (name: string) => ({ id: name, name, folder: null, wake: true });
+  let sessions = [session("Fix the login")];
+  const { backend } = makeHarness({
+    launch: { section: "channels", action: null },
+    client: async (args) => {
+      if (args[0] === "status") return ok(setUp());
+      if (args[0] === "channels") return ok(JSON.stringify({ conversations: [], channels: [waits], clients: [] }));
+      if (args[0] === "channel" && args[1] === "answer") return ok(JSON.stringify({ from: "bob@acme.test", program: "claude", contact: "bob@acme.test", compared: false, programs: [], sessions, folders: [] }));
+      return ok('{"joins":[]}');
+    },
+  });
+  const page = await windowWith(backend);
+  await shows(page, "Fix the login");
+  sessions = [...sessions, session("Write the report")];
+  await press(page, "Channels");
+  await shows(page, "Write the report");
+  assert.deepEqual(page.problems, []);
+  await page.close();
+});
+
+test("the Account screen that could not load tries again, and shows what changed when the person comes back to the window", { skip: onlyWithPictures }, async () => {
+  const service = fakeClerk({ "ana@acme.test": "Ana Perez" });
+  service.signedInBefore("ana@acme.test");
+  let online = true;
+  const { backend } = makeHarness({
+    launch: { section: "settings", action: null, personToken: null },
+    client: client(() => setUp()),
+    http: async (path) => (path === "/v1/config" ? { status: 200, body: JSON.stringify({ version: "dev", signUp: "sign-in", clerk: { publishableKey: "pk_test_Y2xlcmsubW9kZWxodW0udGVzdCQ", issuer: "https://clerk.modelhum.test" }, install: null }) } : undefined),
+    backend: {
+      clerk: async (request) => {
+        if (!online && request.path.startsWith("/me")) throw new Error("The network connection was lost.");
+        return service.ask(request);
+      },
+    },
+  });
+  const page = await windowWith(backend);
+  await shows(page, "Manage account");
+  online = false;
+  await press(page, "Manage account");
+  await shows(page, "The network connection was lost.");
+  online = true;
+  await press(page, "Try again");
+  await shows(page, "Signed-in devices");
+  assert.equal(await page.run(`document.body.innerText.includes("The network connection was lost.")`), false);
+
+  service.user("ana@acme.test").emails.push({ id: "idn_new", address: "ana.perez@gmail.com", verified: true, from: [] });
+  await page.run(`window.dispatchEvent(new Event("focus"))`);
+  await shows(page, "ana.perez@gmail.com");
+  await page.close();
 });

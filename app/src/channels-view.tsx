@@ -95,7 +95,7 @@ export function Channels() {
         icon="conversations"
         title={`No agent on ${here(platform)} yet`}
         text={`Channels appear once an AI on ${here(platform)} has its agent. Add one in My Devices.`}
-        action={{ title: "Open My Devices", run: () => model.set({ section: "devices" }) }}
+        action={{ title: "Open My Devices", run: () => model.openSection("devices") }}
       />
     );
   }
@@ -178,7 +178,7 @@ function StartGuide({ close }: { close: () => void }) {
       </label>
       <p>Paste this command into your AI chat. The new session runs unattended with full trust.</p>
       <CopyBox key={device.name} text={`/start-session-on-device ${device.name}`} />
-    </> : <p>To use /start-session-on-device, add another computer in <button className="link" onClick={() => model.set({ section: "devices" })}>My Devices</button>.</p>}
+    </> : <p>To use /start-session-on-device, add another computer in <button className="link" onClick={() => model.openSection("devices")}>My Devices</button>.</p>}
   </Sheet>;
 }
 
@@ -300,7 +300,7 @@ const AUTOMATIC = "auto";
 
 /** The person chooses who answers a message that waits here, and how far that session trusts the sender. */
 function AnswerMessage({ channel, to, answered }: { channel: ChannelItem; to: ChannelSide; answered: (said: string) => void }) {
-  const { model } = useModel();
+  const { model, state } = useModel();
   const [choices, setChoices] = useState<AnswerChoices | null | undefined>(undefined);
   const [who, setWho] = useState(NEW_SESSION);
   const [picked, setPicked] = useState<string | null>(null);
@@ -310,9 +310,10 @@ function AnswerMessage({ channel, to, answered }: { channel: ChannelItem; to: Ch
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let live = true;
-    void model.answerChoices(channel.id).then((found) => live && setChoices(found));
+    void model.answerChoices(channel.id).then((found) => live && setChoices((before) => found ?? before ?? null));
     return () => void (live = false);
-  }, [model, channel.id]);
+    // Each refresh reads the channels again, and a session can open or end between two of them.
+  }, [model, channel.id, state.channels]);
 
   if (choices === undefined) return <p className="secondary">Looking for AI sessions…</p>;
   if (choices === null || (!choices.programs.length && !choices.sessions.length)) return <>

@@ -85,10 +85,29 @@ export function AccountPage() {
     };
   }, [clerk]);
 
+  const loaded = account !== null;
+  // The person can change their account in the browser.
+  useEffect(() => {
+    const cameBack = () => void load().then(() => !loaded && setProblem(null), () => {});
+    window.addEventListener("focus", cameBack);
+    return () => window.removeEventListener("focus", cameBack);
+  }, [clerk, loaded]);
+
   if (!clerk || !account) {
     return (
       <Page title="Account">
-        <Card>{problem === null ? <Spinner /> : <span className="bad select">{problem}</span>}</Card>
+        <Card>
+          {problem === null ? (
+            <Spinner />
+          ) : (
+            <div className="row">
+              <span className="bad select fill">{problem}</span>
+              <button type="button" className="button quiet" disabled={busy} onClick={() => void work(async () => {})}>
+                Try again
+              </button>
+            </div>
+          )}
+        </Card>
       </Page>
     );
   }

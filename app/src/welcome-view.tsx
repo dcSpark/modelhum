@@ -193,10 +193,10 @@ export function Welcome() {
           </li>
         </ol>
         <div className="row welcome-actions">
-          <button type="button" className="button quiet row welcome-action" onClick={() => model.set({ section: "how" })}>
+          <button type="button" className="button quiet row welcome-action" onClick={() => model.openSection("how")}>
             Open the guides <Drawn name="chevron" size={14} />
           </button>
-          <button type="button" className="button quiet row welcome-action" onClick={() => model.set({ section: "faq" })}>
+          <button type="button" className="button quiet row welcome-action" onClick={() => model.openSection("faq")}>
             Read the FAQ <Drawn name="chevron" size={14} />
           </button>
         </div>

@@ -239,7 +239,7 @@ export function Page({ title, action, children }: { title: string; action?: { ti
       <div className="inner">
         <div className="column" style={{ gap: 4 }}>
           {back && (
-            <button type="button" className="back row" aria-label={`Back to ${back.title}`} onClick={() => model.set({ section: back.id })}>
+            <button type="button" className="back row" aria-label={`Back to ${back.title}`} onClick={() => model.openSection(back.id)}>
               <Drawn name="back" size={18} weight={2.4} />
               {back.title}
             </button>

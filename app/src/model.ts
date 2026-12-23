@@ -1051,9 +1051,17 @@ export function sameRelay(a: string, b: string): boolean {
 /** What the relay said was wrong. `code` is its short name for it, such as agent_taken. */
 export class RelayProblem extends Error {
   readonly code: string | null;
-  constructor(message: string, code: string | null = null) {
+  /** The HTTP status that the relay refused with. Null when the app could not read an answer that the relay gave. */
+  readonly status: number | null;
+  constructor(message: string, code: string | null = null, status: number | null = null) {
     super(message);
     this.code = code;
+    this.status = status;
+  }
+
+  /** Whether the relay does not know the person, or not with this sign-in. A relay that has a fault of its own, or cannot be reached, says nothing about them. */
+  get refusesPerson(): boolean {
+    return this.status === 401 || this.status === 403 || this.status === 404;
   }
 }
 
@@ -1438,6 +1446,7 @@ export class AppModel {
     const [kind, what, ...rest] = id.split(":");
     if (kind === "show") {
       this.set({ onboarding: false });
+      void this.refresh();
       if (what === "thread") {
         this.set({ section: "channels" });
         return this.select(rest.join(":"));
@@ -1596,17 +1605,19 @@ export class AppModel {
     if (launch.relay === null && status?.relay) this.set({ relay: status.relay.replace(/\/+$/, "") });
     await this.loadSignIn();
     this.set({ loaded: true, ...(this.willAutoSetUp() ? { settingUp: "preparing" as const } : {}) });
+    const staysOpen = launch.mode === "window" || launch.mode === "background";
+    // Before the first load, so that one that fails is followed by others.
+    if (staysOpen) this.timer = setInterval(() => void this.refresh(), 20_000);
     try {
       // A token given from outside is a sign-in that starts with this run.
       if (launch.personToken !== null) await this.signUp();
-      await this.refreshState();
+      await this.refresh();
     } finally {
       if (this.state.settingUp === "preparing") this.set({ settingUp: null });
     }
     if (asked === null && !this.startDone) this.set({ section: "welcome" });
     if (channel !== null && findChannel(this.channelList, channel)) await this.select(channel);
-    if (launch.mode === "window" || launch.mode === "background") {
-      this.timer = setInterval(() => void this.refresh(), 20_000);
+    if (staysOpen) {
       // The tray's menu offers a newer release once one is out, so the app looks once a day.
       void this.checkForUpdates();
       this.updateTimer = setInterval(() => void this.checkForUpdates(), 24 * 60 * 60 * 1000);
@@ -1734,7 +1745,7 @@ export class AppModel {
       if (this.clerk) {
         await this.loadSignIn();
       }
-      await this.refreshState();
+      await this.refresh();
       return null;
     } finally {
       this.set({ switchingRelay: false });
@@ -1757,6 +1768,12 @@ export class AppModel {
     }
   }
 
+  /** Shows a section that the person opened, and reads its state again. */
+  openSection(section: Section): void {
+    this.set({ section });
+    void this.refresh();
+  }
+
   /** Something reached the window from outside it. */
   private async show(section: string): Promise<void> {
     const channel = channelShown(section);
@@ -1770,6 +1787,10 @@ export class AppModel {
     switch (event.kind) {
       case "show":
         return this.show(event.section);
+      case "shown":
+        // While the app starts, it reads everything for the first time.
+        if (this.state.loaded) await this.refresh();
+        return;
       case "menu":
         return this.menuClicked(event.id);
       case "callback":
@@ -1878,12 +1899,42 @@ export class AppModel {
     if (fromPlugin) await this.backend.client(["plugin", "dismiss"]);
   }
 
+  /** The read of the state that runs now, and the one that starts when it ends. */
+  private reading: { session: number; since: number; done: Promise<void>; next: Promise<void> | null } | null = null;
+
+  /**
+   * Reads the state again. What is on show afterwards is from after this call. One read runs at a
+   * time, so that a slow one does not put its old answers over newer ones. A call that comes while
+   * one runs waits for the next, which all such calls share.
+   */
   async refresh(): Promise<void> {
-    if (this.state.loaded) await this.loadSignIn();
-    await this.refreshState();
+    const session = this.session;
+    await this.readAgain();
+    if (session !== this.session || !this.willAutoSetUp()) return;
+    this.setUpAfterSignIn = false;
+    this.showedSetUpUnasked = true;
+    await this.setUpHere();
   }
 
-  private async refreshState(): Promise<void> {
+  private readAgain(): Promise<void> {
+    const running = this.reading;
+    // One of an earlier sign-in stops by itself. One that has no end after a minute, as when a client hangs, is not waited for.
+    if (running !== null && running.session === this.session && Date.now() - running.since < 60_000) {
+      return (running.next ??= running.done.then(
+        () => this.readAgain(),
+        () => this.readAgain(),
+      ));
+    }
+    const started = { session: this.session, since: Date.now(), done: Promise.resolve(), next: null };
+    this.reading = started;
+    started.done = this.readState().finally(() => {
+      if (this.reading === started) this.reading = null;
+    });
+    return started.done;
+  }
+
+  private async readState(): Promise<void> {
+    if (this.state.loaded) await this.loadSignIn();
     const wasSetUp = this.state.status?.setUp;
     await this.readStatus();
     const setUpElsewhere = wasSetUp !== true && this.state.status?.setUp === true && this.state.settingUp === null;
@@ -1908,7 +1959,7 @@ export class AppModel {
         }
       } catch (problem) {
         if (session !== this.session && this.state.signedIn) return;
-        if (session === this.session && !profileLoaded) this.set({ email: null, name: null, accountAgents: [] });
+        if (session === this.session && !profileLoaded && problem instanceof RelayProblem && problem.refusesPerson) this.set({ email: null, name: null, accountAgents: [] });
         if (this.state.problem === null) {
           this.loadingFailed = true;
           this.set({ problem: said(problem) });
@@ -1922,13 +1973,14 @@ export class AppModel {
     }
     await this.loadChannels();
     await this.loadJoins();
+    if ((this.state.addingAI || this.state.addingDevice) && !this.loadingFailed) await this.loadWaitingCodes();
     this.lastRefresh = new Date().toISOString();
     this.saveState();
-    if (this.willAutoSetUp()) {
-      this.setUpAfterSignIn = false;
-      this.showedSetUpUnasked = true;
-      await this.setUpHere();
-    }
+  }
+
+  /** Whether the client answered how this computer is set up, or there is no client. Without either, nothing says that what is on show is gone. */
+  private get statusKnown(): boolean {
+    return this.state.status !== null || this.state.clientProblem?.kind === "notInstalled";
   }
 
   private willAutoSetUp(): boolean {
@@ -2030,6 +2082,7 @@ export class AppModel {
    * cannot give them, what was on show stays, with the reason.
    */
   async loadChannels(): Promise<void> {
+    if (!this.statusKnown) return;
     if (this.accountHidden || !this.hasAgentHere) return this.set({ conversations: [], channels: [], clients: [], messages: [], selectedThread: null, channelsProblem: null });
     const session = this.session;
     const listed = await this.json(channelsListed, ["channels", "--json"]);
@@ -2650,10 +2703,11 @@ export class AppModel {
   /** The codes that wait, which the relay lists to the person who is signed in. A code on show that was used, cancelled, or ran out is not shown any more. */
   async loadWaitingCodes(): Promise<void> {
     if (!this.state.signedIn) return;
+    // A code that is made while the relay answers is not in that answer.
+    const shown = this.state.aiCode?.id;
     try {
       const listed = answered(waitingCodes, await this.request("/v1/agents/invites", "GET")).invites;
-      const shown = this.state.aiCode?.id;
-      this.set({ waitingCodes: listed, ...(shown && !listed.some((code) => code.id === shown) ? { aiCode: null } : {}) });
+      this.set({ waitingCodes: listed, ...(shown && this.state.aiCode?.id === shown && !listed.some((code) => code.id === shown) ? { aiCode: null } : {}) });
     } catch (problem) {
       this.set({ problem: said(problem) });
     }
@@ -2691,6 +2745,7 @@ export class AppModel {
    * stays, with the reason.
    */
   async loadJoins(): Promise<void> {
+    if (!this.statusKnown) return;
     if (this.accountHidden || !this.hasAgentHere) return this.set({ joins: [], joinsProblem: null });
     const session = this.session;
     const listed = await this.json(joinsListed, ["agents", "joins", "--json"]);
@@ -2925,6 +2980,6 @@ export class AppModel {
       // The relay said no without saying why.
     }
     const code = typeof refusal.error === "string" ? refusal.error : null;
-    throw new RelayProblem(typeof refusal.detail === "string" ? refusal.detail : (code ?? "The relay did not accept that."), code);
+    throw new RelayProblem(typeof refusal.detail === "string" ? refusal.detail : (code ?? "The relay did not accept that."), code, answer.status);
   }
 }
