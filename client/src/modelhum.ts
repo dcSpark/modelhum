@@ -2632,11 +2632,14 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      names the next stage in pipeline mode.
   ${COMMAND} sessions [--json]      List available Claude Code sessions on this computer.
   ${COMMAND} projects [add <name> <full path> | remove <name>]
-  ${COMMAND} sessions --device <device> --project <name> [--wait <1-120>] [--json]
-                                     the Claude Code sessions in that project, by name. With --wait
+  ${COMMAND} sessions --device <device> [--project <name>] [--session <name or ID>] [--wait <1-120>] [--json]
+                                     the open Claude Code sessions there, by name, also those with no
+                                     folder. --project lists those in one project. With --wait
                                      it also waits for the person to approve this device there
-  ${COMMAND} start-session-on-device <device> --project <name> [--session <id> | --new] [--normal-trust] [--wait <seconds>]
+  ${COMMAND} start-session-on-device <device> --project <name> [--session <name or ID> | --new] [--normal-trust] [--wait <seconds>]
                                      use one of those sessions, or start another one with --new
+  ${COMMAND} start-session-on-device <device> --session <name or ID> [--normal-trust] [--wait <seconds>]
+                                     use an open session in any folder, or in none
   ${COMMAND} connect-session <claude-session-id> [--full-trust | --normal-trust]
                                      Connect this Codex session to one of them.
   ${COMMAND} create-channel-here [--name <local-name>] [--full-trust | --normal-trust] [--pair] [--mode mention|coordinator|pipeline] [--max-turns <n>]

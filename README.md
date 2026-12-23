@@ -150,7 +150,16 @@ modelhum sessions --device studio --project example --json
 modelhum start-session-on-device studio --project example
 ```
 
-The first command checks only that project. A live encrypted signal returns session IDs, names and wake status. Folder paths stay on the target. The second command reuses a single match, or starts a new unattended session when none is open. For multiple matches, add `--session <id>` after you select a session. To start a new session although others are open, add `--new`. An unavailable ID never starts a replacement.
+To use an open session in any folder, or one with no folder, give its name in place of the project. A part of the name is enough. Without `--session`, the first command lists the open sessions, 20 at most.
+
+```sh
+modelhum sessions --device studio --session "release notes"
+modelhum start-session-on-device studio --session "release notes"
+```
+
+This never starts a new session. If several sessions match, the command lists them with their IDs.
+
+With `--project`, the first command checks only that project. A live encrypted signal returns session IDs, names and wake status. Folder paths stay on the target. With `--project`, the second command reuses a single match, or starts a new unattended session when none is open. For multiple matches, add `--session <id>` after you select a session. To start a new session although others are open, add `--new`. An unavailable ID never starts a replacement.
 
 The channel has full trust. Add `--normal-trust` if you want to approve commands and file changes. When it can, the target shows a new session in Claude Desktop, and the command prints the name to look for. The watcher checks the selection again before it connects or starts Claude Code. If it cannot confirm the selection, check the project again. A connection does not confirm a reply. Use `ask`, `follow` and `read` to check the answer.
 

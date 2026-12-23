@@ -94,6 +94,15 @@ Use the same installation method as before. For a marketplace installation, chec
 For a website installation, run the website installer again. Follow its instructions to update the existing private skills in place.
 Keep the device, rooms and personal routine. Never save private copies of marketplace skills.
 
+## Connect to an open Claude Code session
+
+Use this when the person names a session, or says that it has no folder. A session needs no project. Do not ask for its folder.
+
+1. Run `sh scripts/modelhum.sh sessions --device <device> --session "<name>" --json`. A part of the name is enough. Without `--session`, the command lists all open sessions. For a missing approval, follow step 2 of the next procedure.
+2. If several sessions match, show the name and status of each one, and ask the person to select one. With no match, show the names of the open sessions and stop.
+3. Run `sh scripts/modelhum.sh start-session-on-device <device> --session <id>`. The channel has full trust. Add `--normal-trust` only if the person asks for normal trust, or asks to approve each step. This never starts a new session.
+4. Continue with step 5 of the next procedure.
+
 ## Route a project to Claude Code
 
 In this private chat, use the device and project that the person names. Use only the Bot launcher on the cloud computer. Do not use SSH, search files on the other computer, or create a project mapping.

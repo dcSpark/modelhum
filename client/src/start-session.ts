@@ -20,7 +20,7 @@ import {
 } from "./lib.ts";
 import { atOf, keyHash, newId, sealMessage, type Content, type PublicKeys } from "./seal.ts";
 import { closeRoom, inviteToRoom, listChannelsAndRooms, openRoomHere } from "./room-client.ts";
-import { lookupProject, takeSelection } from "./projects.ts";
+import { lookupSessions, takeSelection } from "./projects.ts";
 import { folderHere } from "./sessions.ts";
 import { decideOpen, emailOf, isApproved, sameKeys, type TrustChoice } from "./trust.ts";
 import { alive, describeIssue, sessionIssue, sessionLog, stopMonitoring } from "./session-health.ts";
@@ -812,7 +812,8 @@ async function startFor(request: StartRequest, asked: Asked, joinBot?: JoinBot, 
 
 const USAGE =
   `usage: ${COMMAND} start-session-on-device <device> [--program claude|codex|antigravity|grok|grok-bot|hermes|muse|openclaw] [--desktop] [--model <id>] [--effort <level>] [--folder <folder there>] [--mode <mode>] [--normal-trust] [--wait <seconds>]\n` +
-  `       ${COMMAND} start-session-on-device <device> --project <name> [--session <id> | --new] [--normal-trust] [--wait <seconds>]\n` +
+  `       ${COMMAND} start-session-on-device <device> --project <name> [--session <name or ID> | --new] [--normal-trust] [--wait <seconds>]\n` +
+  `       ${COMMAND} start-session-on-device <device> --session <name or ID> [--normal-trust] [--wait <seconds>]\n` +
   `       ${COMMAND} start-session-on-device --here [--program claude|codex|antigravity|grok|hermes|muse|openclaw|gemini] [--desktop] [--model <id>] [--effort <level>] [--folder <folder>] [--mode <mode>] [--normal-trust]\n` +
   `       ${COMMAND} start-session-on-device --here --program claude,gemini [--folder <folder>] [--normal-trust]`;
 
@@ -864,7 +865,7 @@ async function startGroup(config: Config, addresses: Map<string, string>, folder
 
 /** modelhum start-session-on-device: opens a channel that this session holds, with full trust unless the person asks for normal trust, and starts one or more sessions that connect to it. */
 export async function startSessionOnDevice(args: Args): Promise<void> {
-  const project = args.flags.has("project");
+  const project = args.flags.has("project") || args.flags.has("session");
   if (project) {
     only(args, ["program", "project", "session", "new", "full-trust", "normal-trust", "wait"]);
     if ((flag(args, "program") ?? "claude") !== "claude") throw new Exit(EXIT.usage, "Project routing requires Claude Code.");
@@ -938,12 +939,12 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
     }
     if (programs.length > 1) return startGroup(config, addresses, folder ?? folderHere() ?? null, normalTrust);
   }
-  const route = project ? await lookupProject(config, device!, args, true) : undefined;
+  const route = project ? await lookupSessions(config, device!, args, true) : undefined;
   const peer = here ? null : route?.peer ?? await targetOn(config, me.agents, device!, program);
   const target = peer && { ...peer, thread: newId("thr") };
   const channel = route?.channel ?? newId("thr");
   const trust = launchTrust({ normalTrust });
-  const named = desktopName(channel, project ? flag(args, "project")! : placeOf(folder), config.device);
+  const named = desktopName(channel, flag(args, "project") ?? placeOf(folder), config.device);
   const reportProject = () => {
     const selected = route?.sessions.find((s) => s.id === route.session);
     out(selected ? `Reused Claude Code session ${selected.id} on ${device}.` : `Started Claude Code on ${device}.`);
