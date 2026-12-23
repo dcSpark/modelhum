@@ -107,10 +107,9 @@ export function ComputerMark({ here, size = 20 }: { here: boolean; size?: number
 // ---- small pieces ----
 
 /** A small rounded label, such as "delivered" or "signed in". */
-export function Pill({ text, tone = "tertiary", title }: { text: string; tone?: "tertiary" | "good" | "warn" | "brand" | "accent"; title?: string }) {
-  const color = tone === "brand" ? "var(--brand)" : tone === "accent" ? "var(--accent)" : null;
+export function Pill({ text, tone = "tertiary", title }: { text: string; tone?: "tertiary" | "good" | "warn" | "accent"; title?: string }) {
   return (
-    <span className={`pill ${color ? "" : tone}`} style={color ? { color } : undefined} title={title}>
+    <span className={`pill ${tone}`} title={title}>
       {text}
     </span>
   );

@@ -141,7 +141,7 @@ function LocalReset({ signOut = false }: { signOut?: boolean }) {
             </>
           }
         >
-          <h2 className="display" style={{ fontSize: 20 }}>Reset {FLAVOR.app} on {here(model.platform)}?</h2>
+          <h2 className="display sheet-title">Reset {FLAVOR.app} on {here(model.platform)}?</h2>
           <span className="secondary">
             This permanently deletes the {FLAVOR.app} setup, keys, and conversations on {here(model.platform)}. Your accounts and other computers stay unchanged.
           </span>
@@ -159,7 +159,7 @@ function OtherAccountSheet({ setUpFor }: { setUpFor: string }) {
   if (!model.onSetupRelay) {
     return (
       <Sheet close={signOut} buttons={<LocalReset signOut />}>
-        <h2 className="display" style={{ fontSize: 20 }}>{here(model.platform, true)} uses a different relay</h2>
+        <h2 className="display sheet-title">{here(model.platform, true)} uses a different relay</h2>
         <span className="secondary" style={{ overflowWrap: "anywhere" }}>Sign out to use the original relay, or reset {FLAVOR.app} here to start over.</span>
       </Sheet>
     );
@@ -174,7 +174,7 @@ function OtherAccountSheet({ setUpFor }: { setUpFor: string }) {
         </>
       }
     >
-      <h2 className="display" style={{ fontSize: 20, overflowWrap: "anywhere" }}>
+      <h2 className="display sheet-title" style={{ overflowWrap: "anywhere" }}>
         Switch {name} to {state.email}?
       </h2>
       <span className="secondary" style={{ overflowWrap: "anywhere" }}>
@@ -701,7 +701,7 @@ function PublicKeysSheet({ agent, close }: { agent: AgentRow; close: () => void 
   return (
     <Sheet className="public-keys" close={close} buttons={<button type="button" className="button quiet" onClick={close}>Done</button>}>
       <div className="column">
-        <h2 className="display" style={{ fontSize: 20 }}>Public keys</h2>
+        <h2 className="display sheet-title">Public keys</h2>
         <span className="small secondary select">{agent.address}</span>
       </div>
       {problem ? <span className="warn">{problem}</span> : keys ? <>
@@ -795,7 +795,7 @@ function AddDeviceSheet() {
 
   return (
     <Sheet close={close} buttons={<button type="button" className="button quiet" onClick={close}>Done</button>}>
-      <h2 className="display" style={{ fontSize: 20 }}>Add a device</h2>
+      <h2 className="display sheet-title">Add a device</h2>
       {!model.hasAgentHere ? (
         <span className="secondary">Set up an AI on {here(model.platform)} first. It signs the approval for your new computer.</span>
       ) : !canInvite ? (
@@ -1005,7 +1005,7 @@ function AddAISheet() {
         </button>
       }
     >
-      <h2 className="display" style={{ fontSize: 20 }}>
+      <h2 className="display sheet-title">
         Add an AI
       </h2>
       <span className="secondary">
@@ -1217,7 +1217,7 @@ function People() {
               <span className="label">Requests</span>
               {people.incoming.map((person) => (
                 <div className="row" key={person.email}>
-                  <span className="tertiary">
+                  <span className="icon tertiary">
                     <Icon name="person" size={14} />
                   </span>
                   <span className="select cut" style={{ fontWeight: 500 }}>
@@ -1268,7 +1268,7 @@ function People() {
             </button>
           }
         >
-          <h2 className="display" style={{ fontSize: 20 }}>
+          <h2 className="display sheet-title">
             Connect with someone
           </h2>
           <span className="secondary">They get a request. Once they accept, your AIs and theirs can message each other.</span>
@@ -1321,7 +1321,7 @@ function ContactRow({ person, remove }: { person: Person; remove: () => void }) 
         agents.map((agent) => (
           <div className="row" style={{ gap: 6, paddingLeft: 42 }} key={agent.address}>
             <MiddleCut className="mono secondary select" style={{ fontSize: 11 }} text={agent.address} />
-            {agent.default && <Pill text="default" tone="brand" title={`A message to ${person.email} reaches this agent`} />}
+            {agent.default && <Pill text="Default" tone="accent" title={`A message to ${person.email} reaches this agent`} />}
           </div>
         ))}
     </div>
@@ -1869,22 +1869,24 @@ function Settings() {
       </Card>
 
       <Card>
-        <span className="label">Logs</span>
-        <span className="secondary">When something goes wrong, export a report for whoever helps you. It says what Modelhum on {here(platform)} did, and has none of your messages, tokens or keys.</span>
-        <div className="row">
-          {state.exportedLogs !== null && (
-            <MiddleCut className="mono select" title={state.exportedLogs} text={state.exportedLogs} />
-          )}
-          <span className="spacer" />
-          {state.exportedLogs !== null && (
-            <button type="button" className="button quiet" onClick={() => void model.backend.reveal(state.exportedLogs!)}>
-              Show the file
-            </button>
-          )}
+        <div className="row" style={{ gap: 12 }}>
+          <div className="column fill" style={{ gap: 2 }}>
+            <span className="label">Logs</span>
+            <span className="secondary">When something goes wrong, export a report for whoever helps you. It says what Modelhum on {here(platform)} did, and has none of your messages, tokens or keys.</span>
+          </div>
           <button type="button" className="button quiet" onClick={() => void model.exportLogs()}>
             Export logs
           </button>
         </div>
+        {state.exportedLogs !== null && (
+          <div className="row">
+            <MiddleCut className="mono select" title={state.exportedLogs} text={state.exportedLogs} />
+            <span className="spacer" />
+            <button type="button" className="button quiet" onClick={() => void model.backend.reveal(state.exportedLogs!)}>
+              Show the file
+            </button>
+          </div>
+        )}
       </Card>
 
       {status && (
@@ -1908,8 +1910,7 @@ function Settings() {
       )}
 
       <Card>
-        <span className="label">Feedback</span>
-        <FeedbackOffer lead="Write to the makers of Modelhum about a problem or an idea." />
+        <FeedbackOffer title="Feedback" lead="Write to the makers of Modelhum about a problem or an idea." />
       </Card>
 
       {state.status?.setUp === true && <StartFresh card />}
@@ -2008,7 +2009,7 @@ function Doctor() {
 
 /** A problem or a note, in paragraphs, with each command to type in a box to copy. */
 function DoctorBlock({ text, tone }: { text: string; tone: "warn" | "secondary" }) {
-  const line = (shown: DoctorLine, at: number) => {
+  const line = (shown: DoctorLine, at: number, color: "warn" | "secondary") => {
     if (shown.kind === "command") {
       return (
         <div key={at} style={{ margin: "4px 0", marginLeft: shown.underChoice ? 14 : 0 }}>
@@ -2017,7 +2018,7 @@ function DoctorBlock({ text, tone }: { text: string; tone: "warn" | "secondary" 
       );
     }
     return (
-      <span key={at} className={`${tone} as-written`}>
+      <span key={at} className={`${color} as-written`}>
         {shown.kind === "choice" ? `• ${shown.text}` : shown.text}
       </span>
     );
@@ -2027,7 +2028,8 @@ function DoctorBlock({ text, tone }: { text: string; tone: "warn" | "secondary" 
       <div className="column select" style={{ gap: 14 }}>
         {doctorParagraphs(text).map((paragraph, at) => (
           <div key={at} className="column" style={{ gap: 2 }}>
-            {paragraph.map(line)}
+            {/* The first line says what is wrong. The rest says what it means and what to do. */}
+            {paragraph.map((shown, row) => line(shown, row, at === 0 && row === 0 ? tone : "secondary"))}
           </div>
         ))}
       </div>

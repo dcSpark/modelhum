@@ -185,6 +185,25 @@ if (folder === undefined) {
     await ready(page);
     await save(page, section);
   }
+  const faq = await browser.open(served.page(asAna, "welcome", ["show"]), size);
+  await ready(faq);
+  await faq.run(`[...document.querySelectorAll(".welcome-action")].at(-1).click()`);
+  await eventually(() => faq.run<boolean>(`document.querySelector(".welcome-action") === null`), "the questions");
+  await save(faq, "faq");
+  // The sheets that a button of a screen opens.
+  for (const [section, button, name] of [
+    ["channels", "New channel", "new-channel"],
+    ["devices", "Add a device", "add-a-device"],
+    ["people", "Connect someone", "connect-someone"],
+    ["settings", "Send feedback", "send-feedback"],
+    ["settings", "Restore", "question"],
+  ] as const) {
+    const page = await browser.open(served.page(asAna, section, ["show"]), size);
+    await ready(page);
+    await page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent.trim() === ${JSON.stringify(button)}).click()`);
+    await eventually(() => page.run<boolean>(`document.querySelector(".sheet") !== null && document.querySelector(".sheet .spinner") === null`), `the sheet of ${button}`);
+    await save(page, name);
+  }
   // The channel that Bob's briefing opened, which waits for Ana to connect a session of the AI it went to.
   const offered = (JSON.parse(await studio.run(null, ["channels", "--json"])) as { channels: { id: string; role: string; peer: string | null }[] }).channels.find((c) => c.role === "offered" && c.peer?.startsWith("bob@"));
   if (!offered) throw new Error("the briefing opened no channel that waits for a session");
