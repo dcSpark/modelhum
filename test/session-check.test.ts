@@ -82,7 +82,7 @@ echo '{"loggedIn":true}'
   const before = JSON.stringify(record);
   writeFileSync(pins, before);
   const result = JSON.parse(await home.ok(check, undefined, { ...codex, PATH: bin + ":/usr/bin:/bin" }));
-  assert.deepEqual(result.devices.map((row: { status: string }) => row.status), ["ready", "verify"]);
+  assert.deepEqual(result.devices.map((row: { status: string }) => row.status), ["ready", "noReply"]);
   assert.equal(readFileSync(pins, "utf8"), before);
   assert.equal(existsSync(join(home.home, "started-sessions.json")), false);
   assert.equal((await home.run([...check, "remote"], undefined, codex)).code, 1);

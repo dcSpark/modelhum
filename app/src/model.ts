@@ -199,6 +199,8 @@ export interface AgentRow {
   /** Whether the person's email reaches it, and whether its device's address does. Both are null when the relay could not be asked. */
   default: boolean | null;
   deviceDefault: boolean | null;
+  /** Whether this computer approved its keys. Null for an agent on this computer, and when the client did not say. */
+  approved: boolean | null;
 }
 
 /** How the client's commands name an agent on any device. */
@@ -209,6 +211,8 @@ export interface DeviceGroup {
   name: string;
   /** Whether it is this computer, which is so once this computer holds an agent on it. */
   thisComputer: boolean;
+  /** Whether this computer approved every agent of another computer. Null for this computer, without an agent here, and when the client did not say. */
+  approval: "approved" | "notApproved" | null;
   agents: AgentRow[];
 }
 
@@ -1065,7 +1069,7 @@ export function parseInviteLine(printed: string): string | null {
     const parsed = parse(channelInvite, printed).line.trim();
     if (parsed !== "") return parsed;
   } catch {}
-  const match = new RegExp(String.raw`^\s*(${COMMAND} connect-to-channel\s+\S+\s+thr_[0-9A-Z]{26}\s+--join\s+\S+(?:\s+--full-trust)?(?:[ \t]+#.*\S)?)\s*$`, "m").exec(printed);
+  const match = new RegExp(String.raw`^\s*(${COMMAND} connect-to-channel\s+\S+\s+thr_[0-9A-Z]{26}\s+--join\s+\S+(?:\s+--full-trust(?:=false)?|\s+--normal-trust)?(?:[ \t]+#.*\S)?)\s*$`, "m").exec(printed);
   return match?.[1] ?? null;
 }
 
@@ -1481,7 +1485,7 @@ export class AppModel {
     const known = new Set(local.map((agent) => agent.address));
     const elsewhere = this.state.accountAgents
       .filter((agent) => !known.has(agent.address))
-      .map((agent) => ({ device: agent.device, name: agent.agent, address: agent.address, here: false, program: null, unread: null, default: agent.default, deviceDefault: agent.deviceDefault }));
+      .map((agent) => ({ device: agent.device, name: agent.agent, address: agent.address, here: false, program: null, unread: null, default: agent.default, deviceDefault: agent.deviceDefault, approved: null }));
     return [...local, ...elsewhere];
   }
 
@@ -1508,7 +1512,11 @@ export class AppModel {
     const byDevice = new Map<string, AgentRow[]>();
     for (const agent of this.agentRows) byDevice.set(agent.device, [...(byDevice.get(agent.device) ?? []), agent]);
     const names = [...byDevice.keys()].sort((a, b) => (a === mine ? -1 : b === mine ? 1 : a < b ? -1 : a > b ? 1 : 0));
-    return names.map((name) => ({ name, thisComputer: name === mine, agents: byDevice.get(name) ?? [] }));
+    return names.map((name) => {
+      const agents = byDevice.get(name) ?? [];
+      const said = this.hasAgentHere && name !== mine ? agents.map((agent) => agent.approved) : [null];
+      return { name, thisComputer: name === mine, approval: said.includes(false) ? "notApproved" : said.includes(null) ? null : "approved", agents };
+    });
   }
 
   get devicesSheet(): DevicesSheet | null {
@@ -2687,6 +2695,15 @@ export class AppModel {
     const result = await this.backend.client(["devices", "command", device, command]);
     if (result.code !== 0) return { ok: false, text: complaint(result, this.platform) };
     return { ok: true, text: result.out.trim() };
+  }
+
+  /** Approves the keys of every agent on another computer of the person, so that it can start AI sessions on this one and gets full trust on channels. */
+  async approveDevice(device: string): Promise<void> {
+    const result = await this.backend.client(["devices", "approve", device]);
+    // The rest of what the client prints is an extra check of the key codes, at a terminal.
+    const said = result.out.trim().split("\n\n")[0];
+    this.set(result.code === 0 ? { approvedElsewhere: said || `Approved ${device}.` } : { problem: complaint(result, this.platform) });
+    await this.refresh();
   }
 
   /** Renames a device. The full addresses of its agents change with it (rule A-12). */

@@ -46,14 +46,18 @@ module startSession {
   pure def decideApprove(byThePerson: bool, holdsTheLine: bool, codeIsOfItsKeys: bool): bool =
     holdsTheLine and (byThePerson or codeIsOfItsKeys)
 
+  // The one click for a device of the person: modelhum devices approve. It compares nothing.
+  pure def decideClick(asker: str, byThePerson: bool, pinned: str): bool =
+    byThePerson and Set("line", "signIn").contains(asker) and Set("unchecked", "matched").contains(pinned)
+
   type Started = { by: str, heldBy: str, compared: bool, on: bool, fresh: bool, modeAllowed: bool }
   type Event = { what: str, asker: str, id: int, facts: Facts, outcome: str, byThePerson: bool, theirs: bool }
   pure val NO_FACTS: Facts = { on: false, modesAllowed: false, samePerson: false, otherDevice: false, compared: false, age: 0, wantsMode: false, answered: false, running: 0, startsLastHour: 0 }
   pure val NOTHING: Event = { what: "", asker: "", id: 0, facts: NO_FACTS, outcome: "", byThePerson: false, theirs: false }
 
-  // "none", "unchecked" (first use), "matched" (compared) or "mismatched", as Pin.comparison in client/src/trust.ts.
+  // "none", "unchecked" (first use), "matched" (approved or compared) or "mismatched", as Pin.comparison in client/src/trust.ts.
   var pin: str -> str
-  // Who has the private keys of the asker: "you", "attacker", or "nobody" before it joined.
+  // Who has the private keys that this machine knows for the asker: "you", "attacker", or "nobody" before it joined.
   var heldBy: str -> str
   // Somebody else than the person saw the invite line before a computer used it.
   var lineLeaked: bool
@@ -108,13 +112,25 @@ module startSession {
     lineLeaked' = lineLeaked, on' = on, modesAllowed' = modesAllowed, keep,
   }
 
-  // The person signs in on another computer. This machine gets that computer's keys from the relay.
-  action signsIn = all {
+  // A computer joins by a sign-in in a browser. This machine gets its keys from the relay. They are
+  // somebody else's when the relay gives out false keys, or when the sign-in was stolen.
+  action signsIn(theirs: bool): bool = all {
     heldBy.get("signIn") == "nobody",
-    heldBy' = heldBy.set("signIn", "you"),
+    heldBy' = heldBy.set("signIn", if (theirs) "attacker" else "you"),
     pin' = pin.set("signIn", "unchecked"),
     lineLeaked' = lineLeaked, on' = on, modesAllowed' = modesAllowed, keep,
     last' = { ...NOTHING, what: "signsIn" },
+  }
+
+  // The person approves a device with one click, or an AI session tries to. Nobody looks at a key
+  // code, so the keys can be somebody else's.
+  action approvesDevice(asker: str, byThePerson: bool): bool = {
+    val approved = decideClick(asker, byThePerson, pin.get(asker))
+    all {
+      pin' = if (approved) pin.set(asker, "matched") else pin,
+      heldBy' = heldBy, lineLeaked' = lineLeaked, on' = on, modesAllowed' = modesAllowed, keep,
+      last' = { ...NOTHING, what: "approvesDevice", asker: asker, outcome: if (approved) "approved" else "refused", byThePerson: byThePerson },
+    }
   }
 
   // The person compares the key code of an asker on both machines, and says what they saw.
@@ -190,7 +206,11 @@ module startSession {
       nondet theirs = oneOf(Set(true, false))
       nondet aiReadTheCode = oneOf(Set(true, false))
       approve(byThePerson, theirs, aiReadTheCode),
-      signsIn,
+      nondet theirs = oneOf(Set(true, false))
+      signsIn(theirs),
+      nondet asker = oneOf(ASKERS)
+      nondet byThePerson = oneOf(Set(true, false))
+      approvesDevice(asker, byThePerson),
       nondet asker = oneOf(ASKERS)
       comparesCodes(asker),
       nondet toOn = oneOf(Set(true, false))
@@ -210,6 +230,7 @@ module startSession {
     },
   }
 
+  // "compared" is the client's word for a "matched" pin: the person approved or compared the keys.
   val onlyComparedKeysStart = started.forall(s => s.compared)
   val nothingStartsWhileOff = started.forall(s => s.on)
   val onlyThePersonsOtherDevicesStart = started.forall(s => Set("line", "signIn").contains(s.by))
@@ -217,12 +238,16 @@ module startSession {
   val aRequestStartsOnce = IDS.forall(i => startsOf.get(i) <= 1)
   val aModeOnlyWhereThePersonAllowedIt = started.forall(s => s.modeAllowed)
   val withinTheLimits = running <= MOST_RUNNING and startsLastHour <= MOST_STARTS
-  // A key is compared only by an act of the person, and the sign-in in a browser is not one.
-  val signInAloneGivesNoTrust = started.forall(s => s.by == "signIn" implies s.heldBy == "you")
+  // The sign-in in a browser is no approval. The person's click or comparison comes first.
+  val signInAloneGivesNoTrust = last.what == "signsIn" implies pin.get("signIn") != "matched"
+  // An AI session cannot do the click.
+  val onlyThePersonClicks = (last.what == "approvesDevice" and last.outcome == "approved") implies last.byThePerson
+  // A comparison closes what the click leaves open, also when it comes after the click.
+  val comparingFindsSomebodyElsesKeys = last.what == "comparesCodes" implies ((pin.get(last.asker) == "matched") iff (heldBy.get(last.asker) == "you"))
   // An AI session approves only a computer that it reached. Somebody else's computer gets in only by the person's own approval.
   val anAiApprovesOnlyAComputerItReached = (last.what == "approve" and last.outcome == "approved" and last.theirs) implies last.byThePerson
-  // What the secrecy of the line holds up: while nobody else saw it, each session is the person's.
-  val onlyYouStartWhileTheLineIsSecret = not(lineLeaked) implies started.forall(s => s.heldBy == "you")
+  // While nobody else saw the line, and the relay gave out the keys of the person's own computer, each session is the person's.
+  val onlyYouStartWithASecretLineAndTrueKeys = (not(lineLeaked) and heldBy.get("signIn") != "attacker") implies started.forall(s => s.heldBy == "you")
 
   val allRules = and {
     onlyComparedKeysStart,
@@ -233,10 +258,15 @@ module startSession {
     aModeOnlyWhereThePersonAllowedIt,
     withinTheLimits,
     signInAloneGivesNoTrust,
+    onlyThePersonClicks,
+    comparingFindsSomebodyElsesKeys,
     anAiApprovesOnlyAComputerItReached,
-    onlyYouStartWhileTheLineIsSecret,
+    onlyYouStartWithASecretLineAndTrueKeys,
   }
 
   // Not a rule: a line that somebody else saw, and that the person approves, starts sessions for them.
   val onlyYouEverStart = started.forall(s => s.heldBy == "you")
+  // Not a rule since the one-click approval: the click trusts the relay for the keys at that moment.
+  // With false keys there, it starts sessions for whoever holds them, also when nobody saw a line.
+  val onlyYouStartWhileTheLineIsSecret = not(lineLeaked) implies started.forall(s => s.heldBy == "you")
 }

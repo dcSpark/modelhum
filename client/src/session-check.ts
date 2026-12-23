@@ -1,10 +1,11 @@
 import { COMMAND } from "./flavor.ts";
-import { ask, CLAUDE_CHECK, otherDevices, type Target } from "./device-signals.ts";
+import { ask, CLAUDE_CHECK, NEEDS_APPROVAL, otherDevices, type Target } from "./device-signals.ts";
 import { Exit, EXIT, flag, only, out, ready, whoAmI, type Args } from "./lib.ts";
 import { checkClaude, CLAUDE_STATUS, isClaudeMode, type ClaudeStatus } from "./start-session.ts";
 
 const LABEL = {
   ...CLAUDE_STATUS,
+  approve: "Approve this computer there first",
   verify: "Compare keys first",
   noReply: "No reply",
   unknown: "Could not check",
@@ -32,9 +33,9 @@ export async function checkSessionDevices(args: Args): Promise<void> {
   const devices = [here];
   const targets: (Target & { device: Device })[] = [];
   for (const [name, peer] of await otherDevices(config, me.agents, deadline)) {
-    const device: Device = { device: name, here: false, online: null, status: peer ? "unknown" : "verify" };
+    const device: Device = { device: name, here: false, online: null, status: "why" in peer && peer.why !== "unavailable" ? "verify" : "unknown" };
     devices.push(device);
-    if (peer) targets.push({ device, peer });
+    if ("keys" in peer) targets.push({ device, peer });
   }
   const local = checkClaude(config, false, mode).then((status) => { here.status = status; });
   const checks = Promise.all([local, ask(config, targets, CLAUDE_CHECK, mode ?? "default", deadline)]);
@@ -43,6 +44,9 @@ export async function checkSessionDevices(args: Args): Promise<void> {
     if (reply && Object.hasOwn(CLAUDE_STATUS, reply.body)) {
       device.online = true;
       device.status = reply.body as ClaudeStatus;
+    } else if (reply?.body === NEEDS_APPROVAL) {
+      device.online = true;
+      device.status = "approve";
     } else if (sent) device.status = "noReply";
   }
   const rows = devices.map((d) => ({ ...d, label: LABEL[d.status] }));

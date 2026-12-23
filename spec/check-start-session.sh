@@ -18,12 +18,14 @@ port=$(node -e 'const s = require("node:net").createServer().listen(0, "127.0.0.
 echo "1 of 4: every history of the model, 12 steps deep (needs Java 17 or later)"
 $QUINT verify "$model" --invariant=allRules --backend=tlc --server-endpoint="localhost:$port"
 
-echo "2 of 4: the model still finds the line that somebody else saw"
-found=$($QUINT run "$model" --invariant=onlyYouEverStart 2>&1) || true
-case "$found" in
-  *"Invariant violated"*) echo "It does." ;;
-  *) printf '%s\n' "$found" | tail -n 20; echo "The model no longer finds it." >&2; exit 1 ;;
-esac
+echo "2 of 4: the model still finds the line that somebody else saw, and the click on false keys"
+for gap in onlyYouEverStart onlyYouStartWhileTheLineIsSecret; do
+  found=$($QUINT run "$model" --invariant=$gap 2>&1) || true
+  case "$found" in
+    *"Invariant violated"*) echo "It does." ;;
+    *) printf '%s\n' "$found" | tail -n 20; echo "The model no longer finds it: $gap." >&2; exit 1 ;;
+  esac
+done
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
