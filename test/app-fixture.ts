@@ -199,7 +199,7 @@ if (folder === undefined) {
   ] as const) {
     const page = await browser.open(served.page(asAna, section, ["show"]), size);
     await ready(page);
-    await page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent.trim() === ${JSON.stringify(button)}).click()`);
+    await page.call((label) => [...document.querySelectorAll("button")].find((one) => one.textContent.trim() === label)!.click(), button);
     await eventually(() => page.run<boolean>(`document.querySelector(".sheet") !== null && document.querySelector(".sheet .spinner") === null`), `the sheet of ${button}`);
     await save(page, name);
   }

@@ -27,8 +27,8 @@ async function windowWith(backend: Backend): Promise<Page> {
   return page;
 }
 
-const shows = (page: Page, words: string) => eventually(() => page.run<boolean>(`document.body.innerText.includes(${JSON.stringify(words)})`), words);
-const press = (page: Page, label: string) => page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent.includes(${JSON.stringify(label)})).click()`);
+const shows = (page: Page, words: string) => eventually(() => page.call((wanted) => document.body.innerText.includes(wanted), words), words);
+const press = (page: Page, label: string) => page.call((words) => [...document.querySelectorAll("button")].find((button) => button.textContent.includes(words))!.click(), label);
 
 const agent = { name: "claude", program: "claude", device: "studio", address: "ana@acme.test/studio/claude", here: true, default: true, deviceDefault: true };
 const setUp = (overrides: Record<string, unknown> = {}) => statusJson({ setUp: true, email: "ana@acme.test", relay: "https://relay.modelhum.com", agents: [agent], ...overrides });
