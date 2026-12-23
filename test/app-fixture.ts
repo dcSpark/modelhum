@@ -190,7 +190,6 @@ if (folder === undefined) {
   await faq.run(`[...document.querySelectorAll(".welcome-action")].at(-1).click()`);
   await eventually(() => faq.run<boolean>(`document.querySelector(".welcome-action") === null`), "the questions");
   await save(faq, "faq");
-  // The sheets that a button of a screen opens.
   for (const [section, button, name] of [
     ["channels", "New channel", "new-channel"],
     ["devices", "Add a device", "add-a-device"],

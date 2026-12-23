@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, test, type TestContext } from "node:test";
 import type { AppEvent, Backend } from "../app/src/backend.ts";
 import type { AppModel } from "../app/src/model.ts";
+import type { WaitingCode } from "../app/src/types.ts";
 import { fakeClerk, windowBuilt, windowServer, type WindowServer } from "./app-backend.ts";
 import { deferred, makeHarness, ok, statusJson } from "./app-model.ts";
 import { eventually, findChrome, launch, type Browser, type Page } from "./browser.ts";
@@ -112,7 +113,6 @@ test("a refresh that never ends does not stop the ones after it, or the ones tha
 
 test("a relay that cannot be reached leaves the account, the channels and the pick on show", async (t) => {
   let online = true;
-  let held: Promise<void> | null = null;
   const { model } = makeHarness({
     client: client(() => setUp()),
     http: async (path) => {
@@ -156,7 +156,7 @@ test("a client that fails one time leaves the person's pick", async (t) => {
   assert.deepEqual([model.state.clientProblem, model.state.selectedThread], [null, picked]);
 });
 
-for (const event of [{ kind: "shown" }, { kind: "menu", id: "show:people:0" }, { kind: "menu", id: `show:thread:${SECOND}` }] as AppEvent[]) {
+for (const event of [{ kind: "focused" }, { kind: "menu", id: "show:people:0" }, { kind: "menu", id: `show:thread:${SECOND}` }] satisfies AppEvent[]) {
   test(`the window reads the state again after ${JSON.stringify(event)}`, async (t) => {
     let reads = 0;
     const { model, tell } = makeHarness({ client: client(() => setUp({ unread: ++reads })) });
@@ -230,7 +230,7 @@ test("a list of invitations from before a new one was made does not take the new
   await started(t, model);
   const listing = model.loadWaitingCodes();
   await settled();
-  model.set({ aiCode: { id: "inv_new", token: "hi_new", expires: null } as unknown as AppModel["state"]["aiCode"] });
+  model.set({ aiCode: { id: "inv_new", token: "hi_new", expires: null } });
   held.resolve();
   await listing;
   assert.equal(model.state.aiCode?.id, "inv_new");
@@ -262,14 +262,13 @@ test("the reason that nothing could be loaded shows one time, and again only aft
 });
 
 test("invitations that cannot be listed in the background leave the list and show no problem", async (t) => {
-  const code = { id: "inv_1", program: null, name: null, expires: Date.now() + 1e6, expiresAt: Date.now() + 1e6 };
+  const list: WaitingCode[] = [{ id: "inv_1", device: null, expires: Date.now() + 1e6, made: 1 }];
   let answers = true;
   const { model } = makeHarness({
     client: client(() => setUp()),
     http: async (path) => (path === "/v1/agents/invites" && !answers ? { status: 503, body: '{"error":"busy","detail":"The relay is busy."}' } : undefined),
   });
   await started(t, model);
-  const list = [code] as unknown as AppModel["state"]["waitingCodes"];
   model.set({ addingAI: true, waitingCodes: list });
   answers = false;
   await model.refresh();
@@ -308,13 +307,13 @@ test("a refresh that runs while a new person signs in does not say that they hav
   await started(t, model);
   const slow = deferred<void>();
   held = slow.promise;
-  tell({ kind: "shown" });
+  tell({ kind: "focused" });
   await settled();
   const step = await model.clerk!.sendCode("new@acme.test");
-  await model.clerk!.verify(step as never, service.CODE);
+  await model.clerk!.verify(step, service.CODE);
   await settled();
   slow.resolve();
-  tell({ kind: "shown" });
+  tell({ kind: "focused" });
   await settled();
   made.resolve();
   await settled();
@@ -429,7 +428,7 @@ test("the Account screen that could not load tries again, and shows what changed
   const { backend } = makeHarness({
     launch: { section: "settings", action: null, personToken: null },
     client: client(() => setUp()),
-    http: async (path) => (path === "/v1/config" ? { status: 200, body: JSON.stringify({ version: "dev", signUp: "sign-in", clerk: { publishableKey: "pk_test_Y2xlcmsubW9kZWxodW0udGVzdCQ", issuer: "https://clerk.modelhum.test" }, install: null }) } : undefined),
+    http: async (path) => (path === "/v1/config" ? signInOffered : undefined),
     backend: {
       clerk: async (request) => {
         if (!online && request.path.startsWith("/me")) throw new Error("The network connection was lost.");

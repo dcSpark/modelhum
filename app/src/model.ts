@@ -1611,7 +1611,7 @@ export class AppModel {
     try {
       // A token given from outside is a sign-in that starts with this run.
       if (launch.personToken !== null) await this.signUp();
-      await this.refresh();
+      await this.refreshState();
     } finally {
       if (this.state.settingUp === "preparing") this.set({ settingUp: null });
     }
@@ -1745,7 +1745,7 @@ export class AppModel {
       if (this.clerk) {
         await this.loadSignIn();
       }
-      await this.refresh();
+      await this.refreshState();
       return null;
     } finally {
       this.set({ switchingRelay: false });
@@ -1787,9 +1787,8 @@ export class AppModel {
     switch (event.kind) {
       case "show":
         return this.show(event.section);
-      case "shown":
-        // While the app starts, it reads everything for the first time.
-        if (this.state.loaded) await this.refresh();
+      case "focused":
+            if (this.state.loaded) await this.refresh();
         return;
       case "menu":
         return this.menuClicked(event.id);
@@ -1848,7 +1847,6 @@ export class AppModel {
 
   private syncSession(): void {
     this.session++;
-    this.loadingProblem = null;
     const signedIn = this.launch.personToken !== null || this.clerk?.signedIn === true;
     if (signedIn) this.rememberSignIn(true);
     this.set({
@@ -1915,13 +1913,14 @@ export class AppModel {
   /** The read of the state that runs now, for the sign-in it began with, and the one that starts when it ends. */
   private reading: { session: number; ended: Promise<void>; next: Promise<void> | null } | null = null;
 
-  /**
-   * Reads the state again. What is on show afterwards is from after this call. One read runs at a
-   * time, so that a slow one does not put its old answers over newer ones. A call that comes while
-   * one runs waits for the next, which all such calls share.
-   */
+  /** Reads the state again, one read at a time. A call that comes while one runs waits for the next, which all such calls share. */
   async refresh(): Promise<void> {
     if (this.state.loaded) await this.loadSignIn();
+    await this.refreshState();
+  }
+
+  /** Reads the state again without a new try to restore the sign-in, for a caller that has just made one. */
+  private async refreshState(): Promise<void> {
     const session = this.session;
     await this.readAgain();
     if (session !== this.session || !this.willAutoSetUp()) return;
@@ -1957,7 +1956,6 @@ export class AppModel {
     const setUpElsewhere = wasSetUp !== true && this.state.status?.setUp === true && this.state.settingUp === null;
     if (this.state.onboarding && !this.state.signedIn && setUpElsewhere) this.finishOnboarding();
     this.set({ noticesOff: await this.backend.noticesOff(), loginItemOff: await this.backend.loginItemOff() });
-    // A change of the sign-in starts a read of its own.
     if (session !== this.session) return;
     const status = this.state.status;
     if (this.state.signedIn) {

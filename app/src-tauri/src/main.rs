@@ -108,7 +108,7 @@ pub enum Told {
     /// A notification was clicked, or the app was asked for a section.
     Show { section: String },
     /// The window came to the front.
-    Shown,
+    Focused,
     /// A row of the tray's menu was clicked, by its id.
     Menu { id: String },
     /// A sign-in service came back to the app, with the address it came back on.
@@ -562,7 +562,7 @@ fn main() {
                     #[cfg(target_os = "macos")]
                     in_the_dock(window.app_handle(), false);
                 }
-                WindowEvent::Focused(true) if !one_action() => tell(window.app_handle(), Told::Shown),
+                WindowEvent::Focused(true) if !one_action() => tell(window.app_handle(), Told::Focused),
                 _ => {}
             }
         })
