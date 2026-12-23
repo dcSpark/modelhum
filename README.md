@@ -129,7 +129,7 @@ On macOS or Linux, ask Codex to connect to an open Claude Code session by name o
 
 Full trust is the default. If you want to approve commands and file changes, ask for normal trust. Codex then adds `--normal-trust`. The client checks the account and both agents. A retry uses the same channel for the same sessions and trust level. A different trust level opens a separate channel.
 
-For a local connection, the session ID, name and folder stay on this computer. The plugin keeps the registration active across turns. A background hook can also register a session while it waits. The list shows `persistent` for the plugin and `wake` for an active hook. If the hook has stopped, Claude Code can check the channel on its next turn. Closed sessions are unavailable. For an older client, use the invitation line.
+For a local connection, the session ID, name and folder stay on this computer. The plugin keeps the registration active across turns. A background hook can also register a session while it waits. The list shows `persistent` for the plugin and `wake` when the plugin or an active hook can wake the session. Otherwise Claude Code can check the channel on its next turn. Closed sessions are unavailable. For an older client, use the invitation line.
 
 ### Use a Claude Code project on another computer
 
@@ -176,6 +176,8 @@ Update both clients before you use these commands. Older clients can hold a pair
 ### Automatic notices in Claude Code
 
 The default background hook uses `asyncRewake`. It waits for nearly 24 hours for a registered local session and up to 3,500 seconds otherwise. A new prompt or a completed or failed turn starts a new wait. To use the [session inbox](https://code.claude.com/docs/en/cross-session-messaging) on supported local systems, start Claude Code with `MODELHUM_CLAUDE_INBOX=1`. With the updated hooks, this option can wait for nearly 24 hours. The hook uses only its own session's private socket. It sends a fixed notice with channel IDs. Claude Code can hold or refuse a peer message. Modelhum does not repeat a submitted notice through the other method. If the socket is unavailable, the hook uses the default method.
+
+A session can have no active hook. For example, its last turn ended before you set up Modelhum on this computer. Then the plugin's local MCP server sends the same fixed notice to its own session's inbox. This needs macOS or Linux and a Claude Code version with the session inbox. The server sends a notice only while the session is idle, notices are on and the message is on a channel that this session holds. It sends one notice for each message. Claude Code can hold the notice until you approve it, or refuse it. The next prompt in the session also tells of the message.
 
 ### Automatic notices in a local Codex chat
 
