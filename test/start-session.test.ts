@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { exec } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { test } from "node:test";
 import { atOf, keyHash, newId, sealMessage, type PublicKeys } from "../client/src/seal.ts";
 import { joinWith, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, threadId, until, waitingJoin } from "./harness.ts";
@@ -121,9 +121,9 @@ exec sleep 90
   const away = await host.ok(["start-session-on-device", "desktop", ...options, "--wait", "0"], undefined, codex);
   await mac.ok(["watch", "--once"], undefined, env);
   const here = await mac.ok(["start-session-on-device", "--here", ...options], undefined, local);
-  const launch = async (output: string) => {
+  const launch = async (output: string, from: string) => {
     const channel = threadId(output);
-    const name = "Modelhum " + channel.slice(-8);
+    const name = `${basename(folder)}${from} (${channel.slice(-4)})`;
     assert.ok(output.includes(name), output);
     const file = join(folder, name + ".args");
     const args = await until(() => existsSync(file) && readFileSync(file, "utf8"), "the interactive Claude terminal");
@@ -156,9 +156,9 @@ exec sleep 90
   t.after(async () => {
     for (const output of [away, here]) await mac.run(["remote-sessions", "stop", threadId(output)]);
   });
-  const one = await launch(away);
+  const one = await launch(away, " from remote-host");
   await mac.ok(["remote-sessions", "off"]);
-  const two = await launch(here);
+  const two = await launch(here, "");
   const readJoin = async (sender: Machine, channel: string, session: Record<string, string>) => {
     const id = messageId(await sender.ok(["inbox", "--channel", channel], undefined, session));
     assert.match(await sender.ok(["read", id], undefined, session), /trust: full/);

@@ -314,7 +314,7 @@ for (const [name, auth, trusted, shown] of [
     const [started] = await until(() => program.launches().length === 1 && program.launches(), "the session", 20_000);
     const words = await program.words();
     assert.equal(words[0], folder);
-    const desktop = `Modelhum ${started!.channel.slice(-8)}`;
+    const desktop = `example from ${basename(book.home)} (${started!.channel.slice(-4)})`;
     assert.equal(words.includes("in a terminal") && words.includes(desktop), shown);
     await joinStarted(t, mac, started!);
     const done = await request.done;
