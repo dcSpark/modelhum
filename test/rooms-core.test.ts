@@ -7,8 +7,7 @@ import {
   memberKey,
   membershipHash,
   membersHash,
-  roomFullTrust,
-  trustCovers,
+  roomTrust,
   shouldWake,
   signInviteGrant,
   signMembership,
@@ -37,6 +36,7 @@ import {
   newId,
   newInviteKey,
   openRoomMessage,
+  publicKeysOf,
   roomSignedBy,
   SealError,
   sealRoomMessage,
@@ -46,6 +46,7 @@ import {
   type RoomPayload,
   type SealedV5,
 } from "../client/src/seal.ts";
+import type { Pin } from "../client/src/trust.ts";
 import {
   HttpError,
   LIMITS,
@@ -858,7 +859,7 @@ test("verifyMembershipChain rejects every authorization, integrity, and policy a
   );
 });
 
-test("full trust holds only while it covers every member, and a contact is covered only by name", () => {
+test("full trust covers the person's own agents, by default only while each is approved, and a contact only by name", () => {
   const ownOnly: MembershipBody = {
     kind: "room-membership",
     v: 1,
@@ -872,17 +873,32 @@ test("full trust holds only while it covers every member, and a contact is cover
     action: "create",
     at: T1,
   };
-  assert.equal(roomFullTrust({ trust: "full" }, ownOnly, "ana@acme.test"), true);
-  assert.equal(roomFullTrust({ trust: "full" }, ownOnly, "ANA@ACME.TEST"), true);
-  assert.equal(roomFullTrust(undefined, ownOnly, "ana@acme.test"), false);
+  const pin = (of: typeof ana, comparison: Pin["comparison"]): Pin => ({ keys: publicKeysOf(of.keys), email: of.address.split("/")[0]!, address: of.address, comparison, statedAt: T1 });
+  const email = "ana@acme.test";
+  const approved = [pin(ana, "matched"), pin(anaLaptop, "matched")];
+  const waiting = [pin(ana, "matched"), pin(anaLaptop, "unchecked")];
   const withBob = { ...ownOnly, members: [...ownOnly.members, memberOf(bob, "member")] };
-  const named = { trust: "full" as const, trustedContacts: [bob.address.split("/")[0]!] };
-  assert.equal(roomFullTrust({ trust: "full" }, withBob, "ana@acme.test"), false);
-  assert.equal(roomFullTrust(named, withBob, "ana@acme.test"), true);
-  assert.equal(roomFullTrust({ ...named, trust: undefined }, withBob, "ana@acme.test"), false);
-  assert.equal(roomFullTrust({ ...named, trustedContacts: ["eve@acme.test"] }, withBob, "ana@acme.test"), false);
-  assert.equal(trustCovers({ trust: "full" }, bob.address, "ana@acme.test"), false, "a contact who left can still have old messages here");
-  assert.equal(roomFullTrust({ trust: "full" }, { ...ownOnly, members: [] }, "ana@acme.test"), false);
+  const full = { full: true, unapproved: [] };
+  const normal = { full: false, unapproved: [] };
+
+  assert.deepEqual(roomTrust("full", ownOnly, email, waiting), full);
+  assert.deepEqual(roomTrust("full", ownOnly, "ANA@ACME.TEST", waiting), full);
+  assert.deepEqual(roomTrust("normal", ownOnly, email, approved), normal);
+  assert.deepEqual(roomTrust("full", withBob, email, approved), normal);
+  assert.deepEqual(roomTrust("full", { ...ownOnly, members: [] }, email, approved), normal);
+
+  assert.deepEqual(roomTrust("account", ownOnly, email, approved), full);
+  assert.deepEqual(roomTrust("account", ownOnly, email, waiting), { full: false, unapproved: ["laptop"] });
+  assert.deepEqual(roomTrust("account", ownOnly, email, [pin(ana, "matched"), pin(anaLaptop, "mismatched")]), { full: false, unapproved: ["laptop"] });
+  assert.deepEqual(roomTrust("account", withBob, email, [...approved, pin(bob, "matched")]), normal);
+
+  const alone = { ...ownOnly, members: [memberOf(ana, "admin")] };
+  assert.deepEqual(roomTrust("account", alone, email, waiting, memberOf(anaLaptop, "member")), { full: false, unapproved: ["laptop"] }, "a member that left still counts for what it wrote");
+
+  const named = { contacts: ["bob@acme.test"] };
+  assert.deepEqual(roomTrust(named, withBob, email, approved), full);
+  assert.deepEqual(roomTrust({ contacts: ["eve@acme.test"] }, withBob, email, approved), normal);
+  assert.deepEqual(roomTrust("full", ownOnly, email, approved, memberOf(bob, "member")), normal, "a contact who left can still have old messages here");
 });
 
 test("extractMentions resolves addresses, seats, shorthands, and @all without matching plain emails or unknown tokens", () => {

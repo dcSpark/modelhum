@@ -452,6 +452,11 @@ test("external contact join request, approval with introducedBy and full-trust d
   await ana.ok(["connect-to-channel", guilleAddress, channel, "--full-trust-with", "guille@partner.test"], undefined, ana1);
   assert.match(await ana.ok(["read", fromGuille], undefined, ana1), /\ntrust: full\n/);
   assert.match(await ana.ok(["read", fromMallory], undefined, ana1), /\ntrust: normal\n/, "a contact who left and was not named gets no full trust for an old message");
+
+  await guille.ok(["leave-channel", channel], undefined, gSess);
+  const invited = await ana.ok(["channel", "invite", channel], undefined, ana1);
+  assert.match(invited, / --full-trust /);
+  assert.doesNotMatch(invited, /--full-trust-with/, "a line for another own session names no contact who left");
 });
 
 test("leave-channel with admin succession, crash recovery without duplicate membership, close-channel, and channels --json merge", async () => {

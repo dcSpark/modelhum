@@ -29,6 +29,20 @@ function readObject(file: string): Json {
 
 const objectIn = (value: unknown): Json => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : {});
 
+// Claude Code writes a record here for each folder that it was used in, with the answer to its trust question.
+const claudeProjectRecords = () => objectIn(readObject(join(process.env.CLAUDE_CONFIG_DIR || homedir(), ".claude.json")).projects);
+
+export const claudeProjects = () => Object.keys(claudeProjectRecords());
+
+/** Claude Code trusts a folder when it trusts that folder or one above it. */
+export function claudeTrusts(folder: string): boolean {
+  const projects = claudeProjectRecords();
+  for (let at = folder; ; at = dirname(at)) {
+    if (objectIn(projects[at]).hasTrustDialogAccepted === true) return true;
+    if (at === dirname(at)) return false;
+  }
+}
+
 function marketplaceSource(name: string): string | null {
   const declared = objectIn(objectIn(readObject(join(claudeDir(), "settings.json")).extraKnownMarketplaces)[name]);
   const known = objectIn(readObject(join(pluginsDir(), "known_marketplaces.json"))[name]);

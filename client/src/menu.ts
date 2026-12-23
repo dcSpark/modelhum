@@ -1,13 +1,15 @@
 import { platform } from "node:os";
-import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, hintOwnAgent, home, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, PROGRAMS, programsHere, ready, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
+import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, hintOwnAgent, home, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, PROGRAMS, programsHere, ready, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Config, type Party, type Stored } from "./lib.ts";
 import { wakeLimit, type WakeLimit } from "./wake-limit.ts";
 import { analyticsState } from "./telemetry.ts";
-import { connectLine, fullTrust, givenBy, heldBy, loadEnds, sessionHere, withInstallHint } from "./channels.ts";
+import { connectLine, heldBy, loadEnds, sessionHere, trustChoice, trustNow, withInstallHint } from "./channels.ts";
 import { listChannelsAndRooms, tryFetchVerifiedRoom, type ChannelsResponse } from "./room-client.ts";
-import { roomFullTrust, type RoomMode } from "./rooms.ts";
+import { roomTrust, type RoomMode } from "./rooms.ts";
 import { fingerprint } from "./join.ts";
-import { keyCode, publicKeysOf } from "./seal.ts";
+import { keyCode, publicKeysOf, statementHolds } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
+import { currentPins, howToApproveHere, keysAt } from "./keys.ts";
+import { isApproved, pinAt, type TrustNow } from "./trust.ts";
 import { hooksState, watcherState } from "./notices.ts";
 import { pluginReview } from "../../plugins/chatgpt/desktop/install.ts";
 import { automaticUpdates } from "./update.ts";
@@ -34,7 +36,8 @@ export function opensAtLogin(): boolean {
  *   agents[]    every agent of the person. `here` says that it is on this machine, and then
  *               `name` is what --as takes. `default` says that the person's email reaches it,
  *               and `deviceDefault` that email/device does. Both are null when the relay could
- *               not be asked.
+ *               not be asked. `approved` says whether the person let an agent on another device
+ *               start sessions here. It is null for the agents of this device.
  *   contacts[]  each contact with their agents, by full address.
  */
 interface Status {
@@ -50,7 +53,7 @@ interface Status {
   you: string | null;
   /** Unread messages across this machine's agents. */
   unread: number;
-  agents: { name: string; device: string; address: string; here: boolean; program: string | null; unread: number | null; default: boolean | null; deviceDefault: boolean | null }[];
+  agents: { name: string; device: string; address: string; here: boolean; program: string | null; unread: number | null; default: boolean | null; deviceDefault: boolean | null; approved: boolean | null }[];
   contacts: { email: string; name: string; agents: { device: string; agent: string; address: string; default: boolean; deviceDefault: boolean }[] }[];
   incoming: { email: string; name: string }[];
   outgoing: { email: string }[];
@@ -73,6 +76,19 @@ interface Status {
   /** on: the person's other devices can start AI sessions on this computer. modes: they can ask for a wider mode. */
   remoteSessions: { on: boolean; modes: boolean; running: number };
   rooms?: { id: string; mode: RoomMode; membersCount: number; fullTrust: boolean; closesAt: number | null }[];
+}
+
+/** The person's agents elsewhere that are approved here. An approval is of keys, which keep it when their address changes. */
+async function approvedAgents(config: Config, agents: AgentView[]): Promise<Set<string>> {
+  const pins = currentPins();
+  if (!pins.some((pin) => pin.email === config.email && pin.comparison === "matched")) return new Set();
+  const approved = await Promise.all(agents.map(async ({ address }) => {
+    const now = await keysAt(config, address).catch(() => null);
+    return now
+      ? now.address === address && statementHolds(now.statement, address, now.keys) && isApproved(pins, config.email, now.keys)
+      : pinAt(pins, address)?.comparison === "matched";
+  }));
+  return new Set(agents.filter((_, i) => approved[i]).map((agent) => agent.address));
 }
 
 async function gather(): Promise<Status> {
@@ -121,6 +137,7 @@ async function gather(): Promise<Status> {
       unread: ids.get(name)?.length ?? null,
       default: null,
       deviceDefault: null,
+      approved: null,
     }));
     status.unread = new Set([...ids.values()].flat()).size;
   };
@@ -139,10 +156,11 @@ async function gather(): Promise<Status> {
       ids.set(name, inbox.messages.map((m) => m.id));
     }
     local(stored, acting === null ? null : config.agent);
+    const approved = await approvedAgents(config, me.agents.filter((agent) => agent.device !== me.device));
     for (const remote of me.agents) {
       const here = status.agents.find((agent) => agent.device === remote.device && agent.name === remote.agent);
       if (here) Object.assign(here, { default: remote.default, deviceDefault: remote.deviceDefault });
-      else status.agents.push({ name: remote.agent, device: remote.device, address: remote.address, here: false, program: remote.program ?? null, unread: null, default: remote.default, deviceDefault: remote.deviceDefault });
+      else status.agents.push({ name: remote.agent, device: remote.device, address: remote.address, here: false, program: remote.program ?? null, unread: null, default: remote.default, deviceDefault: remote.deviceDefault, approved: remote.device === me.device ? null : approved.has(remote.address) });
     }
     status.contacts = contacts.contacts.map((c) => ({
       email: c.email,
@@ -166,7 +184,7 @@ async function gather(): Promise<Status> {
               id: end.channel,
               mode: verified.current.policy.mode,
               membersCount: verified.current.members.length,
-              fullTrust: roomFullTrust(end, verified.current, config.email),
+              fullTrust: roomTrust(trustChoice(end), verified.current, config.email, currentPins()).full,
               closesAt: verified.current.closesAt ?? ref?.closesAt ?? null,
             });
           } else {
@@ -188,6 +206,10 @@ async function gather(): Promise<Status> {
   }
   return status;
 }
+
+/** The section on the devices that are not approved follows in the same output. */
+const normalTrust = ({ full, unapproved }: TrustNow): string =>
+  full ? "" : `\nIt has normal trust${unapproved.length ? `, because this computer has not approved ${unapproved.join(" and ")}` : ""}.`;
 
 export async function status(args: Args): Promise<void> {
   only(args, ["json", "key"]);
@@ -243,23 +265,25 @@ export async function status(args: Args): Promise<void> {
         const ref = roomRefs.get(end.channel);
         if (end.room !== undefined || ref) {
           const verified = await tryFetchVerifiedRoom(config, end.channel).catch(() => null);
-          const ft = verified ? roomFullTrust(end, verified.current, config.email) : false;
+          const now = verified ? roomTrust(trustChoice(end), verified.current, config.email, currentPins()) : null;
           const membersCount = verified ? verified.current.members.length : (ref?.membersCount ?? end.room?.membersCount ?? 1);
           const mode = verified ? verified.current.policy.mode : (ref?.mode ?? end.room?.mode ?? "mention");
           const closesAt = verified?.current.closesAt ?? ref?.closesAt ?? null;
           const when = closesAt === null ? "" : closesAt <= Date.now() ? `\nIt was closed at ${new Date(closesAt).toISOString()}.` : `\nIt closes at ${new Date(closesAt).toISOString()}.`;
-          const holds = `${end.session === null ? "Every session of this agent holds" : "This session holds"} the channel ${end.channel}${ft ? " (full trust)" : ""}`;
-          out(`${holds} (${membersCount} ${membersCount === 1 ? "member" : "members"}, mode: ${mode}).${when}`);
+          const holds = `${end.session === null ? "Every session of this agent holds" : "This session holds"} the channel ${end.channel}${now?.full ? " (full trust)" : ""}`;
+          out(`${holds} (${membersCount} ${membersCount === 1 ? "member" : "members"}, mode: ${mode}).${when}${now && normalTrust(now)}`);
           continue;
         }
-        const holds = `${end.session === null ? "Every session of this agent holds" : "This session holds"} the channel ${end.channel}${fullTrust(end, config) ? " (full trust)" : ""}`;
+        const now = trustNow(end, config);
+        const holds = `${end.session === null ? "Every session of this agent holds" : "This session holds"} the channel ${end.channel}${now.full ? " (full trust)" : ""}`;
         const peer = end.peer === fullAddress(config) ? "another session of this agent" : end.peer;
         const closesAt = closing.find((c) => c.thread === end.channel)?.closesAt ?? null;
         const when = closesAt === null ? "" : closesAt <= Date.now() ? `\nIt was closed at ${new Date(closesAt).toISOString()}.` : `\nIt closes at ${new Date(closesAt).toISOString()}.`;
-        out(peer ? `${holds}, with ${peer}.${when}` : `${holds}, which no other session has connected to yet.${when}\nTo connect one, the person pastes this line into it:\n  ${withInstallHint(config.relay, connectLine(fullAddress(config), end.channel, { given: givenBy(end, config) }))}`);
+        out(peer ? `${holds}, with ${peer}.${when}${normalTrust(now)}` : `${holds}, which no other session has connected to yet.${when}\nTo connect one, the person pastes this line into it:\n  ${withInstallHint(config.relay, connectLine(fullAddress(config), end.channel, { trust: trustChoice(end) }))}`);
       }
     }
   }
+  for (const device of new Set(s.agents.filter((a) => a.approved === false).map((a) => a.device))) out(`\n${device} is not approved on this computer.\n${howToApproveHere(s, device)}`);
   out(`\nNotices in sessions: ${s.hooks.filter((h) => h.present).map((h) => `${h.name} ${h.on ? `on${h.plugin ? ` (plugin ${h.plugin})` : ""}` : "off"}`).join(", ") || "neither Claude Code nor Codex is on this machine"}.`);
   out(`Watcher: ${s.watcher.running ? "running" : "not running"}${s.watcher.service ? ", starts at login" : ""}.`);
   out(`Analytics: ${!s.analytics.on ? "off" : s.analytics.sends ? "on" : "on, but this build of Modelhum sends nothing"}.`);

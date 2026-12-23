@@ -39,6 +39,7 @@
 //                                                 with the names typed in its fields
 //   cancel-codes                                  cancels every invite code that waits to be used
 //   approve-join | decline-join <join-id>         answers a computer that asks to join, as its card in Devices does
+//   approve-device <device>                       approves another computer of the person, as Approve in Devices does
 //   sign-in                                       opens the sign-in screen
 //   sign-out                                      signs the person out, also of a token given from outside
 //   set-relay default|<url>                       switches between the default relay and a self-hosted relay URL
@@ -216,6 +217,10 @@ export async function perform(model: AppModel, action: string, values: string[])
       await model.answerJoin(join, action === "approve-join");
       break;
     }
+    case "approve-device":
+      if (!model.devices.some((device) => device.name === value(0) && device.approval === "notApproved")) return unknown(`no computer named ${value(0)} needs approval`);
+      await model.approveDevice(value(0));
+      break;
     case "cancel-codes":
       await model.loadWaitingCodes();
       for (const code of model.state.waitingCodes) await model.cancelCode(code.id);
@@ -272,7 +277,7 @@ export function seen(model: AppModel): Record<string, unknown> {
     incoming: state.people.incoming.map((c) => ({ email: c.email, verified: c.verified ?? false })),
     outgoing: state.people.outgoing.map((c) => c.email),
     // Each device with what Devices says of its version of Modelhum (rule P-23).
-    devices: model.devices.map((d) => ({ name: d.name, thisComputer: d.thisComputer, agents: d.agents.map((a) => a.name), modelhum: model.versionSaid(status?.email ?? state.email ?? "", d.name).words })),
+    devices: model.devices.map((d) => ({ name: d.name, thisComputer: d.thisComputer, approval: d.approval, agents: d.agents.map((a) => a.name), modelhum: model.versionSaid(status?.email ?? state.email ?? "", d.name).words })),
     agents: model.agentRows.map((a) => ({ name: a.name, device: a.device, address: a.address, here: a.here, program: a.program ?? "", default: a.default, deviceDefault: a.deviceDefault })),
     hooks: (status?.hooks ?? []).map((h) => ({ program: h.program, on: h.on })),
     programs: model.programsHere,

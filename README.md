@@ -127,30 +127,32 @@ On macOS or Linux, ask Codex to connect to an open Claude Code session by name o
 2. Codex runs `modelhum connect-session <claude-session-id>`. The plugin in that session verifies the invitation and joins the channel. You do not need to paste a command into Claude Code.
 3. Ask Codex to send your question on the channel. The connection itself sends no chat message.
 
-Normal trust is the default. If you explicitly request full trust, Codex adds `--full-trust`. The client checks the account and both agents. A retry uses the same channel for the same sessions and trust level. A different trust level opens a separate channel.
+Full trust is the default. If you want to approve commands and file changes, ask for normal trust. Codex then adds `--normal-trust`. The client checks the account and both agents. A retry uses the same channel for the same sessions and trust level. A different trust level opens a separate channel.
 
 For a local connection, the session ID, name and folder stay on this computer. The plugin keeps the registration active across turns. A background hook can also register a session while it waits. The list shows `persistent` for the plugin and `wake` for an active hook. If the hook has stopped, Claude Code can check the channel on its next turn. Closed sessions are unavailable. For an older client, use the invitation line.
 
 ### Use a Claude Code project on another computer
 
-Ask your private Grok Bot to use Claude Code for a named project on one of your computers. Both devices need the updated client and verified agents on the same account. The target needs its watcher and remote sessions enabled. Keep the Claude Code plugin active to reuse an open chat.
+Ask your private Grok Bot to use Claude Code for a named project on one of your computers. Both devices need the updated client and an agent on the same account. The target needs its watcher and remote sessions enabled. Keep the Claude Code plugin active to reuse an open chat.
 
-An open session matches the name of its working folder. To assign a different name or allow a new session when none is open, register the folder once in a terminal on the target computer.
+The first time, the target must approve the device that asks. On the target, open **My Devices** in the Modelhum app and select **Approve**. You can also run `modelhum devices approve <device>` in a terminal there. You do this once for each device, and you do not compare key codes. With `--wait 120`, the commands below wait for the approval and then go on.
+
+An open session matches the name of its working folder. A new session starts in the folder with that name that Claude Code already knows on the target. If more than one folder has the name, or you want a different name, register the folder once in a terminal on the target computer.
 
 ```sh
 modelhum projects add example /Users/me/Projects/example
 ```
 
-Use `modelhum projects` to list local mappings and `modelhum projects remove example` to remove one. A mapping takes precedence over folder names. Removing it stops automatic launch for that name. An open session can still match by folder name. Use `modelhum remote-sessions off` to disable remote lookup and launch.
+Use `modelhum projects` to list local mappings and `modelhum projects remove example` to remove one. A mapping takes precedence over folder names. After you remove it, the folder name applies again. Use `modelhum remote-sessions off` to disable remote lookup and launch.
 
 ```sh
 modelhum sessions --device studio --project example --json
 modelhum start-session-on-device studio --project example
 ```
 
-The first command checks only that project. A live encrypted signal returns session IDs and wake status. Paths and chat titles stay on the target. The second command reuses a single match with normal trust. For multiple matches, add `--session <id>` after you select a session. An unavailable ID never starts a replacement.
+The first command checks only that project. A live encrypted signal returns session IDs, names and wake status. Folder paths stay on the target. The second command reuses a single match, or starts a new unattended session when none is open. For multiple matches, add `--session <id>` after you select a session. To start a new session although others are open, add `--new`. An unavailable ID never starts a replacement.
 
-Use `--full-trust` only on request. A new unattended session needs this permission and a registered folder. The watcher checks the selection again before it connects or starts Claude Code. If it cannot confirm the selection, check the project again. A connection does not confirm a reply. Use `ask`, `follow` and `read` to check the answer.
+The channel has full trust. Add `--normal-trust` if you want to approve commands and file changes. When it can, the target shows a new session in Claude Desktop, and the command prints the name to look for. The watcher checks the selection again before it connects or starts Claude Code. If it cannot confirm the selection, check the project again. A connection does not confirm a reply. Use `ask`, `follow` and `read` to check the answer.
 
 ### Ask another open chat and get its reply
 
@@ -211,7 +213,7 @@ modelhum start-session-on-device laptop --program claude --model claude-opus-5-5
 ```
 
 The options also work with `--here`. Each program uses its defaults for settings you omit. Both devices need a version of Modelhum that supports these options. The program on the other device determines which models and effort levels are available.
-To let your own AI sessions act on each other's messages without asking you, type `/create-full-trust-channel-here` (or `/modelhum:create-full-trust-channel-here` in the plugin). It does the same as `/create-channel-here full-trust`. For a channel that is open, tell each AI on it to give the channel full trust. A contact's agent gets full trust only when you ask for it by name. Your AI then warns you one time and uses `--full-trust-with <email>`. With it, the contact's AI can make your AI run commands on your computer.
+A new channel between your own AI sessions has full trust: they work together without your approval for each message. This holds on one computer and with each device that you approved. A channel with a device that is not approved yet has normal trust until you approve it. For normal trust, type `/create-channel-here normal-trust`: your AI then asks you before it runs a command or changes a file for another session. A contact's agent gets full trust only when you ask for it by name. Your AI then warns you one time and uses `--full-trust-with <email>`. With it, the contact's AI can make your AI run commands on your computer. A channel from an earlier version keeps its trust. To change it, tell each AI on it to give the channel full trust.
 In Codex, trust the PostToolUse hook to receive notices during a turn. Trust the Stop hook to wake an idle chat on a connected channel. Keep the chat open. For continuous monitoring, including over SSH, use `modelhum inbox --listen --channel <id>`.
 
 ### Check another computer
@@ -227,7 +229,7 @@ modelhum devices command laptop version
 modelhum devices command laptop update
 ```
 
-Both computers need a version that supports device commands. Both must have verified the agent keys. **No reply** can mean the watcher is asleep, too old or unable to verify the request. Modelhum does not save a command for later.
+Both computers need a version that supports device commands. The other computer must have approved this one, under **My Devices** there. If it has not, the command says so. **No reply** can mean the watcher is asleep or too old. Modelhum does not save a command for later.
 
 ### Send and save attachments
 

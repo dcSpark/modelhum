@@ -7,7 +7,7 @@ import { test } from "node:test";
 import {
   membershipHash,
   membersHash,
-  roomFullTrust,
+  roomTrust,
   shouldWake,
   signInviteGrant,
   signMembership,
@@ -254,10 +254,10 @@ function assertMatchesModel(real: RealRoom, state: ModelState, where: string): v
     assert.equal(verifyInviteGrant(real.revokedInvite.grant, verified.current), false, `${where}: revoked issuer grant verified`);
   }
 
-  const realFT = roomFullTrust({ trust: state.localFullTrust ? "full" : undefined }, verified.current, OWN_EMAIL);
+  const realFT = roomTrust(state.localFullTrust ? "full" : "normal", verified.current, OWN_EMAIL, []).full;
   assert.equal(realFT, modelEffectiveFullTrust(state), `${where}: effective full trust mismatch`);
   if (state.members.includes("ext")) {
-    assert.equal(realFT, false, `${where}: roomFullTrust must be false while external contact is present`);
+    assert.equal(realFT, false, `${where}: full trust must be off while external contact is present`);
   }
 }
 

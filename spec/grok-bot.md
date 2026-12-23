@@ -94,7 +94,8 @@ The person's own device list identifies a registered Bot, even after a rename.
 The normal command `modelhum start-session-on-device <device>` selects it automatically.
 The explicit program name is `grok-bot`. The program `grok` still selects the local CLI.
 A routine reports notices by default. Only with separate approval can the routine use `notice hook --sessions`.
-That command checks the signature, the account, the other device and both verified keys.
+That command checks the signature, the account, the other device and that the person approved the device on the Bot.
+To approve a device, the person asks for it in the private chat, and the Bot runs `modelhum devices approve <device>`.
 The same age, duplicate and capacity checks apply as for other remote sessions.
 It connects the existing private Bot chat to the new full-trust channel. It never launches another program.
 It accepts no folder, mode, model or effort setting. An ordinary message can never grant this permission.
@@ -125,7 +126,7 @@ Before submission, test with a disposable account in Grok Bot. Use a private cha
 4. Connect the channel. Ask the Bot to read the message. Approve a reply and verify that Claude Code receives it.
 5. Ask for summaries on this channel only. Send another message. Check the summary and verify that the Bot sends no reply.
 6. Send a group FYI and check that it gives no notice. Send a mention and check the next run.
-7. Approve automatic connections separately. Request a session from a verified device. Check the signed connection.
+7. Approve automatic connections separately. Request a session from an approved device. Check the signed connection.
 8. Run `wake grok off` on the Bot. Check the next scheduled run. Pause the routine and check the inbox on request.
 
 Use the [Grok marketplace form](https://grok.com/marketplace/submit-a-plugin). Select **Grok Bot**.

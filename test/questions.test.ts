@@ -13,7 +13,7 @@ async function connected(name: string, pair: boolean, trust = true) {
   const claude = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: randomUUID() };
   await m.ok(["setup", "--email", name + "@acme.test", "--name", name], undefined, codex);
   await m.ok(["agents", "add"], undefined, claude);
-  const opened = await m.ok(["create-channel-here", ...(pair ? ["--pair"] : []), ...(trust ? ["--full-trust"] : [])], undefined, codex);
+  const opened = await m.ok(["create-channel-here", ...(pair ? ["--pair"] : []), ...(trust ? [] : ["--normal-trust"])], undefined, codex);
   const channel = threadId(opened);
   const line = /modelhum (connect-to-channel [^\n]+)/.exec(opened)![1]!;
   const joined = await m.ok(line.split("  #")[0]!.trim().split(" "), undefined, claude);

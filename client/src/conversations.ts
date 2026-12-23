@@ -82,13 +82,13 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { connectLine, endsOf, fullTrust, givenBy, heard, learn, loadEnds, offerLine, toItself, updateEnds, withInstallHint } from "./channels.ts";
+import { connectLine, endsOf, heard, learn, loadEnds, offerLine, toItself, trustChoice, trustNow, updateEnds, withInstallHint } from "./channels.ts";
 import { attachmentInfo, attachmentNotice, type AttachmentInfo } from "./files.ts";
 import { listInbox } from "./inbox.ts";
-import { MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
+import { currentPins, howToApproveHere, MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
 import { api, Exit, EXIT, flag, fullAddress, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, RelayError, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
 import { membersWithLocalNames, fetchAllRoomEvents, fetchVerifiedRoom, listChannelsAndRooms, loadRoomWatermark, recordRoomWatermark, type RoomRef, type VerifiedRoom } from "./room-client.ts";
-import { membershipHash, roomFullTrust, validateEventStreamOrder, verifyInviteGrant, verifyRoomJoinRequest, type RoomMode } from "./rooms.ts";
+import { membershipHash, roomTrust, validateEventStreamOrder, verifyInviteGrant, verifyRoomJoinRequest, type RoomMode } from "./rooms.ts";
 import { displayName } from "./display-name.ts";
 import { sessionNotice } from "./start-session.ts";
 import { INVISIBLE } from "./scan.ts";
@@ -762,6 +762,8 @@ type ChannelInfo = {
   session: string | null;
   folder: string | null;
   fullTrust?: boolean;
+  /** The person's own devices whose approval on this computer would give this end full trust. */
+  unapproved?: string[];
   isGroup?: boolean;
   mode?: RoomMode;
   maxAutoTurns?: number;
@@ -845,6 +847,7 @@ function channelsOf(configs: Config[], entries: Entry[], gathered: GatheredRooms
       const role = end.role ?? "opened";
       const address = `${config.email}/${config.device}/${config.agent}`;
       const room = rooms.get(end.channel);
+      const trust = room ? roomTrust(trustChoice(end), room.verified.current, config.email, currentPins()) : end.room ? { full: false, unapproved: [] } : trustNow(end, config);
       const info: ChannelInfo = {
         seat: end.seat,
         id: end.channel,
@@ -854,15 +857,16 @@ function channelsOf(configs: Config[], entries: Entry[], gathered: GatheredRooms
         role,
         opened: end.at,
         ...closes(end.channel),
-        line: end.peer === null && role === "opened" && !room ? withInstallHint(config.relay, connectLine(address, end.channel, { given: givenBy(end, config) })) : null,
-        fullTrust: room ? roomFullTrust(end, room.verified.current, config.email) : !end.room && fullTrust(end, config),
+        line: end.peer === null && role === "opened" && !room ? withInstallHint(config.relay, connectLine(address, end.channel, { trust: trustChoice(end) })) : null,
+        fullTrust: trust.full,
+        unapproved: trust.unapproved.length ? trust.unapproved : undefined,
         session: end.session === null ? null : sessionName(end.session),
         folder: end.folder === undefined ? null : shortFolder(end.folder),
         ...roomAddon(room),
       };
       // A channel that a session opened to its own agent offers its second end to another session of it.
       const waitsForSecond = !room && toItself(end, config) && held.filter((other) => other.channel === end.channel && other.owner === end.owner).length === 1;
-      return waitsForSecond ? [info, { ...info, peer: address, role: "offered", line: connectLine(address, end.channel, { given: givenBy(end, config) }), session: null, folder: null }] : [info];
+      return waitsForSecond ? [info, { ...info, peer: address, role: "offered", line: connectLine(address, end.channel, { trust: trustChoice(end) }), session: null, folder: null }] : [info];
     })
     .concat([...unheld.values()])
     .sort((a, b) => b.opened - a.opened);
@@ -873,7 +877,11 @@ function printChannels(ends: ChannelInfo[]): void {
   out(`\nChannels (${ends.length}):`);
   for (const end of ends) {
     const state = end.closed ? `closed at ${iso(end.closesAt!)}` : end.closesAt !== null ? `closes at ${iso(end.closesAt)}` : end.role === "offered" ? "waiting for a session here" : end.role === "sent" ? "written from a terminal, which no session here holds" : end.peer === null ? "waiting for the other session" : "open";
-    out(`  ${oneLine(end.id)}  ${oneLine(end.agent)}${end.session === null ? "" : ` ("${oneLine(end.session)}")`} ↔ ${end.peer === null ? "no other end yet" : oneLine(end.peer)}  ${state}`);
+    out(`  ${oneLine(end.id)}  ${oneLine(end.agent)}${end.session === null ? "" : ` ("${oneLine(end.session)}")`} ↔ ${end.peer === null ? "no other end yet" : oneLine(end.peer)}  ${state}${end.fullTrust === undefined || (end.peer === null && !end.fullTrust) ? "" : end.fullTrust ? ", full trust" : ", normal trust"}`);
+  }
+  const waitingFor = new Map(ends.filter((end) => !end.closed).flatMap((end) => (end.unapproved ?? []).map((device) => [device, end.address.split("/")[1]!])));
+  for (const [device, here] of waitingFor) {
+    if (device !== here) out(`\n${device} is not approved on this computer, so its channels have normal trust.\n${howToApproveHere({ device: here }, device)}`);
   }
   const offered = ends.filter((end) => end.role === "offered" && !end.closed && end.line !== null);
   if (offered.length > 0) {
