@@ -108,7 +108,7 @@ test("A-23: Claude Desktop joins here and on another computer and wakes only for
   const mac = machine("desktop");
   await host.ok(["setup", "--email", "desktop@acme.test", "--agent", "codex"]);
   await joinWith(host, mac, { device: "desktop", setup: ["--agent", "claude"] });
-  const folder = mkdtempSync(join(relay.root, "Claude's test "));
+  const folder = mkdtempSync(join(relay.root, "Claude's $(touch injected) `touch injected` test "));
   const env = { PATH: folder + delimiter + SYSTEM_PATH, MODELHUM_WAITER_POLL_MS: "25", MODELHUM_HEARD_GRACE_MS: "0" };
   writeFileSync(join(folder, "claude"), `#!/bin/sh
 test -t 0 && test -t 1 || exit 1
@@ -197,6 +197,7 @@ exec sleep 90
   await mac.ok(["close-channel", two.channel], undefined, local);
   await mac.ok(["watch", "--once"], undefined, env);
   await waitForExit(two.channel);
+  assert.ok(!existsSync(join(folder, "injected")), "a folder name never runs as a command");
 });
 
 test("A-23: Claude startup joins only its verified remote channel before any model turn", { skip }, async (t) => {
