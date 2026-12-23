@@ -171,6 +171,10 @@ To remove one AI, click the three dots next to it in **My Devices**, click **Rem
 
 The `modelhum` command and the Modelhum app stay on the computer, so you can set it up again. In a terminal, `modelhum reset --yes` does the same as **Restore**.
 
+### Do I need to sign in to the app?
+
+If you set up this computer at a terminal, the app shows your devices, channels and contacts without a sign-in. To manage your account, select **Sign in**. After you sign in one time, the app hides your account when you sign out.
+
 ### How do I switch accounts on this computer?
 
 If you already signed in to the new account, check the email in the title. Select **Switch accounts** and approve the new setup. You do not need access to the previous account.

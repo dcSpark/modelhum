@@ -511,12 +511,10 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
 
   const out = await press(ana, "", "show");
   assert.equal(out.signedIn, false);
-  assert.equal(out.email, "");
-  assert.equal(out.unread, 0);
-  assert.deepEqual([out.devices, out.agents, out.contacts, out.channels, out.conversations, out.messages, out.menu], [[], [], [], [], [], [], []]);
 
   const seen = await press(ana, anaToken(), "show");
   assert.deepEqual([seen.signedIn, seen.channelsProblem], [true, ""]);
+  assert.deepEqual([out.email, out.unread, out.conversations, out.channels], [seen.email, seen.unread, seen.conversations, seen.channels], "the setup of the computer is enough to see its conversations");
   assert.deepEqual(seen.conversations.map((c) => [c.with, c.messages, c.unread, c.title, c.text, c.held !== ""]), [
     ["Bob Lee", 1, 1, "", "", true],
     ["ana/claude and ana/codex", 1, 1, "", "between Ana's own agents", false],
@@ -653,7 +651,7 @@ test("My Devices shows whether each other computer of the person is approved, an
   const card = (name: string) => `document.querySelector('section[aria-label="${name}"]')`;
   const heading = (page: Page, name: string) => page.run<string>(`${card(name)}.querySelector(".device-root h2").nextElementSibling.innerText.replace(/\\s+/g, " ").trim()`);
   const approve = `document.querySelector('button[aria-label="Approve ${other}"]')`;
-  const effect = new RegExp(`If you approve ${other}, it can start AI sessions on this (Mac|PC|computer)\\. AIs on this \\1 then act on its messages without asking you\\.`);
+  const effect = new RegExp(`If you approve ${other}, it can start AI sessions on the computer you are using\\. AIs on that computer then act on its messages without asking you\\.`);
   const text = (page: Page) => page.run<string>("document.body.innerText");
   const refuse = () => assert.fail("nothing to approve");
 
@@ -684,7 +682,7 @@ test("My Devices shows whether each other computer of the person is approved, an
     answer({ code: 0, out: `Approved ${other}.\n2 agents of that computer can now start AI sessions.\n\nTo check the keys, compare the codes:\n- codex: ABCD\n`, err: "" });
     await eventually(() => page.run<boolean>(`${approve} === null`), "no more to approve");
     assert.equal(await heading(page, other), "2 AIs · Approved");
-    assert.match(await page.run<string>(`${card(other)}.querySelector(".device-approval").title`), /^It can start AI sessions on this .+ without asking you\.$/);
+    assert.match(await page.run<string>(`${card(other)}.querySelector(".device-approval").title`), /^It can start AI sessions on the computer you are using.+ without asking you\.$/);
     assert.ok((await text(page)).includes(`Approved ${other}. 2 agents of that computer can now start AI sessions.`));
     assert.doesNotMatch(await text(page), /To check the keys/);
     assert.doesNotMatch(await text(page), effect);
@@ -923,6 +921,43 @@ test("signing out of the account switch hides both identities and keeps local se
   }
 });
 
+/** Opens the window again as one where the person has, or has never, signed in. The pages of one browser share this. */
+async function signedInBefore(page: Page, before: boolean): Promise<void> {
+  await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), "the window");
+  await page.run(`${before ? `localStorage.setItem("modelhum.signed-in", "yes")` : `localStorage.removeItem("modelhum.signed-in")`}; document.documentElement.dataset.ready = ""; location.reload()`);
+  await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), "the window again");
+}
+
+test("a computer that was set up at a terminal shows its devices with no sign-in, until the person signs in and out", { skip: onlyWithPictures }, async () => {
+  const local = machine("terminal-setup");
+  const email = "terminal@acme.test";
+  const token = person(email, "Terminal Owner");
+  await setUp(local, token, "claude", { CLAUDECODE: "1" });
+  assert.equal((await asPerson(token, "/v1/agents", { device: "cloud-bot", agent: "grok" })).status, 201);
+  const service = fakeClerk({ [email]: "Terminal Owner" });
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const env = environment(local, "");
+  const page = await (await browser).open((await served).page(env, "devices", null, { clerk: service, builtInRelay: relay.url }, "window"), { width: 1040, height: 680 });
+  const text = () => page.run<string>("document.body.innerText");
+  try {
+    await signedInBefore(page, false);
+    await eventually(() => page.run<boolean>(`document.querySelectorAll(".device-tree").length === 2`), "both devices");
+    assert.equal(await page.run(`document.querySelector(".signed-out")`), null);
+    if (SHOTS) writeFileSync(join(SHOTS, "set-up-not-signed-in.png"), await page.shot());
+    assert.match(await text(), new RegExp(`is set up as\\s+(Terminal Owner\\s+)?${email.slice(0, 8)}`));
+    await page.run(`document.querySelector(".account button").click()`);
+    await enterSignInCode(page, email, service.CODE);
+    await eventually(async () => /Signed in/.test(await text()), "the sign-in");
+    service.endSession();
+    await signedInBefore(page, true);
+    await eventually(() => page.run<boolean>(`!!document.querySelector(".signed-out")`), "the sign-in screen");
+    assert.doesNotMatch(await text(), /terminal@acme|terminal-setup|cloud-bot/);
+  } finally {
+    await page.close();
+  }
+});
+
 for (const signedIn of [true, false]) {
   test(`local reset ${signedIn ? "from the switch dialog signs out" : "while signed out returns to setup"} without the old account`, { skip: onlyWithPictures }, async () => {
     const local = machine(signedIn ? "reset-switch" : "reset-out");
@@ -953,6 +988,7 @@ for (const signedIn of [true, false]) {
           return true;
         })()`), label);
       };
+      await signedInBefore(page, true);
       // The Dev client tests also run against the production window in CI.
       const app = await eventually(() => page.run<string>(`document.querySelector(".signed-out h1")?.textContent ?? ""`), "signed-out window");
       assert.match(app, /^Modelhum(?: Dev)?$/);
@@ -1929,6 +1965,7 @@ test("Doctor reads a block as the client prints it: paragraphs, choices, and the
 test("Check in Settings opens the Doctor screen, which shows each problem with its commands to copy and each part it checked, and Back goes to Settings again", { skip: onlyWithPictures || (process.platform === "win32" ? "the installed client of this test is a sh script" : false) }, async () => {
   const who = plain.machine("doctor");
   await who.ok(["setup", "--email", "doctor@acme.test", "--name", "Doctor"]);
+  await who.ok(["watch", "stop"]);
   browser ??= launch(chrome!);
   served ??= windowServer();
   /** Opens Settings, presses Check in the Doctor row, reads the Doctor screen once the report is in, and presses Back. */

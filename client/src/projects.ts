@@ -1,7 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { desktopName } from "../../plugins/claude-code/desktop.ts";
 import { claudeProjects } from "../../plugins/claude-code/profile.ts";
 import { askedTrust, endFor, fullTrust, loadEnds, sessionHere } from "./channels.ts";
 import { ask, DEVICE_COMMAND, NEEDS_APPROVAL, notApprovedThere, otherDevices, usable, type Peer, type Target } from "./device-signals.ts";
@@ -83,7 +82,7 @@ async function matches(config: Config, name: string) {
   for (const child of launched) {
     const id = child.autoJoin!.session;
     const known = live.find((item) => item.id === id);
-    const title = known?.name || sessionName(id) || (child.desktop ? desktopName(child.channel) : null);
+    const title = known?.name || sessionName(id) || (child.name ?? null);
     candidates.push({ id, folder: child.folder, persistent: true, wake: true, registration: child.channel, launched: child.channel, name: title, status: known?.status });
   }
   for (const item of live) {

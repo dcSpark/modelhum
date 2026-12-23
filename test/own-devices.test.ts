@@ -314,7 +314,7 @@ for (const [name, auth, trusted, shown] of [
     const [started] = await until(() => program.launches().length === 1 && program.launches(), "the session", 20_000);
     const words = await program.words();
     assert.equal(words[0], folder);
-    const desktop = `Modelhum ${started!.channel.slice(-8)}`;
+    const desktop = `example from ${basename(book.home)} (${started!.channel.slice(-4)})`;
     assert.equal(words.includes("in a terminal") && words.includes(desktop), shown);
     await joinStarted(t, mac, started!);
     const done = await request.done;
@@ -322,6 +322,27 @@ for (const [name, auth, trusted, shown] of [
     assert.equal(done.stdout.includes(desktop), shown, done.stdout);
   });
 }
+
+test("setup starts the watcher, so that a computer answers the person's other devices before it sends a message", { skip, timeout: 60_000 }, async () => {
+  const mac = machine("fresh");
+  const book = machine("fresh-book");
+  const bot = machine("fresh-bot");
+  await signIn(mac, "fresh@acme.test", ["--agent", "claude"]);
+  assert.match(await mac.ok(["status"]), /^Watcher: .*, starts at login\.$/m);
+
+  const line = await mac.ok(["agents", "invite", "fresh-book"]);
+  const joining = book.start(["setup", "--invite", /hi_[\w.-]+/.exec(line)![0], "--agent", "claude"]);
+  const id = await until(async () => (JSON.parse(await mac.ok(["agents", "joins", "--json"])) as { joins: { id: string }[] }).joins[0]?.id, "the request to join");
+  await mac.ok(["agents", "approve", id!]);
+  assert.equal((await joining.done).code, 0);
+  assert.match(await book.ok(["status"]), /^Watcher: .*, starts at login\.$/m);
+
+  await signIn(bot, "fresh@acme.test", ["--agent", "grok"], botEnv);
+  assert.doesNotMatch(await bot.ok(["status"], undefined, botEnv), /starts at login/, "a program in the cloud has no watcher");
+
+  await mac.ok(["watch", "stop"]);
+  assert.match(await mac.ok(["status"]), /^Watcher: not running\.$/m, "it stays stopped");
+});
 
 test("devices approve: all agents of an own device or none, and never a contact, this computer, changed keys or keys that differ", { skip, timeout: 60_000 }, async () => {
   const mac = machine("rules");

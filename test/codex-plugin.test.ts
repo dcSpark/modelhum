@@ -30,7 +30,7 @@ const PLUGIN = join(unpacked, "plugins/modelhum");
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.25.10", files: "8b5332394ec15593f1723fb414efb6c806c152f6c0c30639c81ae5fe65a6cb50" };
+const RELEASED = { version: "0.25.11", files: "e7834511962a0fbbf5ef00e4f77c3c4fa1d34dee8fe02fccca81c2e3bf8948ac" };
 
 test("the plugin's skills and icons are copies of their one source, as build-plugin.sh makes them", () => {
   for (const [name, source] of Object.entries(SKILLS)) {
@@ -557,12 +557,12 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
   assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: true, plugin: null, twice: false });
 
   write(config(lia), '[plugins."modelhum@modelhum"]\nenabled = false\n');
-  assert.equal(await lia.ok(["notices", "status", "--only", "codex"], undefined, dry), "Codex: on, with a Stop hook for idle sessions.\nWatcher: not running.\n");
+  assert.equal(await lia.ok(["notices", "status", "--only", "codex"], undefined, dry), "Codex: on, with a Stop hook for idle sessions.\nWatcher: not running, starts at login.\n");
 
   write(config(lia), 'model = "x"\n\n[plugins."modelhum@modelhum"]\nenabled = true\n');
   assert.equal(
     await lia.ok(["notices", "status", "--only", "codex"], undefined, dry),
-    `Codex: on, through the plugin modelhum@modelhum and through ${hooksFile}, so each hook runs twice.\n\nTo take the hooks out of ${hooksFile}, run:\n  modelhum notices on --only codex\n\nWatcher: not running.\n`,
+    `Codex: on, through the plugin modelhum@modelhum and through ${hooksFile}, so each hook runs twice.\n\nTo take the hooks out of ${hooksFile}, run:\n  modelhum notices on --only codex\n\nWatcher: not running, starts at login.\n`,
   );
   assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: true, plugin: "modelhum@modelhum", twice: true });
 
@@ -574,7 +574,7 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
     ),
   );
   assert.equal(modelhumHooks(), 0);
-  assert.equal(await lia.ok(["notices", "status", "--only", "codex"], undefined, dry), "Codex: on, through the plugin modelhum@modelhum.\nWatcher: not running.\n");
+  assert.equal(await lia.ok(["notices", "status", "--only", "codex"], undefined, dry), "Codex: on, through the plugin modelhum@modelhum.\nWatcher: not running, starts at login.\n");
   assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: "modelhum@modelhum", twice: false });
   assert.match(await lia.ok(["status"]), /\nNotices in sessions: (?:Claude Code \w+, )?Codex on \(plugin modelhum@modelhum\)\.\n/);
   const cache = join(lia.userHome, ".codex", "plugins", "cache", "modelhum", "modelhum", VERSION);
@@ -748,8 +748,8 @@ test("modelhum update runs the plugin step after the installer, and shows what i
   const ora = updating("ora");
   await ora.ok(["setup", "--email", "ora@acme.test", "--name", "Ora"]);
   const said = await ora.ok(["update"]);
-  assert.match(said, /^Updated Modelhum from 0\.7\.0 to 9\.9\.9\.\n\nThe Modelhum plugin in Codex is now version 9\.9\.9\.\nIn the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n$/);
-  assert.equal(readFileSync(join(ora.home, "client-calls.log"), "utf8"), "plugin update\n", "the installer left the step to modelhum update, which ran it once");
+  assert.match(said, /^Updated Modelhum from 0\.7\.0 to 9\.9\.9\.\nRestarted the background watcher\.\n\nThe Modelhum plugin in Codex is now version 9\.9\.9\.\nIn the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n$/);
+  assert.equal(readFileSync(join(ora.home, "client-calls.log"), "utf8"), "plugin update\nwatch install\n", "the installer left the step to modelhum update, which ran it once, and then restarted the watcher");
 });
 
 test("modelhum update gives the installer the folders of the person's shell, so that it finds the claude command when the Modelhum app starts the update", { skip: onWindows }, async () => {
