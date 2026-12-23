@@ -415,6 +415,32 @@ const channelEnd = shape<ChannelEnd>({
   pendingJoins: optional(list(pendingRoomJoin)),
 });
 
+/** What `modelhum channel answer <channel-id> --json` prints: who can answer a message that waits here. */
+export interface AnswerChoices {
+  /** The address that the message came from. */
+  from: string;
+  /** The program that the message was sent to, or null when its agent has none. */
+  program: string | null;
+  /** The email of the contact that wrote, or null when an agent of the person wrote. */
+  contact: string | null;
+  /** Whether the person compared key codes with the sender. */
+  compared: boolean;
+  programs: { program: string; name: string; can: string; modes: { mode: string; can: string }[] }[];
+  /** The open Claude Code sessions that can take the channel. */
+  sessions: { id: string; name: string | null; folder: string | null; status?: string; wake: boolean }[];
+  folders: { name: string; path: string }[];
+}
+
+export const answerChoices = shape<AnswerChoices>({
+  from: text,
+  program: maybe(text),
+  contact: maybe(text),
+  compared: flag,
+  programs: list(shape<AnswerChoices["programs"][number]>({ program: text, name: text, can: text, modes: list(shape<{ mode: string; can: string }>({ mode: text, can: text })) })),
+  sessions: list(shape<AnswerChoices["sessions"][number]>({ id: text, name: maybe(text), folder: maybe(text), status: optional(text), wake: flag })),
+  folders: list(shape<AnswerChoices["folders"][number]>({ name: text, path: text })),
+});
+
 /** What `modelhum channel invite <channel-id> --json` prints. */
 export const channelInvite = shape<{ line: string }>({ line: text });
 

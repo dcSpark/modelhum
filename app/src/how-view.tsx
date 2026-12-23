@@ -412,7 +412,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
         },
         {
           label: "They read it",
-          say: `${them} tells their AI to take your message. Their AI connects to it, then reads it.`,
+          say: `${them} clicks the notification and chooses which AI answers, or tells their AI to take your message.`,
           screen: {
             kind: "chat",
             place: theirs,

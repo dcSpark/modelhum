@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { claudeProjects } from "../../plugins/claude-code/profile.ts";
@@ -30,6 +31,16 @@ function projects(): Map<string, string> {
   if (!existsSync(file())) return new Map();
   const entries = Object.entries(JSON.parse(readFileSync(file(), "utf8")));
   return new Map(entries.filter((entry): entry is [string, string] => projectName.test(entry[0]) && typeof entry[1] === "string"));
+}
+
+const MOST_FOLDERS = 40;
+
+/** The folders that a person can start a session in: registered projects first, then those that Claude Code knows. */
+export function knownFolders(): { name: string; path: string }[] {
+  const named = [...projects()].flatMap(([name, path]) => (folderOf(path) ? [{ name, path }] : []));
+  const others = claudeProjects().map(folderOf).filter((path) => path !== undefined && path !== homedir() && !/[\\/](?:scratch-workspaces|worktrees)[\\/]/.test(path))
+    .map((path) => ({ name: basename(path!), path: path! })).sort((a, b) => a.name.localeCompare(b.name));
+  return [...new Map([...others, ...named].map((folder) => [folder.path, folder])).values()].sort((a, b) => Number(named.includes(b)) - Number(named.includes(a))).slice(0, MOST_FOLDERS);
 }
 
 export async function projectCommand(args: Args) {

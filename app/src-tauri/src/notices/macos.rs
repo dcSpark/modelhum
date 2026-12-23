@@ -40,7 +40,8 @@ fn post(text: &str, section: Option<&str>, center: &UNUserNotificationCenter) {
     content.setBody(&NSString::from_str(text));
     // Notifications about messages stack together in Notification Centre, and those of the app's
     // own, such as for a computer that asks to join, apart from them.
-    content.setThreadIdentifier(&NSString::from_str(section.unwrap_or("messages")));
+    let stack = section.filter(|section| !section.starts_with("channels")).unwrap_or("messages");
+    content.setThreadIdentifier(&NSString::from_str(stack));
     // The request's identifier starts with the section that a click opens, which the running app reads back.
     let id = NSUUID::UUID().UUIDString().to_string();
     let id = NSString::from_str(&section.map_or(id.clone(), |section| format!("{section}/{id}")));
@@ -137,7 +138,7 @@ define_class!(
         fn did_receive(&self, _center: &UNUserNotificationCenter, response: &UNNotificationResponse, done: &block2::DynBlock<dyn Fn()>) {
             trace("a notification was clicked");
             let id = response.notification().request().identifier().to_string();
-            crate::notice_clicked(id.split_once('/').map(|(section, _)| section.to_string()));
+            crate::notice_clicked(id.rsplit_once('/').map(|(section, _)| section.to_string()));
             done.call(());
         }
     }
