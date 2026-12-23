@@ -2,7 +2,7 @@
 // accounts, password, passkeys, and where they are signed in. Clerk does the work underneath (signin.ts).
 // A change that Clerk wants confirmed first asks for a code by email, and then runs again.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FLAVOR } from "../../client/src/flavor.ts";
 import type { IconName } from "./icons.ts";
 import { here } from "./model.ts";
@@ -44,9 +44,13 @@ export function AccountPage() {
     if (!signedIn) model.set({ section: "settings" });
   }, [signedIn, model]);
 
+  const reads = useRef({ started: 0, shown: 0 });
   const load = async () => {
     if (!clerk?.signedIn) return;
+    const read = ++reads.current.started;
     const [mine, places] = await Promise.all([clerk.account(), clerk.devices()]);
+    if (read < reads.current.shown) return;
+    reads.current.shown = read;
     setAccount(mine);
     setDevices(places);
   };
@@ -180,7 +184,7 @@ export function AccountPage() {
         {account.emails.map((email) => (
           <div className="row" key={email.id}>
             <span className="select cut">{email.address}</span>
-            {email.primary && <Pill text="Primary" tone="brand" />}
+            {email.primary && <Pill text="Primary" tone="accent" />}
             {!email.verified && <Pill text="Not verified" tone="warn" />}
             <span className="spacer" />
             {emailMenu(email).length > 0 && <Menu items={emailMenu(email)} />}
@@ -406,7 +410,7 @@ export function AccountPage() {
             </>
           }
         >
-          <h2 className="display" style={{ fontSize: 20 }}>
+          <h2 className="display sheet-title">
             Confirm that it is you
           </h2>
           <span className="secondary">Enter the code that was sent to {confirming.address || "your email"}.</span>
@@ -471,7 +475,7 @@ function PasswordSheet({ hasPassword, busy, problem, save, close }: { hasPasswor
         </>
       }
     >
-      <h2 className="display" style={{ fontSize: 20 }}>
+      <h2 className="display sheet-title">
         {hasPassword ? "Change password" : "Set password"}
       </h2>
       {hasPassword && <input className="field" type="password" autoComplete="current-password" aria-label="Current password" placeholder="Current password" autoFocus value={current} disabled={busy} onChange={(event) => setCurrent(event.target.value)} />}
