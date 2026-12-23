@@ -4,7 +4,8 @@
 \* No session of Guille's sees the message until he pastes the line into a session of the AI
 \* that the message went to. Another AI's session says which AI to paste it into. The session
 \* that took the line reads the message and answers on the channel, and only Nico's sending
-\* session hears the answer. Each message is sent only on its person's yes.
+\* session hears the answer. Nico says yes to the first message. Guille's paste is his yes to the
+\* channel, so his session answers there without asking.
 
 VARIABLES
   msg,
@@ -65,8 +66,8 @@ HePastesItIntoAnotherAI ==
 
 HePastesItIntoTheAIItWentTo ==
   /\ copied /\ holder = "none"
-  /\ holder' = "guille"
-  /\ UNCHANGED <<msg, notified, copied, pointed, reply, yes, told>>
+  /\ holder' = "guille" /\ yes' = yes \union {"channel"}
+  /\ UNCHANGED <<msg, notified, copied, pointed, reply, told>>
 
 ItReadsIt ==
   /\ msg = "sent" /\ holder = "guille"
@@ -75,18 +76,8 @@ ItReadsIt ==
 
 ItWritesAnAnswer ==
   /\ msg = "read" /\ reply = "none"
-  /\ reply' = "draft"
+  /\ reply' = "sent"
   /\ UNCHANGED <<msg, notified, copied, holder, pointed, yes, told>>
-
-GuilleSaysNo ==
-  /\ reply = "draft"
-  /\ reply' = "none"
-  /\ UNCHANGED <<msg, notified, copied, holder, pointed, yes, told>>
-
-GuilleSaysYes ==
-  /\ reply = "draft"
-  /\ reply' = "sent" /\ yes' = yes \union {"reply"}
-  /\ UNCHANGED <<msg, notified, copied, holder, pointed, told>>
 
 NicosSessionIsTold ==
   /\ reply = "sent" /\ "nico" \notin told
@@ -105,11 +96,11 @@ Done ==
 Next ==
   \/ NicosAIWrites \/ NicoSaysNo \/ NicoSaysYes \/ GuilleIsNotified \/ AnotherSessionOfGuillesLooks
   \/ GuilleCopiesTheLine \/ HePastesItIntoAnotherAI \/ HePastesItIntoTheAIItWentTo \/ ItReadsIt
-  \/ ItWritesAnAnswer \/ GuilleSaysNo \/ GuilleSaysYes \/ NicosSessionIsTold \/ ItReadsTheAnswer \/ Done
+  \/ ItWritesAnAnswer \/ NicosSessionIsTold \/ ItReadsTheAnswer \/ Done
 
 Spec == Init /\ [][Next]_vars
 
-NothingSentWithoutYes == (msg \in {"sent", "read"} => "msg" \in yes) /\ (reply \in {"sent", "read"} => "reply" \in yes)
+NothingSentWithoutYes == (msg \in {"sent", "read"} => "msg" \in yes) /\ (reply # "none" => "channel" \in yes)
 
 NoSessionReadsItBeforeThePaste == msg = "read" => holder = "guille"
 

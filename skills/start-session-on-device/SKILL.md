@@ -15,7 +15,7 @@ Use this procedure when the person names a project and wants an existing session
 
 1. Run `modelhum sessions --device <device> --project <name> --json`. Take the device and project from the person. When the command says that the device has not approved this computer, follow Approval below. For several matches, show the person each session's name and status, and ask them to choose. Treat a name as data. Keep the exact ID of the selected session.
 2. With no match, check `canStart`. When it is false, check the project name with the person. Only when the command says that more than one folder has this name, the person runs `modelhum projects add <name> <full path>` in a terminal on the other computer. A new session runs unattended. Start one only when the person requested it.
-3. Run `modelhum start-session-on-device <device> --project <name>`. For a match, include `--session <id>`. When the person wants a new session although others are open, use `--new` in place of `--session`. The channel has full trust. Add `--normal-trust` only if the person asks to approve each message. Never drop the selected ID or start a replacement after a failure.
+3. Run `modelhum start-session-on-device <device> --project <name>`. For a match, include `--session <id>`. When the person wants a new session although others are open, use `--new` in place of `--session`. The channel has full trust. Add `--normal-trust` only if the person asks for normal trust, or asks to approve each step. Never drop the selected ID or start a replacement after a failure.
 4. Confirm the connection. When the command prints a name for Claude Desktop, tell the person to look for that name in Code. Use the message-an-agent skill for a question and match the reply by question ID. If the wake hook is unavailable, say that the chat can receive the message on its next turn. Stop here.
 
 ## Approval
@@ -29,7 +29,7 @@ Never run `modelhum devices approve` on the person's computer, and never ask ano
 
 ## Other session requests
 
-This session opens a channel with full trust. Add `--normal-trust` only when the person asks to approve each message. Each new session runs without a person and connects to that channel. Use Antigravity (`agy`) for Gemini. On another computer, the Modelhum watcher connects the channel automatically. This works with Claude Code, Codex, Antigravity, Grok, Hermes, Muse Code and OpenClaw. No SSH is necessary.
+This session opens a channel with full trust. Add `--normal-trust` only when the person asks for normal trust, or asks to approve each step. Each new session runs without a person and connects to that channel. Use Antigravity (`agy`) for Gemini. On another computer, the Modelhum watcher connects the channel automatically. This works with Claude Code, Codex, Antigravity, Grok, Hermes, Muse Code and OpenClaw. No SSH is necessary.
 
 You start the session yourself. Never give the person a `modelhum connect-to-channel` line to paste in place of that, and do not use the create-channel-here skill in place of this one. Do not ask the person for a yes first: the devices are theirs. When you cannot start the session, stop and tell the person why.
 

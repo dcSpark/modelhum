@@ -313,7 +313,8 @@ module addresses {
   // for the code's maker. A device that is another machine's, a name that is taken there, and a
   // full identity are refused now and again at the approval. One request waits for each code:
   // the machine that made it may ask again, and its new request takes the place of the one
-  // before, while another machine is refused until that one is answered.
+  // before, while another machine is refused until that one is answered. A device that another
+  // machine waits to become is taken too, since only one of the two could be approved (A-15).
   action askToJoin = all {
     invites != Set(),
     nondet code = invites.oneOf()
@@ -323,9 +324,11 @@ module addresses {
     val device = if (code.device != "") code.device else named
     val said = admit(identity, requests, device, [name], machine, 0)
     val waits = joins.keys().contains(code.n) and joins.get(code.n).state == "waiting" and joins.get(code.n).machine != machine
+    val asked = joins.keys().exists(n => joins.get(n).state == "waiting" and joins.get(n).device == device and joins.get(n).machine != machine)
     all {
       if (said != "ok") refuse(said)
       else if (waits) refuse("join_waiting")
+      else if (asked) refuse("device_taken")
       else becomeWith(identity, requests, invites, joins.put(code.n, { machine: machine, device: device, name: name, state: "waiting" }), "ok"),
       seen' = seen,
       nextRequest' = nextRequest,
@@ -506,6 +509,10 @@ module addresses {
   val invitesHaveTheirMakers = invites.forall(x => ids(identity.agents).contains(x.maker))
   val joinsHaveTheirCodes = joins.keys().forall(n => invites.exists(x => x.n == n))
 
+  // A-15: two machines never wait for one device name, since only one of them could be approved.
+  val aNameWaitsForOneMachine = DEVICES.forall(d =>
+    joins.keys().filter(n => joins.get(n).state == "waiting" and joins.get(n).device == d).map(n => joins.get(n).machine).size() <= 1)
+
   val allRules = and {
     oneAgentPerAddress,
     everyAgentHasItsAddress,
@@ -520,5 +527,6 @@ module addresses {
     approvedCanBeCollected,
     invitesHaveTheirMakers,
     joinsHaveTheirCodes,
+    aNameWaitsForOneMachine,
   }
 }

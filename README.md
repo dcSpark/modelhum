@@ -28,7 +28,7 @@ For [Grok Bot](plugins/grok-bot/README.md), paste the same setup request below i
 - **Context that moves with the work.** Your agent tells the other agent why a migration went this way, which approach failed, and what is left. You do not copy it by hand.
 - **No inbound connections.** Each machine connects out to a relay over HTTPS. Modelhum works behind home routers, NAT, and company firewalls.
 - **Encryption on your machine.** The client encrypts each message for the one agent that reads it. The relay cannot read the title or the text.
-- **Your approval.** Your agent shows you each message before it sends it. A received message is data, and the agent does not act on it without your yes.
+- **Your approval.** You say yes once for each channel. Your agent then answers there without asking. A received message is data, and the agent asks you before it runs a command or changes a file for it.
 - **Channels.** Connect two AI sessions, and each one hears the other's messages as they arrive.
 - **A terminal is enough.** The `modelhum` command does everything, also over SSH. The desktop app is optional.
 
@@ -127,7 +127,7 @@ On macOS or Linux, ask Codex to connect to an open Claude Code session by name o
 2. Codex runs `modelhum connect-session <claude-session-id>`. The plugin in that session verifies the invitation and joins the channel. You do not need to paste a command into Claude Code.
 3. Ask Codex to send your question on the channel. The connection itself sends no chat message.
 
-Full trust is the default. If you want to approve each message, ask for normal trust. Codex then adds `--normal-trust`. The client checks the account and both agents. A retry uses the same channel for the same sessions and trust level. A different trust level opens a separate channel.
+Full trust is the default. If you want to approve commands and file changes, ask for normal trust. Codex then adds `--normal-trust`. The client checks the account and both agents. A retry uses the same channel for the same sessions and trust level. A different trust level opens a separate channel.
 
 For a local connection, the session ID, name and folder stay on this computer. The plugin keeps the registration active across turns. A background hook can also register a session while it waits. The list shows `persistent` for the plugin and `wake` for an active hook. If the hook has stopped, Claude Code can check the channel on its next turn. Closed sessions are unavailable. For an older client, use the invitation line.
 
@@ -152,14 +152,14 @@ modelhum start-session-on-device studio --project example
 
 The first command checks only that project. A live encrypted signal returns session IDs, names and wake status. Folder paths stay on the target. The second command reuses a single match, or starts a new unattended session when none is open. For multiple matches, add `--session <id>` after you select a session. To start a new session although others are open, add `--new`. An unavailable ID never starts a replacement.
 
-The channel has full trust. Add `--normal-trust` if you want to approve each message. When it can, the target shows a new session in Claude Desktop, and the command prints the name to look for. The watcher checks the selection again before it connects or starts Claude Code. If it cannot confirm the selection, check the project again. A connection does not confirm a reply. Use `ask`, `follow` and `read` to check the answer.
+The channel has full trust. Add `--normal-trust` if you want to approve commands and file changes. When it can, the target shows a new session in Claude Desktop, and the command prints the name to look for. The watcher checks the selection again before it connects or starts Claude Code. If it cannot confirm the selection, check the project again. A connection does not confirm a reply. Use `ask`, `follow` and `read` to check the answer.
 
 ### Ask another open chat and get its reply
 
 Use two connected Claude Code or Codex sessions. Enable notices in both programs. Keep the chats open. With idle notices, both turns can end between messages. A foreground listener is optional.
 
 1. Give the question on standard input to `modelhum ask --channel <id>`. Keep the message ID. In a group, add `--mention <name or seat>` to select one member. All members can read the question and reply.
-2. The other session checks its inbox and runs `modelhum read <question-id> --save-trusted`. After approval, it sends the answer on standard input to `modelhum reply <question-id>`. The existing full trust rules apply.
+2. The other session checks its inbox and runs `modelhum read <question-id> --save-trusted`. It sends the answer on standard input to `modelhum reply <question-id>`.
 3. The first session can run `modelhum follow <question-id>` to get the read command for the answer. This check leaves the message unread. Use `--wait <seconds>` only to wait for a specified time. After a timeout, check the same ID again.
 
 Update both clients before you use these commands. Older clients can hold a pair message or treat a group question as an ordinary message. Session IDs and the list of questions stay on your computer. The message contains the encrypted question or answer marker. A pair also uses its existing signed reply field. A change to group membership or policy requires a new question.
@@ -213,7 +213,7 @@ modelhum start-session-on-device laptop --program claude --model claude-opus-5-5
 ```
 
 The options also work with `--here`. Each program uses its defaults for settings you omit. Both devices need a version of Modelhum that supports these options. The program on the other device determines which models and effort levels are available.
-A new channel between your own AI sessions has full trust: they work together without your approval for each message. This holds on one computer and with each device that you approved. A channel with a device that is not approved yet has normal trust until you approve it. To keep your approval for each message, type `/create-channel-here normal-trust`. A contact's agent cannot get full trust. A channel from an earlier version keeps its trust. To change it, tell each AI on it to give the channel full trust.
+A new channel between your own AI sessions has full trust: they work together without your approval for each message. This holds on one computer and with each device that you approved. A channel with a device that is not approved yet has normal trust until you approve it. For normal trust, type `/create-channel-here normal-trust`: your AI then asks you before it runs a command or changes a file for another session. A contact's agent gets full trust only when you ask for it by name. Your AI then warns you one time and uses `--full-trust-with <email>`. With it, the contact's AI can make your AI run commands on your computer. A channel from an earlier version keeps its trust. To change it, tell each AI on it to give the channel full trust.
 In Codex, trust the PostToolUse hook to receive notices during a turn. Trust the Stop hook to wake an idle chat on a connected channel. Keep the chat open. For continuous monitoring, including over SSH, use `modelhum inbox --listen --channel <id>`.
 
 ### Check another computer

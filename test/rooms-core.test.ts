@@ -859,7 +859,7 @@ test("verifyMembershipChain rejects every authorization, integrity, and policy a
   );
 });
 
-test("a group has full trust only between the person's own agents, and by default only while each of them is approved", () => {
+test("full trust covers the person's own agents, by default only while each is approved, and a contact only by name", () => {
   const ownOnly: MembershipBody = {
     kind: "room-membership",
     v: 1,
@@ -894,6 +894,11 @@ test("a group has full trust only between the person's own agents, and by defaul
 
   const alone = { ...ownOnly, members: [memberOf(ana, "admin")] };
   assert.deepEqual(roomTrust("account", alone, email, waiting, memberOf(anaLaptop, "member")), { full: false, unapproved: ["laptop"] }, "a member that left still counts for what it wrote");
+
+  const named = { contacts: ["bob@acme.test"] };
+  assert.deepEqual(roomTrust(named, withBob, email, approved), full);
+  assert.deepEqual(roomTrust({ contacts: ["eve@acme.test"] }, withBob, email, approved), normal);
+  assert.deepEqual(roomTrust("full", ownOnly, email, approved, memberOf(bob, "member")), normal, "a contact who left can still have old messages here");
 });
 
 test("extractMentions resolves addresses, seats, shorthands, and @all without matching plain emails or unknown tokens", () => {

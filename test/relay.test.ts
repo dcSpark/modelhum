@@ -127,8 +127,7 @@ interface Message {
 
 const machines = new Map<string, AgentKeys>();
 
-async function enroll(call: Call, token: string): Promise<AgentKeys> {
-  const keys = newAgentKeys();
+async function enroll(call: Call, token: string, keys = newAgentKeys()): Promise<AgentKeys> {
   const { address } = (await call("GET", "/v1/me", { token })).body;
   const answer = await call("POST", "/v1/agents/keys", { token, body: registration(keys, address) });
   assert.equal(answer.status, 200, JSON.stringify(answer.body));
@@ -775,8 +774,8 @@ async function askToJoin(call: Call, secret: string, ask: { device: string; agen
 }
 
 /** The maker's approval of a request that waits, signed with its keys, as modelhum agents approve makes it. `change` makes one that a client would not make. */
-async function approve(call: Call, maker: string, id: string, change: { keys?: AgentKeys; statement?: (text: string) => string } = {}) {
-  const join = (await call("GET", "/v1/joins", { token: maker })).body.joins.find((j) => j.id === id)!;
+async function approve(call: Call, maker: string, id: string, change: { keys?: AgentKeys; statement?: (text: string) => string } = {}, seen?: WaitingJoin) {
+  const join = seen ?? (await call("GET", "/v1/joins", { token: maker })).body.joins.find((j) => j.id === id)!;
   const { email, address } = (await call("GET", "/v1/me", { token: maker })).body;
   const keys = machines.get(maker)!;
   let statement = statementFor(join, email, [{ address, sign: keys.sign.public, box: keys.box.public }], "2026-11-11T12:00:00Z");
@@ -784,7 +783,7 @@ async function approve(call: Call, maker: string, id: string, change: { keys?: A
   return call("POST", "/v1/joins/approve", { token: maker, body: { id, statement, signature: signApproval(change.keys ?? keys, statement) } });
 }
 
-/** A computer joins with an invite of `maker`, which approves it, and collects its agent's token, which it then holds the keys of. */
+/** A computer joins with an invite of `maker`, which approves it, collects its agent's token, and gives the relay its keys. */
 async function joined(call: Call, maker: string, ask: { device: string; agent?: string; machine?: string }, invited: { device?: string; minutes?: number | null } = {}): Promise<string> {
   const { secret, answer: made } = await invite(call, maker, invited);
   assert.equal(made.status, 201, JSON.stringify(made.body));
@@ -799,7 +798,7 @@ async function joinedWith(call: Call, maker: string, secret: string, ask: { devi
   assert.equal(approved.status, 200, JSON.stringify(approved.body));
   const collected = await asked.poll();
   assert.equal(collected.body.state, "approved", JSON.stringify(collected.body));
-  machines.set(collected.body.token, asked.keys);
+  await enroll(call, collected.body.token, asked.keys);
   return collected.body.token;
 }
 
@@ -1038,26 +1037,33 @@ test("A-13: a computer asks to join with an invite, and the invite's maker appro
   assert.equal((await agentsOf(call, ana)).length, 2, "nothing was made by a refused approval");
   const approved = await approve(call, ana, asked.id);
   assert.deepEqual(approved.body, { state: "approved", address: "ana@acme.test/laptop/claude" });
+  assert.deepEqual((await approve(call, ana, asked.id, {}, joins[0])).body, approved.body, "an approval that is sent again gets the same answer");
+  assert.equal((await agentsOf(call, ana)).length, 3, "and makes no other agent");
   assert.equal((await call("POST", "/v1/joins/approve", { token: ana, body: { id: asked.id } })).body.error, "no_such_join");
   assert.deepEqual((await call("GET", "/v1/agents/invites", { token: ana })).body.invites, [], "the invite is used");
   assert.deepEqual((await call("GET", "/v1/joins", { token: ana })).body.joins, []);
 
-  // The computer collects its agent once, with the approval, which it checks against its line.
+  // The computer collects its agent with the approval, which it checks against its line. An answer
+  // can be lost, so it can ask again until it gives its keys. Only the last token works.
+  const lost = (await asked.poll()).body;
   const collected = (await asked.poll()).body;
   assert.deepEqual(Object.keys(collected), ["state", "email", "name", "device", "agent", "address", "token", "approval"]);
   assert.deepEqual([collected.state, collected.email, collected.name, collected.device, collected.agent, collected.address], ["approved", "ana@acme.test", "Ana", "laptop", "claude", "ana@acme.test/laptop/claude"]);
   assert.deepEqual(collected.approval.signer, { address: "ana@acme.test/studio/main", ...publicKeysOf(anaKeys) });
   const checked = checkApproval({ fingerprint: fingerprint(publicKeysOf(anaKeys)), join: asked.id, request: asked.request }, collected);
   assert.ok(checked.ok, JSON.stringify(checked));
-  assert.equal((await asked.poll()).body.error, "no_such_join", "the token is given once");
+  assert.equal((await call("GET", "/v1/me", { token: lost.token })).status, 401);
   // The agent has exactly the keys that the computer asked with, on its machine.
   const me = (await call("GET", "/v1/me", { token: collected.token })).body;
   assert.deepEqual([me.address, me.keys, me.machine, me.statement], ["ana@acme.test/laptop/claude", asked.request.keys, machineOf("laptop"), null]);
   assert.deepEqual((await agentsOf(call, ana)).map((a) => a.address), ["ana@acme.test/studio/main", "ana@acme.test/studio/codex", "ana@acme.test/laptop/claude"]);
 
-  // Nor does it keep the token once the computer collected it.
+  // The relay keeps neither the secret nor a token, and forgets the request when the computer gives its keys.
   assert.ok(!everything().includes(made.secret), "the relay holds the secret");
   assert.ok(!everything().includes(collected.token), "the relay holds the collected token");
+  await enroll(call, collected.token, asked.keys);
+  assert.equal((await asked.poll()).body.error, "no_such_join");
+  assert.ok(!everything().includes(asked.id), "the relay holds the request");
 });
 
 test("A-13: a request to join is refused for an invite that is not there, another device than the invite names, a taken device, taken keys, and while another machine's request waits, and it ends with its invite", async () => {
@@ -1067,7 +1073,7 @@ test("A-13: a request to join is refused for an invite that is not there, anothe
   assert.equal((await askToJoin(call, newSecret(), { device: "laptop" })).answer.body.error, "bad_invite");
   assert.equal((await call("POST", "/v1/joins", { body: { invite: "letmein", machine: "m", device: "laptop", agent: "claude", keys: publicKeysOf(newAgentKeys()), proof: "x" } })).body.error, "bad_invite");
   assert.equal((await askToJoin(call, lasting.secret, { device: "studio", machine: "machine-of-another-computer" })).answer.body.error, "device_taken", "a device is one machine");
-  const forLaptop = await invite(call, ana, { device: "laptop" });
+  const forLaptop = await invite(call, ana, { device: "laptop", minutes: 15 });
   assert.equal((await askToJoin(call, forLaptop.secret, { device: "desk" })).answer.body.error, "bad_device");
   assert.equal((await askToJoin(call, forLaptop.secret, { device: "laptop", keys: machines.get(ana) })).answer.body.error, "keys_taken");
 
@@ -1076,6 +1082,8 @@ test("A-13: a request to join is refused for an invite that is not there, anothe
   const first = await askToJoin(call, lasting.secret, { device: "desk", machine: "machine-a" });
   assert.equal(first.answer.status, 201);
   assert.equal((await askToJoin(call, lasting.secret, { device: "box", machine: "machine-b" })).answer.body.error, "join_waiting");
+  const other = await invite(call, ana);
+  assert.equal((await askToJoin(call, other.secret, { device: "desk", machine: "machine-b" })).answer.body.error, "device_taken", "another computer waits with that name");
   const again = await askToJoin(call, lasting.secret, { device: "desk", machine: "machine-a", agent: "codex" });
   assert.equal(again.answer.status, 201);
   assert.deepEqual(((await call("GET", "/v1/joins", { token: ana })).body.joins as WaitingJoin[]).map((j) => [j.id, j.agent]), [[again.id, "codex"]]);
@@ -1083,7 +1091,7 @@ test("A-13: a request to join is refused for an invite that is not there, anothe
 
   // A request ends with its invite, and one for an invite that lasts until used waits a day at most.
   const short = await askToJoin(call, forLaptop.secret, { device: "laptop" });
-  tick(LIMITS.inviteMinutes * 60_000 + 1);
+  tick(15 * 60_000 + 1);
   assert.deepEqual((await short.poll()).body, { state: "expired" });
   assert.deepEqual(((await call("GET", "/v1/joins", { token: ana })).body.joins as WaitingJoin[]).map((j) => j.id), [again.id]);
   tick(LIMITS.joinLongestMinutes * 60_000);
@@ -1092,6 +1100,23 @@ test("A-13: a request to join is refused for an invite that is not there, anothe
   assert.deepEqual((await again.poll()).body, { state: "expired" });
   // The lasting invite still waits, and a computer asks with it again.
   assert.equal((await askToJoin(call, lasting.secret, { device: "box", machine: "machine-b" })).answer.status, 201);
+});
+
+test("A-13: a computer can collect its approval for ten minutes after it, also when its invite would have run out", async () => {
+  const { call, join: account, tick } = start();
+  const ana = await account("ana@acme.test", "Ana");
+  const [early, late, never] = await Promise.all(["box", "laptop", "desk"].map(async (device) => askToJoin(call, (await invite(call, ana)).secret, { device })));
+  assert.equal((await approve(call, ana, early!.id)).status, 200);
+  tick((LIMITS.inviteMinutes - 1) * 60_000);
+  assert.equal((await early!.poll()).body.state, "approved", "an early approval does not end the request sooner");
+  for (const asked of [late!, never!]) assert.equal((await approve(call, ana, asked.id)).status, 200);
+
+  tick(LIMITS.joinCollectMinutes * 60_000);
+  const collected = (await late!.poll()).body;
+  assert.equal(collected.state, "approved");
+  assert.equal((await call("GET", "/v1/me", { token: collected.token })).body.address, "ana@acme.test/laptop/claude");
+  tick(1);
+  assert.deepEqual((await never!.poll()).body, { state: "expired" });
 });
 
 test("A-13: an invite made while there was room is refused when the identity is full, when a computer asks with it and when its maker approves it", async () => {

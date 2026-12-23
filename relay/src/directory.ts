@@ -29,13 +29,13 @@ const INVITES_TABLE = `CREATE TABLE IF NOT EXISTS agent_invites (
 // A computer's request to join an account with an invite (rule A-13), which the invite's maker
 // approves or declines. For encrypted invitations the existing proof column holds the sealed
 // request until approval. Legacy rows hold public keys and a proof. An approved row holds what the computer
-// collects once: the statement and signature of the approval, the signer's address and keys
-// as JSON, the new agent's id, and its token, which is kept only until then.
+// collects: the statement and signature of the approval, the signer's address and keys
+// as JSON, and the new agent's id. It goes once the computer registers its keys.
 const JOINS_TABLE = `CREATE TABLE IF NOT EXISTS join_requests (
      id TEXT PRIMARY KEY, invite TEXT NOT NULL, account TEXT NOT NULL, machine TEXT NOT NULL,
      device TEXT NOT NULL, agent TEXT NOT NULL, program TEXT, sign TEXT NOT NULL, box TEXT NOT NULL,
      proof TEXT NOT NULL, asked_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, state TEXT NOT NULL,
-     statement TEXT, signature TEXT, signer TEXT, token TEXT, made TEXT)`;
+     statement TEXT, signature TEXT, signer TEXT, made TEXT)`;
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS accounts (
@@ -798,6 +798,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const agent = namedAgent(me, body);
     const to = parseAgent(body.to);
     nameFree(me.id, agent.device, to, null);
+    finishedJoining(me.id, agent.device);
     sql.tx(() => {
       sql.run("UPDATE agents SET name = ? WHERE id = ?", to, agent.id);
       queueNewCopies([me.id]);
@@ -914,8 +915,14 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     statement: string | null;
     signature: string | null;
     signer: string | null;
-    token: string | null;
     made: string | null;
+  }
+
+  /** An approval signs the name of the computer that it is for, and that computer accepts no other. */
+  function finishedJoining(account: string, device: string): void {
+    if (sql.all("SELECT id FROM join_requests WHERE account = ? AND device = ? AND state = 'approved' AND expires_at >= ?", account, device, now()).length > 0) {
+      throw new HttpError(409, "still_joining", `the computer ${device} has not finished its setup. Finish the setup on that computer, then rename it`);
+    }
   }
 
   const keysTaken = (sign: string) => {
@@ -976,6 +983,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (waiting.some((j) => j.machine !== machine)) {
       throw new HttpError(409, "join_waiting", "another computer asked to join with this invite already, and waits for the person. They decline it in the Modelhum app, or with modelhum agents decline, if it is not theirs.");
     }
+    // Only one of two computers that wait with the same name can be approved (rule A-15).
+    if (sql.all("SELECT id FROM join_requests WHERE account = ? AND device = ? AND machine != ? AND state = 'waiting' AND expires_at >= ?", account.id, device, machine, now()).length > 0) throw deviceTaken(device);
     const join = newId("join", now());
     const expires = Math.min(invite.expires_at ?? Infinity, now() + LIMITS.joinLongestMinutes * 60_000);
     sql.tx(() => {
@@ -988,7 +997,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     return json(201, { id: join, expires, email: account.email });
   }
 
-  /** What a computer that asked to join learns, by its request's id and its machine's. The token of an approved one is given once. */
+  /** What a computer that asked to join learns, by its request's id and its machine's. An approved one gets a new token each time, since an answer can be lost, until it registers its keys. */
   function pollJoin(call: Call): Response {
     const body = bodyOf(call);
     const gone = new HttpError(404, "no_such_join", "no request to join has this id from this machine. It expired, or its answer was collected already");
@@ -1002,11 +1011,21 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       return json(200, { state: "expired" });
     }
     if (join.state === "waiting") return json(200, { state: "waiting", expires: join.expires_at });
-    close();
-    if (join.state === "declined") return json(200, { state: "declined" });
+    if (join.state === "declined") {
+      close();
+      return json(200, { state: "declined" });
+    }
     const account = accountById(join.account);
     const made = join.made === null ? undefined : sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = ?`, join.made)[0];
-    if (!account || !made || join.token === null) return json(200, { state: "expired" });
+    if (!account || !made) {
+      close();
+      return json(200, { state: "expired" });
+    }
+    const { value: token, hash: tokenHash } = fresh(call).token;
+    sql.tx(() => {
+      sql.run("UPDATE agents SET token_hash = ? WHERE id = ?", tokenHash, made.id);
+      queueNewCopies([account.id], { others: false });
+    });
     return json(200, {
       state: "approved",
       email: account.email,
@@ -1014,7 +1033,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       device: join.device,
       agent: join.agent,
       address: fullAddress(account.email, { device: join.device, name: join.agent }),
-      token: join.token,
+      token,
       approval: { statement: join.statement, signature: join.signature, signer: JSON.parse(join.signer!) as unknown },
     });
   }
@@ -1058,9 +1077,21 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     return { statement: raw, keys: parseKeys(keys) };
   }
 
+  /** The agent that an approval made, for a maker that sends it again because the first answer did not arrive. */
+  function madeBefore(me: Me, call: Call): Agent | undefined {
+    const { id, statement } = bodyOf(call);
+    if (call.signedBy === null || call.signedBy !== me.agent.sign_key) return undefined;
+    const said = parseJsonObject(statement as string);
+    const keys = said.keys as Partial<PublicKeys> | null | undefined;
+    if (said.kind !== "join-approval" || said.join !== id) return undefined;
+    return agentsOf(me.id).find((a) => a.sign_key !== null && a.sign_key === keys?.sign && a.box_key === keys?.box);
+  }
+
   function approveJoin(call: Call): Response {
     const me = authenticate(call);
     const body = bodyOf(call);
+    const before = madeBefore(me, call);
+    if (before) return json(200, { state: "approved", address: fullAddress(me.email, before) });
     const join = waitingJoin(me, body.id);
     const invite = openInvite(join.invite);
     if (!invite || invite.account !== me.id) throw badInvite();
@@ -1074,15 +1105,15 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const { statement, keys: approved } = approvalIn(body.statement, join, me.email);
     admit(me, join.device, [join.agent], join.machine);
     keysTaken(approved.sign);
-    const { value: token, hash: tokenHash } = fresh(call).token;
     const made = sql.tx(() => {
-      const made = addAgent(me, join.device, join.agent, tokenHash, join.machine);
+      // Nobody gets this token. The computer gets its own when it collects the approval.
+      const made = addAgent(me, join.device, join.agent, fresh(call).token.hash, join.machine);
       const id = agentsOf(me.id).find((a) => a.device === made.device && a.name === made.agent)!.id;
       sql.run("UPDATE agents SET sign_key = ?, box_key = ? WHERE id = ?", approved.sign, approved.box, id);
       sql.run("DELETE FROM agent_invites WHERE code_hash = ?", join.invite);
       sql.run(
-        "UPDATE join_requests SET state = 'approved', proof = '', statement = ?, signature = ?, signer = ?, token = ?, made = ? WHERE id = ?",
-        statement, body.signature as string, JSON.stringify({ address: fullAddress(me.email, me.agent), sign: keys.sign, box: keys.box }), token, id, join.id,
+        "UPDATE join_requests SET state = 'approved', proof = '', statement = ?, signature = ?, signer = ?, made = ?, expires_at = MAX(expires_at, ?) WHERE id = ?",
+        statement, body.signature as string, JSON.stringify({ address: fullAddress(me.email, me.agent), sign: keys.sign, box: keys.box }), id, now() + LIMITS.joinCollectMinutes * 60_000, join.id,
       );
       queueNewCopies([me.id]);
       return made;
@@ -1309,6 +1340,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     }
     sql.tx(() => {
       sql.run("UPDATE agents SET sign_key = ?, box_key = ?, statement = ? WHERE id = ?", keys.sign, keys.box, JSON.stringify(statement), me.agent.id);
+      sql.run("DELETE FROM join_requests WHERE made = ?", me.agent.id);
       queueNewCopies([me.id]);
     });
     return json(200, { state: "set", keys });
@@ -1327,6 +1359,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const to = parseDevice(body.to);
     const there = devicesAgents(me, device);
     if (deviceExists(me.id, to)) throw new HttpError(409, "device_taken", `this account already has a device named ${to}`);
+    finishedJoining(me.id, device);
     sql.tx(() => {
       sql.run("UPDATE agents SET device = ? WHERE account = ? AND device = ?", to, me.id, device);
       sql.run("UPDATE link_requests SET placed = ? WHERE account = ? AND placed = ? AND answer = 'approved'", to, me.id, device);
@@ -1790,13 +1823,16 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //                              that is not there, 400 bad_device for another device than the
   //                              invite names, 409 device_taken, agent_taken and too_many_agents as
   //                              for any new agent, 409 keys_taken, and 409 join_waiting while
-  //                              another machine's request for the invite waits. The same machine's
+  //                              another machine's request for the invite waits. 409 device_taken also
+  //                              while another machine waits with the same device name. The same machine's
   //                              new request takes the place of its one before. expires is the
   //                              invite's, at most a day.
   //   POST /v1/joins/poll        anyone  { id: JOIN, machine: MACHINE } -> { state: "waiting", expires } | { state: "declined" } | { state: "expired" }
   //                              | { state: "approved", email, name, device, agent, address, token,
   //                                  approval: { statement, signature, signer: { address, sign, box } } }
-  //                              An answer other than waiting is given once. 404 no_such_join after.
+  //                              declined and expired are given once. approved is given, with a new
+  //                              token each time, until the computer gives its keys or the request ends, at
+  //                              least ten minutes after the approval. 404 no_such_join after.
   //   GET  /v1/joins             agent   -> { joins: [{ id: JOIN, invite, machine, device, agent, sealed, asked, expires }] }
   //                              the requests to join the caller's account that wait.
   //   POST /v1/joins/approve     agent   { id: JOIN, statement, signature } -> { state: "approved", address }
@@ -1806,6 +1842,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //                              caller's sign key. The caller is the invite's maker, or 403
   //                              not_maker. 403 bad_signature, 400 bad_statement. The agent is made
   //                              then, with the keys in the maker's signed approval, and the invite is used.
+  //                              The same statement sent again gets the same answer.
   //   POST /v1/joins/decline     agent   { id: JOIN } -> { state: "declined" }
   //                              Both: 404 no_such_join, 409 answered.
   function route(call: Call): Response {
