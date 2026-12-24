@@ -43,6 +43,18 @@ function histories(): State[][] {
   }
 }
 
+/** Random histories rarely reach some answers. This one ends in `answer`. */
+function endingIn(answer: string): State[] {
+  const dir = mkdtempSync(join(tmpdir(), "modelhum-model-"));
+  try {
+    const run = quint(["run", join(import.meta.dirname, "../spec/start-session.qnt"), "--mbt", "--max-steps=12", "--max-samples=100000", `--invariant=last.outcome != "${answer}"`, `--seed=${SEED}`, `--out-itf=${join(dir, "h.itf.json")}`]);
+    assert.equal(run.status, 1, `the model gave no history that ends in ${answer} (seed ${SEED})\n${run.stdout}${run.stderr}`);
+    return readItfStates(join(dir, "h.itf.json")) as State[];
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** The click on a device whose keys this machine remembers as `now`, or does not have. */
 function click(now: "none" | Pin["comparison"]): "none" | Pin["comparison"] | "refused" {
   const agent = { address: "you@acme.test/laptop/claude", keys: { sign: "sign", box: "box" } };
@@ -53,6 +65,8 @@ function click(now: "none" | Pin["comparison"]): "none" | Pin["comparison"] | "r
 test("A-23: the watcher decides each request of the model's histories as the model does (spec/start-session.qnt)", { skip }, () => {
   const all = histories();
   assert.ok(all.length > 0, "quint wrote no history");
+  // About 3 of 5000 random histories have this answer, so some seeds give none.
+  all.push(endingIn("answered"));
   const seen = new Map<string, number>();
   for (const [h, states] of all.entries()) {
     for (const [i, state] of states.entries()) {
@@ -71,6 +85,6 @@ test("A-23: the watcher decides each request of the model's histories as the mod
     }
   }
   if (HISTORIES >= 5000) {
-    for (const outcome of ["start", "ignore", "not compared", "old", "mode", "answered", "too many running", "too many starts", "click none", "click unchecked", "click matched", "click mismatched"]) assert.ok((seen.get(outcome) ?? 0) > 0, `no history had the answer ${outcome}`);
+    for (const outcome of ["start", "ignore", "not compared", "old", "mode", "answered", "too many running", "too many starts", "click none", "click unchecked", "click matched", "click mismatched"]) assert.ok((seen.get(outcome) ?? 0) > 0, `no history had the answer ${outcome} (seed ${SEED})`);
   }
 });
