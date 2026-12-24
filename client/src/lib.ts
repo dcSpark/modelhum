@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, hostname, platform, userInfo } from "node:os";
+import { homedir, hostname, platform } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { isBoxKey, isBoxSeed, isSignKey, isSignSeed, newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type PublicKeys, type Statement } from "./seal.ts";
 import { CLOUD_PROGRAMS } from "../../relay/src/cloud.ts";
@@ -10,6 +10,7 @@ import { claudePluginOn, claudeSkillFiles, claudeSkills } from "../../plugins/cl
 import { codexPluginOn } from "../../plugins/chatgpt/desktop/profile.ts";
 import { report, timed, type Failure } from "./telemetry.ts";
 import { COMMAND, FLAVOR, SKILLS as SKILL_FILES, skillFolder } from "./flavor.ts";
+import { macAppFolders } from "./mac-apps.ts";
 
 declare const MODELHUM_DEFAULT_RELAY: string | undefined;
 declare const MODELHUM_VERSION: string | undefined;
@@ -151,9 +152,7 @@ export function appProgram(): string | null {
   const inside = (app: string) => (app.endsWith(".app") ? join(app, "Contents", "MacOS", FLAVOR.appFile) : app);
   if (process.env.MODELHUM_APP) return existsSync(inside(process.env.MODELHUM_APP)) ? inside(process.env.MODELHUM_APP) : null;
   if (platform() === "darwin") {
-    const own = homedir() === userInfo().homedir;
-    const folders = own ? ["/Applications", join(homedir(), "Applications")] : [join(homedir(), "Applications")];
-    return folders.map((folder) => inside(join(folder, `${FLAVOR.app}.app`))).find((file) => existsSync(file)) ?? null;
+    return macAppFolders().map((folder) => inside(join(folder, `${FLAVOR.app}.app`))).find((file) => existsSync(file)) ?? null;
   }
   const name = platform() === "win32" ? `${FLAVOR.appFile}.exe` : `${FLAVOR.appFile}.AppImage`;
   return [home(), join(homedir(), FLAVOR.home)].map((folder) => join(folder, name)).find((file) => existsSync(file)) ?? null;

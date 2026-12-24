@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
@@ -364,11 +364,11 @@ test("modelhum plugin: install and update add the plugin to Claude Code with its
   assert.equal(
     await eve.ok(["plugin", "update"], undefined, { PATH: PATH_WITHOUT_CLAUDE }),
     `Did not add the Modelhum plugin to Claude Code, because the claude command is not on PATH.\n\nPut the Modelhum skills in ${skills}, because Claude Code does not have them from the plugin.\n\n` +
-      `To add it, run:\n  claude plugin marketplace add ${folder}\n  claude plugin install modelhum@modelhum\n`,
+      `To add it, install the claude command so that it is on PATH, then run:\n  ${commandOn(eve)} plugin install --only claude\n`,
   );
   assert.equal(existsSync(claudeSkill(eve, "modelhum")), false, "the old combined command is gone");
   for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(name === "modelhum" ? join(skills, name, "shared.md") : claudeSkill(eve, name), "utf8"), readFileSync(join(REPO, source), "utf8"));
-  assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: PATH_WITHOUT_CLAUDE }), `Did not add the Modelhum plugin to Claude Code, because the claude command is not on PATH.\n\nTo add it, run:\n  claude plugin marketplace add ${folder}\n  claude plugin install modelhum@modelhum\n`, "skills that are there already are not written again");
+  assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: PATH_WITHOUT_CLAUDE }), `Did not add the Modelhum plugin to Claude Code, because the claude command is not on PATH.\n\nTo add it, install the claude command so that it is on PATH, then run:\n  ${commandOn(eve)} plugin install --only claude\n`, "skills that are there already are not written again");
 
   await eve.ok(["setup", "--email", "eve@acme.test", "--name", "Eve"]);
   write(settings, JSON.stringify({ model: "some-model", hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo mine" }] }] } }));
@@ -434,6 +434,26 @@ test("modelhum plugin: a claude command that only the person's shell has on its 
   assert.ok(added.startsWith("Added the Modelhum plugin 9.8.7 to Claude Code.\n"), added);
   assert.deepEqual(claude.calls(kai), [`plugin marketplace add ${join(kai.home, "plugin")}`, "plugin install modelhum@modelhum --scope user"]);
   assert.equal(existsSync(join(kai.userHome, ".claude", "skills")), false, "the skills come from the plugin, not as files");
+});
+
+test("modelhum plugin: on a Mac with only Claude's desktop app, the newest copy of Claude Code in the app adds the plugin", { skip: process.platform !== "darwin" }, async () => {
+  const mia = machine("mia");
+  const claude = fakeClaude();
+  placePlugin(mia);
+  mkdirSync(join(mia.userHome, ".claude"), { recursive: true });
+  const copies = join(mia.userHome, "Library", "Application Support", "Claude", "claude-code");
+  const copy = (version: string, script: string, mode = 0o755) => {
+    const file = join(copies, version, "claude.app", "Contents", "MacOS", "claude");
+    write(file, script);
+    chmodSync(file, mode);
+  };
+  const old = "#!/bin/sh\necho an old copy >&2\nexit 1\n";
+  copy("2.1.99", old);
+  copy("2.1.355/ade3ec381d7f", `#!/bin/sh\nexec '${join(claude.path.split(delimiter)[0]!, "claude")}' "$@"\n`);
+  copy("2.1.400", old, 0o644);
+  const added = await mia.ok(["plugin", "update"], undefined, { PATH: PATH_WITHOUT_CLAUDE });
+  assert.ok(added.startsWith("Added the Modelhum plugin 9.8.7 to Claude Code.\n"), added);
+  assert.deepEqual(claude.calls(mia), [`plugin marketplace add ${join(mia.home, "plugin")}`, "plugin install modelhum@modelhum --scope user"]);
 });
 
 test("modelhum plugin: when the first install fails after the marketplace was added, the marketplace goes, so the next update tries again", { skip: onWindows }, async () => {

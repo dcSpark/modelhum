@@ -417,7 +417,8 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
     <li class="step" id="step-sign-in" data-state="current">
       <h2>${number(1)}Sign in</h2>
       <div class="body">
-        <div id="sign-in"></div>
+        <p id="sign-in-says" role="status">Loading the sign-in.</p>
+        <button class="button primary" id="sign-in" type="button" hidden>Sign in</button>
         <p id="who" hidden>Signed in as <strong id="who-email"></strong>. <button class="link-button" id="sign-out" type="button">Sign out</button></p>
       </div>
     </li>
@@ -474,7 +475,7 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
   </ol>
 </main>
 </div>
-<script nonce="${nonce}" async crossorigin="anonymous" data-clerk-publishable-key="${escape(facts.publishableKey)}" src="${escape(facts.clerkAt)}/npm/@clerk/clerk-js@5/dist/clerk.browser.js"></script>
+<script nonce="${nonce}" async crossorigin="anonymous" data-clerk-publishable-key="${escape(facts.publishableKey)}" src="${escape(facts.clerkAt)}/npm/@clerk/clerk-js@6/dist/clerk.browser.js"></script>
 <script nonce="${nonce}">
 const PROGRAMS = ${JSON.stringify(programs)};
 const CANNOT = ["device_taken", "agent_taken", "too_many_agents"];
@@ -482,15 +483,12 @@ const $ = (id) => document.getElementById(id);
 let entered = "";
 let shown = null;
 let signedIn = null;
-let mounted = false;
 let answered = false;
 
 const CODE_KEY = "modelhum-code";
 let linked = (() => {
-  // Clerk's sign-in, mounted with no path, keeps its steps after "#/": it comes back from Google or GitHub to "#/sso-callback" to finish.
-  const clerkStep = location.hash.startsWith("#/");
-  const given = clerkStep ? "" : decodeURIComponent(location.hash.slice(1));
-  if (given) history.replaceState(null, "", location.pathname + location.search);
+  const given = /^#([a-z]{4}-[a-z]{4})$/i.exec(location.hash)?.[1] ?? "";
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
   try {
     if (given) sessionStorage.setItem(CODE_KEY, given);
     return sessionStorage.getItem(CODE_KEY) || "";
@@ -509,6 +507,7 @@ function only(part) {
   $("cannot").hidden = true;
 }
 const say = (text) => { $("message").textContent = text; };
+const saySignIn = (text) => Object.assign($("sign-in-says"), { textContent: text, hidden: text === "" });
 const programOf = (id) => (id ? (Object.hasOwn(PROGRAMS, id) ? PROGRAMS[id] : id) : null);
 const MACHINE = {
   title: "Approve this machine",
@@ -552,14 +551,16 @@ function render() {
   const clerk = window.Clerk;
   if (!clerk.user) {
     for (const [name, state] of [["sign-in", "current"], ["machine", "later"], ["more", "later"], ["people", "later"]]) step(name, state);
+    // When Clerk cannot get its settings, its script starts all the same and gives this page as the sign-in page.
+    const canSignIn = new URL(clerk.buildSignInUrl(), location.href).origin !== location.origin;
+    saySignIn(canSignIn ? "Sign in or make an account. Then you come back to this page." : "The sign-in service did not start. Load this page again.");
+    $("sign-in").hidden = !canSignIn;
     $("who").hidden = true;
-    if (!mounted) clerk.mountSignIn($("sign-in"), { forceRedirectUrl: location.pathname, signUpForceRedirectUrl: location.pathname });
-    mounted = true;
     return;
   }
-  if (mounted) clerk.unmountSignIn($("sign-in"));
-  mounted = false;
   $("who-email").textContent = clerk.user.primaryEmailAddress ? clerk.user.primaryEmailAddress.emailAddress : "";
+  saySignIn("");
+  $("sign-in").hidden = true;
   $("who").hidden = false;
   step("sign-in", "done");
   if (answered) return;
@@ -741,6 +742,7 @@ $("terms").addEventListener("change", count);
 $("approve").addEventListener("click", () => answer(true));
 $("decline").addEventListener("click", () => answer(false));
 $("decline-anyway").addEventListener("click", () => answer(false));
+$("sign-in").addEventListener("click", () => window.Clerk.redirectToSignIn());
 $("sign-out").addEventListener("click", async () => {
   await window.Clerk.signOut();
   location.reload();
@@ -761,11 +763,11 @@ for (const button of document.querySelectorAll("[data-copy]")) {
 $("sees-link").addEventListener("click", () => { $("sees").open = true; });
 
 window.addEventListener("load", async () => {
-  if (!window.Clerk) return say("The sign-in service did not load. Check the connection, then load this page again.");
+  if (!window.Clerk) return saySignIn("The sign-in service did not load. Check the connection, then load this page again.");
   try {
     await window.Clerk.load();
   } catch (e) {
-    return say("The sign-in service did not start: " + e.message);
+    return saySignIn("The sign-in service did not start: " + e.message);
   }
   signedIn = Boolean(window.Clerk.user);
   render();

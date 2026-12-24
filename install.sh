@@ -63,7 +63,8 @@
 # that tell a session about new messages, as one piece that each program lists among its plugins.
 # They go in ~/.modelhum/plugin, a marketplace that both programs can add. Then the client adds the
 # plugin to each program with the program's own command (modelhum plugin update), where that
-# command is on PATH. A plugin that the person removed or turned off in a program stays so.
+# command is on PATH, or on macOS in the program's desktop app. A plugin that the person removed or
+# turned off in a program stays so.
 #   - Claude Code: where its claude command is on PATH, the skills do not go in ~/.claude/skills,
 #     and the client takes out the ones that an earlier install put there. When the plugin cannot
 #     be added, the client puts the skills there after all.
