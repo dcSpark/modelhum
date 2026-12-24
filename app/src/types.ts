@@ -186,6 +186,8 @@ export interface ClientStatus {
   pluginReview: string | null;
   /** The page with the steps that add Modelhum to Claude chats, on a computer with the Claude desktop app. Null from a client whose status does not say. */
   claudeChats: string | null;
+  /** Whether the chats of the Claude desktop app use this computer's client. Null where the client cannot add it, and from a client whose status does not say. */
+  claudeExtension: ClaudeExtension | null;
   /** The request that waits for the person, which `modelhum status` finishes once they approve. */
   asking: Asking | null;
   watcher: { running: boolean; service: boolean };
@@ -200,6 +202,16 @@ export interface ClientStatus {
   /** The person turned automatic updates on for this computer. Null from a client whose status does not say. */
   autoUpdate: boolean | null;
 }
+
+export type ClaudeExtension = "missing" | "added";
+
+/** Modelhum's extension for the Claude desktop app: its file, and whether an app opened it. */
+export interface MadeExtension {
+  file: string;
+  opened: boolean;
+}
+
+export const madeExtension = shape<MadeExtension>({ file: text, opened: flag });
 
 export const clientStatus = shape<ClientStatus>({
   version: text,
@@ -220,6 +232,7 @@ export const clientStatus = shape<ClientStatus>({
   programs: maybe(list(text)),
   pluginReview: maybe(text),
   claudeChats: maybe(text),
+  claudeExtension: maybe(required((value): value is ClaudeExtension => value === "missing" || value === "added")),
   asking: maybe(shape<Asking>({ code: text, page: text, expires: count })),
   watcher: shape({ running: flag, service: flag }),
   menu: shape({ available: flag, atLogin: flag }),

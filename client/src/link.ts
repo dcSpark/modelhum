@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { platform } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { chooseAnalytics } from "./analytics.ts";
 import { api, enrollLocked, Exit, EXIT, giveSkill, home, loadStored, locked, newMachineId, nextAfterSetup, out, PROGRAMS, RelayError, tellSkill, throughOutages, unmarked, who, writeAtomic, type NewAgents, type Stored } from "./lib.ts";
 import { COMMAND } from "./flavor.ts";
@@ -168,20 +168,41 @@ export async function finishApproved(): Promise<{ asking: Waiting | null; madeRe
   });
 }
 
-export function openInBrowser(address: string): boolean {
+/** What opens an address or a file here, or whether a test's log took it. */
+function openerOf(address: string, target = address): [string, string[]] | boolean {
   if (process.env.SSH_CONNECTION || process.env.SSH_TTY) return false;
   const file = process.env.MODELHUM_OPEN_FILE;
   if (file !== undefined) {
     if (file !== "") appendFileSync(file, `${address}\n`);
     return file !== "";
   }
-  const opener: [string, string[]] | null =
-    platform() === "darwin" ? ["open", [address]] : platform() === "win32" ? ["cmd", ["/c", "start", "", address]] : process.env.DISPLAY || process.env.WAYLAND_DISPLAY ? ["xdg-open", [address]] : null;
-  if (!opener) return false;
+  if (platform() === "darwin") return ["open", [target]];
+  if (platform() === "win32") return ["cmd", ["/c", "start", "", target]];
+  return process.env.DISPLAY || process.env.WAYLAND_DISPLAY ? ["xdg-open", [target]] : false;
+}
+
+export function openInBrowser(address: string): boolean {
+  const opener = openerOf(address);
+  if (typeof opener === "boolean") return opener;
   const child = spawn(opener[0], opener[1], { stdio: "ignore", detached: true, env: unmarked() });
   child.on("error", () => {});
   child.unref();
   return true;
+}
+
+/**
+ * Opens an address or a file in the app that takes it, and waits until the system says whether one did.
+ * A file is named from its own folder, because cmd splits a path at some characters, such as an & in the person's name.
+ */
+export function openInApp(address: string): Promise<boolean> {
+  const [cwd, target] = isAbsolute(address) ? [dirname(address), basename(address)] : [undefined, address];
+  const opener = openerOf(address, target);
+  if (typeof opener === "boolean") return Promise.resolve(opener);
+  return new Promise((resolve) => {
+    spawn(opener[0], opener[1], { stdio: "ignore", cwd, env: unmarked() })
+      .on("error", () => resolve(false))
+      .on("exit", (code) => resolve(code === 0));
+  });
 }
 
 const clock = (ms: number) => new Date(ms).toISOString().slice(11, 16);

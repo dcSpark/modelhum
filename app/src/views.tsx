@@ -77,6 +77,7 @@ export function Root() {
       )}
       {state.loaded && !model.accountHidden && model.devicesSheet === "addDevice" && <AddDeviceSheet />}
       {state.signingIn && <SignInSheet />}
+      {!model.accountHidden && state.finishingInClaude && <FinishInClaudeSheet />}
       {!model.accountHidden && state.feedback !== null && <FeedbackSheet form={state.feedback} />}
       {state.loaded && !state.resetting && model.setUpForAnother !== null && <OtherAccountSheet setUpFor={model.setUpForAnother} />}
       {state.problem !== null && state.loaded && <Question title={`${FLAVOR.app} could not do that`} text={state.problem} close={() => model.set({ problem: null })} />}
@@ -336,14 +337,21 @@ function StepCard({ number, step, state }: { number: number; step: OnboardingSte
         // This computer's address, and the AIs here that have an agent.
         const computer = [app.status?.email ?? app.email, app.status?.device].filter(Boolean).join("/");
         const agents = (app.status?.agents ?? []).filter((agent) => agent.here).map((agent) => aiName(agent.program, agent.name));
-        const chats = app.status?.claudeChats;
+        const { claudeChats: steps = null, claudeExtension: extension = null } = app.status ?? {};
         return (
           <>
             {line(agents.length === 0 ? `${here(platform, true)} is your computer ${computer}.` : `${here(platform, true)} is your computer ${computer}, with agents for ${spoken(agents)}.`)}
-            {chats && (
+            {extension === "added" && line(`Claude chats have ${FLAVOR.app} too, while the Claude app is open.`)}
+            {extension === "missing" && (
               <>
-                {line(`Claude chats do not get ${FLAVOR.app} from ${here(platform)}. To use it there, add the plugin to your Claude account.`)}
-                <button type="button" className="button quiet start" onClick={() => void model.backend.open(chats)}>
+                {line(`Do you use Claude chats or Cowork in the Claude app? Add ${FLAVOR.app} there too.`)}
+                <AddToClaudeChats />
+              </>
+            )}
+            {steps && (
+              <>
+                {line(extension === "missing" ? "To use Claude only on the web, add the plugin to your Claude account." : `Claude chats do not get ${FLAVOR.app} from ${here(platform)}. To use it there, add the plugin to your Claude account.`)}
+                <button type="button" className={extension === "missing" ? "link start" : "button quiet start"} onClick={() => void model.backend.open(steps)}>
                   Show the steps
                 </button>
               </>
@@ -610,9 +618,55 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
   );
 }
 
+function AddToClaudeChats() {
+  const { model } = useModel();
+  const [adding, setAdding] = useState(false);
+  return (
+    <button
+      type="button"
+      className="button start"
+      disabled={adding}
+      onClick={() => {
+        setAdding(true);
+        void model.addToClaudeChats().finally(() => setAdding(false));
+      }}
+    >
+      {adding ? <Spinner /> : "Add to Claude chats"}
+    </button>
+  );
+}
+
+function FinishInClaudeSheet() {
+  const { model, state } = useModel();
+  const { file, opened } = state.finishingInClaude!;
+  const close = () => model.set({ finishingInClaude: null });
+  return (
+    <Sheet
+      close={close}
+      buttons={
+        <>
+          <button type="button" className="button quiet" onClick={() => void model.openClaudeChat()}>Open a Claude chat</button>
+          <button type="button" className="button" onClick={close}>Done</button>
+        </>
+      }
+    >
+      <h2 className="display">Finish in Claude</h2>
+      <ol className="secondary" style={{ margin: 0, paddingLeft: 20 }}>
+        {!opened && <li>In the settings of the Claude app, open <strong>Extensions</strong>. Drag the {FLAVOR.app} file onto that page.</li>}
+        <li>In the Claude app, select <strong>Install</strong>, and confirm.</li>
+        <li>Start a new chat and say: “Check my {FLAVOR.app} messages.”</li>
+      </ol>
+      {opened && <span className="small secondary">If Claude shows no Install button, open Extensions in its settings. Then drag the {FLAVOR.app} file onto that page.</span>}
+      <button type="button" className="link" style={{ alignSelf: "flex-start" }} onClick={() => void model.backend.reveal(file)}>Show the file</button>
+      <span className="small tertiary">Chats can use {FLAVOR.app} while the Claude app is open on {here(model.platform)}. Your keys stay on {here(model.platform)}.</span>
+    </Sheet>
+  );
+}
+
 function AddToDevice({ device, close }: { device: DeviceGroup; close: () => void }) {
   const { model } = useModel();
   const installed = device.thisComputer ? model.unconnectedHere : [];
+  const available = device.thisComputer && model.hasAvailableHere;
   const choices = PROGRAMS.filter(({ id }) => !installed.includes(id) && !device.agents.some((agent) => agent.program === id || agent.name === id));
   const [selected, setSelected] = useState("");
   const [format, setFormat] = useState<"chat" | "shell">("chat");
@@ -624,18 +678,16 @@ function AddToDevice({ device, close }: { device: DeviceGroup; close: () => void
   return (
     <Sheet close={close} buttons={<button type="button" className="button quiet" onClick={close}>Done</button>}>
       <h2 className="display">Add an AI to {device.name}</h2>
-      {installed.length > 0 && (
+      {available && (
         <>
           <span className="label">Available on {here(model.platform)}</span>
-          <Card rows>
-            {installed.map((id) => <NotConnectedLine key={id} program={id} />)}
-          </Card>
+          <AvailableHere />
         </>
       )}
       {program ? (
         <>
           <label className="row">
-            {installed.length ? "Another AI" : "AI"}
+            {available ? "Another AI" : "AI"}
             <select className="picker" value={program.id} onChange={(event) => setSelected(event.target.value)}>
               {choices.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
@@ -652,7 +704,7 @@ function AddToDevice({ device, close }: { device: DeviceGroup; close: () => void
             ? <CopyBox key={`chat-${program.id}`} text={addAgentPrompt(program.id)} mono={false} />
             : <CopyBox key={`shell-${program.id}`} text={addAgentCommand(program.id)} />}
         </>
-      ) : installed.length === 0 && <span className="secondary">All supported AIs are already configured on this computer.</span>}
+      ) : !available && <span className="secondary">All supported AIs are already configured on this computer.</span>}
     </Sheet>
   );
 }
@@ -741,26 +793,37 @@ function PublicKeysSheet({ agent, close }: { agent: AgentRow; close: () => void 
 }
 
 /** An AI on this computer that has no agent yet, with the button that gives it one. */
-function NotConnectedLine({ program }: { program: string }) {
-  const { model } = useModel();
+/** The AIs on this computer that the person can add now: the programs that have no agent, and the chats of the Claude app. */
+function AvailableHere() {
+  const { model, state } = useModel();
+  const chats = state.status?.claudeExtension;
+  return (
+    <Card rows>
+      {model.unconnectedHere.map((id) => <AvailableLine key={id} program={id} name={programName(id) ?? id} add={() => model.addAgent(id)} />)}
+      {chats && <AvailableLine program="claude" name="Claude chats" again={chats === "added"} add={() => model.addToClaudeChats()} />}
+    </Card>
+  );
+}
+
+function AvailableLine({ program, name, again = false, add }: { program: string; name: string; again?: boolean; add: () => Promise<void> }) {
   const [adding, setAdding] = useState(false);
   return (
     <div className="row">
       <AgentIcon program={program} />
-      <span className="fill">{programName(program) ?? program}</span>
+      <span className="fill">{name}</span>
       {adding ? (
         <Spinner />
       ) : (
         <button
           type="button"
           className="link"
-          aria-label={`Add ${programName(program) ?? program}`}
+          aria-label={`Add ${name}${again ? " again" : ""}`}
           onClick={() => {
             setAdding(true);
-            void model.addAgent(program).finally(() => setAdding(false));
+            void add().finally(() => setAdding(false));
           }}
         >
-          Add
+          {again ? "Add again" : "Add"}
         </button>
       )}
     </div>
@@ -1049,16 +1112,12 @@ function AddAISheet() {
         </>
       )}
       <InviteOptions />
-      {state.status?.setUp === true && model.unconnectedHere.length > 0 && (
+      {state.status?.setUp === true && model.hasAvailableHere && (
         <>
           <span className="label secondary" style={{ paddingTop: 6 }}>
             Or connect one that is installed here already:
           </span>
-          <Card rows>
-            {model.unconnectedHere.map((program) => (
-              <NotConnectedLine key={program} program={program} />
-            ))}
-          </Card>
+          <AvailableHere />
         </>
       )}
     </Sheet>

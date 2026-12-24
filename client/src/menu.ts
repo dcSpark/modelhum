@@ -12,7 +12,7 @@ import { currentPins, howToApproveHere, keysAt } from "./keys.ts";
 import { isApproved, pinAt, type TrustNow } from "./trust.ts";
 import { hooksState, tryStartWatcher, watcherState } from "./notices.ts";
 import { pluginReview } from "../../plugins/chatgpt/desktop/install.ts";
-import { claudeChatsSteps } from "../../plugins/claude-code/chats.ts";
+import { claudeChatsSteps, claudeExtension } from "../../plugins/claude-code/chats.ts";
 import { automaticUpdates } from "./update.ts";
 import { remoteSessions, runningSessions } from "./start-session.ts";
 import { finishApproved, type Waiting } from "./link.ts";
@@ -62,6 +62,8 @@ interface Status {
   pluginReview: string | null;
   /** The page with the steps that add Modelhum to Claude chats, on a computer with the Claude desktop app. */
   claudeChats: string | null;
+  /** Whether the chats of the Claude desktop app use this machine's client. Null where the client cannot add it, or the Claude account has the plugin. */
+  claudeExtension: ReturnType<typeof claudeExtension>;
   /** The AI programs on this machine, by the folders they keep, whether or not they have an agent. */
   programs: string[];
   /** This machine's request that waits for the person to approve it, with the page and the code. */
@@ -122,6 +124,7 @@ async function gather(): Promise<Status> {
     hooks: hooksState(),
     pluginReview: pluginReview(),
     claudeChats: claudeChatsSteps(),
+    claudeExtension: claudeExtension(),
     programs: programsHere(),
     asking,
     watcher: { running: watcher.running, service: watcher.service },

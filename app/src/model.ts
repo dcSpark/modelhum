@@ -27,6 +27,7 @@ import {
   inviteCode,
   joinsListed,
   linkRequest,
+  madeExtension,
   parse,
   personProfile,
   relayConfig,
@@ -46,6 +47,7 @@ import {
   type InviteCode,
   type JoinRequest,
   type LinkRequest,
+  type MadeExtension,
   type Message,
   type PendingRoomJoin,
   type Person,
@@ -1138,6 +1140,8 @@ export interface State {
   addingDevice: boolean;
   /** Whether Add an AI is open, for the computer on show in Devices. */
   addingAI: boolean;
+  /** The extension that the person now installs in Claude, while the app shows how. */
+  finishingInClaude: MadeExtension | null;
   /**
    * The invite that the line in Add an AI carries, whether it is being made, how many minutes a
    * new one lasts (null: until it is used), and the codes that wait to be used (rule A-13).
@@ -1234,6 +1238,7 @@ export class AppModel {
     approvedElsewhere: null,
     addingDevice: false,
     addingAI: false,
+    finishingInClaude: null,
     aiCode: null,
     makingAICode: false,
     aiCodeMinutes: 24 * 60,
@@ -1584,6 +1589,10 @@ export class AppModel {
     return this.programsHere.filter((program) => !taken.has(program));
   }
 
+  get hasAvailableHere(): boolean {
+    return this.unconnectedHere.length > 0 || this.state.status?.claudeExtension != null;
+  }
+
   // ---- starting ----
 
   async start(): Promise<void> {
@@ -1738,6 +1747,7 @@ export class AppModel {
               approvedElsewhere: null,
               addingDevice: false,
               addingAI: false,
+              finishingInClaude: null,
               aiCode: null,
               waitingCodes: [],
               joins: [],
@@ -1862,6 +1872,7 @@ export class AppModel {
       people: { contacts: [], incoming: [], outgoing: [] },
       addingDevice: false,
       addingAI: false,
+      finishingInClaude: null,
       aiCode: null,
       waitingCodes: [],
       feedback: null,
@@ -2563,6 +2574,17 @@ export class AppModel {
    */
   addAgent(program: string): Promise<void> {
     return this.runClient(["agents", "add", program]);
+  }
+
+  /** Opens Modelhum's extension in the Claude desktop app, where the person installs it. Its chats then use this computer's client. */
+  async addToClaudeChats(): Promise<void> {
+    const made = await this.json(madeExtension, ["claude-chats", "add", "--json"]);
+    this.set(made.ok ? { finishingInClaude: made.value } : { problem: problemText(made.why, this.platform) });
+    await this.refresh();
+  }
+
+  openClaudeChat(): Promise<void> {
+    return this.runClient(["claude-chats", "open"]);
   }
 
   /**

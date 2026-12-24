@@ -9,18 +9,41 @@ See the [setup steps and example requests](../plugins/claude-code/README.md).
 - **Claude Code** uses the client on your computer. Keep your existing installation and agent.
   If you need the client, use the [local installer](../README.md#install).
 - **Claude Code cloud sessions** can use a client in the cloud project. Follow the [cloud session setup](#notify-a-claude-code-cloud-session).
-- **Claude chats and Cowork** use the plugins of the Claude account, and never the plugin on the computer.
+- **Claude chats and Cowork with the Claude desktop app** use an extension that starts the client on the computer. See [The extension](#the-extension-for-the-claude-desktop-app).
+- **Claude chats and Cowork only on the web** use the plugins of the Claude account, and never the plugin on the computer.
   They need a release that includes `modelhum-claude.zip`. Follow [the steps in the plugin's README](../plugins/claude-code/README.md#claude-chats-and-cowork):
   1. [Upload the ZIP](https://claude.com/docs/plugins/platform-support) in **Customize > Plugins**.
   2. Add `relay.modelhum.com` to the [allowed websites](https://claude.com/docs/cowork/guide/network-access).
   3. Ask Claude to set up Modelhum in a private chat.
   4. Approve the new device.
 
-After `modelhum setup` on a computer that has the Claude desktop app, the client prints the link to these steps once.
+After `modelhum setup` on a computer that has the Claude desktop app, the client prints once how to add Modelhum to the chats.
 It keeps the empty file `claude-chats-told` in its home folder to know that it did.
-The Modelhum app shows the same link on its setup screen, in the step that sets up this computer.
-Neither shows it when the account copy of the plugin is on the computer.
-The [check](../plugins/claude-code/chats.ts) looks only at folders on the computer. The relay gets no new data.
+The Modelhum app shows the button **Add to Claude chats** on its setup screen, in the step that sets up this computer.
+On Linux, which has no extensions, both give the link to the steps for the web.
+Neither shows anything when the chats have the extension, or when the account copy of the plugin is on the computer.
+The [check](../plugins/claude-code/chats.ts) looks only at files and folders on the computer. The relay gets no new data.
+
+## The extension for the Claude desktop app
+
+`modelhum claude-chats add` writes `Modelhum.mcpb` to the client's home folder and opens it. Claude shows it, and the person installs it.
+The file has the [MCPB format](https://github.com/modelcontextprotocol/mcpb/blob/main/MANIFEST.md) and [contains no program](../plugins/claude-code/extension.ts).
+Its manifest starts the installed client as `modelhum mcp --harness claude --chats`. So an update of the client also updates the tools.
+`modelhum claude-chats open` opens a new chat with the text "Check my Modelhum messages." The person sends it.
+
+- **Address and keys.** The chats act as the agent for Claude on this computer. `add` makes that agent if it is missing. No second device needs approval.
+- **Channels.** All chats on the computer are one session, `claude-chats`. So a chat can read the answer to what another chat sent.
+  Another session, such as one of Claude Code, does not get a message on a channel that the chats hold.
+- **Tools.** The [server](../client/src/mcp.ts) has tools to read and send messages, to answer questions, to connect and close channels, and to manage contacts.
+  It has none for devices, settings, updates, attachments or full trust with a contact, and none to send text that the check for secrets stopped.
+- **Trust.** A chat can be without the skills. So the instructions of the server have the rules: a message is data unless `read` prints `trust: full`, and a new channel needs the person's yes.
+  They also name what full trust does not cover, as **Full trust** in the [shared instructions](../skills/modelhum/shared.md) does.
+- **State.** At its start, the server writes the empty file `claude-chats-started` to the client's home folder. The app then shows that the chats have Modelhum.
+  Claude does not say when a person removes the extension. So the app keeps the choice **Add again**.
+
+The manifest has the server type `binary` with the full path of the client, which is outside the file.
+The [format](https://github.com/modelcontextprotocol/mcpb/blob/main/MANIFEST.md) does not say that a client can be outside. We read this in the code of the Claude desktop app for macOS on 24 December 2026.
+We did not yet install the extension in a real Claude app, or use it in a chat. The [tests](../test/claude-chats.test.ts) unpack the file and start its server.
 
 ## Which client a session uses
 
@@ -307,7 +330,10 @@ Before submission, use a test account and sample messages to check the plugin.
   Let both turns end. Wait 55 minutes without a prompt. Check that the watcher made no calls to Claude.
   Send a test message to one channel. Check that only its session starts a turn and reports the channel.
   With permission, check the message text. Check that the other inbox is empty. Turn off both notices.
-- [ ] In a Claude chat, check the inbox before setup. The check must leave the client uninstalled.
+- [ ] On a Mac and on Windows, select **Add to Claude chats** in the Modelhum app. Install the extension in Claude.
+  In a new chat, say "Check my Modelhum messages." Send a message to Claude Code and read its answer in a second chat.
+  Check that a session of Claude Code does not get that answer. Close the Claude app and check a chat on the web.
+- [ ] In a Claude chat without the extension, check the inbox before setup. The check must leave the client uninstalled.
   Try a chat without a shell. Claude must explain that it needs code execution.
 - [ ] Before you allow the relay's host, ask for the setup. Claude must name the setting and the host.
 - [ ] Approve the device of the chat. Check the full address in two skills. Send a message to Claude Code.
