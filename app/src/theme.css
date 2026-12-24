@@ -11,7 +11,7 @@
   --sidebar: #efece4;
   --text: #141413;
   --text-secondary: #55534d;
-  --text-tertiary: #747169;
+  --text-tertiary: #68655d;
   --border: #d8d5ca;
   --border-strong: #c2bfb4;
   --divider: #e4e2d9;
@@ -21,10 +21,12 @@
   --brand: #e5484d;
   --brand-hover: #cc3b40;
   --brand-text: #ffffff;
+  /* The brand red under small white text, which the mark's red is too light for. */
+  --badge: #c8373c;
   --accent: #1a6d84;
-  --success: #1e7a50;
-  --warning: #a45e14;
-  --danger: #c83232;
+  --success: #1b7049;
+  --warning: #965410;
+  --danger: #bd2c2c;
   --terminal: #141413;
   --terminal-header: #1b1b19;
   --terminal-border: #2c2c29;
@@ -39,6 +41,8 @@
   --shade: 20 20 19;
   --picker-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2355534d' stroke-width='1.5'/%3E%3C/svg%3E");
   --radius: 7px;
+  /* From the edge of the content to what is in it, the same on each screen, so the titles stay in place. */
+  --gutter: 32px;
   --sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "Noto Sans", "Ubuntu", "Cantarell", sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
   /* Where a title bar would be. Only macOS draws the window's buttons over the content. */
@@ -99,6 +103,13 @@ body {
   user-select: none;
   -webkit-user-select: none;
   cursor: default;
+  accent-color: var(--primary);
+  caret-color: var(--accent);
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
 }
 
 .select {
@@ -125,9 +136,16 @@ button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible,
+summary:focus-visible,
+a:focus-visible,
 [role="switch"]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+summary:focus-visible,
+a:focus-visible {
+  border-radius: 4px;
 }
 
 .picker {
@@ -139,6 +157,14 @@ select:focus-visible,
   background: var(--raised) var(--picker-arrow) no-repeat right 8px center / 9px;
   border: 1px solid var(--border);
   border-radius: 6px;
+}
+
+.picker:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.picker:disabled {
+  opacity: 0.45;
 }
 
 /* ---- the window ---- */
@@ -223,6 +249,10 @@ select:focus-visible,
   background: rgb(var(--ink) / 0.045);
 }
 
+.nav:active:not(.on) {
+  background: rgb(var(--ink) / 0.08);
+}
+
 .nav.on {
   color: var(--text);
   background: var(--raised);
@@ -234,10 +264,11 @@ select:focus-visible,
   margin-left: auto;
   padding: 1px 6px;
   border-radius: 99px;
-  background: var(--brand);
+  background: var(--badge);
   color: var(--brand-text);
   font-size: 11px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .nav.last {
@@ -311,6 +342,10 @@ select:focus-visible,
 
 .good {
   color: var(--success);
+}
+
+.accent {
+  color: var(--accent);
 }
 
 .small {
@@ -484,6 +519,21 @@ select:focus-visible,
   font-weight: 500;
 }
 
+.link:disabled {
+  opacity: 0.45;
+}
+
+.link:hover:not(:disabled),
+.back:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.link:active:not(:disabled),
+.back:active {
+  color: var(--text);
+}
+
 .plain {
   color: var(--text-tertiary);
 }
@@ -518,6 +568,15 @@ select:focus-visible,
 
 .field::placeholder {
   color: var(--text-tertiary);
+}
+
+.field:hover:not(:disabled, :focus) {
+  border-color: var(--border-strong);
+}
+
+.field:disabled {
+  color: var(--text-secondary);
+  background: var(--background);
 }
 
 .copy-invitation {
@@ -559,6 +618,8 @@ select:focus-visible,
 .copybox .said {
   flex: 1;
   min-width: 0;
+  /* A single line is level with the button beside it. */
+  padding-block: 3px;
   overflow-wrap: anywhere;
 }
 
@@ -584,6 +645,10 @@ select:focus-visible,
 .copy:hover {
   color: var(--text);
   border-color: var(--border-strong);
+}
+
+.copy:active {
+  background: var(--sunken);
 }
 
 .copy.done {
@@ -697,7 +762,7 @@ select:focus-visible,
 
 .page {
   flex: 1;
-  padding: 8px 40px 48px;
+  padding: 8px var(--gutter) 48px;
 }
 
 .page > .inner {
@@ -711,6 +776,12 @@ select:focus-visible,
 .page-title {
   font-size: 26px;
   letter-spacing: -0.025em;
+}
+
+.sheet-title {
+  font-size: 20px;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
 }
 
 .back {
@@ -752,6 +823,23 @@ select:focus-visible,
   gap: 14px;
   padding: 28px;
   overflow-y: auto;
+}
+
+.sheet > .body > :is(p, h3) {
+  margin: 0;
+}
+
+.sheet > .body > h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sheet > .body > * + h3 {
+  margin-top: 12px;
+}
+
+p > .link {
+  font-size: inherit;
 }
 
 .sheet > .buttons {
@@ -832,7 +920,8 @@ select:focus-visible,
   background: var(--sunken);
 }
 
-.danger-text {
+.danger-text,
+.button.quiet.danger-text {
   color: var(--danger);
 }
 
@@ -892,7 +981,7 @@ select:focus-visible,
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 12px 28px 20px;
+  padding: 8px var(--gutter) 20px;
   min-height: 0;
 }
 
@@ -930,7 +1019,12 @@ select:focus-visible,
   font-weight: 500;
 }
 
+.channel-tabs button:hover:not([aria-pressed="true"]) {
+  color: var(--text);
+}
+
 .channel-tabs span {
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
   margin-left: 4px;
   color: var(--text-secondary);
@@ -971,9 +1065,8 @@ select:focus-visible,
   transform: rotate(90deg);
 }
 
-/* A channel, or a conversation outside channels, in the list. The one on show is outlined. */
-.channel-row,
-.outside-row {
+/* A channel in the list. The one on show is outlined. */
+.channel-row {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -984,17 +1077,11 @@ select:focus-visible,
   text-align: left;
 }
 
-.outside-row {
-  padding: 9px 12px;
-}
-
-.channel-row:hover:not(.on),
-.outside-row:hover:not(.on) {
+.channel-row:hover:not(.on) {
   background: rgb(var(--ink) / 0.035);
 }
 
-.channel-row.on,
-.outside-row.on {
+.channel-row.on {
   background: var(--raised);
   border-color: var(--border-strong);
   box-shadow: 0 1px 3px rgb(var(--shade) / 0.06);
@@ -1180,12 +1267,6 @@ select:focus-visible,
 
 .actions {
   flex-wrap: wrap;
-}
-
-.divider {
-  height: 1px;
-  flex: none;
-  background: var(--divider);
 }
 
 .conversation-heading {
@@ -1378,58 +1459,6 @@ select:focus-visible,
   font-weight: 600;
 }
 
-/* ---- devices ---- */
-
-.device-list {
-  width: 280px;
-  flex: none;
-  padding: 12px;
-  border-right: 1px solid var(--divider);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.device-list h1 {
-  padding: 0 10px 10px;
-}
-
-.device-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 9px 10px;
-  border-radius: var(--radius);
-  text-align: left;
-}
-
-.device-row.on {
-  background: var(--sunken);
-}
-
-.add-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 9px 10px;
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius);
-  text-align: left;
-}
-
-.add-row .plus {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--primary);
-  color: var(--primary-text);
-  flex: none;
-}
-
 .told {
   display: flex;
   align-items: flex-start;
@@ -1481,6 +1510,10 @@ select:focus-visible,
 .choice:hover:not(.on) {
   color: var(--text);
   border-color: var(--border-strong);
+}
+
+.choice:active:not(.on) {
+  background: var(--sunken);
 }
 
 .choice.on {
@@ -1556,8 +1589,8 @@ select:focus-visible,
 /* ---- devices, on one page ---- */
 
 .devices .inner {
-  max-width: 1190px;
-  padding: 12px 28px 28px;
+  max-width: 1198px;
+  padding: 8px var(--gutter) 28px;
   display: flex;
   flex-direction: column;
   gap: 24px;
@@ -1799,4 +1832,17 @@ select:focus-visible,
 /* A field in Add an AI whose text is not a name yet. */
 .field.bad-field {
   border-color: var(--warning);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+  }
+
+  /* A slow turn still says that work goes on. */
+  .spinner {
+    animation-duration: 2.4s;
+  }
 }
