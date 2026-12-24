@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -6,26 +8,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { claudeInbox } from "../plugins/claude-code/inbox.ts";
-import { relayAndMachines, threadId } from "./harness.ts";
+import { BIN, BIN_ARGS, messageId, relayAndMachines, sleep, threadId, until } from "./harness.ts";
 
 const session = "test-session";
 const notice = "Automatic Modelhum notice.";
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, id = session) {
   const profile = mkdtempSync(join(tmpdir(), "cc-"));
   const path = join(profile, "inbox");
   const env = {
     CLAUDE_CONFIG_DIR: profile,
-    CLAUDE_CODE_SESSION_ID: session,
+    CLAUDE_CODE_SESSION_ID: id,
     CLAUDE_PID: String(process.pid),
     CLAUDE_CODE_MESSAGING_SOCKET: path,
     CLAUDE_CODE_MESSAGING_TOKEN: "test-only",
   };
   mkdirSync(join(profile, "sessions"));
   const file = join(profile, "sessions", `${process.pid}.json`);
-  const register = (sessionId: string, messagingSocketPath = path) =>
-    writeFileSync(file, JSON.stringify({ pid: process.pid, sessionId, messagingSocketPath }), { mode: 0o600 });
-  register(session);
+  const register = (sessionId: string, messagingSocketPath = path, status?: string) =>
+    writeFileSync(file, JSON.stringify({ pid: process.pid, sessionId, messagingSocketPath, status }), { mode: 0o600 });
+  register(id);
   let received = "";
   const server = createServer((socket) => socket.on("data", (chunk) => { received += chunk; }));
   t.after(() => {
@@ -40,7 +42,7 @@ async function fixture(t: TestContext) {
     await once(server, "close");
     return received;
   }
-  return { env, file, path, profile, register, read };
+  return { env, file, path, profile, register, read, received: () => received };
 }
 
 describe("Claude Code's local inbox", { skip: process.platform === "win32" }, () => {
@@ -172,3 +174,88 @@ for (const enabled of [true, false]) {
     }
   });
 }
+
+/** A Claude Code session whose Modelhum MCP server runs, and no hook. Codex holds the other end of its channel. */
+async function withoutHook(t: TestContext, name: string) {
+  const id = randomUUID();
+  const app = machine(name);
+  const inbox = await fixture(t, id);
+  const status = (now: string) => inbox.register(id, inbox.path, now);
+  status("idle");
+  const codex = { CODEX_THREAD_ID: randomUUID() };
+  const claude = { ...inbox.env, CLAUDECODE: "1" };
+  // The session is older than the setup of this computer, so its hook ended and nothing starts another.
+  const server = spawn(BIN, [...BIN_ARGS, "mcp", "--harness", "claude"], { env: app.env({ ...claude, MODELHUM_HEARD_GRACE_MS: "10", MODELHUM_WAITER_POLL_MS: "25" }) });
+  t.after(() => { server.kill(); });
+  await app.ok(["setup", "--email", name + "@acme.test", "--name", name], undefined, codex);
+  await app.ok(["agents", "add"], undefined, claude);
+  await app.ok(["notices", "on"], undefined, claude);
+  const sessions = async () => JSON.parse(await app.ok(["sessions", "--json"], undefined, codex)) as { id: string; wake: boolean }[];
+  await until(async () => (await sessions()).length === 1, "the session");
+  const channel = threadId(await app.ok(["connect-session", id], undefined, codex));
+  const ask = async (text: string) => {
+    const question = messageId(await app.ok(["ask", "--channel", channel], text, codex));
+    await app.ok(["watch", "--once"]);
+    return question;
+  };
+  const notices = () => inbox.received().split("\n").filter((line) => line.includes("Modelhum notice"));
+  return { app, ask, channel, claude, id, notices, server, sessions, status };
+}
+
+const local = { skip: process.platform === "win32", timeout: 30_000 };
+
+test("the MCP server wakes an idle Claude session that no hook watches, once for each message, and the next prompt still tells of it", local, async (t) => {
+  const { app, ask, channel, claude, id, notices, server, sessions } = await withoutHook(t, "hookless");
+  assert.deepEqual((await sessions()).map((s) => s.wake), [true]);
+  await ask("Canary question");
+  await until(() => notices().length === 1, "the wake");
+  assert.ok(notices()[0]!.includes(channel));
+  assert.doesNotMatch(notices()[0]!, /Canary|acme\.test|msg_/);
+  await sleep(500);
+  assert.equal(notices().length, 1, "one message wakes the session once");
+
+  // Claude Code can hold the notice or drop it, so the message does not count as told.
+  const prompt = await app.ok(["notice", "hook", "--harness", "claude"], JSON.stringify({ session_id: id, hook_event_name: "UserPromptSubmit" }), claude);
+  assert.ok(prompt.includes("Modelhum notice: ") && prompt.includes(channel), prompt);
+
+  await ask("Second question");
+  await until(() => notices().length === 2, "the wake for the second message", 15_000);
+  const closed = once(server, "exit");
+  server.stdin.end();
+  await closed;
+});
+
+test("the MCP server leaves a session alone while it works, while a hook waits, and while notices are off", local, async (t) => {
+  const { app, ask, claude, id, notices, sessions, status } = await withoutHook(t, "quiet");
+  const quiet = async (why: string) => {
+    await sleep(500);
+    assert.equal(notices().length, 0, why);
+  };
+  const waiter = join(app.home, "sessions", id + ".waiter");
+  mkdirSync(join(app.home, "sessions"), { recursive: true });
+  writeFileSync(waiter, String(process.pid));
+  await ask("Canary question");
+  await quiet("a hook waits");
+  status("busy");
+  rmSync(waiter);
+  await quiet("the session works");
+  await app.ok(["notices", "off"], undefined, claude);
+  status("idle");
+  await quiet("notices are off");
+  assert.deepEqual((await sessions()).map((s) => s.wake), [false]);
+  await app.ok(["notices", "on"], undefined, claude);
+  await until(() => notices().length === 1, "the wake after all three ended");
+});
+
+test("a message that this session read, or that is on no channel of it, does not make the MCP server wake it", local, async (t) => {
+  const { app, ask, claude, notices, status } = await withoutHook(t, "others");
+  status("busy");
+  const question = await ask("Canary question");
+  await app.ok(["read", question, "--save-trusted"], undefined, claude);
+  const other = { CODEX_THREAD_ID: randomUUID() };
+  await app.ok(["send", "--to", "others@acme.test/others/claude"], "For any session", other);
+  await app.ok(["watch", "--once"]);
+  status("idle");
+  await sleep(500);
+  assert.equal(notices().length, 0);
+});

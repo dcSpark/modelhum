@@ -109,7 +109,8 @@ async function accept(offer: Offer, target: Registration, current: () => boolean
   return result.kind === "joined" && current();
 }
 
-export function registerClaude(id: string, waiter?: () => boolean) {
+/** `waiter` says that a hook registers and still waits. An MCP server gives `wakes`, which says whether it can wake the session itself. */
+export function registerClaude(id: string, waiter?: () => boolean, wakes: () => boolean = () => waiter !== undefined) {
   if (harness() !== "claude" || launchSession() || !UUID.test(id) || process.env.CLAUDE_CODE_SESSION_ID !== id) return;
   const pid = Number(process.env.CLAUDE_PID ?? process.ppid);
   const registration = randomUUID();
@@ -129,7 +130,7 @@ export function registerClaude(id: string, waiter?: () => boolean) {
     binding ??= pair.binding;
     if (pair.binding !== binding) return;
     return {
-      id, pid, registration, binding: pair.binding, persistent: !waiter, wake: !!waiter,
+      id, pid, registration, binding: pair.binding, persistent: !waiter, wake: wakes(),
       name: typeof record.name === "string" ? record.name.slice(0, 256) : undefined,
       status: typeof record.status === "string" ? record.status : undefined,
       folder: typeof record.cwd === "string" ? record.cwd : undefined,
@@ -225,7 +226,7 @@ export async function listLocalSessions(args: Args) {
   if (flag(args, "json") === "true") return out(JSON.stringify(list));
   if (!list.length) return out("No Claude Code session is available.\nCheck that Claude Code runs the plugin on this computer.");
   out("These Claude Code sessions are available on this computer.");
-  for (const item of list) out(`- ${item.id}  ${JSON.stringify(item.name || item.folder || "Claude Code")}  ${item.wake ? "Wake hook active." : "No idle wake hook."}`);
+  for (const item of list) out(`- ${item.id}  ${JSON.stringify(item.name || item.folder || "Claude Code")}  ${item.wake ? "Wake available." : "No idle wake hook."}`);
 }
 
 function unavailable() {

@@ -3,6 +3,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readF
 import { homedir, platform } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { wakeLimit } from "./wake-limit.ts";
+import { setTimeout as sleepUntil } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { api, appProgram, cloudProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, localConfig, logFailure, only, out, plural, PROGRAMS, readStdin, ready, readyAsMachine, RelayError, VERSION, withLock, withProcessLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
@@ -568,15 +569,21 @@ async function serviceInstall(): Promise<void> {
 }
 
 /**
- * Starts the watcher, unless one of this version runs. setup runs this, so that the person's
- * other devices get an answer from this one, and so do send and connect-to-channel after they
- * succeed, which starts it again after `modelhum watch stop`.
+ * Starts the watcher, unless one of this version runs. setup runs this, or the status that
+ * finishes a setup, so that the person's other devices get an answer from this one. So do send
+ * and connect-to-channel after they succeed, which starts it again after `modelhum watch stop`.
  * A watcher that does not start does not fail the command. It is said only the first time, when
  * no definition was there yet, and client.log has each time.
  */
 export async function startWatcher(): Promise<void> {
-  if (cloudProgram(harness())) return;
-  if (watcherIsCurrent()) return;
+  const note = await tryStartWatcher();
+  if (note) out(`\n${note}`);
+}
+
+/** Does what startWatcher does, and returns what to say instead of printing it. */
+export async function tryStartWatcher(): Promise<string | null> {
+  if (cloudProgram(harness())) return null;
+  if (watcherIsCurrent()) return null;
   const first = !serviceInstalled();
   let note: string | null;
   try {
@@ -585,7 +592,7 @@ export async function startWatcher(): Promise<void> {
     logFailure("watch start", 0, e);
     note = e instanceof Exit ? e.message : `The watcher did not start.\n${e instanceof Error ? e.message : String(e)}`;
   }
-  if (note && first) out(`\n${note}`);
+  return first ? note : null;
 }
 
 /** Stops the background watcher and removes its definition. Returns whether it was installed. */
@@ -713,6 +720,12 @@ async function currentSnapshot(config: Config, every = RELAY_CHECK_EVERY_MS): Pr
     keep({ failed: true });
     return null;
   }
+}
+
+/** Whether a background hook of this session waits for a message now. */
+function hookWaits(session: string): boolean {
+  const owner = Number(readText(waiterFile(session)));
+  return owner > 0 && alive(owner);
 }
 
 function forgetOldSessions(): void {
@@ -907,8 +920,7 @@ export async function waitForChannelReply(session: string, renewAfterSeconds: nu
   const wait = await updateSession(session, (state) => {
     const pending = state.channelWait;
     if (!pending) return;
-    const owner = Number(readText(waiterFile(session)));
-    if (owner > 0 && alive(owner)) return;
+    if (hookWaits(session)) return;
     writeAtomic(waiterFile(session), String(process.pid));
     if (pending.until !== "stopped") delete state.channelWait;
     return pending;
@@ -1113,6 +1125,74 @@ async function hookWaiter(config: Config, session: string, target?: { codex: str
   }
 }
 
+// Claude Code gives CLAUDE_PID to its hooks only. An MCP server is a child of the session's process.
+const inboxOfMcpServer = (session: string) => claudeInbox(session, { ...process.env, CLAUDE_PID: process.env.CLAUDE_PID ?? String(process.ppid) });
+const claudeNoticesOn = () => hooksState().some((hooks) => hooks.program === "claude" && hooks.on);
+
+/** Whether the MCP server of this Claude Code session can wake it. */
+export const wakesWithoutHook = (session: string): boolean => inboxOfMcpServer(session) !== undefined && claudeNoticesOn();
+
+/**
+ * Wakes this Claude Code session for a message on a channel that it holds, while no hook waits.
+ * A hook starts only at a prompt or at the end of a turn, so a session that did neither since this
+ * computer was set up, or whose hook ended, has none. The session's MCP server runs this until
+ * `ended`. Claude Code treats what arrives in the inbox as a message of another session, which it
+ * can hold for approval or drop. So the message stays unheard here, and the next prompt tells of it.
+ */
+export async function wakeWithoutHook(session: string, ended: AbortSignal): Promise<void> {
+  const told = new Set<string>();
+  let toldOf = { mail: "", at: 0 };
+  let freshSince = 0;
+  let failed = false;
+
+  async function look(): Promise<void> {
+    const config = hookWaits(session) ? null : localConfig();
+    if (!config) return;
+    const ends = loadEnds();
+    const connected = connectedChannels(ends, config, session);
+    const inbox = connected.size > 0 ? inboxOfMcpServer(session) : undefined;
+    if (!inbox?.idle()) return;
+    const snap = await currentSnapshot(config, WAITER_RELAY_EVERY_MS);
+    if (!snap) return;
+    // A group channel asks the relay which of its messages are for this session. While nothing changed, that can wait.
+    const mail = JSON.stringify([snap.unread.map((i) => i.id), snap.rooms]);
+    if (mail === toldOf.mail && Date.now() - toldOf.at < RELAY_CHECK_EVERY_MS) return;
+    const seen = await seenWithRooms(ends, config, session, snap, "hook");
+    const freshIn = (state: SessionState) => seen.snap.unread.filter((i) => connected.has(i.thread) && seen.held.has(i.thread) && !state.heard.includes(i.id) && !told.has(i.id));
+    if (freshIn(loadSession(session)).length === 0) {
+      freshSince = 0;
+      return;
+    }
+    freshSince ||= Date.now();
+    if (Date.now() - freshSince < HEARD_GRACE_MS || !claudeNoticesOn()) return;
+    const free = () => !ended.aborted && !hookWaits(session) && inbox.idle();
+    const items = await updateSession(session, (state) => {
+      const interval = wakeLimit().mode === "unlimited" ? 0 : CHANNEL_WAKE_EVERY_MS;
+      if (!free() || Date.now() - state.lastWake < interval) return [];
+      const fresh = freshIn(state);
+      if (fresh.length > 0) state.lastWake = Date.now();
+      return fresh;
+    });
+    if (items.length === 0) return;
+    const channels = [...new Set(items.map((i) => i.thread))];
+    if (!(await inbox.send(channelNotice(channels), () => free() && stillHeld(config, session, ends, items)))) return;
+    for (const { id } of items) told.add(id);
+    toldOf = { mail, at: Date.now() };
+    freshSince = 0;
+  }
+
+  while (!ended.aborted) {
+    try {
+      await look();
+      failed = false;
+    } catch (e) {
+      if (!failed) logFailure("mcp wake", 0, e);
+      failed = true;
+    }
+    await sleepUntil(WAITER_POLL_MS, undefined, { signal: ended }).catch(() => undefined);
+  }
+}
+
 const READS_A_MESSAGE = new RegExp(String.raw`(?:^|[\s;&|(/'"])${commandWord(FLAVOR)}["']?\s+(?:--[a-z-]+(?:=\S+|\s+\S+)\s+)*read\b`);
 
 function hookGate(session: string, input: HookInput): void {
@@ -1165,7 +1245,10 @@ export async function notice(args: Args, joinBot?: JoinBot): Promise<void> {
     const config = await loadConfig(mode === "hook" ? AbortSignal.timeout(HOOK_CONFIG_TIMEOUT_MS) : undefined);
     if (!config) return;
     if (mode === "hook") await hookAnnounce(config, session, input, channel);
-    else if (mode === "waiter") await hookWaiter(config, session, channel ? { channel } : undefined);
+    else if (mode === "waiter") {
+      await hookWaiter(config, session, channel ? { channel } : undefined);
+      if (readText(waiterFile(session)) === String(process.pid)) rmSync(waiterFile(session), { force: true });
+    }
     else hookGate(session, input);
   } catch (e) {
     if (mode !== "turn") logFailure(`notice ${mode}`, 0, e);

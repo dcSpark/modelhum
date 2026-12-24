@@ -62,7 +62,12 @@ The new agent cannot read messages for the old keys.
 
 The local MCP server keeps a registration across turns. A Claude Code wake hook can register while it waits.
 Both use private Unix sockets. They check the native session record and the current Modelhum account.
-The client lists one entry per session and process. It shows whether the plugin and the wake hook are active.
+The client lists one entry per session and process. It shows whether the plugin is active, and whether the plugin or a wake hook can wake the session.
+
+A wake hook starts at a prompt or at the end of a turn. A session that had neither since the setup of the computer has no hook.
+While no hook waits, the MCP server writes the fixed notice to the inbox socket of its own session. It uses the same wake limits as the hook.
+It does so only for an idle session, a message on a channel that the session holds, and with notices on. The relay gets no new data.
+Claude Code can hold or refuse the notice. So the client does not record the message as announced, and the next prompt announces it.
 When Claude Code changes sessions or closes, the old registration cannot accept an invitation.
 
 For a local connection, Codex selects the full session ID. The client creates a direct channel and a single-use invitation that expires after 30 seconds.
@@ -82,7 +87,7 @@ A session can have no project. Claude Desktop gives a session with no folder a g
 
 For a connection the watcher reserves the selection in memory for 30 seconds. The signed version 4 start request references that selection by channel ID. It carries no folder or session ID. The watcher checks the requester, owner, project and live registration again under a lock. An expired or stale selection fails. An explicit session ID cannot cause a new launch. A watcher restart discards all reservations.
 
-The channel has full trust unless the person asks for normal trust. `--new` starts a new session although others match. The wake hook can notify an idle session. The channel can also queue a message until its next turn. A new unattended session uses Claude Desktop when it can, or else the usual print mode and startup hook. Its original requester can use the existing channel while that session runs.
+The channel has full trust unless the person asks for normal trust. `--new` starts a new session although others match. The wake hook or the MCP server can notify an idle session. The channel can also queue a message until its next turn. A new unattended session uses Claude Desktop when it can, or else the usual print mode and startup hook. Its original requester can use the existing channel while that session runs.
 
 ## Start a session in Claude Desktop
 

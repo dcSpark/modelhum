@@ -2105,6 +2105,7 @@ test("sign-in: a person signs in on the app's own screen, by emailed code or thr
     await model.answerHere(true);
     assert.deepEqual(model.agentRows.map((agent) => [agent.address, agent.here]), [["ivo@acme.test/ivo/claude", true]]);
     assert.equal(model.state.problem, null);
+    assert.equal(model.state.status?.watcher.service, true, "this computer answers the person's other devices");
 
     // Signing out forgets the sign-in on this computer. The agents stay, because they are the machine's.
     await model.signOut();
