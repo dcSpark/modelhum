@@ -19,4 +19,4 @@ env -i PATH="$path" HOME="$home" TMPDIR="$home" MODELHUM_HOME="$home/.modelhum" 
       (deny process-exec (literal "/usr/bin/open") (literal "/usr/bin/security") (literal "/usr/bin/osascript"))
     ' -D CODEX="$HOME/.codex" -D CLAUDE="$HOME/.claude" -D MODELHUM="$HOME/.modelhum" \
       -D MODELHUM_DEV="$HOME/.modelhum-dev" -D CLAUDE_CONFIG="$HOME/.claude.json" \
-    node --test test/local-sessions/run.mjs
+    node --test "${1:-test/local-sessions/run.mjs}"

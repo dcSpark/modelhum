@@ -147,10 +147,12 @@ export interface Waiting {
   expires: number;
 }
 
-export async function finishApproved(): Promise<Waiting | null> {
-  if (!kept()) return null;
+/** Collects what the person approved after setup stopped waiting. `madeReady` says that this set up a machine that was not set up before. */
+export async function finishApproved(): Promise<{ asking: Waiting | null; madeReady: boolean }> {
+  if (!kept()) return { asking: null, madeReady: false };
   return locked(async () => {
     const file = kept();
+    const wasSetUp = loadStored() !== null;
     let waiting: Link | null = null;
     for (const link of file?.links ?? []) {
       try {
@@ -159,7 +161,10 @@ export async function finishApproved(): Promise<Waiting | null> {
       } catch {
       }
     }
-    return waiting && { code: waiting.code, page: waiting.page, expires: waiting.expires };
+    return {
+      asking: waiting && { code: waiting.code, page: waiting.page, expires: waiting.expires },
+      madeReady: !wasSetUp && loadStored() !== null,
+    };
   });
 }
 
