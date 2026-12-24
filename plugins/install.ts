@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { platform } from "node:os";
 import { join } from "node:path";
 import { COMMAND, FLAVOR } from "../client/src/flavor.ts";
 import { clientCommand, Exit, EXIT, home, out } from "../client/src/lib.ts";
@@ -19,8 +18,6 @@ export function versionOf(folder: string, manifest: string): string {
   }
 }
 
-export const typed = (path: string) => (/^[A-Za-z0-9_.:/\\-]+$/.test(path) ? path : platform() === "win32" ? `"${path}"` : `'${path.replaceAll("'", `'\\''`)}'`);
-
 export const firstLine = (output: string) => output.split(/\r?\n/).find((line) => line.trim() !== "")?.trim().slice(0, 300) ?? "nothing";
 
 export const problemFor = (asked: boolean) => (text: string) => {
@@ -29,6 +26,8 @@ export const problemFor = (asked: boolean) => (text: string) => {
 };
 
 export const tryAgain = (program: Taker) => `\n\nTo try again, run:\n  ${COMMAND} plugin install --only ${program}`;
+
+export const needsCommand = (program: Taker, to: "add" | "update") => `\n\nTo ${to} it, install the ${program} command so that it is on PATH, then run:\n  ${clientCommand()} plugin install --only ${program}`;
 
 export const noCopy = (folder: string, name: string) => `this machine has no copy of the ${FLAVOR.app} plugin for ${name}.\nThe installer of a newer Modelhum puts one in ${folder}.\n\nTo get it, run:\n  ${clientCommand()} update`;
 
