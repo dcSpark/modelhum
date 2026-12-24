@@ -154,37 +154,63 @@ export async function launch(program: string): Promise<Browser> {
   };
 }
 
+// Clerk's script on the relay's page, and the sign-in page that Clerk hosts, at another address. A
+// cookie says that the person signed in there: a browser sends a cookie to each port of a host.
 const STAND_IN = `(() => {
-  const listeners = new Set();
   const at = new URL(document.currentScript.src).origin;
+  const tabs = new BroadcastChannel("stand-in");
+  let signInPage = "";
   const clerk = {
     user: null,
     session: null,
-    hashAtLoad: location.hash,
-    async load() {},
-    addListener(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-    mountSignIn(node) {
-      const button = document.createElement("button");
-      button.id = "stand-in-sign-in";
-      button.textContent = "Sign in";
-      button.addEventListener("click", async () => {
-        clerk.user = { id: "user_stand_in", primaryEmailAddress: { emailAddress: await (await fetch(at + "/email")).text() } };
-        clerk.session = { getToken: async () => (await fetch(at + "/token")).text() };
-        for (const listener of listeners) listener({ user: clerk.user, session: clerk.session });
-      });
-      node.replaceChildren(button);
+    async load() {
+      signInPage = await (await fetch(at + "/sign-in-page")).text();
+      if (!document.cookie.includes("stand-in-signed-in")) return;
+      clerk.user = { id: "user_stand_in", primaryEmailAddress: { emailAddress: await (await fetch(at + "/email")).text() } };
+      clerk.session = { getToken: async () => (await fetch(at + "/token")).text() };
     },
-    unmountSignIn(node) { node.replaceChildren(); },
-    async signOut() { clerk.user = null; clerk.session = null; },
+    addListener(listener) {
+      tabs.addEventListener("message", () => {
+        clerk.user = null;
+        clerk.session = null;
+        listener();
+      });
+    },
+    buildSignInUrl() { return signInPage + "#/?redirect_url=" + encodeURIComponent(location.href); },
+    async redirectToSignIn() { location.assign(clerk.buildSignInUrl()); },
+    async signOut() {
+      document.cookie = "stand-in-signed-in=; path=/; max-age=0";
+      clerk.user = null;
+      clerk.session = null;
+      tabs.postMessage("signed out");
+    },
   };
   window.Clerk = clerk;
 })();`;
 
-export async function standInClerk(port = 0): Promise<{ url: string; as(email: string, name: string): void; close(): Promise<void> }> {
+const SIGN_IN_PAGE = `<!doctype html><link rel="icon" href="data:,"><button id="stand-in-sign-in">Sign in</button><script>
+document.querySelector("button").addEventListener("click", () => {
+  document.cookie = "stand-in-signed-in=yes; path=/";
+  location.assign(new URLSearchParams(location.hash.slice(3)).get("redirect_url"));
+});
+</script>`;
+
+/** Signs the person in from the relay's page, which sends them to Clerk's sign-in page and gets them back. */
+export async function signIn(page: Page): Promise<void> {
+  for (const [button, what] of [["#sign-in", "the button that signs in"], ["#stand-in-sign-in", "Clerk's sign-in page"]] as const) {
+    await eventually(() => page.run<boolean>(shown(button)).catch(() => false), what);
+    await page.run(`document.querySelector("${button}").click()`);
+  }
+}
+
+/** Without its settings, Clerk's script still starts, and takes the page that it is on for the sign-in page. */
+export async function standInClerk(port = 0, { settings = true } = {}): Promise<{ url: string; as(email: string, name: string): void; close(): Promise<void> }> {
   let person = { email: "", name: "" };
   const server = createServer((request, response) => {
     const headers = { "access-control-allow-origin": "*", "cache-control": "no-store" };
-    if (request.url === "/npm/@clerk/clerk-js@5/dist/clerk.browser.js") return response.writeHead(200, { ...headers, "content-type": "text/javascript" }).end(STAND_IN);
+    if (request.url === "/npm/@clerk/clerk-js@6/dist/clerk.browser.js") return response.writeHead(200, { ...headers, "content-type": "text/javascript" }).end(STAND_IN);
+    if (request.url === "/sign-in") return response.writeHead(200, { ...headers, "content-type": "text/html" }).end(SIGN_IN_PAGE);
+    if (request.url === "/sign-in-page") return response.writeHead(200, { ...headers, "content-type": "text/plain" }).end(settings ? `${url}/sign-in` : "");
     if (request.url === "/email") return response.writeHead(200, { ...headers, "content-type": "text/plain" }).end(person.email);
     if (request.url === "/token") return response.writeHead(200, { ...headers, "content-type": "text/plain" }).end(signedIn(Date.now, person.email, { iss: url, name: person.name }));
     response.writeHead(404).end();
