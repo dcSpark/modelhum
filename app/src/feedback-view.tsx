@@ -2,15 +2,20 @@ import type { FeedbackForm } from "./model.ts";
 import { Sheet, useModel } from "./ui.tsx";
 
 /** The button that opens the feedback form after `lead`, or, in an app that has no address to send it to, what the person can do instead. */
-export function FeedbackOffer({ lead }: { lead: string }) {
+export function FeedbackOffer({ title, lead }: { title?: string; lead: string }) {
   const { model } = useModel();
-  if (!model.launch.canSendFeedback) return <span className="secondary">This Modelhum app cannot send feedback. To write to the makers of Modelhum, send an email to contact@shinkai.com.</span>;
+  const canSend = model.launch.canSendFeedback;
   return (
     <div className="row" style={{ gap: 12 }}>
-      <span className="secondary fill">{lead}</span>
-      <button type="button" className="button quiet" onClick={() => model.openFeedback()}>
-        Send feedback
-      </button>
+      <div className="column fill" style={{ gap: 2 }}>
+        {title && <span className="label">{title}</span>}
+        <span className="secondary">{canSend ? lead : "This Modelhum app cannot send feedback. To write to the makers of Modelhum, send an email to contact@shinkai.com."}</span>
+      </div>
+      {canSend && (
+        <button type="button" className="button quiet" onClick={() => model.openFeedback()}>
+          Send feedback
+        </button>
+      )}
     </div>
   );
 }
@@ -32,7 +37,7 @@ export function FeedbackSheet({ form }: { form: FeedbackForm }) {
           </button>
         }
       >
-        <h2 className="display" style={{ fontSize: 16 }}>
+        <h2 className="display sheet-title">
           Send feedback
         </h2>
         <p className="good" style={{ margin: 0 }}>
@@ -56,7 +61,7 @@ export function FeedbackSheet({ form }: { form: FeedbackForm }) {
         </>
       }
     >
-      <h2 className="display" style={{ fontSize: 16 }}>
+      <h2 className="display sheet-title">
         Send feedback
       </h2>
       <p className="secondary" style={{ margin: 0 }}>

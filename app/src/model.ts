@@ -1051,9 +1051,17 @@ export function sameRelay(a: string, b: string): boolean {
 /** What the relay said was wrong. `code` is its short name for it, such as agent_taken. */
 export class RelayProblem extends Error {
   readonly code: string | null;
-  constructor(message: string, code: string | null = null) {
+  /** The HTTP status that the relay refused with. Null when the app could not read an answer that the relay gave. */
+  readonly status: number | null;
+  constructor(message: string, code: string | null = null, status: number | null = null) {
     super(message);
     this.code = code;
+    this.status = status;
+  }
+
+  /** Whether the relay does not know the person, or not with this sign-in. A relay that has a fault of its own, or cannot be reached, says nothing about them. */
+  get refusesPerson(): boolean {
+    return this.status === 401 || this.status === 403 || this.status === 404;
   }
 }
 
@@ -1252,8 +1260,8 @@ export class AppModel {
   private accountGone = false;
   /** Whether the person has signed in to this app since the computer was last reset. */
   private hasSignedIn = typeof window !== "undefined" && window.localStorage.getItem(HAS_SIGNED_IN) !== null;
-  /** Whether the problem on show came from loading, which the next good load clears. One that came from something the person did stays until they have seen it. */
-  private loadingFailed = false;
+  /** Why the last load failed, or null after a good one. The next good load takes it off the screen. A problem with something the person did stays until they have seen it. */
+  private loadingProblem: string | null = null;
   private session = 0;
   /** The last problem each section showed and when, and when the app last refreshed, for app-state.json. */
   private lastProblems: Record<string, { message: string; at: string }> = {};
@@ -1347,7 +1355,7 @@ export class AppModel {
   }
 
   get checkingAccount(): boolean {
-    return this.state.signedIn && !this.state.email && !this.loadingFailed && !this.state.problem;
+    return this.state.signedIn && !this.state.email && this.loadingProblem === null && !this.state.problem;
   }
 
   /**
@@ -1438,6 +1446,7 @@ export class AppModel {
     const [kind, what, ...rest] = id.split(":");
     if (kind === "show") {
       this.set({ onboarding: false });
+      void this.refresh();
       if (what === "thread") {
         this.set({ section: "channels" });
         return this.select(rest.join(":"));
@@ -1596,6 +1605,9 @@ export class AppModel {
     if (launch.relay === null && status?.relay) this.set({ relay: status.relay.replace(/\/+$/, "") });
     await this.loadSignIn();
     this.set({ loaded: true, ...(this.willAutoSetUp() ? { settingUp: "preparing" as const } : {}) });
+    const staysOpen = launch.mode === "window" || launch.mode === "background";
+    // Before the first load, so that one that fails is followed by others.
+    if (staysOpen) this.timer = setInterval(() => void this.refresh(), 20_000);
     try {
       // A token given from outside is a sign-in that starts with this run.
       if (launch.personToken !== null) await this.signUp();
@@ -1605,8 +1617,7 @@ export class AppModel {
     }
     if (asked === null && !this.startDone) this.set({ section: "welcome" });
     if (channel !== null && findChannel(this.channelList, channel)) await this.select(channel);
-    if (launch.mode === "window" || launch.mode === "background") {
-      this.timer = setInterval(() => void this.refresh(), 20_000);
+    if (staysOpen) {
       // The tray's menu offers a newer release once one is out, so the app looks once a day.
       void this.checkForUpdates();
       this.updateTimer = setInterval(() => void this.checkForUpdates(), 24 * 60 * 60 * 1000);
@@ -1757,6 +1768,12 @@ export class AppModel {
     }
   }
 
+  /** Shows a section that the person opened, and reads its state again. */
+  openSection(section: Section): void {
+    this.set({ section });
+    void this.refresh();
+  }
+
   /** Something reached the window from outside it. */
   private async show(section: string): Promise<void> {
     const channel = channelShown(section);
@@ -1770,6 +1787,9 @@ export class AppModel {
     switch (event.kind) {
       case "show":
         return this.show(event.section);
+      case "focused":
+        if (this.state.loaded) await this.refresh();
+        return;
       case "menu":
         return this.menuClicked(event.id);
       case "callback":
@@ -1798,7 +1818,17 @@ export class AppModel {
    * person finishes does this. Other requests do not, so an app that is still signed in on another
    * computer does not bring back an account that the person deleted.
    */
-  private async signUp(): Promise<void> {
+  private signUp(): Promise<void> {
+    const made = this.makeAccount().finally(() => {
+      if (this.signingUp === made) this.signingUp = null;
+    });
+    this.signingUp = made;
+    return made;
+  }
+
+  private signingUp: Promise<void> | null = null;
+
+  private async makeAccount(): Promise<void> {
     try {
       await this.request("/v1/person", "POST", {});
     } catch (problem) {
@@ -1852,7 +1882,9 @@ export class AppModel {
    * and the reason is kept, so that an answer the app cannot read is not shown as no client.
    */
   private async readStatus(): Promise<void> {
+    const session = this.session;
     const read = await this.json(clientStatus, ["status", "--json"]);
+    if (session !== this.session) return;
     if (read.ok) this.set({ status: read.value, clientProblem: null });
     else this.set({ status: null, clientProblem: read.why });
     if (read.ok) await this.followClient(read.value.version);
@@ -1878,21 +1910,56 @@ export class AppModel {
     if (fromPlugin) await this.backend.client(["plugin", "dismiss"]);
   }
 
+  /** The read of the state that runs now, for the sign-in it began with, and the one that starts when it ends. */
+  private reading: { session: number; ended: Promise<void>; next: Promise<void> | null } | null = null;
+
+  /** Reads the state again, one read at a time. A call that comes while one runs waits for the next, which all such calls share. */
   async refresh(): Promise<void> {
     if (this.state.loaded) await this.loadSignIn();
     await this.refreshState();
   }
 
+  /** Reads the state again without a new try to restore the sign-in, for a caller that has just made one. */
   private async refreshState(): Promise<void> {
+    const session = this.session;
+    await this.readAgain();
+    if (session !== this.session || !this.willAutoSetUp()) return;
+    this.setUpAfterSignIn = false;
+    this.showedSetUpUnasked = true;
+    await this.setUpHere();
+  }
+
+  private readAgain(): Promise<void> {
+    const running = this.reading;
+    if (running !== null && running.session === this.session) {
+      const again = () => this.readAgain();
+      return (running.next ??= running.ended.then(again, again));
+    }
+    // A client that hangs gives no answer, so nothing waits for a read longer than this.
+    let limit: ReturnType<typeof setTimeout>;
+    const tooLong = new Promise<void>((resolve) => (limit = setTimeout(resolve, 60_000)));
+    const ended = Promise.race([this.readState(), tooLong]).finally(() => {
+      clearTimeout(limit);
+      if (this.reading === started) this.reading = null;
+    });
+    const started: NonNullable<typeof this.reading> = { session: this.session, ended, next: null };
+    this.reading = started;
+    return ended;
+  }
+
+  private async readState(): Promise<void> {
+    const session = this.session;
+    // The relay does not know a new person until this ends.
+    await this.signingUp;
     const wasSetUp = this.state.status?.setUp;
     await this.readStatus();
     const setUpElsewhere = wasSetUp !== true && this.state.status?.setUp === true && this.state.settingUp === null;
     if (this.state.onboarding && !this.state.signedIn && setUpElsewhere) this.finishOnboarding();
     this.set({ noticesOff: await this.backend.noticesOff(), loginItemOff: await this.backend.loginItemOff() });
+    if (session !== this.session) return;
     const status = this.state.status;
     if (this.state.signedIn) {
       this.rememberSignIn(true);
-      const session = this.session;
       let profileLoaded = false;
       try {
         const profile = answered(personProfile, await this.request("/v1/person", "GET"));
@@ -1902,16 +1969,18 @@ export class AppModel {
         const people = answered(contactList, await this.request("/v1/contacts", "GET"));
         if (session !== this.session) return;
         this.set({ people });
-        if (this.loadingFailed) {
-          this.loadingFailed = false;
-          this.set({ problem: null });
+        if (this.loadingProblem !== null) {
+          if (this.state.problem === this.loadingProblem) this.set({ problem: null });
+          this.loadingProblem = null;
         }
       } catch (problem) {
         if (session !== this.session && this.state.signedIn) return;
-        if (session === this.session && !profileLoaded) this.set({ email: null, name: null, accountAgents: [] });
-        if (this.state.problem === null) {
-          this.loadingFailed = true;
-          this.set({ problem: said(problem) });
+        if (session === this.session && !profileLoaded && problem instanceof RelayProblem && problem.refusesPerson) this.set({ email: null, name: null, accountAgents: [] });
+        // The person can close the reason and go on with what is on show. The same reason does not open again.
+        const why = said(problem);
+        if (this.state.problem === null && this.loadingProblem !== why) {
+          this.loadingProblem = why;
+          this.set({ problem: why });
         }
       }
     } else if (this.accountHidden) {
@@ -1922,13 +1991,16 @@ export class AppModel {
     }
     await this.loadChannels();
     await this.loadJoins();
+    if ((this.state.addingAI || this.state.addingDevice) && this.loadingProblem === null) {
+      await this.readWaitingCodes().catch((problem) => void this.backend.log(`the invitations that wait could not be listed: ${said(problem)}`));
+    }
     this.lastRefresh = new Date().toISOString();
     this.saveState();
-    if (this.willAutoSetUp()) {
-      this.setUpAfterSignIn = false;
-      this.showedSetUpUnasked = true;
-      await this.setUpHere();
-    }
+  }
+
+  /** Whether the client answered how this computer is set up, or there is no client. Without either, nothing says that what is on show is gone. */
+  private get statusKnown(): boolean {
+    return this.state.status !== null || this.state.clientProblem?.kind === "notInstalled";
   }
 
   private willAutoSetUp(): boolean {
@@ -2030,6 +2102,7 @@ export class AppModel {
    * cannot give them, what was on show stays, with the reason.
    */
   async loadChannels(): Promise<void> {
+    if (!this.statusKnown) return;
     if (this.accountHidden || !this.hasAgentHere) return this.set({ conversations: [], channels: [], clients: [], messages: [], selectedThread: null, channelsProblem: null });
     const session = this.session;
     const listed = await this.json(channelsListed, ["channels", "--json"]);
@@ -2649,14 +2722,21 @@ export class AppModel {
 
   /** The codes that wait, which the relay lists to the person who is signed in. A code on show that was used, cancelled, or ran out is not shown any more. */
   async loadWaitingCodes(): Promise<void> {
-    if (!this.state.signedIn) return;
     try {
-      const listed = answered(waitingCodes, await this.request("/v1/agents/invites", "GET")).invites;
-      const shown = this.state.aiCode?.id;
-      this.set({ waitingCodes: listed, ...(shown && !listed.some((code) => code.id === shown) ? { aiCode: null } : {}) });
+      await this.readWaitingCodes();
     } catch (problem) {
       this.set({ problem: said(problem) });
     }
+  }
+
+  private async readWaitingCodes(): Promise<void> {
+    if (!this.state.signedIn) return;
+    const session = this.session;
+    // A code that is made while the relay answers is not in that answer.
+    const shown = this.state.aiCode?.id;
+    const listed = answered(waitingCodes, await this.request("/v1/agents/invites", "GET")).invites;
+    if (session !== this.session) return;
+    this.set({ waitingCodes: listed, ...(shown && this.state.aiCode?.id === shown && !listed.some((code) => code.id === shown) ? { aiCode: null } : {}) });
   }
 
   async cancelCode(id: string): Promise<void> {
@@ -2691,6 +2771,7 @@ export class AppModel {
    * stays, with the reason.
    */
   async loadJoins(): Promise<void> {
+    if (!this.statusKnown) return;
     if (this.accountHidden || !this.hasAgentHere) return this.set({ joins: [], joinsProblem: null });
     const session = this.session;
     const listed = await this.json(joinsListed, ["agents", "joins", "--json"]);
@@ -2925,6 +3006,6 @@ export class AppModel {
       // The relay said no without saying why.
     }
     const code = typeof refusal.error === "string" ? refusal.error : null;
-    throw new RelayProblem(typeof refusal.detail === "string" ? refusal.detail : (code ?? "The relay did not accept that."), code);
+    throw new RelayProblem(typeof refusal.detail === "string" ? refusal.detail : (code ?? "The relay did not accept that."), code, answer.status);
   }
 }

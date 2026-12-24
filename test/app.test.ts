@@ -1448,7 +1448,7 @@ test("Settings has a switch for automatic updates, and none when the client is t
   const button = `document.querySelector('[role=switch][aria-label="Install new releases automatically"]')`;
   const open = async (url: string) => {
     const page = await (await browser!).open(url, { width: 1040, height: 680 });
-    await eventually(() => page.run<boolean>(`document.querySelector('[role=switch][aria-label^="Send analytics"]') !== null`).catch(() => false), "Settings, with the client's status", 60_000);
+    await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1" && document.querySelector('[role=switch][aria-label^="Send analytics"]') !== null`).catch(() => false), "Settings, after the action of the page", 60_000);
     return page;
   };
   const shows = (page: Page, on: boolean | null) => eventually(async () => (await page.run<string | null>(`${button}?.getAttribute("aria-checked") ?? null`)) === (on === null ? null : String(on)), `the switch to be ${on}`);
