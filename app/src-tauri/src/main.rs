@@ -24,6 +24,7 @@
 // Without this, Windows would open a console window next to the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod changes;
 mod client;
 mod flavor;
 mod login_item;
@@ -107,6 +108,8 @@ pub fn one_action() -> bool {
 pub enum Told {
     /// A notification was clicked, or the app was asked for a section.
     Show { section: String },
+    /// What the client keeps on this computer changed.
+    Changed,
     /// The window came to the front.
     Focused,
     /// A row of the tray's menu was clicked, by its id.
@@ -539,6 +542,13 @@ fn main() {
                 if let Err(problem) = tray::make(&handle) {
                     logs::write(&format!("the tray has no place for the app: {problem}"));
                     telemetry::warn("the tray has no place for the app");
+                }
+            }
+            if mode == "window" || mode == "background" {
+                let told = handle.clone();
+                if let Err(problem) = changes::watch(place::home(), move || tell(&told, Told::Changed)) {
+                    logs::write(&format!("changes on this computer cannot be followed: {problem}"));
+                    telemetry::warn("changes on this computer cannot be followed");
                 }
             }
             let _ = APP.set(handle.clone());

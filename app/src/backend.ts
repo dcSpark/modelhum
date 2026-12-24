@@ -79,6 +79,8 @@ export interface Tray {
 export type AppEvent =
   /** A notification was clicked, or the app was asked for a section. */
   | { kind: "show"; section: string }
+  /** What the client keeps on this computer changed. */
+  | { kind: "changed" }
   /** The window came to the front. */
   | { kind: "focused" }
   /** A row of the tray's menu was clicked, by its id. */

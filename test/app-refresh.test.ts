@@ -156,7 +156,7 @@ test("a client that fails one time leaves the person's pick", async (t) => {
   assert.deepEqual([model.state.clientProblem, model.state.selectedThread], [null, picked]);
 });
 
-for (const event of [{ kind: "focused" }, { kind: "menu", id: "show:people:0" }, { kind: "menu", id: `show:thread:${SECOND}` }] satisfies AppEvent[]) {
+for (const event of [{ kind: "changed" }, { kind: "focused" }, { kind: "menu", id: "show:people:0" }, { kind: "menu", id: `show:thread:${SECOND}` }] satisfies AppEvent[]) {
   test(`the window reads the state again after ${JSON.stringify(event)}`, async (t) => {
     let reads = 0;
     const { model, tell } = makeHarness({ client: client(() => setUp({ unread: ++reads })) });
@@ -200,6 +200,60 @@ test("a start that fails part of the way still looks again every 20 seconds", as
   await settled();
   assert.equal(reads, before + 1);
 });
+
+const watching = { watcher: { running: true, service: true } };
+
+async function readsWhileItWaits(t: TestContext, harness: ReturnType<typeof makeHarness>, reads: () => number, prepare: () => void = () => {}): Promise<{ soon: number; later: number }> {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: Date.now() });
+  await started(t, harness.model);
+  prepare();
+  const before = reads();
+  const wait = async (seconds: number) => {
+    for (let waited = 0; waited < seconds; waited += 20) {
+      t.mock.timers.tick(20_000);
+      await settled();
+    }
+    return reads() - before;
+  };
+  return { soon: await wait(60), later: await wait(240) };
+}
+
+test("a window that hears of each change on this computer looks by itself only every 5 minutes", async (t) => {
+  let reads = 0;
+  const harness = makeHarness({ client: client(() => (reads++, setUp(watching))) });
+  assert.deepEqual(await readsWhileItWaits(t, harness, () => reads), { soon: 0, later: 1 });
+});
+
+test("the times on show stay current between two looks", async (t) => {
+  let reads = 0;
+  const harness = makeHarness({ client: client(() => (reads++, setUp(watching))) });
+  let drawn = 0;
+  await readsWhileItWaits(t, harness, () => reads, () => harness.model.watch(() => drawn++));
+  assert.ok(drawn >= 15, `drawn ${drawn} times in 5 minutes`);
+});
+
+const inAnHour = () => Date.now() + 3_600_000;
+for (const { name, status = watching, http, prepare } of [
+  { name: "no watcher runs", status: {} },
+  { name: "the client cannot reach the relay", status: { ...watching, reachable: false } },
+  { name: "this computer waits for its approval", status: { ...watching, asking: { code: "ABCD-EFGH", page: "https://relay.modelhum.com/link", expires: inAnHour() } } },
+  { name: "Add an AI is open", prepare: (model) => model.set({ addingAI: true }) },
+  { name: "Add a device is open", prepare: (model) => model.set({ addingDevice: true }) },
+  { name: "an invitation waits for its computer", prepare: (model) => model.set({ waitingCodes: [{ id: "inv_1", device: null, expires: inAnHour(), made: 1 }] }) },
+  { name: "the app cannot reach the relay", http: (path) => path === "/v1/contacts" },
+] as { name: string; status?: Record<string, unknown>; http?: (path: string) => boolean; prepare?: (model: AppModel) => void }[]) {
+  test(`the window looks every 20 seconds while ${name}`, async (t) => {
+    let reads = 0;
+    const harness = makeHarness({
+      client: client(() => (reads++, setUp(status))),
+      http: async (path) => {
+        if (http?.(path)) throw new Error("The network connection was lost.");
+        return path === "/v1/agents/invites" ? { status: 200, body: JSON.stringify({ invites: harness.model.state.waitingCodes }) } : undefined;
+      },
+    });
+    assert.equal((await readsWhileItWaits(t, harness, () => reads, () => prepare?.(harness.model))).soon, 3);
+  });
+}
 
 test("invitations that wait stay current while Add an AI is open", async (t) => {
   const invite = (id: string) => ({ id, device: null, expires: null, made: 1 });

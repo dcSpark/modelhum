@@ -1196,6 +1196,10 @@ export function namedRelays(flavor: Flavor, builtIn: string): NamedRelay[] {
   ];
 }
 
+/** How often the window reads its state by itself: OFTEN while the relay may know something that nothing tells the window of, and SELDOM otherwise. */
+const OFTEN_MS = 20_000;
+const SELDOM_MS = 5 * 60_000;
+
 export class AppModel {
   readonly backend: Backend;
   launch: Launch = { version: "dev", builtInRelay: DEFAULT_RELAY, platform: "macos", mode: "window", section: null, action: null, relay: null, personToken: null, canSendFeedback: false, canUsePasskeys: false };
@@ -1607,7 +1611,7 @@ export class AppModel {
     this.set({ loaded: true, ...(this.willAutoSetUp() ? { settingUp: "preparing" as const } : {}) });
     const staysOpen = launch.mode === "window" || launch.mode === "background";
     // Before the first load, so that one that fails is followed by others.
-    if (staysOpen) this.timer = setInterval(() => void this.refresh(), 20_000);
+    if (staysOpen) this.timer = setInterval(() => this.look(), OFTEN_MS);
     try {
       // A token given from outside is a sign-in that starts with this run.
       if (launch.personToken !== null) await this.signUp();
@@ -1752,7 +1756,7 @@ export class AppModel {
     }
   }
 
-  /** Stops looking again every 20 seconds. */
+  /** Stops looking again. */
   stop(): void {
     if (this.timer !== null) clearInterval(this.timer);
     if (this.updateTimer !== null) clearInterval(this.updateTimer);
@@ -1787,6 +1791,7 @@ export class AppModel {
     switch (event.kind) {
       case "show":
         return this.show(event.section);
+      case "changed":
       case "focused":
         if (this.state.loaded) await this.refresh();
         return;
@@ -1913,6 +1918,28 @@ export class AppModel {
   /** The read of the state that runs now, for the sign-in it began with, and the one that starts when it ends. */
   private reading: { session: number; ended: Promise<void>; next: Promise<void> | null } | null = null;
 
+  /** When the last read ended, or null while one runs and after one that failed. */
+  private readAt: number | null = null;
+
+  /** Reads the state when it is time to. Otherwise the views only draw again, for the times on show. */
+  private look(): void {
+    if (this.readAt === null || this.asksOften || Date.now() - this.readAt >= SELDOM_MS) void this.refresh();
+    else this.set({});
+  }
+
+  /** Whether something can change, or is about to, that nothing on this computer tells the window of. */
+  private get asksOften(): boolean {
+    const { status, addingAI, addingDevice, channelsProblem, joinsProblem, config } = this.state;
+    if (status === null || !status.reachable || !status.watcher.running || status.asking !== null) return true;
+    if (addingAI || addingDevice || this.invitationWaits) return true;
+    return config === null || this.loadingProblem !== null || channelsProblem !== null || joinsProblem !== null;
+  }
+
+  /** Whether an invitation with an end can still bring a computer that asks to join. One without an end would count for ever. */
+  private get invitationWaits(): boolean {
+    return this.state.waitingCodes.some((code) => code.expires !== null && code.expires > Date.now());
+  }
+
   /** Reads the state again, one read at a time. A call that comes while one runs waits for the next, which all such calls share. */
   async refresh(): Promise<void> {
     if (this.state.loaded) await this.loadSignIn();
@@ -1949,6 +1976,7 @@ export class AppModel {
 
   private async readState(): Promise<void> {
     const session = this.session;
+    this.readAt = null;
     // The relay does not know a new person until this ends.
     await this.signingUp;
     const wasSetUp = this.state.status?.setUp;
@@ -1991,10 +2019,11 @@ export class AppModel {
     }
     await this.loadChannels();
     await this.loadJoins();
-    if ((this.state.addingAI || this.state.addingDevice) && this.loadingProblem === null) {
+    if ((this.state.addingAI || this.state.addingDevice || this.invitationWaits) && this.loadingProblem === null) {
       await this.readWaitingCodes().catch((problem) => void this.backend.log(`the invitations that wait could not be listed: ${said(problem)}`));
     }
-    this.lastRefresh = new Date().toISOString();
+    this.readAt = Date.now();
+    this.lastRefresh = new Date(this.readAt).toISOString();
     this.saveState();
   }
 
