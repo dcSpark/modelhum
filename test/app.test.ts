@@ -2326,7 +2326,7 @@ test("settings: Delete account deletes the account on the relay and at the sign-
     await model.answerHere(true);
     const previousConfirmation = model.deletionConfirmation;
     const agent = zoe.config().agents.claude!.token;
-    // Zoe's other computer is signed in too, and its app asks the relay as it does every 20 seconds.
+    // Zoe's other computer is signed in too, and its app asks the relay as it does by itself.
     const otherService = fakeClerk({ "zoe@acme.test": "Zoe" });
     otherService.signedInBefore("zoe@acme.test");
     const laptop = machine("zoe-laptop");
