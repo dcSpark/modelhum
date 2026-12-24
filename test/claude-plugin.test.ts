@@ -43,7 +43,7 @@ test("the marketplace lists the plugin as Claude Code reads one, and the manifes
   assert.equal(marketplace.owner.name, "dcSpark");
   assert.deepEqual(
     marketplace.plugins.map((p: Json) => [p.name, p.displayName, p.source, p.author.name]),
-    [["modelhum", "Modelhum", { source: "git-subdir", url: "https://github.com/dcSpark/modelhum.git", ref: "desktop-plugins-0.66.0", path: "plugins/claude-code" }, "dcSpark"]],
+    [["modelhum", "Modelhum", { source: "git-subdir", url: "https://github.com/dcSpark/modelhum.git", ref: "desktop-plugins-0.67.0", path: "plugins/claude-code" }, "dcSpark"]],
     "the developer is in the entry too, as the entries of Anthropic's marketplace have it",
   );
 
