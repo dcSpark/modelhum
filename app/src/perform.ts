@@ -5,6 +5,8 @@
 //   show
 //   accept | decline | connect | remove-contact <email>
 //   add-agent <program>                           gives an AI on this computer its agent
+//   add-to-claude-chats                           opens Modelhum's extension in the Claude desktop app
+//   open-claude-chat                              opens a new chat there, which checks for messages
 //   set-up                                        sets this computer up, as the person approves it on the page
 //   set-up-here                                   asks to set this computer up, and shows the request to approve in the app
 //   approve-here [<agent>...] | decline-here      answers this computer's request in the app, with these agents or all
@@ -77,6 +79,12 @@ export async function perform(model: AppModel, action: string, values: string[])
       break;
     case "add-agent":
       await model.addAgent(value(0));
+      break;
+    case "add-to-claude-chats":
+      await model.addToClaudeChats();
+      break;
+    case "open-claude-chat":
+      await model.openClaudeChat();
       break;
     case "set-up":
       await model.setUpInBrowser();
@@ -281,6 +289,8 @@ export function seen(model: AppModel): Record<string, unknown> {
     agents: model.agentRows.map((a) => ({ name: a.name, device: a.device, address: a.address, here: a.here, program: a.program ?? "", default: a.default, deviceDefault: a.deviceDefault })),
     hooks: (status?.hooks ?? []).map((h) => ({ program: h.program, on: h.on })),
     programs: model.programsHere,
+    claudeExtension: status?.claudeExtension ?? "",
+    finishingInClaude: state.finishingInClaude?.file ?? "",
     asking: status?.asking?.code ?? "",
     approval: state.approval ? { code: state.approval.code, address: state.approval.request.address, agents: state.approval.request.agents.map((a) => a.agent), thisComputer: state.approval.thisComputer } : {},
     approvedElsewhere: state.approvedElsewhere ?? "",

@@ -8,7 +8,7 @@ import { serve, sqliteSql } from "../relay/src/node.ts";
 import { fakeAuthenticator, fakeClerk, windowBuilt, windowServer } from "./app-backend.ts";
 import { eventually, findChrome, launch } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
-import { BIN, BIN_ARGS, messageId, PATH_WITHOUT_MODELHUM, PROTOCOL_HEADER, threadId } from "./harness.ts";
+import { BIN, BIN_ARGS, messageId, openClaudeDesktop, PATH_WITHOUT_MODELHUM, PROTOCOL_HEADER, threadId } from "./harness.ts";
 import { startIngest } from "./ingest.ts";
 
 const root = mkdtempSync(join(tmpdir(), "modelhum-app-"));
@@ -230,6 +230,19 @@ if (folder === undefined) {
   const setup = await browser.open(served.page({ ...fresh.env, MODELHUM_APP_PERSON_TOKEN: person("ana@example.com", "Ana Pérez"), MODELHUM_BIN: bin }, null, ["set-up-here"]), size);
   await ready(setup);
   await save(setup, "setup");
+  // The same computer once it is approved, with the Claude desktop app, and what the app shows after Add to Claude chats.
+  if (process.platform === "darwin" || process.platform === "win32") {
+    openClaudeDesktop(fresh);
+    const chats = await browser.open(served.page({ ...fresh.env, MODELHUM_APP_PERSON_TOKEN: person("ana@example.com", "Ana Pérez"), MODELHUM_BIN: bin }, null, ["approve-here"]), size);
+    await ready(chats);
+    const add = `[...document.querySelectorAll("button")].find((button) => button.textContent === "Add to Claude chats")`;
+    await eventually(() => chats.run<boolean>(`${add} !== undefined`), "Add to Claude chats");
+    await chats.run(`${add}.scrollIntoView({ block: "center" })`);
+    writeFileSync(join(folder, "setup-claude-chats.png"), await chats.shot());
+    await chats.run(`${add}.click()`);
+    await eventually(() => chats.run<boolean>(`document.querySelector(".sheet") !== null`), "the steps in Claude");
+    await save(chats, "finish-in-claude");
+  }
   // The app's own sign-in screen, with a stand-in for the sign-in service.
   const signIn = await browser.open(served.page({ ...machine("guest").env, MODELHUM_BIN: bin }, null, null, { clerk: fakeClerk(), builtInRelay: address }, "window"), size);
   await ready(signIn);
