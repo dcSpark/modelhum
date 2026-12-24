@@ -33,7 +33,7 @@ import { COMMAND, FLAVOR } from "./flavor.ts";
  * client in bin, the app, the skill, and the logs. config.lock goes with the lock that this
  * command holds.
  */
-const SETUP_STATE = ["config.json", "keys.json", "channels.json", "channels.lock", "opened.json", "opened.lock", "room-watermarks.json", "room-watermarks.lock", "wake.json", "wake.lock", "link.json", "invites.json", "answered.json", "join.json", "watch.json", "wake-limit.json", "relay-check.json", "active-session", "sessions", "local-sessions", "projects.json", "deleted.json", "deleted.lock"];
+const SETUP_STATE = ["config.json", "keys.json", "channels.json", "channels.lock", "opened.json", "opened.lock", "room-watermarks.json", "room-watermarks.lock", "wake.json", "wake.lock", "link.json", "invites.json", "answered.json", "join.json", "watch.json", "wake-limit.json", "relay-check.json", "active-session", "sessions", "local-sessions", "projects.json", "deleted.json", "deleted.lock", "claude-chats-told"];
 
 const WHAT = `${COMMAND} reset removes this machine's device and its agents from the relay.\nThis machine then forgets its agents, keys and channels.\nThe client and the ${FLAVOR.app} app stay.`;
 

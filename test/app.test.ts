@@ -15,7 +15,7 @@ import { fingerprint, parseToken } from "../client/src/join.ts";
 import { keyCode, newAgentKeys, publicKeysOf } from "../client/src/seal.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
 import { runOnce } from "../app/src/perform.ts";
-import { BIN, BIN_ARGS, installClient, joinWith, messageId, PATH_WITHOUT_MODELHUM, PROTOCOL_HEADER, relayAndMachines, threadId, until, waitingJoin, wrapped } from "./harness.ts";
+import { BIN, BIN_ARGS, installClient, joinWith, messageId, openClaudeDesktop, PATH_WITHOUT_MODELHUM, PROTOCOL_HEADER, relayAndMachines, threadId, until, waitingJoin, wrapped } from "./harness.ts";
 
 /** Where build-app.sh leaves the app: a bundle on macOS, and the program itself elsewhere. */
 const BUILT = process.env.MODELHUM_APP ?? join(import.meta.dirname, "../dist", process.platform === "darwin" ? `${FLAVOR.app}.app` : process.platform === "win32" ? `${FLAVOR.appFile}.exe` : FLAVOR.appFile);
@@ -1779,6 +1779,25 @@ test("onboarding shows the Welcome overview at the top for a new user", { skip: 
   const fresh = await drawn(kai, token(), "onboarding-welcome-top", "devices", ["show"]);
   assert.equal(fresh.code, 0, fresh.err);
   assert.match(fresh.text, /Stop copy-pasting[\s\S]*between AI sessions\.[\s\S]*Let Claude Code, Codex, and any other AI session message each other\.[\s\S]*Set up Modelhum/);
+});
+
+test("onboarding says that Claude chats need the plugin in the Claude account, only with the Claude desktop app, and opens the steps", { skip: onlyWithPictures }, async () => {
+  const hint = `Claude chats do not get Modelhum from ${here((await standIn(environment(ana, ""), { mode: "picture", section: null, action: null }).launch()).platform)}.`;
+  for (const desktop of [true, false]) {
+    const name = desktop ? "chats-with-app" : "chats-without-app";
+    const who = machine(name);
+    const token = () => person(`${name}@acme.test`, "Noa");
+    mkdirSync(join(who.userHome, ".claude"), { recursive: true });
+    if (desktop) openClaudeDesktop(who);
+    await press(who, token(), "set-up-here");
+    const done = await drawn(who, token(), `onboarding-claude-chats-${desktop}`, "devices", ["approve-here", "claude"], {}, desktop ? ["Show the steps"] : []);
+    assert.equal(done.code, 0, done.err);
+    assert.equal(done.seen.steps.thisComputer, "done");
+    assert.equal(done.text.includes(hint), desktop, done.text);
+    const opened = who.env({}).MODELHUM_OPEN_FILE!;
+    if (desktop) assert.match(readFileSync(opened, "utf8"), /^https:\/\/github\.com\/dcSpark\/modelhum\/blob\/main\/plugins\/claude-code\/README\.md#claude-chats-and-cowork\n$/);
+    else assert.equal(existsSync(opened), false);
+  }
 });
 
 test("Welcome opens the FAQ that is in app/src/faq.md, a page that the sidebar does not list", { skip: onlyWithPictures }, async () => {

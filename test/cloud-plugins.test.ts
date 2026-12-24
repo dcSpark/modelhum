@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { after, test } from "node:test";
@@ -586,7 +588,7 @@ test("the Claude ZIP keeps the local plugin identity, hooks, MCP server and eigh
     assert.equal(plugin.license, "MIT OR Apache-2.0");
     for (const file of ["LICENSE-MIT", "LICENSE-APACHE"]) assert.equal(read(file), readFileSync(join(REPO, file), "utf8"));
     assert.deepEqual(plugin.network.hosts, [new URL(relay).hostname]);
-    for (const link of [new URL(relay).hostname, plugin.supportUrl, plugin.termsOfServiceUrl, plugin.privacyPolicyUrl]) {
+    for (const link of [`${relay}/download/latest/${command}-claude.zip`, `Add \`${new URL(relay).hostname}\``, plugin.supportUrl, plugin.termsOfServiceUrl, plugin.privacyPolicyUrl]) {
       assert.ok(read("README.md").includes(link), link);
     }
     assert.deepEqual(Object.keys(plugin.mcpServers), [command]);
@@ -615,6 +617,134 @@ test("the Claude ZIP keeps the local plugin identity, hooks, MCP server and eigh
       assert.ok(script.includes('MODELHUM_HOME="$HOME/' + home + '"'));
       assert.ok(script.includes('/bin/' + command + '"'));
     }
+  }
+});
+
+const REMOTE = { CLAUDECODE: "1", CLAUDE_CODE_REMOTE: "true", CLAUDE_CODE_SESSION_ID: "test-chat" };
+const COWORK_TASK = { CLAUDECODE: "1", CLAUDE_CODE_IS_COWORK: "1", CLAUDE_CODE_SESSION_ID: "test-task" };
+const ON_THE_COMPUTER = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "studio" };
+
+/** The Claude ZIP with the test's relay in place of the flavor's, and that relay with its release. */
+function claudeChat(name: string) {
+  const { folder, version } = cloudPackage("claude", "production");
+  const files = release(join(folder, "modelhum-claude.zip"));
+  for (const file of ["checksums.txt", `modelhum-${process.platform}-${process.arch}`]) downloads["v" + version + "/" + file] = readFileSync(join(files, file));
+  const script = join(folder, "skills/manage-contacts/scripts/modelhum.sh");
+  writeFileSync(script, readFileSync(script, "utf8").replaceAll(flavorNamed("production").relay, relay.url));
+  const computer = machine(name);
+  const { MODELHUM_HOME: _, ...env } = computer.env({});
+  return {
+    folder, home: computer.userHome,
+    run: (args: string[], session: Record<string, string> = {}) => run(["sh", script, ...args], { ...env, ...session }),
+    hook: (mode: string, session: Record<string, string>, event: string) =>
+      run(["sh", join(folder, "hooks/claude.sh"), mode], { ...env, ...session }, JSON.stringify({ hook_event_name: event, session_id: session.CLAUDE_CODE_SESSION_ID })),
+  };
+}
+
+for (const [kind, home, session] of [
+  ["a chat in the cloud", "kind-cloud", REMOTE],
+  ["a web chat without Claude Code", "kind-web-chat", {}],
+  ["a Cowork task in the computer's virtual machine", "kind-cowork-task", COWORK_TASK],
+] as const) {
+  test(`${kind} sets up its own client`, { skip }, async () => {
+    const chat = claudeChat(home);
+    const missing = await chat.run(["status"], session);
+    assert.equal(missing.code, 3);
+    assert.equal(missing.stderr, "This chat has no Modelhum client.\n\nAsk Claude to set up Modelhum in this chat.\n");
+    const asked = await chat.run(["setup"], session);
+    assert.match(asked.stdout, CODE, asked.stderr);
+    assert.deepEqual(readdirSync(chat.home), [".claude-web"]);
+    assert.equal((await chat.run(["reset", "--yes"], session)).code, 0);
+  });
+}
+
+test("a Cowork task sends and reads messages, and is told to wait without hooks", { skip }, async () => {
+  const chat = claudeChat("cowork-task");
+  const email = "cowork@acme.test";
+  await approve(email, CODE.exec((await chat.run(["setup"], COWORK_TASK)).stdout)![1]!);
+  assert.match((await chat.run(["setup"], COWORK_TASK)).stdout, /^Ready\. You are cowork@acme\.test\/claude-web\/claude /);
+  const studio = machine("cowork-studio");
+  const waiting = studio.start(["setup", "--agent", "claude"], undefined, ON_THE_COMPUTER);
+  await approve(email, await until(() => CODE.exec(waiting.output().stdout)?.[1], "local approval"));
+  assert.equal((await waiting.done).code, 0);
+
+  const opened = await studio.ok(["send", "--to", "claude-web/claude", "--new-agent"], "hello from the computer", ON_THE_COMPUTER);
+  const channel = threadId(opened);
+  assert.equal((await chat.run(["connect-to-channel", "cowork-studio/claude", channel], COWORK_TASK)).code, 0);
+  assert.equal(wrapped((await chat.run(["read", messageId(opened)], COWORK_TASK)).stdout), "hello from the computer");
+  const wait = await chat.run(["wait-for-reply", "--channel", channel], COWORK_TASK);
+  assert.equal(wait.code, 3);
+  assert.ok(wait.stderr.includes("inbox --wait 60 --channel " + channel), wait.stderr);
+  for (const mode of ["hook", "waiter"]) {
+    assert.deepEqual(await chat.hook(mode, COWORK_TASK, "UserPromptSubmit"), { code: 0, stdout: "", stderr: "" }, mode);
+  }
+});
+
+test("Claude Code on the computer keeps the installed client, also for a Cowork task that runs beside it", { skip }, async () => {
+  const chat = claudeChat("on-the-computer");
+  const refused = (command: string) => ({
+    code: 3, stdout: "",
+    stderr: `This is Claude Code on the computer.\nIt uses the installed Modelhum client.\n\nRun the command with that client, for example:\n  ${command} status\n`,
+  });
+  for (const args of [["status"], ["setup"], ["inbox"]]) assert.deepEqual(await chat.run(args, ON_THE_COMPUTER), refused("~/.modelhum/bin/modelhum"));
+  assert.deepEqual(readdirSync(chat.home), []);
+
+  mkdirSync(join(chat.home, ".modelhum/bin"), { recursive: true });
+  writeFileSync(join(chat.home, ".modelhum/bin/modelhum"), "#!/bin/sh\necho installed\n", { mode: 0o755 });
+  for (const session of [ON_THE_COMPUTER, COWORK_TASK]) assert.deepEqual(await chat.run(["setup"], session), refused("~/.modelhum/bin/modelhum"));
+  assert.deepEqual(readdirSync(chat.home), [".modelhum"]);
+});
+
+/** A proxy that answers as Claude's does for a host that the network setting does not allow. */
+async function refusingProxy(): Promise<{ url: string; asked: string[]; close: () => void }> {
+  const asked: string[] = [];
+  const server = createServer((request, response) => {
+    asked.push(request.url!);
+    response.writeHead(403, { "x-deny-reason": "host_not_allowed" }).end();
+  });
+  server.on("connect", (request, socket) => {
+    asked.push(request.url!);
+    socket.end("HTTP/1.1 403 Forbidden\r\nx-deny-reason: host_not_allowed\r\n\r\n");
+  });
+  await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, asked, close: () => server.close() };
+}
+
+test("setup names the network setting and the flavor's host when Claude's network refuses the relay", { skip }, async () => {
+  const proxy = await refusingProxy();
+  try {
+    for (const flavor of ["production", "dev"] as const) {
+      const { script } = cloudPackage("claude", flavor);
+      const { hostname } = new URL(flavorNamed(flavor).relay);
+      const home = mkdtempSync(join(root, "refused-"));
+      const env = { PATH: process.env.PATH, HOME: home, https_proxy: proxy.url, HTTPS_PROXY: proxy.url };
+      const steps = [
+        "Nothing was changed.", "",
+        `To let Claude reach ${hostname}, do these steps in Claude:`,
+        "- Open Settings > Capabilities.",
+        '- Turn on "Use the internet while making files".',
+        '- Select Manage next to "Allowed websites".',
+        `- Add this website: ${hostname}`, "",
+        "On a Team or Enterprise plan, an Owner does this in Organization settings > Capabilities.",
+        "The Free plan does not have this list.",
+        "A Claude Code cloud session has its own list, in the network access of its environment.", "",
+        "Then ask Claude to set up Modelhum again.",
+        "If the problem stays, start a new chat.", "",
+      ].join("\n").replaceAll("Modelhum", flavorNamed(flavor).app);
+      for (const session of [REMOTE, COWORK_TASK, {}]) {
+        assert.deepEqual(await run(["sh", script, "setup"], { ...env, ...session }), {
+          code: 2, stdout: "", stderr: `The network setting of this chat does not allow ${hostname}.\n${steps}`,
+        });
+      }
+      const closed = { https_proxy: "http://127.0.0.1:9", HTTPS_PROXY: "http://127.0.0.1:9" };
+      assert.deepEqual(await run(["sh", script, "setup"], { ...env, ...closed }), {
+        code: 2, stdout: "", stderr: `This chat got no answer from ${hostname}.\n${steps}`,
+      });
+      assert.deepEqual(readdirSync(home), []);
+      assert.deepEqual([...new Set(proxy.asked.splice(0))], [hostname + ":443"]);
+    }
+  } finally {
+    proxy.close();
   }
 });
 

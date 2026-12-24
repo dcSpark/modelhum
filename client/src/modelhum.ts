@@ -87,6 +87,7 @@ import { listRemoteSessions, projectCommand } from "./projects.ts";
 import { connectSession, listLocalSessions } from "./local-sessions.ts";
 import { mcp } from "./mcp.ts";
 import { menu, status } from "./menu.ts";
+import { tellClaudeChatsOnce } from "../../plugins/claude-code/chats.ts";
 import { claudeWake } from "../../plugins/claude-code/cloud.ts";
 import * as claudeWeb from "../../plugins/claude-code/web.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
@@ -2802,6 +2803,7 @@ async function main(argv: string[]): Promise<void> {
           }
         }
       }
+      tellClaudeChatsOnce();
       return;
     case "agents": return agents(args);
     case "devices": return devices(args);

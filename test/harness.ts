@@ -84,6 +84,12 @@ export function installClient(who: { home: string }, version: string): string {
   return `${join(who.home, "bin")}${delimiter}${PATH_WITHOUT_MODELHUM}`;
 }
 
+/** Puts the folder of the Claude desktop app's own files on a machine, which shows that the app is there. */
+export function openClaudeDesktop({ userHome }: { userHome: string }): void {
+  const files = process.platform === "darwin" ? ["Library", "Application Support"] : process.platform === "win32" ? ["AppData", "Roaming"] : [".config"];
+  mkdirSync(join(userHome, ...files, "Claude"), { recursive: true });
+}
+
 /** The installed client of a machine, as the machine's messages give it for a terminal. */
 export const commandOn = (who: { home: string; userHome: string }): string => clientCommand(join(who.home, "bin", process.platform === "win32" ? "modelhum.exe" : "modelhum"), who.userHome);
 
