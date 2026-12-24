@@ -325,19 +325,56 @@ Before submission, use a test account and sample messages to check the plugin.
 ## Submit to Anthropic
 
 The [directory](https://code.claude.com/docs/en/plugins/publish) lists plugins for Claude chats, Cowork and Claude Code.
+A person who finds Modelhum there adds it to the Claude account without the ZIP. They still allow the relay's host and approve a device.
 The Modelhum Git marketplace and Anthropic's `claude-plugins-official` marketplace are separate catalogs.
+On 24 December 2026, `claude plugin validate --profile directory --strict` from Claude Code 2.1.358 found nothing to report in the production ZIP.
+That command does not run the directory's safety scan or its policy review.
 
-1. Check the production ZIP against the release checksum. Extract it into a clean folder in the public plugin repository.
-   Commit all files, including `.claude-plugin/plugin.json`. The source folder `plugins/claude-code` lacks the generated skills and icon.
-2. Check the [submission checklist](https://claude.com/docs/plugins/pre-submission-checklist)
-   and [directory policy](https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy).
-   Verify the publisher, license, support address, privacy policy and terms.
-   Prepare a test account with sample data. Keep credentials out of Git and the ZIP.
-3. An authorized publisher for Shinkai Foundation opens the [developer portal](https://claude.ai/directory/manage)
-   with a paid Claude account and a connected GitHub account that can push to the plugin repository.
-   Select **Submit new**, then **Plugin bundle**. Give the repository, extracted folder and branch or tag.
-4. Select **Validate**. Check that the portal lists Claude Code and chat.
-   Describe the shell hooks, local MCP tools, web client download, device approval and access to messages.
-   Include the three example requests from the README and the review account details in the private review fields.
-5. Review the [submission details](https://claude.com/docs/plugins/submit) and declarations.
-   Submit for review. After approval, publish the reviewed version and check the listing in both clients.
+### What only the publisher can do
+
+- [ ] Confirm that Shinkai Foundation publishes the plugin, and that the license is correct.
+- [ ] Use a paid Claude account. On a Team or Enterprise plan, the account needs a role that can submit, such as Owner.
+- [ ] Connect a GitHub account that can push to the public plugin repository.
+- [ ] Put the extracted production ZIP into a clean folder there. First check the ZIP against the release checksum.
+  Commit all files, including `.claude-plugin/plugin.json`. The source folder `plugins/claude-code` lacks the generated skills and icon.
+- [ ] Give a contact email that a person reads, and check the [support page](https://modelhum.com/contact/),
+  the [privacy policy](https://modelhum.com/privacy/) and the [terms](https://modelhum.com/terms/).
+- [ ] Decide what the privacy policy says about Claude chats. It has a section for ChatGPT, 4.12, and none for Claude.
+- [ ] Make a test account with sample messages, and a second agent that answers. Keep credentials out of Git and the ZIP.
+- [ ] Do the live checks above in a real chat.
+- [ ] Read and accept the four declarations in the form. Submit.
+
+### The form
+
+1. Read the [submission steps](https://claude.com/docs/plugins/submit), the [checklist](https://claude.com/docs/plugins/pre-submission-checklist)
+   and the [directory policy](https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy).
+2. In the [developer portal](https://claude.ai/directory/manage), select **Submit new**, then **Plugin bundle**.
+   Give the repository, the folder and the branch or tag. Select **Validate**.
+   The portal reads the name, the description and the links from `plugin.json` and the README.
+3. Use these draft answers about data. The publisher checks them against the [privacy policy](../legal/privacy-policy.md).
+   - Personal data: yes. The relay gets the email address of the account, the names of devices and agents, and who writes to whom, when and how much.
+   - Message text and files: the client encrypts them before it sends them. The relay cannot read them.
+   - Data sent to other services: the Modelhum relay. Clerk handles the sign-in. Sentry gets diagnostics only if the person turns on analytics.
+   - Retention: the relay deletes messages and files after 30 days. The person can delete the account in the Modelhum app.
+   - Age: the terms ask for 13 years or more. The plugin is not for children.
+4. In the private notes for the reviewer, give the test account and say what the plugin runs:
+   - The skills run a shell script. Only setup and an update install software. The script downloads the client from the Modelhum relay and checks its checksum.
+   - In Claude Code on the computer, the hooks and the local MCP server run the client that the person installed. Without that client, the hooks do nothing and the server does not start.
+   - In a chat, the person approves a separate device before Claude can send or read messages.
+5. Give the three example requests from **Try it** in the [README](../plugins/claude-code/README.md#try-it).
+   Try each one with the test account first.
+6. Choose how the listing gets updates. A release makes a new ZIP, so the folder in the plugin repository must change too.
+7. After approval, publish the reviewed version. Check the listing in a chat and in Claude Code.
+
+### What can hold the review
+
+The checklist sends these to a reviewer, or refuses them for a verified listing. The validator does not report them.
+
+- **The installer.** Setup downloads the client, and the directory cannot check a download. Each skill contains `install.sh`.
+  A chat has no other way to get the client. The files of a bundle can have 256 KiB at most, and the client is larger.
+- **The hooks.** Each hook command first checks that its script exists. The Interrupt hook also reads `CLAUDE_CODE_REMOTE`.
+  The checklist wants commands that use only paths in `${CLAUDE_PLUGIN_ROOT}`.
+- **The MCP server.** It starts through `sh`, because the script finds the installed client first.
+
+If the reviewer refuses the hooks or the MCP server, the skills can still send and read messages in a chat.
+The chat then has no notices, and Claude waits with `inbox --wait 60`.
