@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { grokKey, grokUrl } from "../../relay/src/callback.ts";
 import { wakeLimit, wakeLimitCommand, type WakeLimit } from "./wake-limit.ts";
-import { askedTrust, atTerminal, connectLine, endTrust, fullTrustLine, lineTrust, movedTrust, offerLine, requireCovered, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, requireHeldChannel, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, launchSession, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, trustChoice, trustNow, trustText, trustToward, updateEnds, type ChannelEnd, type EndTrust, type Sight } from "./channels.ts";
+import { askedTrust, atTerminal, connectLine, endTrust, fullTrustLine, lineTrust, movedTrust, offerLine, requireCovered, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, requireHeldChannel, CHAT_WAIT_SECONDS, CLAUDE_CHATS, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, launchSession, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, trustChoice, trustNow, trustText, trustToward, updateEnds, type ChannelEnd, type EndTrust, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { findQuestion, follow, questionEnd, questionId, rememberQuestion } from "./questions.ts";
 import { prepareFiles, readFileOffer, withFileNotice, type Save, type Upload } from "./files.ts";
@@ -16,6 +16,7 @@ import { reset } from "./reset.ts";
 import { currentPins, decided, howToApproveHere, howToTrust, keysAt, keysOfKey, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
 import { comparisonPin, decideCompared, decideSend, decideTrust, emailOf, pinAt, reaches, sameKeys, trustCovers, type AskedTrust, type SendRefusal } from "./trust.ts";
 import {
+  agentForProgram,
   withProcessLock,
   withRelayDeadline,
   allWritten,
@@ -88,6 +89,7 @@ import { connectSession, listLocalSessions } from "./local-sessions.ts";
 import { mcp } from "./mcp.ts";
 import { menu, status } from "./menu.ts";
 import { tellClaudeChatsOnce } from "../../plugins/claude-code/chats.ts";
+import { claudeChats } from "../../plugins/claude-code/extension.ts";
 import { claudeWake } from "../../plugins/claude-code/cloud.ts";
 import * as claudeWeb from "../../plugins/claude-code/web.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
@@ -171,7 +173,7 @@ async function printInbox(
   }
   const left = result.messages.filter((m) => seen(m) === "hidden").length;
   if (left > 0) out(`Left out ${plural(left, "message")} on a channel that another session of this agent holds.`);
-  if (total > 0) out(`\nTo read one, run:\n  ${COMMAND} read <message-id>${atTerminal() ? "" : " --save-trusted"}`);
+  if (total > 0) out(`\nTo read one, run:\n  ${COMMAND} read <message-id>${atTerminal() || launchSession() === CLAUDE_CHATS ? "" : " --save-trusted"}`);
   if (rooms && !rooms.showAll && rooms.info.quietCount > 0) {
     out(`\n${plural(rooms.info.quietCount, "quiet unread message")} on group channels.\nTo list all unread messages, run:\n  ${COMMAND} inbox --all${rooms.channel ? ` --channel ${rooms.channel}` : ""}`);
   }
@@ -373,6 +375,20 @@ const lasts = (invite: { id: string; expires: number | null }) =>
     ? `The line works once, and it does not expire.\nTo cancel it, run:\n  ${COMMAND} agents invites cancel ${invite.id.slice(0, 8)}`
     : `The line works once, until ${minute(invite.expires)}.`;
 
+/** Adds an agent to this machine, as the agent of `program` when that has none. */
+async function makeAgent(config: Config, name: string, program: string | undefined): Promise<Identity> {
+  const made = await api<Identity>(config.relay, "POST", "/v1/agents", { token: config.token, body: { device: config.device, agent: name, machine: config.machine } });
+  await enroll({ ...loadStored()!, device: config.device }, { [made.agent]: { token: made.token, ...(program ? { for: program } : {}) } });
+  return made;
+}
+
+/** Makes sure that `program` has an agent on this machine. The address of the one it made, or null when there was one. */
+async function needAgentFor(program: string): Promise<string | null> {
+  await forgetRemoved();
+  const config = await readyAsMachine();
+  return agentForProgram(loadStored()!, program) === null ? (await makeAgent(config, program, program)).address : null;
+}
+
 async function agents(args: Args): Promise<void> {
   const [action, ...names] = args.positional;
   const usage =
@@ -393,11 +409,10 @@ async function agents(args: Args): Promise<void> {
     const name = names.length === 0 ? program! : word(names[0], usage);
     const stored = loadStored()!;
     if (stored.agents[name]?.registered) return out(`This machine already has the agent ${fullAddress({ ...config, agent: name })}.`);
-    const made = await post<Identity>("/v1/agents", { device: config.device, agent: name, machine: config.machine });
     const fromName = Object.keys(PROGRAMS).find((known) => name === known || name.startsWith(`${known}-`));
     const wanted = flag(args, "for")?.toLowerCase() ?? fromName ?? (names.length === 0 ? program : undefined);
     const mine = wanted && !Object.entries(stored.agents).some(([other, entry]) => other !== name && entry.for === wanted) ? wanted : undefined;
-    await enroll({ ...stored, device: config.device }, { [made.agent]: { token: made.token, ...(mine ? { for: mine } : {}) } });
+    const made = await makeAgent(config, name, mine);
     out(`Added the agent ${made.address}.`);
     if (mine) out(`Commands run from ${PROGRAMS[mine] ?? mine} on this machine now act as it.`);
     else out(`To act as it, run:\n  ${COMMAND} --as ${made.agent} <command>`);
@@ -835,7 +850,7 @@ function channelWait(channel: string): string {
   const program = harness();
   if (program === "codex") return `${COMMAND} inbox --listen --channel ${channel}`;
   if (program === claudeWeb.program) return claudeWeb.channelWait(channel);
-  const seconds = program === "claude" ? 3600 : CHANNEL_WAIT_SECONDS;
+  const seconds = launchSession() === CLAUDE_CHATS ? CHAT_WAIT_SECONDS : program === "claude" ? 3600 : CHANNEL_WAIT_SECONDS;
   return `${COMMAND} inbox --wait ${seconds} --channel ${channel}`;
 }
 
@@ -2755,7 +2770,11 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      tokens or keys (--export: into a file, in Downloads by default)
   ${COMMAND} mcp --harness <program>    an MCP server on stdin and stdout for that AI program. Each
                                      tool runs a ${COMMAND} command as the program, never as the
-                                     person
+                                     person. With --harness claude --chats, its tools also read and
+                                     send messages, for Claude chats
+  ${COMMAND} claude-chats add [--json]  add ${FLAVOR.app} to the chats of the Claude desktop app on this
+                                     computer. They use this computer's agent for Claude
+  ${COMMAND} claude-chats open          open a new Claude chat that checks for messages
   ${COMMAND} wake-limit [channel | unlimited | rolling [<burst> <seconds>]]
                                      set the limit for local wakes, ChatGPT Work and Grok Bot
                                      rolling allows 20 wakes and restores one every 10 seconds by default
@@ -2851,6 +2870,7 @@ async function main(argv: string[]): Promise<void> {
     case "update": return update(args);
     case "logs": return logs(args);
     case "mcp": return mcp(args);
+    case "claude-chats": return claudeChats(args, () => needAgentFor("claude"));
     case "wake-limit": return wakeLimitCommand(args);
     case "analytics": return analytics(args);
     case "account": return accountPage();
