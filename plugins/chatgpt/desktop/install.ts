@@ -2,11 +2,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CODEX_HOOK_REVIEW, CODEX_HOOK_REVIEW_CLI } from "../../../client/src/codex-hook-review.ts";
 import { cachedVersions, codexHome, codexMarketplace, codexPlugin } from "./profile.ts";
-import { findCommand, PLUGIN_KEY, runProgram, samePath } from "../../commands.ts";
+import { findPluginCommand, PLUGIN_KEY, runProgram, samePath } from "../../commands.ts";
 import { FLAVOR } from "../../../client/src/flavor.ts";
 import { Exit, EXIT, home, out, writeAtomic } from "../../../client/src/lib.ts";
 import { isNewer } from "../../../client/src/update.ts";
-import { details, dropSettingsHooks, firstLine, noCopy, pluginCopy, problemFor, tryAgain, typed, versionOf } from "../../install.ts";
+import { details, dropSettingsHooks, firstLine, needsCommand, noCopy, pluginCopy, problemFor, tryAgain, versionOf } from "../../install.ts";
 
 const installRecord = () => join(home(), "plugin-installed");
 export const reviewNote = () => join(home(), "plugin-review");
@@ -62,10 +62,10 @@ export async function forCodex(asked: boolean, folder: string): Promise<boolean>
   const removedOrOff = (before === null && installedHere()) || before?.enabled === false;
   if (!asked && removedOrOff) return false;
 
-  const codex = await findCommand("codex");
+  const codex = await findPluginCommand("codex");
   if (!codex) {
-    if (before?.enabled) out(`The ${FLAVOR.app} plugin in Codex stays at its old version, because the codex command is not on PATH.\n\nTo update it, run:\n  codex plugin add ${PLUGIN_KEY}`);
-    else out(`Did not add the ${FLAVOR.app} plugin to Codex, because the codex command is not on PATH.\n\nCodex gets the ${FLAVOR.app} skills and hooks only from the ${FLAVOR.app} plugin.\n\nTo add it, run:\n  codex plugin marketplace add ${typed(folder)}\n  codex plugin add ${PLUGIN_KEY}`);
+    if (before?.enabled) out(`The ${FLAVOR.app} plugin in Codex stays at its old version, because the codex command is not on PATH.${needsCommand("codex", "update")}`);
+    else out(`Did not add the ${FLAVOR.app} plugin to Codex, because the codex command is not on PATH.\n\nCodex gets the ${FLAVOR.app} skills and hooks only from the ${FLAVOR.app} plugin.${needsCommand("codex", "add")}`);
     return true;
   }
   if (registered === null) {

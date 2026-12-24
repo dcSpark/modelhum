@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { findCommand, MARKETPLACE, PLUGIN_KEY, runProgram, samePath } from "../commands.ts";
+import { findPluginCommand, MARKETPLACE, PLUGIN_KEY, runProgram, samePath } from "../commands.ts";
 import { COMMAND, FLAVOR } from "../../client/src/flavor.ts";
 import { Exit, EXIT, home, out, putSkills, writeAtomic } from "../../client/src/lib.ts";
-import { details, dropSettingsHooks, firstLine, noCopy, problemFor, tryAgain, typed, versionOf } from "../install.ts";
+import { details, dropSettingsHooks, firstLine, needsCommand, noCopy, problemFor, tryAgain, versionOf } from "../install.ts";
 import { claudeInstalledVersion, claudeMarketplace, claudePlugin, claudePluginOn, runsShHooks, syncedClaudePaths, syncedClaudePlugin, tidyClaudeSkills } from "./profile.ts";
 
 // Where the claude command is here, the installers leave the skills out of ~/.claude/skills, so a
@@ -26,16 +26,16 @@ export async function forClaude(asked: boolean, folder: string): Promise<boolean
     const skills = putSkills("claude");
     return skills ? `\n\nPut the ${FLAVOR.app} skills in ${skills}, because Claude Code does not have them from the plugin.` : "";
   };
-  const claude = await findCommand("claude");
+  const claude = await findPluginCommand("claude");
   if (!claude) {
     if (!before && claudePluginOn(home(), false)) {
       out(`Kept the ${FLAVOR.app} plugin from your Claude account.\nThe claude command is not on PATH.`);
       return true;
     }
     if (before?.enabled) {
-      out(`The ${FLAVOR.app} plugin in Claude Code stays at its old version, because the claude command is not on PATH.\n\nTo update it, run:\n  claude plugin update ${key}`);
+      out(`The ${FLAVOR.app} plugin in Claude Code stays at its old version, because the claude command is not on PATH.${needsCommand("claude", "update")}`);
     } else {
-      out(`Did not add the ${FLAVOR.app} plugin to Claude Code, because the claude command is not on PATH.${asFiles()}\n\nTo add it, run:\n  claude plugin marketplace add ${typed(folder)}\n  claude plugin install ${PLUGIN_KEY}`);
+      out(`Did not add the ${FLAVOR.app} plugin to Claude Code, because the claude command is not on PATH.${asFiles()}${needsCommand("claude", "add")}`);
     }
     return true;
   }

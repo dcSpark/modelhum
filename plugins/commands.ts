@@ -1,8 +1,9 @@
 import { spawn, spawnSync } from "node:child_process";
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
-import { platform } from "node:os";
+import { accessSync, constants, readdirSync, realpathSync, statSync } from "node:fs";
+import { homedir, platform } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { COMMAND } from "../client/src/flavor.ts";
+import { macAppFolders } from "../client/src/mac-apps.ts";
 
 export const PLUGIN = COMMAND;
 export const MARKETPLACE = COMMAND;
@@ -20,19 +21,25 @@ export function samePath(a: string, b: string): boolean {
   return real(a) === real(b);
 }
 
+function runs(file: string, system: string = platform()): boolean {
+  try {
+    if (!statSync(file).isFile()) return false;
+    if (system !== "win32") accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // On Windows only a file with a PATHEXT ending runs. npm puts codex.cmd next to a script for sh named codex.
 export function onPath(name: string, system: string = platform()): string | null {
   const endings = system === "win32" ? (process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean) : [""];
   for (const folder of (process.env.PATH ?? "").split(delimiter)) {
     if (!folder) continue;
     for (const ending of endings) {
+      // As a shell does, a file that cannot run is passed over for one later on PATH.
       const file = join(folder, name + ending);
-      try {
-        if (!statSync(file).isFile()) continue;
-        // As a shell does, a file that cannot run is passed over for one later on PATH.
-        if (system !== "win32") accessSync(file, constants.X_OK);
-        return file;
-      } catch {}
+      if (runs(file, system)) return file;
     }
   }
   return null;
@@ -96,6 +103,39 @@ function takeShellPath(): Promise<boolean> {
 /** Where a program's command is: on PATH, or else in a folder that the person's shell has on its PATH. */
 export async function findCommand(name: string): Promise<string | null> {
   return onPath(name) ?? ((await takeShellPath()) ? onPath(name) : null);
+}
+
+const foldersIn = (folder: string): string[] => {
+  try {
+    return readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => join(folder, entry.name));
+  } catch {
+    return [];
+  }
+};
+
+// Claude's desktop app downloads its own Claude Code, and keeps it by version:
+// https://code.claude.com/docs/en/desktop#claude-code-version-in-the-code-tab
+function claudeInDesktopApp(): string[] {
+  const versions = foldersIn(join(homedir(), "Library", "Application Support", "Claude", "claude-code"));
+  return versions
+    .sort((a, b) => b.localeCompare(a, "en", { numeric: true }))
+    .flatMap((version) => [version, ...foldersIn(version)])
+    .map((folder) => join(folder, "claude.app", "Contents", "MacOS", "claude"));
+}
+
+const codexInDesktopApp = () => macAppFolders().flatMap((folder) => [
+  join(folder, "ChatGPT.app", "Contents", "Resources", "codex-cli", "bin", "codex"),
+  join(folder, "Codex.app", "Contents", "Resources", "codex"),
+]);
+
+/**
+ * The command that changes a program's plugins. A person who has only the program's desktop app
+ * has no such command on PATH, but on a Mac the app has a copy, which changes the same settings.
+ */
+export async function findPluginCommand(name: "claude" | "codex"): Promise<string | null> {
+  const found = await findCommand(name);
+  if (found !== null || platform() !== "darwin") return found;
+  return (name === "claude" ? claudeInDesktopApp() : codexInDesktopApp()).find((file) => runs(file)) ?? null;
 }
 
 // npm installs .cmd wrappers on Windows. Only cmd.exe can run them.

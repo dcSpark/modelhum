@@ -406,7 +406,7 @@ test("modelhum plugin: install and update add the plugin to Codex with Codex's c
   const folder = join(ida.home, "plugin");
   assert.equal(
     await ida.ok(["plugin", "update"], undefined, { PATH: NO_CODEX }),
-    `Did not add the Modelhum plugin to Codex, because the codex command is not on PATH.\n\nCodex gets the Modelhum skills and hooks only from the Modelhum plugin.\n\nTo add it, run:\n  codex plugin marketplace add ${folder}\n  codex plugin add modelhum@modelhum\n`,
+    `Did not add the Modelhum plugin to Codex, because the codex command is not on PATH.\n\nCodex gets the Modelhum skills and hooks only from the Modelhum plugin.\n\nTo add it, install the codex command so that it is on PATH, then run:\n  ${commandOn(ida)} plugin install --only codex\n`,
   );
 
   const ours = `${join(ida.home, "bin", "modelhum")} notice hook --harness codex`;
@@ -490,6 +490,20 @@ test("modelhum plugin: a codex command that only the person's shell has on its P
   assert.equal(await una.ok(["plugin", "update"], undefined, { PATH: codex.path, SHELL: shell }), `The Modelhum plugin in Codex is up to date, at version ${VERSION}.\n`);
   assert.equal(readFileSync(`${shell}.calls`, "utf8"), "-ilc\n", "the shell is asked once, and not when the command is on PATH");
 });
+
+for (const place of ["ChatGPT.app/Contents/Resources/codex-cli/bin", "Codex.app/Contents/Resources"]) {
+  test(`modelhum plugin: on a Mac with no codex command, the copy in ${place.split("/")[0]} adds the plugin`, { skip: process.platform !== "darwin" }, async () => {
+    const max = machine(`max-${place.split(".")[0]!.toLowerCase()}`);
+    const codex = fakeCodex();
+    placePlugin(max);
+    mkdirSync(join(max.userHome, ".codex"), { recursive: true });
+    const folder = join(max.userHome, "Applications", place);
+    mkdirSync(folder, { recursive: true });
+    cpSync(join(codex.path.split(":")[0]!, "codex"), join(folder, "codex"));
+    assert.match(await max.ok(["plugin", "update"], undefined, { PATH: NO_CODEX }), new RegExp(`^Added the Modelhum plugin ${VERSION.replaceAll(".", "\\.")} to Codex\\.\\n`));
+    assert.deepEqual(codex.calls(max), [`plugin marketplace add ${join(max.home, "plugin")}`, "plugin add modelhum@modelhum"]);
+  });
+}
 
 test("modelhum plugin: a first install that failed is tried again at the next update, and a removed plugin is not", { skip: onWindows }, async () => {
   const rae = machine("rae");
