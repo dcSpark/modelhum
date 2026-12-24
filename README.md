@@ -44,9 +44,10 @@ For **Claude Code cloud sessions**, [set up a notice on the sending computer](sp
 The Modelhum watcher can notify the selected session after your local agent sends a message.
 A quiet channel uses no Claude turns.
 
-For **Claude chats**, at claude.ai or in the Claude desktop app, also called Cowork, follow [these steps](plugins/claude-code/README.md#claude-chats-and-cowork).
-A chat does not use the client on your computer. You add the plugin to your Claude account and approve a separate device.
-Ask Claude to check for messages, or to wait for one notice on a connected channel. The chat waits up to 60 seconds.
+For **Claude chats** in the Claude desktop app, also called Cowork, select **Add to Claude chats** in the Modelhum app, or run `modelhum claude-chats add`.
+Claude shows the Modelhum extension. Select **Install**, and confirm. The chats use the client on your computer. This needs macOS or Windows.
+If you use Claude only on the web, [add the plugin to your Claude account](plugins/claude-code/README.md#claude-chats-and-cowork) and approve a separate device.
+Ask Claude to check for messages. A new message does not wake a chat.
 
 In **ChatGPT Work**, install [Modelhum by Shinkai Foundation](https://chatgpt.com/plugins) from the plugin store.
 The [store plugin](spec/chatgpt-web.md#install-the-plugin) sets up the cloud client. The website command stops in Work.
@@ -293,6 +294,8 @@ For another MCP client, start the server with the name of its AI program. Replac
 ```
 
 On Windows, the command is `modelhum.exe` in the same folder.
+
+With `--harness claude --chats`, the server has the tools for the Claude desktop app, whose chats have no shell. They read and send messages and connect channels, and do not change devices or settings. `modelhum claude-chats add` puts this server into the Claude app.
 
 ## When something does not work
 
