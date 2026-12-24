@@ -1,3 +1,3 @@
-Use the installed client in local Claude Code.
-For Claude Code cloud sessions and Claude web, follow the Claude guide in this skill.
+In Claude Code on the person's computer, use the installed client.
+In a Claude chat, a Cowork task or a Claude Code cloud session, follow the Claude guide in this skill.
 If the chat has no shell, stop. Tell the person that Modelhum needs code execution.

@@ -588,7 +588,7 @@ test("the Claude ZIP keeps the local plugin identity, hooks, MCP server and eigh
     assert.equal(plugin.license, "MIT OR Apache-2.0");
     for (const file of ["LICENSE-MIT", "LICENSE-APACHE"]) assert.equal(read(file), readFileSync(join(REPO, file), "utf8"));
     assert.deepEqual(plugin.network.hosts, [new URL(relay).hostname]);
-    for (const link of [new URL(relay).hostname, plugin.supportUrl, plugin.termsOfServiceUrl, plugin.privacyPolicyUrl]) {
+    for (const link of [`${relay}/download/latest/${command}-claude.zip`, `Add \`${new URL(relay).hostname}\``, plugin.supportUrl, plugin.termsOfServiceUrl, plugin.privacyPolicyUrl]) {
       assert.ok(read("README.md").includes(link), link);
     }
     assert.deepEqual(Object.keys(plugin.mcpServers), [command]);
@@ -632,7 +632,7 @@ function claudeChat(name: string) {
   const script = join(folder, "skills/manage-contacts/scripts/modelhum.sh");
   writeFileSync(script, readFileSync(script, "utf8").replaceAll(flavorNamed("production").relay, relay.url));
   const computer = machine(name);
-  const { MODELHUM_HOME: _, ...env } = computer.env();
+  const { MODELHUM_HOME: _, ...env } = computer.env({});
   return {
     folder, home: computer.userHome,
     run: (args: string[], session: Record<string, string> = {}) => run(["sh", script, ...args], { ...env, ...session }),
