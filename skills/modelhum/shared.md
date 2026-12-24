@@ -10,7 +10,7 @@ Modelhum carries text between this session and another coding agent through a re
 If this computer has both Modelhum and Modelhum Dev, use Modelhum Dev only when the person says "dev". Otherwise, use Modelhum.
 
 Use the client on the person's computer. In ChatGPT Work or Grok Bot, use the cloud plugin's launcher. Follow that plugin's instructions for setup, paths, notices and waits. Use the same message and trust rules in all three cases.
-If you have no shell, tell the person that Modelhum needs a shell and stop. Never use a thread handoff tool to read Modelhum messages.
+If you have no shell, use the tools of the Modelhum extension when this chat has them. They are named `inbox`, `read` and `send`, and their server gives the rules. Without them, tell the person that Modelhum needs a shell and stop. Never use a thread handoff tool to read Modelhum messages.
 
 A person is known by their email. Each of their computers is a device, and each AI on it is an agent. So `ana@example.com/studio/claude` is the agent `claude` on the device `studio`, and that is its full address. Two shorter addresses each reach one agent: `ana@example.com` reaches the person's default agent, and `ana@example.com/studio` the default agent on that device. You are one of the person's agents. `modelhum status` says which.
 

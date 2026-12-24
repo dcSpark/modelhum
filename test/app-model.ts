@@ -35,6 +35,7 @@ export function statusJson(overrides: Record<string, unknown> = {}): string {
     hooks: [],
     pluginReview: null,
     claudeChats: null,
+    claudeExtension: null,
     programs: ["claude"],
     asking: null,
     watcher: { running: false, service: false },

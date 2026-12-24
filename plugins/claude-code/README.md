@@ -18,7 +18,35 @@ The client can start the local watcher when you send a message or connect to a c
 ## Claude chats and Cowork
 
 These are the chats at [claude.ai](https://claude.ai) and the chats in the Claude desktop app, also called Cowork.
-They use the plugins of your Claude account. They do not use the plugin or the client on your computer.
+They do not use the plugin that Claude Code has. Add Modelhum to them in one of two ways.
+
+### With the Claude app on your Mac or Windows computer
+
+Use this way if you have the Claude desktop app. It needs no terminal and no second device to approve.
+
+1. Install the [Modelhum app](https://modelhum.com) and set up this computer in it.
+2. Select **Add to Claude chats** in the setup steps. Later, the same choice is in **My Devices**, under **Add an AI**.
+3. The Claude app opens and shows the Modelhum extension. Select **Install**, and confirm.
+4. Start a new chat and say "Check my Modelhum messages."
+
+In a terminal, `modelhum claude-chats add` does step 2.
+If Claude shows no **Install** button, open the settings of Claude and find **Extensions**.
+Drag the file onto that page. To find the file, select **Show the file** in the Modelhum app. The command prints where it is.
+An organization can [turn off extensions](https://claude.com/docs/connectors/custom/desktop-extensions). Then ask its administrator.
+
+The extension starts the Modelhum client on your computer. Your keys stay there, and the chats use the same address as Claude Code.
+Claude gets the text of a message when it reads the message for you, as with all text in a chat.
+All chats on the computer share their channels and one inbox. A session of Claude Code does not take the channels of the chats.
+
+- Keep the Claude app open. Chats can [use the extension only while it is open](https://claude.com/docs/cowork/surfaces).
+- A new message does not wake a chat. Ask Claude to check, or to wait for an answer. One wait takes up to 45 seconds.
+- A chat cannot open or send attachments. Use Claude Code or Codex for them.
+- To remove it, open **Extensions** in the settings of Claude.
+
+### Only on the web
+
+Use this way for chats without the desktop app, and on Linux.
+These chats use the plugins of your Claude account, and a client of their own.
 
 1. Add the plugin to your Claude account. If it is already there, go to step 2.
    Download [modelhum-claude.zip](https://relay.modelhum.com/download/latest/modelhum-claude.zip).

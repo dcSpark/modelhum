@@ -72,6 +72,12 @@ const SENT_KEPT_MS = 31 * 24 * 60 * 60 * 1000;
 
 export const SESSION_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
+/** The one session of all Claude chats on this computer, which reach the client through modelhum mcp --chats. */
+export const CLAUDE_CHATS = "claude-chats";
+
+/** How long a chat waits for a message in one tool call. The MCP SDK ends a call after 60 seconds by default. */
+export const CHAT_WAIT_SECONDS = 45;
+
 /** A watcher can start several processes for a program that has no native session ID. */
 export function launchSession(): string | null {
   const launch = process.env.MODELHUM_LAUNCH;

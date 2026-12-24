@@ -46,6 +46,7 @@ Report the channel only. Follow any existing permissions from the person for tha
 ## Setup in a chat, a Cowork task or a cloud session
 
 This applies to chats at claude.ai and in the Claude desktop app, to Cowork tasks and to Claude Code cloud sessions.
+If a chat or a Cowork task has the `inbox`, `read` and `send` tools of the Modelhum extension, use them and not the chat script. They use the client on the person's computer, so do not set up another one. Claude Code never uses these tools.
 
 Skip the local setup, notices, updates and device invitations in the shared instructions.
 Use Claude Code on your computer to change agents, device names or defaults.
