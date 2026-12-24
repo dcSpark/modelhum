@@ -184,6 +184,8 @@ export interface ClientStatus {
   programs: string[] | null;
   /** What the person still has to do in Codex after the Modelhum plugin changed, until the app has shown it. Null from a client before 0.12.0. */
   pluginReview: string | null;
+  /** The page with the steps that add Modelhum to Claude chats, on a computer with the Claude desktop app. Null from a client whose status does not say. */
+  claudeChats: string | null;
   /** The request that waits for the person, which `modelhum status` finishes once they approve. */
   asking: Asking | null;
   watcher: { running: boolean; service: boolean };
@@ -217,6 +219,7 @@ export const clientStatus = shape<ClientStatus>({
   hooks: list(shape<Hook>({ program: text, name: text, present: flag, on: flag })),
   programs: maybe(list(text)),
   pluginReview: maybe(text),
+  claudeChats: maybe(text),
   asking: maybe(shape<Asking>({ code: text, page: text, expires: count })),
   watcher: shape({ running: flag, service: flag }),
   menu: shape({ available: flag, atLogin: flag }),

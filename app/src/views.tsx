@@ -336,7 +336,20 @@ function StepCard({ number, step, state }: { number: number; step: OnboardingSte
         // This computer's address, and the AIs here that have an agent.
         const computer = [app.status?.email ?? app.email, app.status?.device].filter(Boolean).join("/");
         const agents = (app.status?.agents ?? []).filter((agent) => agent.here).map((agent) => aiName(agent.program, agent.name));
-        return line(agents.length === 0 ? `${here(platform, true)} is your computer ${computer}.` : `${here(platform, true)} is your computer ${computer}, with agents for ${spoken(agents)}.`);
+        const chats = app.status?.claudeChats;
+        return (
+          <>
+            {line(agents.length === 0 ? `${here(platform, true)} is your computer ${computer}.` : `${here(platform, true)} is your computer ${computer}, with agents for ${spoken(agents)}.`)}
+            {chats && (
+              <>
+                {line(`Claude chats do not get ${FLAVOR.app} from ${here(platform)}. To use it there, add the plugin to your Claude account.`)}
+                <button type="button" className="button quiet start" onClick={() => void model.backend.open(chats)}>
+                  Show the steps
+                </button>
+              </>
+            )}
+          </>
+        );
       }
       case "otherComputers":
         return state === "later" ? line(`Once ${here(platform)} is set up, add your other computers here.`) : <AddComputer />;
