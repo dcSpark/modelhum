@@ -12,6 +12,7 @@ import { askedTrust, atTerminal, connectLine, endFor, endTrust, loadEnds, pendin
 import { claudeHeld, claudeStartup, desktopArguments, desktopName, desktopPrompt, stopDesktop, terminal } from "../../plugins/claude-code/desktop.ts";
 import { claudeTrusts } from "../../plugins/claude-code/profile.ts";
 import { findCommand } from "../../plugins/commands.ts";
+import type { ProgramThatGets } from "../../relay/src/programs.ts";
 import { listInbox } from "./inbox.ts";
 import { currentPins, howToApproveHere, keysToUse, openAndUpdatePins, receivedOf, THREAD_ID, type FullMessage } from "./keys.ts";
 import {
@@ -158,7 +159,7 @@ const STARTERS: Record<string, Starter> = {
     ],
     can: "It can run modelhum, and Antigravity's settings on that machine decide the rest.",
   },
-};
+} satisfies Record<ProgramThatGets<"plugin" | "skills">, Starter>;
 
 const REQUEST_TITLE = `${COMMAND} start-session`;
 const ALERT_TITLE = "Modelhum session alert";
