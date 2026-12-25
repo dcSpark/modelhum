@@ -9,11 +9,11 @@ import { BIN, BIN_ARGS, openClaudeDesktop, relayAndMachines } from "./harness.ts
 
 const { machine } = relayAndMachines();
 const STEPS = "https://github.com/dcSpark/modelhum/blob/main/plugins/claude-code/README.md#claude-web";
-// The Claude desktop app takes extensions on these systems: https://claude.com/docs/connectors/building/mcpb
+// Claude Desktop takes extensions on these systems: https://claude.com/docs/connectors/building/mcpb
 const EXTENSIONS = process.platform === "darwin" || process.platform === "win32";
 const HINT = EXTENSIONS
-  ? `\nClaude chats do not have Modelhum yet.\nTo add it to the Claude app on this computer, run:\n  modelhum claude-chats add\n\nTo use Claude only on the web, follow these steps:\n  ${STEPS}\n`
-  : `\nClaude chats do not get Modelhum from this computer.\nTo use it there, add the plugin to your Claude account:\n  ${STEPS}\n`;
+  ? `\nClaude chats do not have Modelhum yet.\nTo add it to Claude Desktop on this computer, run:\n  modelhum claude-chats add\n\nTo use Modelhum in Claude web, follow these steps:\n  ${STEPS}\n`
+  : `\nChats in Claude Desktop do not get Modelhum from this computer.\nTo use it there, add the plugin to your Claude account:\n  ${STEPS}\n`;
 
 interface Seen {
   claudeChats: string | null;
@@ -23,7 +23,7 @@ interface Seen {
 const statusOf = async (who: ReturnType<typeof machine>) => JSON.parse(await who.ok(["status", "--json"])) as Seen;
 const chatsOf = async (who: ReturnType<typeof machine>) => (await statusOf(who)).claudeChats;
 
-test("setup on a computer with the Claude desktop app says once that chats need the plugin in the Claude account", async () => {
+test("setup on a computer with Claude Desktop says once that chats need the plugin in the Claude account", async () => {
   const ana = machine("chats-ana");
   openClaudeDesktop(ana);
   assert.equal(await chatsOf(ana), STEPS, "the app shows the steps on its setup screen");
@@ -33,12 +33,12 @@ test("setup on a computer with the Claude desktop app says once that chats need 
   assert.ok(first.endsWith(HINT), first);
   const again = await ana.ok(setup);
   assert.ok(again.startsWith("Already set up."), again);
-  assert.ok(!again.includes("Claude chats"), again);
+  assert.ok(!again.includes("Claude Desktop"), again);
 });
 
-test("setup says nothing of chats without the Claude desktop app, or when the Claude account has the plugin", async () => {
+test("setup says nothing of chats without Claude Desktop, or when the Claude account has the plugin", async () => {
   const ben = machine("chats-ben");
-  assert.ok(!(await ben.ok(["setup", "--email", "ben@chats.test"])).includes("Claude chats"));
+  assert.ok(!(await ben.ok(["setup", "--email", "ben@chats.test"])).includes("Claude Desktop"));
   assert.equal(await chatsOf(ben), null);
 
   const cai = machine("chats-cai");
@@ -47,12 +47,12 @@ test("setup says nothing of chats without the Claude desktop app, or when the Cl
   mkdirSync(plugin);
   mkdirSync(cai.home, { recursive: true });
   writeFileSync(join(cai.home, "claude-synced.json"), JSON.stringify({ [resolve(cai.userHome, ".claude")]: plugin }));
-  assert.ok(!(await cai.ok(["setup", "--email", "cai@chats.test"])).includes("Claude chats"));
+  assert.ok(!(await cai.ok(["setup", "--email", "cai@chats.test"])).includes("Claude Desktop"));
   assert.equal(await chatsOf(cai), null);
   assert.ok(!existsSync(join(cai.home, "claude-chats-told")));
 });
 
-test("claude-chats add opens an extension that runs this computer's client for the chats, as the agent for Claude", { skip: !EXTENSIONS && "the Claude desktop app takes no extensions here" }, async () => {
+test("claude-chats add opens an extension that runs this computer's client for the chats, as the agent for Claude", { skip: !EXTENSIONS && "Claude Desktop takes no extensions here" }, async () => {
   const eva = machine("chats-eva");
   openClaudeDesktop(eva);
   await eva.ok(["setup", "--email", "eva@chats.test", "--agent", "codex"]);
@@ -60,7 +60,7 @@ test("claude-chats add opens an extension that runs this computer's client for t
 
   const added = await eva.ok(["claude-chats", "add"]);
   const file = join(eva.home, "Modelhum.mcpb");
-  assert.match(added, /^Added the agent eva@chats\.test\/chats-eva\/claude\.\nOpened the Modelhum extension in Claude\.\n[\s\S]*\n- Select Install, and confirm\.\n/);
+  assert.match(added, /^Added the agent eva@chats\.test\/chats-eva\/claude\.\nOpened the Modelhum extension in Claude Desktop\.\n[\s\S]*\n- Select Install, and confirm\.\n/);
   assert.equal(readFileSync(eva.env({}).MODELHUM_OPEN_FILE!, "utf8"), `${file}\n`);
 
   const folder = join(eva.userHome, "installed");
@@ -102,7 +102,7 @@ test("claude-chats says what is missing on a computer that cannot add it", async
   const fay = machine("chats-fay");
   const noApp = await fay.run(["claude-chats", "add"]);
   assert.equal(noApp.code, 3);
-  assert.match(noApp.stderr, /^modelhum: the Claude desktop app was not found on this computer\.\n/);
+  assert.match(noApp.stderr, /^modelhum: Claude Desktop was not found on this computer\.\n/);
 
   openClaudeDesktop(fay);
   const early = await fay.run(["claude-chats", "add"]);

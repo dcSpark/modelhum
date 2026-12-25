@@ -5,9 +5,9 @@ import { Exit, EXIT, flag, logFailure, only, out, plural, readStdin, type Args }
 import { cancelChannelWait, requestChannelWait, waitForChannelReply, WAITER_SECONDS } from "../../client/src/notices.ts";
 
 export const program = "claude-web";
-// A unified Claude chat keeps the response open while the Stop hook runs.
+// A Claude web chat with the unified Claude experience keeps the response open while the Stop hook runs.
 const WAIT_SECONDS = 60;
-// In the live test, both web chats stopped polling within 13 minutes. See spec/claude.md.
+// In the live test, both Claude web chats stopped polling within 13 minutes. See spec/claude.md.
 const RENEW_AFTER_SECONDS = 8 * 60;
 
 function chatId(): string | null {

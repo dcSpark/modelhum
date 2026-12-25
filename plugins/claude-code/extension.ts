@@ -8,7 +8,7 @@ import { CHAT_TOOLS } from "../../client/src/mcp.ts";
 import { selfCommand } from "../../client/src/notices.ts";
 import { claudeDesktopHere, takesExtensions } from "./chats.ts";
 
-// Opens the Claude desktop app with a new chat: https://support.claude.com/en/articles/14729294-open-claude-desktop-with-a-link
+// Opens Claude Desktop with a new chat: https://support.claude.com/en/articles/14729294-open-claude-desktop-with-a-link
 const NEW_CHAT = `claude://claude.ai/new?q=${encodeURIComponent(`Check my ${FLAVOR.app} messages.`)}`;
 
 /** A ZIP of files that are not compressed. Windows has no zip command. https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT */
@@ -43,7 +43,7 @@ function zip(files: [string, Buffer][]): Buffer {
 }
 
 /**
- * The extension for the Claude desktop app, in its format:
+ * The extension for Claude Desktop, in its format:
  * https://github.com/modelcontextprotocol/mcpb/blob/main/MANIFEST.md
  * It holds no program. It starts the client of this computer, so chats use the same agent and keys
  * as before, and an update of the client also updates the chats' tools.
@@ -82,19 +82,19 @@ function extension(): Buffer {
   ]);
 }
 
-/** modelhum claude-chats: gives the chats of the Claude desktop app the client of this computer. `needAgent` makes sure that Claude has an agent here, and gives the address of one that it made. */
+/** modelhum claude-chats: gives the chats of Claude Desktop the client of this computer. `needAgent` makes sure that Claude has an agent here, and gives the address of one that it made. */
 export async function claudeChats(args: Args, needAgent: () => Promise<string | null>): Promise<void> {
   only(args, args.positional[0] === "add" ? ["json"] : []);
   const [action, ...extra] = args.positional;
   if (extra.length > 0 || (action !== "add" && action !== "open")) {
     throw new Exit(EXIT.usage, `usage:\n  ${COMMAND} claude-chats add [--json]\n  ${COMMAND} claude-chats open`);
   }
-  if (!claudeDesktopHere()) throw new Exit(EXIT.refused, "the Claude desktop app was not found on this computer.\n\nInstall it from https://claude.com/download and open it one time.\nThen try again.");
+  if (!claudeDesktopHere()) throw new Exit(EXIT.refused, "Claude Desktop was not found on this computer.\n\nInstall it from https://claude.com/download and open it one time.\nThen try again.");
   if (action === "open") {
-    if (!(await openInApp(NEW_CHAT))) throw new Exit(EXIT.refused, `could not open Claude from here.\nOpen Claude on this computer and say:\n  Check my ${FLAVOR.app} messages.`);
-    return out("Opened a new chat in Claude.");
+    if (!(await openInApp(NEW_CHAT))) throw new Exit(EXIT.refused, `could not open Claude Desktop from here.\nOpen Claude Desktop on this computer and say:\n  Check my ${FLAVOR.app} messages.`);
+    return out("Opened a new chat in Claude Desktop.");
   }
-  if (!takesExtensions()) throw new Exit(EXIT.refused, "the Claude desktop app takes extensions only on macOS and Windows.\nNothing was added.");
+  if (!takesExtensions()) throw new Exit(EXIT.refused, "Claude Desktop takes extensions only on macOS and Windows.\nNothing was added.");
   const json = flag(args, "json") === "true";
   const address = await needAgent();
   const file = join(home(), `${FLAVOR.appFile}.mcpb`);
@@ -102,8 +102,8 @@ export async function claudeChats(args: Args, needAgent: () => Promise<string | 
   const opened = await openInApp(file);
   if (json) return out(JSON.stringify({ file, opened }));
   if (address) out(`Added the agent ${address}.`);
-  out(opened ? `Opened the ${FLAVOR.app} extension in Claude.` : `Made the ${FLAVOR.app} extension for Claude.\nIt did not open.\n\nOn this computer, open this file:\n  ${file}`);
-  out(`\nIn Claude:\n- Select Install, and confirm.\n- Start a new chat and say: Check my ${FLAVOR.app} messages.`);
-  out("\nChats can use it while the Claude app is open on this computer.");
-  if (opened) out(`\nIf Claude shows no Install button, open Extensions in the settings of Claude.\nThen drag this file onto that page:\n  ${file}`);
+  out(opened ? `Opened the ${FLAVOR.app} extension in Claude Desktop.` : `Made the ${FLAVOR.app} extension for Claude Desktop.\nIt did not open.\n\nOn this computer, open this file:\n  ${file}`);
+  out(`\nIn Claude Desktop:\n- Select Install, and confirm.\n- Start a new chat and say: Check my ${FLAVOR.app} messages.`);
+  out("\nChats can use it while Claude Desktop is open on this computer.");
+  if (opened) out(`\nIf Claude shows no Install button, open Extensions in the settings of Claude Desktop.\nThen drag this file onto that page:\n  ${file}`);
 }

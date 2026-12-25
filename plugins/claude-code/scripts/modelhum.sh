@@ -2,7 +2,7 @@
 set -eu
 
 # Claude Code sets CLAUDECODE, and CLAUDE_CODE_REMOTE in the cloud: https://code.claude.com/docs/en/env-vars
-# The Claude desktop app sets CLAUDE_CODE_IS_COWORK for a Cowork task. Anthropic does not document it.
+# Claude Desktop sets CLAUDE_CODE_IS_COWORK for a Cowork task. Anthropic does not document it.
 # Such a task runs its commands in a virtual machine, which does not have the computer's client:
 # https://claude.com/docs/cowork/guide/network-access
 session_kind() {
@@ -58,7 +58,7 @@ check_network() {
 case "${1:-}" in
   devices)
     if [ "${2:-}" != approve ]; then
-      printf '%s\n' "A Claude chat can only approve a device." "" "Use Modelhum on your computer for other changes to devices." >&2
+      printf '%s\n' "This chat can only approve a device." "" "Use Modelhum on your computer for other changes to devices." >&2
       exit 1
     fi ;;
   notice-waiter)
@@ -68,7 +68,7 @@ case "${1:-}" in
     set -- notice "$@" ;;
   setup|update)
     if [ "$#" != 1 ]; then
-      printf '%s\n' "A Claude chat cannot use these options." "" "Run $1 without options." >&2
+      printf '%s\n' "This chat cannot use these options." "" "Run $1 without options." >&2
       exit 1
     fi
     if [ "$1" = update ] && [ ! -x "$client" ]; then
@@ -84,14 +84,14 @@ case "${1:-}" in
     exec "$client" setup --agent claude --wait 0 --no-browser ;;
   status|contacts|send|inbox|read|reply|channel|create-channel-here|connect-to-channel|leave-channel|close-channel|sessions|start-session-on-device|analytics|reset|version) ;;
   *)
-    printf '%s\n' "A Claude chat cannot run this command." "" "Use Modelhum on your computer." >&2
+    printf '%s\n' "This chat cannot run this command." "" "Use Modelhum on your computer." >&2
     exit 1 ;;
 esac
 
 for arg do
   case "$arg" in
     --as|--as=*|--harness|--harness=*|--here|--here=*|--listen|--listen=*)
-      printf '%s\n' "A Claude chat cannot use this option." "" "Use Modelhum on your computer." >&2
+      printf '%s\n' "This chat cannot use this option." "" "Use Modelhum on your computer." >&2
       exit 1 ;;
   esac
 done

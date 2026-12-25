@@ -585,7 +585,7 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   assert.deepEqual(readdirSync(bot.userHome), [".modelhum"]);
 });
 
-test("the Claude ZIP keeps the local plugin identity, hooks, MCP server and eight skills", { skip }, () => {
+test("the Claude plugin ZIP keeps the identity, hooks and MCP server of the plugin on the computer, and the eight skills", { skip }, () => {
   const local = join(REPO, "plugins/claude-code");
   for (const flavor of ["production", "dev"] as const) {
     const { unpacked } = builtPlugin(root, flavor);
@@ -655,7 +655,7 @@ function claudeChat(name: string) {
 
 for (const [kind, home, session] of [
   ["a chat in the cloud", "kind-cloud", REMOTE],
-  ["a web chat without Claude Code", "kind-web-chat", {}],
+  ["a Claude web chat without Claude Code", "kind-web-chat", {}],
   ["a Cowork task in the computer's virtual machine", "kind-cowork-task", COWORK_TASK],
 ] as const) {
   test(`${kind} sets up its own client`, { skip }, async () => {
@@ -692,7 +692,7 @@ test("a Cowork task sends and reads messages, and is told to wait without hooks"
   }
 });
 
-test("a web chat answers a question with the reply command that read prints", { skip }, async () => {
+test("a Claude web chat answers a question with the reply command that read prints", { skip }, async () => {
   const chat = claudeChat("question-chat");
   const email = "question@acme.test";
   await approve(email, CODE.exec((await chat.run(["setup"])).stdout)![1]!);
@@ -718,7 +718,7 @@ test("a web chat answers a question with the reply command that read prints", { 
   assert.equal(wrapped(await studio.ok(readAnswer.split(" "), undefined, ON_THE_COMPUTER)), "four");
 });
 
-test("a web chat turns analytics off, and only the person can turn it on", { skip }, async () => {
+test("a Claude web chat turns analytics off, and only the person can turn it on", { skip }, async () => {
   const chat = claudeChat("analytics-chat");
   await approve("analytics@acme.test", CODE.exec((await chat.run(["setup"])).stdout)![1]!, { analytics: true });
   assert.equal((await chat.run(["setup"])).code, 0);
@@ -738,7 +738,7 @@ test("a web chat turns analytics off, and only the person can turn it on", { ski
   assert.deepEqual(await chat.run(["analytics"]), off);
 });
 
-test("a web chat lists the open Claude Code sessions of the person's computer", { skip }, async (t) => {
+test("a Claude web chat lists the open Claude Code sessions of the person's computer", { skip }, async (t) => {
   const chat = claudeChat("sessions-chat");
   const email = "sessions@acme.test";
   await approve(email, CODE.exec((await chat.run(["setup"])).stdout)![1]!);
@@ -964,7 +964,7 @@ test("Claude web uses one approved device across skills and exchanges messages w
   const otherWaiter = join(state, "sessions/second-chat.waiter");
   const notice = stop();
   const otherNotice = stop({ ...second, CLAUDE_CODE_SESSION_ID: "" }, "Stop", "second-chat");
-  await until(() => existsSync(waiter) && existsSync(otherWaiter), "both chats to wait on the same web device");
+  await until(() => existsSync(waiter) && existsSync(otherWaiter), "both chats to wait on the same Claude web device");
   assert.deepEqual(await stop(), quiet, "only one Stop hook takes the request");
   const reply = await local.ok(["send", "--channel", channel], "from Claude Code", code);
   const woke = await notice;

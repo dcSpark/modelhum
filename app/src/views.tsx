@@ -343,16 +343,16 @@ function StepCard({ number, step, state }: { number: number; step: OnboardingSte
         return (
           <>
             {line(agents.length === 0 ? `${here(platform, true)} is your computer ${computer}.` : `${here(platform, true)} is your computer ${computer}, with agents for ${spoken(agents)}.`)}
-            {extension === "added" && line(`Claude chats have ${FLAVOR.app} too, while the Claude app is open.`)}
+            {extension === "added" && line(`Claude chats have ${FLAVOR.app} too, while Claude Desktop is open.`)}
             {extension === "missing" && (
               <>
-                {line(`Do you use Claude chats or Cowork in the Claude app? Add ${FLAVOR.app} there too.`)}
+                {line(`Do you use Claude chats or Cowork in Claude Desktop? Add ${FLAVOR.app} there too.`)}
                 <AddToClaudeChats />
               </>
             )}
             {steps && (
               <>
-                {line(extension === "missing" ? "To use Claude only on the web, add the plugin to your Claude account." : `Claude chats do not get ${FLAVOR.app} from ${here(platform)}. To use it there, add the plugin to your Claude account.`)}
+                {line(extension === "missing" ? `To use ${FLAVOR.app} in Claude web, add the plugin to your Claude account.` : `Chats in Claude Desktop do not get ${FLAVOR.app} from ${here(platform)}. To use it there, add the plugin to your Claude account.`)}
                 <button type="button" className={extension === "missing" ? "link start" : "button quiet start"} onClick={() => void model.backend.open(steps)}>
                   Show the steps
                 </button>
@@ -697,15 +697,15 @@ function FinishInClaudeSheet() {
         </>
       }
     >
-      <h2 className="display">Finish in Claude</h2>
+      <h2 className="display">Finish in Claude Desktop</h2>
       <ol className="secondary" style={{ margin: 0, paddingLeft: 20 }}>
-        {!opened && <li>In the settings of the Claude app, open <strong>Extensions</strong>. Drag the {FLAVOR.app} file onto that page.</li>}
-        <li>In the Claude app, select <strong>Install</strong>, and confirm.</li>
+        {!opened && <li>In the settings of Claude Desktop, open <strong>Extensions</strong>. Drag the {FLAVOR.app} file onto that page.</li>}
+        <li>In Claude Desktop, select <strong>Install</strong>, and confirm.</li>
         <li>Start a new chat and say: “Check my {FLAVOR.app} messages.”</li>
       </ol>
       {opened && <span className="small secondary">If Claude shows no Install button, open Extensions in its settings. Then drag the {FLAVOR.app} file onto that page.</span>}
       <button type="button" className="link" style={{ alignSelf: "flex-start" }} onClick={() => void model.backend.reveal(file)}>Show the file</button>
-      <span className="small tertiary">Chats can use {FLAVOR.app} while the Claude app is open on {here(model.platform)}. Your keys stay on {here(model.platform)}.</span>
+      <span className="small tertiary">Chats can use {FLAVOR.app} while Claude Desktop is open on {here(model.platform)}. Your keys stay on {here(model.platform)}.</span>
     </Sheet>
   );
 }
@@ -774,7 +774,7 @@ function agentLabel(agent: AgentRow, device: DeviceGroup): string {
 /** The program whose mark stands for a program in the cloud. */
 const CLOUD_MARKS: Record<CloudProgram, string> = { "grok-bot": "grok", "claude-web": "claude", "chatgpt-work": "codex" };
 
-/** The chats of the Claude desktop app on this computer. They act as the agent of Claude Code, so the relay lists none for them. */
+/** The chats of Claude Desktop on this computer. They act as the agent of Claude Code, so the relay lists none for them. */
 function ClaudeChatsLine() {
   const { model } = useModel();
   return (
@@ -861,7 +861,7 @@ function PublicKeysSheet({ agent, close }: { agent: AgentRow; close: () => void 
 }
 
 /** An AI on this computer that has no agent yet, with the button that gives it one. */
-/** The AIs on this computer that the person can add now: the programs that have no agent, and the chats of the Claude app. */
+/** The AIs on this computer that the person can add now: the programs that have no agent, and the chats of Claude Desktop. */
 function AvailableHere() {
   const { model, state } = useModel();
   const chats = state.status?.claudeExtension;

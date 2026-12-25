@@ -113,7 +113,7 @@ const foldersIn = (folder: string): string[] => {
   }
 };
 
-// Claude's desktop app downloads its own Claude Code, and keeps it by version:
+// Claude Desktop downloads its own Claude Code, and keeps it by version:
 // https://code.claude.com/docs/en/desktop#claude-code-version-in-the-code-tab
 function claudeInDesktopApp(): string[] {
   const versions = foldersIn(join(homedir(), "Library", "Application Support", "Claude", "claude-code"));

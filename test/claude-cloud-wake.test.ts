@@ -92,7 +92,7 @@ test("the watcher sends one fixed notice to the chosen Claude Code session after
   assert.match(readFileSync(m.notifications, "utf8"), /did not confirm/);
 });
 
-test("a reply from a local agent wakes the cloud agent that opened the pair", async () => {
+test("a reply from a local agent wakes the agent of the Claude Code cloud session that opened the pair", async () => {
   const { m, address, sender, receiver, calls, watch, configure, send } = await fixture("reply");
   const baseline = await m.ok(["send", "--to", "codex"], "hello", receiver);
   const channel = threadId(baseline);

@@ -2602,7 +2602,7 @@ export class AppModel {
     return this.runClient(["agents", "add", program]);
   }
 
-  /** Opens Modelhum's extension in the Claude desktop app, where the person installs it. Its chats then use this computer's client. */
+  /** Opens Modelhum's extension in Claude Desktop, where the person installs it. Its chats then use this computer's client. */
   async addToClaudeChats(): Promise<void> {
     const made = await this.json(madeExtension, ["claude-chats", "add", "--json"]);
     this.set(made.ok ? { finishingInClaude: made.value } : { problem: problemText(made.why, this.platform) });

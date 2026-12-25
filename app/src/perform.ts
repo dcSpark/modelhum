@@ -5,7 +5,7 @@
 //   show
 //   accept | decline | connect | remove-contact <email>
 //   add-agent <program>                           gives an AI on this computer its agent
-//   add-to-claude-chats                           opens Modelhum's extension in the Claude desktop app
+//   add-to-claude-chats                           opens Modelhum's extension in Claude Desktop
 //   open-claude-chat                              opens a new chat there, which checks for messages
 //   set-up                                        sets this computer up, as the person approves it on the page
 //   set-up-here                                   asks to set this computer up, and shows the request to approve in the app

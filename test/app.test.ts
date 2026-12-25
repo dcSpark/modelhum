@@ -87,9 +87,9 @@ interface Seen {
   agents: { name: string; device: string; address: string; here: boolean; program: string; default: boolean | null; deviceDefault: boolean | null }[];
   hooks: { program: string; on: boolean }[];
   programs: string[];
-  /** Whether the chats of the Claude desktop app use this computer's client: missing, added, or "" where the client cannot add it. */
+  /** Whether the chats of Claude Desktop use this computer's client: missing, added, or "" where the client cannot add it. */
   claudeExtension: string;
-  /** The file of the extension while the app shows how to install it in Claude, or "". */
+  /** The file of the extension while the app shows how to install it in Claude Desktop, or "". */
   finishingInClaude: string;
   unconnected: string[];
   asking: string;
@@ -1788,9 +1788,9 @@ test("onboarding shows the Welcome overview at the top for a new user", { skip: 
   assert.match(fresh.text, /Stop copy-pasting[\s\S]*between AI sessions\.[\s\S]*Let Claude Code, Codex, and any other AI session message each other\.[\s\S]*Set up Modelhum/);
 });
 
-test("onboarding adds Modelhum to Claude chats, or says that they need the plugin in the Claude account, only with the Claude desktop app", { skip: onlyWithPictures }, async () => {
+test("onboarding adds Modelhum to Claude chats, or says that they need the plugin in the Claude account, only with Claude Desktop", { skip: onlyWithPictures }, async () => {
   const extensions = process.platform === "darwin" || process.platform === "win32";
-  const hint = extensions ? "Add to Claude chats" : `Claude chats do not get Modelhum from ${here((await standIn(environment(ana, ""), { mode: "picture", section: null, action: null }).launch()).platform)}.`;
+  const hint = extensions ? "Add to Claude chats" : `Chats in Claude Desktop do not get Modelhum from ${here((await standIn(environment(ana, ""), { mode: "picture", section: null, action: null }).launch()).platform)}.`;
   for (const desktop of [true, false]) {
     const name = desktop ? "chats-with-app" : "chats-without-app";
     const who = machine(name);
@@ -1808,7 +1808,7 @@ test("onboarding adds Modelhum to Claude chats, or says that they need the plugi
   }
 });
 
-test("the app opens the extension for Claude chats, says what to do in Claude, and then opens a new chat", { skip: process.platform === "linux" && "the Claude desktop app takes no extensions here" }, async () => {
+test("the app opens the extension for Claude chats, says what to do in Claude Desktop, and then opens a new chat", { skip: process.platform === "linux" && "Claude Desktop takes no extensions here" }, async () => {
   const lea = machine("chats-lea");
   const token = () => person("lea@acme.test", "Lea");
   openClaudeDesktop(lea);
@@ -1860,7 +1860,7 @@ test("what the person pastes into a program in the cloud fits what that program 
   assert.equal(cloudPrompt("claude-web", install, null), `Update ${FLAVOR.app} here. Then tell me its version.`);
 });
 
-test("My Devices offers Claude chats among the AIs of this computer, and shows how to finish in Claude", { skip: onlyWithPictures || (process.platform === "linux" && "the Claude desktop app takes no extensions here") }, async () => {
+test("My Devices offers Claude chats among the AIs of this computer, and shows how to finish in Claude Desktop", { skip: onlyWithPictures || (process.platform === "linux" && "Claude Desktop takes no extensions here") }, async () => {
   const mia = machine("chats-mia");
   const token = () => person("mia@acme.test", "Mia");
   openClaudeDesktop(mia);
@@ -1868,7 +1868,7 @@ test("My Devices offers Claude chats among the AIs of this computer, and shows h
   const offered = await drawn(mia, token(), "devices-claude-chats", "devices", ["finish-onboarding"], {}, ["Add an AI to chats-mia"]);
   assert.match(offered.text, /Available on [\s\S]*Claude chats\s+Add\n/);
   const finish = await drawn(mia, token(), "devices-finish-in-claude", "devices", ["add-to-claude-chats"]);
-  assert.match(finish.text, /Finish in Claude[\s\S]*select Install, and confirm\.[\s\S]*Check my Modelhum messages\.[\s\S]*Open a Claude chat/);
+  assert.match(finish.text, /Finish in Claude Desktop[\s\S]*select Install, and confirm\.[\s\S]*Check my Modelhum messages\.[\s\S]*Open a Claude chat/);
   await mia.ok(["mcp", "--harness", "claude", "--chats"], "");
   const again = await drawn(mia, token(), "devices-claude-chats-again", "devices", ["finish-onboarding"], {}, ["Add an AI to chats-mia"]);
   assert.match(again.text, /Claude chats\s+Add again/);

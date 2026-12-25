@@ -184,9 +184,9 @@ export interface ClientStatus {
   programs: string[] | null;
   /** What the person still has to do in Codex after the Modelhum plugin changed, until the app has shown it. Null from a client before 0.12.0. */
   pluginReview: string | null;
-  /** The page with the steps that add Modelhum to Claude chats, on a computer with the Claude desktop app. Null from a client whose status does not say. */
+  /** The page with the steps that add Modelhum to Claude chats, on a computer with Claude Desktop. Null from a client whose status does not say. */
   claudeChats: string | null;
-  /** Whether the chats of the Claude desktop app use this computer's client. Null where the client cannot add it, and from a client whose status does not say. */
+  /** Whether the chats of Claude Desktop use this computer's client. Null where the client cannot add it, and from a client whose status does not say. */
   claudeExtension: ClaudeExtension | null;
   /** The request that waits for the person, which `modelhum status` finishes once they approve. */
   asking: Asking | null;
@@ -205,7 +205,7 @@ export interface ClientStatus {
 
 export type ClaudeExtension = "missing" | "added";
 
-/** Modelhum's extension for the Claude desktop app: its file, and whether an app opened it. */
+/** Modelhum's extension for Claude Desktop: its file, and whether an app opened it. */
 export interface MadeExtension {
   file: string;
   opened: boolean;

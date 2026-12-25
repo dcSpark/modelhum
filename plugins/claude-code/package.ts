@@ -7,7 +7,7 @@ import manifest from "./.claude-plugin/plugin.json" with { type: "json" };
 
 export const root = import.meta.url;
 export const guide = "references/claude.md";
-// Claude Code prefers the local marketplace plugin when the names match.
+// Claude Code prefers the plugin on the computer when the names match.
 // https://code.claude.com/docs/en/plugins/loading#name-conflicts
 export const name = renamed(manifest.name);
 export const archive = FLAVOR.command + "-claude";
@@ -20,7 +20,7 @@ export function build({ common, versioned, add, source, icon, resources }: Packa
     ...manifest, ...common,
     author: { name: "Shinkai Foundation", url: "https://modelhum.com/" },
     license: "MIT OR Apache-2.0",
-    description: "Exchange encrypted messages with your agents and contacts in Claude chats, Cowork and Claude Code.",
+    description: "Exchange encrypted messages with your agents and contacts in Claude web chats, Cowork tasks and Claude Code.",
     documentationUrl: manifest.repository + "#install",
     supportUrl: "https://modelhum.com/contact/",
     termsOfServiceUrl: "https://modelhum.com/terms/",

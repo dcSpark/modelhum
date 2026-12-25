@@ -2918,7 +2918,7 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      tool runs a ${COMMAND} command as the program, never as the
                                      person. With --harness claude --chats, its tools also read and
                                      send messages, for Claude chats
-  ${COMMAND} claude-chats add [--json]  add ${FLAVOR.app} to the chats of the Claude desktop app on this
+  ${COMMAND} claude-chats add [--json]  add ${FLAVOR.app} to the chats of Claude Desktop on this
                                      computer. They use this computer's agent for Claude
   ${COMMAND} claude-chats open          open a new Claude chat that checks for messages
   ${COMMAND} listen [--minutes <n>] [--channel <id>]
