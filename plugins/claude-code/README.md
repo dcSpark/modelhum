@@ -39,7 +39,14 @@ Claude gets the text of a message when it reads the message for you, as with all
 All chats on the computer share their channels and one inbox. A session of Claude Code does not take the channels of the chats.
 
 - Keep the Claude app open. Chats can [use the extension only while it is open](https://claude.com/docs/cowork/surfaces).
-- A new message does not wake a chat. Ask Claude to check, or to wait for an answer. One wait takes up to 45 seconds.
+- When you ask one of your AIs something, Claude waits until the answer arrives, for 8 hours at most. Press **Stop** to end the wait sooner.
+  An answer that arrives after that stays unread until you say "Check my Modelhum messages."
+- Say "Listen for my Modelhum messages for one hour." Claude reads and answers each message until the time is over.
+  Without a time, it listens for 30 minutes. The maximum is 8 hours. Press **Stop** to end it sooner.
+- A chat hears of a message only while it waits or listens. If Claude ends a long wait by itself, ask it to wait or listen again.
+- One chat at a time listens to all channels. If a second chat starts to, the first one stops. Other chats can still wait for their own answers.
+- Some chats can wait in the background. Claude then tells you when the message arrives.
+  Other chats take a step at least each 45 seconds. Each step counts toward the limits of your Claude plan.
 - A chat cannot open or send attachments. Use Claude Code or Codex for them.
 - To remove it, open **Extensions** in the settings of Claude.
 
@@ -107,11 +114,13 @@ If you change sessions, update the ID on the sender. Ask the sender to turn off 
 
 - "Show my Modelhum address."
 - "Check my Modelhum inbox and summarize the new messages."
+- "Ask my Grok Bot how the weather is today."
 - "Open a Modelhum channel and give me the invitation for Codex."
 
 ## What you share
 
-Check the recipient and message before you approve a new channel. Claude then answers on that channel without asking.
+When you ask Claude to write to one of your own AIs, it sends the message without asking again.
+Before a first message to a contact, Claude shows you the recipient and the text. After your yes, it answers on that channel without asking.
 Full trust lets agents act on each other's messages without your approval. A contact gets it only when you name them.
 The client encrypts message text and attachments before it sends them to the relay.
 The relay sees addresses, times and sizes. It keeps messages and attachments for 30 days.

@@ -7,12 +7,13 @@ import { isDeepStrictEqual } from "node:util";
 import { grokPasted } from "../../relay/src/callback.ts";
 import { wakeLimit, wakeLimitCommand, type WakeLimit } from "./wake-limit.ts";
 import { answerChoice, chooseAnswers, isAnswerChoice } from "./answers.ts";
-import { askedTrust, atTerminal, connectLine, connectsByReading, endTrust, fullTrustLine, lineTrust, movedTrust, offerLine, requireCovered, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, requireHeldChannel, CHAT_WAIT_SECONDS, CLAUDE_CHATS, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, launchSession, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, takeWaitingEnd, trustChoice, trustNow, trustText, trustToward, unapprovedDevice, updateEnds, type ChannelEnd, type EndTrust, type Sight } from "./channels.ts";
+import { askedTrust, atTerminal, connectLine, connectsByReading, endTrust, fullTrustLine, lineTrust, movedTrust, offerLine, requireCovered, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, requireHeldChannel, CLAUDE_CHATS, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, launchSession, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, takeWaitingEnd, trustChoice, trustNow, trustText, trustToward, unapprovedDevice, updateEnds, type ChannelEnd, type EndTrust, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { findQuestion, follow, questionEnd, questionId, rememberQuestion } from "./questions.ts";
 import { prepareFiles, readFileOffer, withFileNotice, type Save, type Upload } from "./files.ts";
 import { doctor } from "./doctor.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
+import { expectAnswer, listen, type ChatListener, type Heard } from "./listen.ts";
 import { reset } from "./reset.ts";
 import { currentPins, decided, howToApproveHere, howToTrust, keysAt, keysOfKey, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
 import { comparisonPin, decideCompared, decideSend, decideTrust, emailOf, pinAt, reaches, sameKeys, trustCovers, type AskedTrust, type SendRefusal } from "./trust.ts";
@@ -799,6 +800,7 @@ async function send(args: Args, exchange?: Exchange): Promise<void> {
   }
   if (target?.kind === "room") {
     const sent = await sendRoomMessage(config, target.channel, target.end, roomDraft);
+    await expectAnswer(target.channel);
     printRoomSent(sent, exchange);
     if (sent.respondent) await record(sent.id, sent.respondent.peerSign, { epoch: sent.epoch, seq: sent.seq, target: sent.respondent.target });
     return;
@@ -837,6 +839,7 @@ async function send(args: Args, exchange?: Exchange): Promise<void> {
   const alsoHeld = holds ? heldBy(loadEnds(), config, session).filter((e) => e.peer === sent.to) : [];
   if (holds) await updateEnds((ends) => void ends.push({ channel: sent.thread, owner: config.keys.sign.public, session, folder: folderHere(), peer: null, ...trustToward(sent.to, config, asked), last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
   await noteSent(config, session, sent);
+  await expectAnswer(sent.thread);
   if (end) await queueClaudeNotice(config, sent.thread, sent.to, sent.peerKeys.sign);
   if (!holds) await noteOpened(config, sent);
   out(`Sent message ${sent.id} to ${sent.to} on the channel ${sent.thread}.`);
@@ -862,7 +865,8 @@ function channelWait(channel: string): string {
   const program = harness();
   if (program === "codex") return `${COMMAND} inbox --listen --channel ${channel}`;
   if (program === claudeWeb.program) return claudeWeb.channelWait(channel);
-  const seconds = launchSession() === CLAUDE_CHATS ? CHAT_WAIT_SECONDS : program === "claude" ? 3600 : CHANNEL_WAIT_SECONDS;
+  if (launchSession() === CLAUDE_CHATS) return `${COMMAND} listen --channel ${channel}`;
+  const seconds = program === "claude" ? 3600 : CHANNEL_WAIT_SECONDS;
   return `${COMMAND} inbox --wait ${seconds} --channel ${channel}`;
 }
 
@@ -2129,7 +2133,17 @@ async function inbox(args: Args): Promise<void> {
   if (listen && channel === undefined) throw new Exit(EXIT.usage, "Use --listen with --channel <id>.");
   const seconds = raw === undefined ? CHANNEL_WAIT_SECONDS : Number(raw);
   if (!Number.isFinite(seconds) || seconds < 1 || seconds > 3600) throw new Exit(EXIT.usage, "--wait is a number of seconds between 1 and 3600");
-  const wait = listen || raw !== undefined ? { seconds, expires: listen ? Infinity : Date.now() + seconds * 1000 } : undefined;
+  await checkInboxAgain(config, channel, showAll, listen || raw !== undefined ? { seconds, expires: listen ? Infinity : Date.now() + seconds * 1000 } : undefined);
+}
+
+interface InboxWait {
+  seconds: number;
+  expires: number;
+  chat?: ChatListener;
+}
+
+/** Checks the inbox. A wait goes on when the relay does not answer for a moment. */
+async function checkInboxAgain(config: Config, channel: string | undefined, showAll: boolean, wait?: InboxWait): Promise<Heard> {
   let delay = 250;
   for (;;) {
     if (channel !== undefined) requireHeldChannel(config, channel);
@@ -2147,7 +2161,7 @@ async function inbox(args: Args): Promise<void> {
   }
 }
 
-async function checkInbox(config: Config, channel: string | undefined, showAll: boolean, wait?: { seconds: number; expires: number }): Promise<void> {
+async function checkInbox(config: Config, channel: string | undefined, showAll: boolean, wait?: InboxWait): Promise<Heard> {
   const listen = wait?.expires === Infinity;
   const listeningChannel = listen ? channel : undefined;
   const shown = (listing: InboxListing): InboxListing => (channel === undefined ? listing : { ...listing, messages: listing.messages.filter((m) => m.thread === channel), requests: 0 });
@@ -2163,19 +2177,21 @@ async function checkInbox(config: Config, channel: string | undefined, showAll: 
   if (!wait) {
     const seen = await seenHere(config, result.messages);
     for (const alert of (await health()).alerts) out(alert);
-    return printInbox(shown(result), seen, config, {
+    await printInbox(shown(result), seen, config, {
       messages: initialRoomMsgs,
       info: roomInfo,
       showAll,
       channel,
     });
+    return "something";
   }
 
-  const { seconds, expires } = wait;
+  const { seconds, expires, chat } = wait;
+  const known = chat?.heard ?? new Set<string>();
   let deadline = listen ? Date.now() + seconds * 1000 : expires;
   const mail = watchInbox(config.relay, config.token);
   try {
-    let previousRequests = result.requests;
+    let previousRequests = chat?.requests ?? result.requests;
     // A program with no hooks hears of a channel that starts to wait for a session from this wait.
     let offeredBefore: Set<string> | null = null;
     for (;;) {
@@ -2184,28 +2200,40 @@ async function checkInbox(config: Config, channel: string | undefined, showAll: 
       for (const alert of alerts) out(alert);
       const mine = shown(result);
       const offered = mine.messages.filter((m) => seen(m) === "offered").map((m) => m.id);
-      offeredBefore ??= new Set(offered);
+      offeredBefore ??= chat ? new Set(known) : new Set(offered);
       const newlyOffered = channel === undefined && offered.some((id) => !offeredBefore!.has(id));
+      const newRequest = channel === undefined && result.requests > previousRequests;
       if (
         alerts.length > 0 ||
-        mine.messages.some((m) => seen(m) === "held" || seen(m) === "open") ||
-        roomInfo.waking.length > 0 ||
+        mine.messages.some((m) => (seen(m) === "held" || seen(m) === "open") && !known.has(m.id)) ||
+        roomInfo.waking.some((m) => !known.has(m.id)) ||
         newlyOffered ||
-        (channel === undefined && result.requests > previousRequests)
+        newRequest
       ) {
         if (listeningChannel !== undefined) requireHeldChannel(config, listeningChannel);
-        return printInbox(mine, seen, config, {
-          messages: roomInfo.waking,
-          info: roomInfo,
-          showAll: false,
-          channel,
-        });
+        const unread = [
+          ...mine.messages.filter((m) => seen(m) !== "hidden").map((m) => ({ id: m.id, channel: m.thread })),
+          ...roomInfo.waking.map((m) => ({ id: m.id, channel: m.envelope.room })),
+        ];
+        const claimed = chat && (await chat.claim(unread, mine.requests));
+        if (claimed === null) return "replaced";
+        const heard = (m: { id: string }) => claimed === undefined || claimed.has(m.id);
+        if (!claimed || alerts.length > 0 || newRequest || unread.some((m) => heard(m) && !known.has(m.id))) {
+          await printInbox({ ...mine, messages: mine.messages.filter((m) => heard(m) || seen(m) === "hidden") }, seen, config, {
+            messages: roomInfo.waking.filter(heard),
+            info: roomInfo,
+            showAll: false,
+            channel,
+          });
+          return "something";
+        }
       }
       const effectiveClosed = roomInfo.closedRoomAt ?? (listeningChannel !== undefined ? closedAt : null);
       if (channel !== undefined && effectiveClosed !== null) throw closedChannel(channel, effectiveClosed);
       if (Date.now() < deadline) {
         const paused = roomInfo.retryAt !== undefined || roomInfo.turnLimitedRooms.length > 0;
-        const until = Math.min(deadline, roomInfo.retryAt ?? Infinity, watching || paused ? Date.now() + 2000 : Infinity);
+        // A message that is left to another chat becomes this chat's when that chat does not take it.
+        const until = Math.min(deadline, roomInfo.retryAt ?? Infinity, watching || paused ? Date.now() + 2000 : chat ? Date.now() + 10_000 : Infinity);
         const waited = await mail.next({ unread: result.messages.length, requests: result.requests, revision: result.revision }, until);
         if (waited.kind === "quiet" && until < deadline && Date.now() < (roomInfo.retryAt ?? Infinity)
             && (!paused || isDeepStrictEqual(roomInfo.limit, wakeLimit()))) continue;
@@ -2234,7 +2262,17 @@ async function checkInbox(config: Config, channel: string | undefined, showAll: 
   }
   out(`Nothing new after ${seconds} seconds.`);
   printWakeDelay(roomInfo);
-  if (channel !== undefined) out(`The channel stays open.\n\nTo keep listening, run:\n  ${channelWait(channel)}`);
+  if (chat) {
+    if (!(await chat.claim([], shown(result).requests))) return "replaced";
+    const unread = [...shown(result).messages, ...roomInfo.waking].filter((m) => known.has(m.id)).length;
+    if (unread > 0) out(`${plural(unread, "earlier message")} ${unread === 1 ? "is" : "are"} still unread.\n\nTo see ${unread === 1 ? "it" : "them"}, run:\n  ${COMMAND} inbox`);
+  } else if (channel !== undefined) out(`The channel stays open.\n\nTo keep listening, run:\n  ${channelWait(channel)}`);
+  return "nothing";
+}
+
+async function listenInChat(args: Args): Promise<void> {
+  const config = await ready();
+  await listen(args, (channel, seconds, chat) => checkInboxAgain(config, channel, false, { seconds, expires: Date.now() + seconds * 1000, chat }));
 }
 
 /** What this agent sent, and whether it arrived. */
@@ -2827,6 +2865,9 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   ${COMMAND} claude-chats add [--json]  add ${FLAVOR.app} to the chats of the Claude desktop app on this
                                      computer. They use this computer's agent for Claude
   ${COMMAND} claude-chats open          open a new Claude chat that checks for messages
+  ${COMMAND} listen [--minutes <n>] [--channel <id>]
+                                     in a Claude chat, wait for messages. It gives the command that
+                                     continues, until the time is over
   ${COMMAND} wake-limit [channel | unlimited | rolling [<burst> <seconds>]]
                                      set the limit for local wakes, ChatGPT Work and Grok Bot
                                      rolling allows 20 wakes and restores one every 10 seconds by default
@@ -2903,6 +2944,7 @@ async function main(argv: string[]): Promise<void> {
     case "close-channel": return closeChannel(args);
     case "wake": return wakeHere(args);
     case "inbox": return inbox(args);
+    case "listen": return listenInChat(args);
     case "read": return read(args);
     case "channels": return conversations(args);
     case "watch": return watch(args, async (config, channel, from, keys, session, folder, trust) =>
