@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -12,7 +12,7 @@ import { COMMAND_SKILLS, flavorNamed, SKILLS } from "../client/src/flavor.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { lyingRelay } from "./lying-relay.ts";
-import { installClient, messageId, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
+import { BIN, BIN_ARGS, installClient, messageId, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
 import { builtPlugin } from "./plugin-fixture.ts";
 
 const REPO = join(import.meta.dirname, "..");
@@ -75,7 +75,7 @@ function run(command: string[], env: NodeJS.ProcessEnv, input = "", cwd?: string
   });
 }
 
-async function approve(email: string, code: string) {
+async function approve(email: string, code: string, choice: { analytics?: boolean } = {}) {
   const ask = async (path: string, body: object) => {
     const response = await fetch(relay.url + path, { method: "POST", headers: { authorization: `Bearer ${signedIn(Date.now, email, { name: "Ana" })}`, "content-type": "application/json" }, body: JSON.stringify(body) });
     assert.equal(response.status, 200, await response.clone().text());
@@ -83,7 +83,7 @@ async function approve(email: string, code: string) {
   };
   await ask("/v1/person", {});
   const seen = await ask("/v1/links/look", { code });
-  await ask("/v1/links/answer", { code, approve: true, address: seen.address, agents: seen.agents.map((a) => a.agent) });
+  await ask("/v1/links/answer", { code, approve: true, address: seen.address, agents: seen.agents.map((a) => a.agent), ...choice });
   return seen.agents;
 }
 
@@ -716,6 +716,55 @@ test("a web chat answers a question with the reply command that read prints", { 
   const readAnswer = /^ {2}modelhum (read .+)$/m.exec(followed)?.[1];
   assert.ok(readAnswer, followed);
   assert.equal(wrapped(await studio.ok(readAnswer.split(" "), undefined, ON_THE_COMPUTER)), "four");
+});
+
+test("a web chat turns analytics off, and only the person can turn it on", { skip }, async () => {
+  const chat = claudeChat("analytics-chat");
+  await approve("analytics@acme.test", CODE.exec((await chat.run(["setup"])).stdout)![1]!, { analytics: true });
+  assert.equal((await chat.run(["setup"])).code, 0);
+  const on = await chat.run(["analytics"]);
+  assert.equal(on.code, 0, on.stderr);
+  assert.match(on.stdout, /^Analytics is on for this computer\.\n/);
+
+  const off = {
+    code: 0, stderr: "",
+    stdout: "Analytics is off for this computer.\nModelhum sends no error reports, timings or log lines from this computer.\n\nTo turn it on, run:\n  modelhum analytics on\n",
+  };
+  assert.deepEqual(await chat.run(["analytics", "off"]), off);
+  assert.deepEqual(await chat.run(["analytics", "on"]), {
+    code: 3, stdout: "",
+    stderr: "modelhum: an AI cannot turn analytics on.\nOnly the person can turn it on, in the Modelhum app or in a terminal.\n",
+  });
+  assert.deepEqual(await chat.run(["analytics"]), off);
+});
+
+test("a web chat lists the open Claude Code sessions of the person's computer", { skip }, async (t) => {
+  const chat = claudeChat("sessions-chat");
+  const email = "sessions@acme.test";
+  await approve(email, CODE.exec((await chat.run(["setup"])).stdout)![1]!);
+  assert.equal((await chat.run(["setup"])).code, 0);
+  const studio = machine("sessions-studio");
+  const waiting = studio.start(["setup", "--agent", "claude"], undefined, ON_THE_COMPUTER);
+  await approve(email, await until(() => CODE.exec(waiting.output().stdout)?.[1], "local approval"));
+  assert.equal((await waiting.done).code, 0);
+  await studio.ok(["devices", "approve", "claude-web"]);
+
+  const id = randomUUID();
+  const records = join(studio.userHome, ".claude", "sessions");
+  mkdirSync(records, { recursive: true });
+  writeFileSync(join(records, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: id, cwd: studio.userHome, name: "Fix the relay" }), { mode: 0o600 });
+  const session = spawn(BIN, [...BIN_ARGS, "mcp", "--harness", "claude"], { env: studio.env({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: id, CLAUDE_PID: String(process.pid) }) });
+  t.after(() => { session.kill(); });
+  await until(async () => (await studio.ok(["sessions", "--json"])).includes(id), "the open session");
+  const sockets = relay.sockets()!;
+  const watcher = studio.start(["watch"], undefined, { PATH: "/usr/bin:/bin" });
+  t.after(() => watcher.stop());
+  await until(() => relay.sockets()! > sockets, "the watcher to listen");
+
+  const listed = await chat.run(["sessions", "--device", "sessions-studio", "--json"]);
+  assert.equal(listed.code, 0, listed.stderr);
+  const { sessions } = JSON.parse(listed.stdout) as { sessions: { id: string; name: string }[] };
+  assert.deepEqual(sessions.map(({ id, name }) => ({ id, name })), [{ id, name: "Fix the relay" }]);
 });
 
 test("Claude Code on the computer keeps the installed client, also for a Cowork task that runs beside it", { skip }, async () => {
