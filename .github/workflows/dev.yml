@@ -102,7 +102,6 @@ jobs:
         run: |
           cp install.sh install.ps1 "$FILES/"
           sh build-plugin.sh --release "$FILES"
-          sh client/build-web-plugin.sh --release "$FILES" "$VERSION"
           sh client/build-web-plugin.sh --grok-bot --release "$FILES" "$VERSION"
           sh client/build-web-plugin.sh --claude --release "$FILES" "$VERSION"
           cd "$FILES"

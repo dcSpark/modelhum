@@ -186,10 +186,11 @@ To retire an old agent, check its address in **My Devices** before you remove it
 
 ## Build files
 
-Dev builds `modelhum-dev-web.zip` on a push to `main`. Production builds `modelhum-web.zip` at release.
-Both builds take the eight commands from `skills/<name>/SKILL.md`. Each command includes the [ChatGPT guide](../plugins/chatgpt/store/references/chatgpt.md) and its own launcher.
-The release archives omit the Work setup script and MCP connection.
-The [production store package](chatgpt-submission.md) adds both in `modelhum-web-submission.zip`.
+A release has no ZIP of this plugin. ChatGPT Work gets the plugin from the store, and a computer gets Modelhum from the installer.
+For each submission, a person builds the [production store package](chatgpt-submission.md), `modelhum-web-submission.zip`.
+The package takes the eight commands from `skills/<name>/SKILL.md`. Each command includes the [ChatGPT guide](../plugins/chatgpt/store/references/chatgpt.md) and its own launcher.
+The package also includes the Work setup script and the MCP connection.
+For a test, `sh client/build-web-plugin.sh <file>.zip` builds a package without the Work setup script and the MCP connection, for the flavor in `MODELHUM_FLAVOR`.
 
 The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the OAuth field `extensions["com.openai"].auth` in [`mcp.json`](../plugins/chatgpt/store/mcp.json).
 The generic Agent Plugins 1.0.0 MCP schema rejects this extension. Check the package in the ChatGPT uploader before distribution.
