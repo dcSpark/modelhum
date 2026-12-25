@@ -5,7 +5,7 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFil
 import { homedir, hostname, platform } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { isBoxKey, isBoxSeed, isSignKey, isSignSeed, newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type PublicKeys, type Statement } from "./seal.ts";
-import { CLOUD_PROGRAMS } from "../../relay/src/cloud.ts";
+import { CLOUD_PROGRAMS, isCloudProgram } from "../../relay/src/cloud.ts";
 import { claudePluginOn, claudeSkillFiles, claudeSkills } from "../../plugins/claude-code/profile.ts";
 import { codexPluginOn } from "../../plugins/chatgpt/desktop/profile.ts";
 import { report, timed, type Failure } from "./telemetry.ts";
@@ -219,7 +219,7 @@ export function deviceName(): string {
 
 export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes", antigravity: "Antigravity", ...CLOUD_PROGRAMS };
 
-export const cloudProgram = (program: string | null) => program !== null && Object.hasOwn(CLOUD_PROGRAMS, program);
+export const cloudProgram = isCloudProgram;
 
 /** The folders that show that a program is on this machine: any one of them. */
 function foldersOf(program: string): string[] {

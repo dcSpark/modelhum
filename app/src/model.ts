@@ -58,6 +58,7 @@ import {
   type WakeLimit,
 } from "./types.ts";
 import { COMMAND, FLAVOR, flavorNamed, type Flavor } from "../../client/src/flavor.ts";
+import { CLOUD_PROGRAMS, cloudDevice, isCloudProgram, type CloudProgram } from "../../relay/src/cloud.ts";
 
 // ---- words ----------------------------------------------------------------------------------
 
@@ -75,6 +76,7 @@ export const PROGRAMS: { id: string; name: string }[] = [
 export function programName(id: string | null | undefined): string | null {
   if (!id) return null;
   if (id === "gemini") return "Gemini CLI";
+  if (isCloudProgram(id)) return CLOUD_PROGRAMS[id];
   return PROGRAMS.find((program) => program.id === id)?.name ?? id;
 }
 
@@ -219,6 +221,10 @@ export interface DeviceGroup {
   thisComputer: boolean;
   /** Whether this computer approved every agent of another computer. Null for this computer, without an agent here, and when the client did not say. */
   approval: "approved" | "notApproved" | null;
+  /** The program of a device in the cloud. It has no watcher, so no other computer can ask it for its version or to update. */
+  cloud: CloudProgram | null;
+  /** Whether it is a Grok Bot that the relay does not start when a message arrives, because the Bot registered no webhook. */
+  noNotices: boolean;
   agents: AgentRow[];
 }
 
@@ -450,6 +456,8 @@ export function menuLines(list: MenuList): string[] {
  *     Waits for the other AI to connect
  *   ◌ Claude Code ↔ Codex · laptop · Bob Lee ↔ studio
  *     Connect a Codex session to read it
+ *   ◌ Claude Code ↔ Codex
+ *     Ask Codex to check its messages
  */
 function menuChannel(channel: ChannelItem & { state: TrayDot }, now: number): MenuChannel {
   const { opener, joiner } = channel;
@@ -463,7 +471,9 @@ function menuChannel(channel: ChannelItem & { state: TrayDot }, now: number): Me
     pending > 0
       ? `${pending} join request${pending === 1 ? "" : "s"} waiting · Approve in Modelhum…`
       : channel.state === "waiting" && channel.waitsHere !== null
-        ? `Connect a ${sideAI(channel.waitsHere)} session to read it`
+        ? channel.connectsByReading
+          ? `Ask ${sideAI(channel.waitsHere)} to check its messages`
+          : `Connect a ${sideAI(channel.waitsHere)} session to read it`
         : channel.state === "waiting"
           ? "Waits for the other AI to connect"
           : last === null
@@ -589,6 +599,8 @@ export interface ChannelItem {
   offered: boolean;
   /** The side here whose end waits for the person to connect a session, which its line connects. */
   waitsHere: ChannelSide | null;
+  /** Whether the session that reads its message connects to it, because it is from another of the person's AIs. */
+  connectsByReading: boolean;
   /** Whether a session here holds an end of it, which can close or leave it. */
   held: boolean;
   /** The side here whose end a session holds, which closes or leaves the channel. */
@@ -701,6 +713,7 @@ function channelItem(ends: ChannelEnd[], conversation: Conversation | null, prog
     openedHere,
     offered: waitsHere !== null,
     waitsHere,
+    connectsByReading: waitsHere !== null && waitingEnd?.end.byReading === true,
     held,
     holder,
     opened: Math.min(...ends.map((end) => end.opened)),
@@ -943,6 +956,17 @@ export const addAgentCommand = (program: string): string => `${CLIENT} agents ad
 /** What the person pastes into a chat of the program on a computer that is set up, so that the AI adds itself. */
 export const addAgentPrompt = (program: string): string =>
   `${FLAVOR.app} is set up on this computer. Add yourself to it as one of my AI agents. Run this command in your shell: \`${addAgentCommand(program)}\`. Then tell me what the command printed.`;
+
+/**
+ * What the person pastes into a chat of a program in the cloud, to update Modelhum there. `install`
+ * is the relay's install command. With `notices`, a Grok Bot also sets up the webhook that starts it.
+ */
+export function cloudPrompt(program: CloudProgram, install: string | null, notices: boolean): string {
+  if (program !== "grok-bot") return `Update ${FLAVOR.app} here. Then tell me its version.`;
+  const update = `Update ${FLAVOR.app} on your cloud computer. ${install ? `Run \`${install}\` and follow what it prints. ` : ""}If I added ${FLAVOR.app} in Connect apps, update it there instead. Then tell me its version.`;
+  if (!notices) return update;
+  return `${update} After that, set up idle notices. I approve one personal webhook routine that only tells me about new messages, and its registration with the ${FLAVOR.app} relay. Show me the secure cards for the URL and the key of its webhook.`;
+}
 
 /** A name as it goes into the line: without spaces around it, in small letters. */
 export const typedName = (typed: string): string => typed.trim().toLowerCase();
@@ -1545,7 +1569,16 @@ export class AppModel {
     return names.map((name) => {
       const agents = byDevice.get(name) ?? [];
       const said = this.hasAgentHere && name !== mine ? agents.map((agent) => agent.approved) : [null];
-      return { name, thisComputer: name === mine, approval: said.includes(false) ? "notApproved" : said.includes(null) ? null : "approved", agents };
+      const registered = agents.some((agent) => agent.program === "grok-bot");
+      const cloud = name === mine ? null : registered ? "grok-bot" : cloudDevice(name);
+      return {
+        name,
+        thisComputer: name === mine,
+        approval: said.includes(false) ? "notApproved" : said.includes(null) ? null : "approved",
+        cloud,
+        noNotices: cloud === "grok-bot" && !registered && mine !== null && status?.reachable === true,
+        agents,
+      };
     });
   }
 

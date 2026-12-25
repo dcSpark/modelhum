@@ -621,7 +621,7 @@ test("two agents on one machine: a message between them opens a channel that no 
   const watcher = pia.start(["watch"]);
   await until(() => unread("claude") && unread("codex"), "the watcher to follow both agents");
 
-  // Each new message opens a channel, also between the person's own agents, so no session of Codex hears of it until Pia connects one.
+  // Each new message opens a channel, also between the person's own agents, so no session of Codex hears of it until one reads it.
   const question = messageId(await pia.ok(["send", "--to", "codex"], "Which queue?", { ...inClaude, CLAUDE_CODE_SESSION_ID: "claude-session" }));
   await until(() => unread("codex")!.some((i) => i.id === question), "the question in Codex's list");
   assert.deepEqual(unread("claude"), []);
@@ -634,7 +634,7 @@ test("two agents on one machine: a message between them opens a channel that no 
   assert.equal(await heard("claude-session", "claude"), "", "no session of the agent it went to hears of it yet");
   assert.equal(await heard("codex-session", "codex"), "", "the other agent's sessions hear nothing of it");
   assert.deepEqual(unread("codex")!.map((i) => i.id), [question]);
-  assert.deepEqual(desktop(), ['1 new message from "pia@acme.test/pia/claude". Connect an AI session to it in Modelhum', OMAR]);
+  assert.deepEqual(desktop(), ['1 new message from "pia@acme.test/pia/claude". Ask Codex to check its messages', OMAR]);
 
   await pia.ok(["agents", "add", "grok"]);
   await until(() => unread("grok"), "the watcher to pick up the new agent", 20_000);

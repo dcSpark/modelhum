@@ -288,7 +288,8 @@ function exchangeOf(value: unknown): Exchange {
   throw new SealError("the question or reply is not valid");
 }
 
-export type Content = { exchange?: Exchange } & (
+/** With `normalTrust`, the person asked for normal trust on the channel that this message opens. A message can only lower trust. */
+export type Content = { exchange?: Exchange; normalTrust?: true } & (
   | { title: string; body: string; attachments?: Attachment[] }
   | { title: string; body?: never; attachments: Attachment[] });
 
@@ -335,13 +336,15 @@ const signedBytes = (e: Envelope, s: Omit<Sealed, "signature">, purpose: Purpose
 // The slash is outside CLIENT. A v4 reader without file support holds the message before it can print a key.
 const FILE_MARKER = "attachments/1";
 const EXCHANGE_MARKER = "exchange/1";
+const NORMAL_TRUST_MARKER = "normal-trust/1";
 
 function messageText(content: Content, client: string): Buffer {
   const { title, body, attachments } = messageContent(content.title, content.body, content.attachments);
   const head = attachments ? `${FILE_MARKER}\n${JSON.stringify({ attachments })}\n` : "";
   const text = body === undefined ? "" : `\n${body}`;
+  const trust = content.normalTrust ? `${NORMAL_TRUST_MARKER}\n` : "";
   const exchange = content.exchange ? `${EXCHANGE_MARKER}\n${content.exchange === "question" ? "question" : "answer"}\n` : "";
-  return Buffer.from(`${exchange}${head}${client}\n${title}${text}`, "utf8");
+  return Buffer.from(`${trust}${exchange}${head}${client}\n${title}${text}`, "utf8");
 }
 
 export function sealMessage(content: Content, envelope: Envelope, sender: AgentKeys, recipientBox: string, client: string, purpose: Purpose = "message"): Sealed {
@@ -382,6 +385,8 @@ export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: stri
   if (nonce.length !== 12) throw new SealError("it does not open with this key");
   const plain = decrypt("aes-256-gcm", key, nonce, aad, raw(sealed.text)).toString("utf8");
   const lines = plain.split("\n");
+  const normalTrust = lines[0] === NORMAL_TRUST_MARKER;
+  if (normalTrust) lines.shift();
   let exchange: Exchange | undefined;
   if (lines[0] === EXCHANGE_MARKER) {
     lines.shift();
@@ -403,6 +408,7 @@ export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: stri
   if (!CLIENT.test(client) || title === undefined) throw new SealError("the message has no valid client version or title");
   const content = messageContent(title, body.join("\n"), attachments);
   if (exchange) content.exchange = exchange;
+  if (normalTrust) content.normalTrust = true;
   return { content, client };
 }
 

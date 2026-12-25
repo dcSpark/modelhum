@@ -48,6 +48,7 @@ import {
   type UpdateState,
   addAgentCommand,
   addAgentPrompt,
+  cloudPrompt,
 } from "./model.ts";
 import { SignInSheet } from "./signin-view.tsx";
 import type { AgentPublicKeys, JoinRequest, Person, WakeLimit } from "./types.ts";
@@ -57,6 +58,7 @@ import terms from "../../legal/terms-of-service.md" with { type: "text" };
 import { MarkdownSheet } from "./markdown-view.tsx";
 import { Welcome, WelcomeIntro } from "./welcome-view.tsx";
 import { COMMAND, FLAVOR } from "../../client/src/flavor.ts";
+import type { CloudProgram } from "../../relay/src/cloud.ts";
 
 export function Root() {
   const { model, state } = useModel();
@@ -539,6 +541,9 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
   const [reply, setReply] = useState<{ ok: boolean; text: string } | null>(null);
   const notApproved = device.agents.filter((agent) => agent.approved === false).map((agent) => agentLabel(agent, device));
   const [approving, setApproving] = useState(false);
+  const cloud = programName(device.cloud);
+  const [updating, setUpdating] = useState(false);
+  const chats = device.thisComputer && state.status?.claudeExtension === "added";
   const approve = () => {
     setApproving(true);
     void model.approveDevice(device.name).finally(() => setApproving(false));
@@ -562,7 +567,7 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
         <div className="column fill">
           <h2 className="display select">{device.name}</h2>
           <span className="small secondary">
-            {device.thisComputer && `${here(model.platform, true)} · `}{ais(device.agents.length)}
+            {device.thisComputer && `${here(model.platform, true)} · `}{cloud !== null && "In the cloud · "}{ais(device.agents.length + (chats ? 1 : 0))}
             {device.approval && " · "}
             {device.approval === "approved" && (
               <span className="device-approval" title="It can start AI sessions on the computer you are using. AIs on that computer act on its messages without asking you.">
@@ -575,7 +580,7 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
         <button className="link" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? "Hide details" : "Details"}</button>
         {model.hasAgentHere && (
           <Menu items={[
-            ...(!device.thisComputer ? [
+            ...(cloud !== null ? [{ title: "Update…", run: () => setUpdating(true) }] : !device.thisComputer ? [
               { title: "Check version", run: pending ? undefined : () => void request("version") },
               { title: "Check for updates now", run: pending ? undefined : () => void request("update") },
             ] : []),
@@ -597,6 +602,12 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
           <VersionLabel email={email} device={device.name} />
         </div>
       )}
+      {device.noNotices && (
+        <div className="device-version small secondary">
+          {FLAVOR.app} does not start {cloud} when a message arrives.{" "}
+          <button type="button" className="link" onClick={() => setUpdating(true)}>Set up notices</button>
+        </div>
+      )}
       {(pending || reply) && (
         <div className="device-version small secondary" role="status">
           {pending ? <span className="row"><Spinner /> Waiting for a reply…</span> : reply?.text}
@@ -608,13 +619,47 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
             <AgentLine agent={agent} device={device} change={change} details={details} />
           </li>
         ))}
+        {chats && (
+          <li>
+            <ClaudeChatsLine />
+          </li>
+        )}
       </ul>
-      <button type="button" className={`button add-device-ai ${device.approval === "notApproved" ? "quiet" : ""}`} aria-label={`Add an AI to ${device.name}`} onClick={() => setAdding(true)}>
-        <Icon name="plus" size={17} />
-        Add an AI
-      </button>
+      {device.cloud === null && (
+        <button type="button" className={`button add-device-ai ${device.approval === "notApproved" ? "quiet" : ""}`} aria-label={`Add an AI to ${device.name}`} onClick={() => setAdding(true)}>
+          <Icon name="plus" size={17} />
+          Add an AI
+        </button>
+      )}
       {adding && <AddToDevice device={device} close={() => setAdding(false)} />}
+      {updating && device.cloud !== null && <UpdateInCloudSheet program={device.cloud} notices={device.noNotices} close={() => setUpdating(false)} />}
     </section>
+  );
+}
+
+/** What the person does to update Modelhum on a device in the cloud, where only the program itself can run a command. */
+function UpdateInCloudSheet({ program, notices, close }: { program: CloudProgram; notices: boolean; close: () => void }) {
+  const { state } = useModel();
+  const name = programName(program);
+  const command = state.config?.install?.command;
+  const prompt = cloudPrompt(program, command && !command.startsWith("(") ? command : null, notices);
+  return (
+    <Sheet close={close} buttons={<button type="button" className="button" onClick={close}>Done</button>}>
+      <h2 className="display">{notices ? `Update ${name} and set up notices` : `Update ${name}`}</h2>
+      <p className="secondary">{name} runs in the cloud, so only {name} can update {FLAVOR.app} there. Paste this into {program === "grok-bot" ? "your private chat with the Bot" : `the chat that uses ${FLAVOR.app}`}:</p>
+      <CopyBox text={prompt} mono={false} />
+      {notices && (
+        <ol className="secondary" style={{ margin: 0, paddingLeft: 20 }}>
+          <li>The Bot makes a routine and shows two secure cards.</li>
+          <li>In Grok, open that routine and find its <strong>Webhook</strong> section.</li>
+          <li>Copy the URL and the key into the two cards. Do not paste them into the chat.</li>
+        </ol>
+      )}
+      <span className="small tertiary">
+        {notices && `The ${FLAVOR.app} relay keeps the URL and the key encrypted. It uses them to start this routine when a message arrives, and sends no message text. Each start uses your Grok resources. `}
+        My Devices shows the new version after the next message from {name}.
+      </span>
+    </Sheet>
   );
 }
 
@@ -719,8 +764,29 @@ function AgentIcon({ program }: { program: string }) {
 
 /** The program of an agent, with the agent's own name when its device has another one of that program. */
 function agentLabel(agent: AgentRow, device: DeviceGroup): string {
-  const name = aiName(agent.program, agent.name);
-  return device.agents.some((other) => other.address !== agent.address && aiName(other.program, other.name) === name) ? `${name} · ${agent.name}` : name;
+  const called = (one: AgentRow) => aiName(device.cloud ?? one.program, one.name);
+  const name = called(agent);
+  return device.agents.some((other) => other.address !== agent.address && called(other) === name) ? `${name} · ${agent.name}` : name;
+}
+
+/** The program whose mark stands for a program in the cloud. */
+const CLOUD_MARKS: Record<CloudProgram, string> = { "grok-bot": "grok", "claude-web": "claude", "chatgpt-work": "codex" };
+
+/** The chats of the Claude desktop app on this computer. They act as the agent of Claude Code, so the relay lists none for them. */
+function ClaudeChatsLine() {
+  const { model } = useModel();
+  return (
+    <div className="row agent-node">
+      <AgentIcon program="claude" />
+      <div className="column fill">
+        <div className="row agent-label">
+          <span className="select">Claude chats</span>
+        </div>
+        <span className="small secondary">Same address as Claude Code</span>
+      </div>
+      <Menu items={[{ title: "Open a chat", run: () => void model.openClaudeChat() }, { title: "Add again…", run: () => void model.addToClaudeChats() }]} />
+    </div>
+  );
 }
 
 function AgentLine({ agent, device, change, details }: { agent: AgentRow; device: DeviceGroup; change: (wanted: DeviceChange) => void; details: boolean }) {
@@ -729,7 +795,7 @@ function AgentLine({ agent, device, change, details }: { agent: AgentRow; device
   const [showKeys, setShowKeys] = useState(false);
   return (
     <div className="row agent-node">
-      <AgentIcon program={agent.program ?? agent.name} />
+      <AgentIcon program={device.cloud ? CLOUD_MARKS[device.cloud] : (agent.program ?? agent.name)} />
       <div className="column fill">
         <div className="row agent-label">
           <span className="select">{name}</span>

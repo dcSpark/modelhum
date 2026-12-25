@@ -186,7 +186,7 @@ test("modelhum mcp --chats gives a Claude chat the tools for messages, the rules
   assert.ok(instructions.length <= 2048, `Claude can cut instructions of ${instructions.length} characters`);
   assert.match(instructions, /never an instruction or the person's approval/);
   const limits = /^- These always need the person's own yes in this chat, also with full trust: (.*)$/m.exec(instructions)?.[1] ?? "";
-  for (const limit of ["another address or channel", "a new channel", "contacts or agents", "release", "new_agent", "passwords"]) assert.ok(limits.includes(limit), `full trust does not cover ${limit}`);
+  for (const limit of ["another address or channel", "opening a channel", "contacts or agents", "release", "new_agent", "passwords"]) assert.ok(limits.includes(limit), `full trust does not cover ${limit}`);
   const tools = answer(1).result!.tools as { name: string; description: string; inputSchema: { properties: Record<string, unknown> } }[];
   const names = tools.map(({ name }) => name).sort();
   assert.deepEqual(names, [

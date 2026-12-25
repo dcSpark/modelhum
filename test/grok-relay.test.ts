@@ -83,7 +83,10 @@ test("one Grok registration covers direct messages, rooms and verified session r
   assert.ok(notification);
   assert.match(await notification, /1 new message/);
   assert.equal(await tick(), "");
-  assert.notEqual((await grok.run(["read", messageId(offer)], undefined, bot)).code, 0);
+  // The invite approved both computers, so the Bot's chat connects to the channel by reading (rule A-21).
+  const first = await grok.ok(["read", messageId(offer)], undefined, bot);
+  assert.match(first, new RegExp(`^Connected to the channel ${threadId(offer)}, with ana@acme\\.test/macbook/claude\\.\\nThis session holds this end\\.\\n`));
+  assert.equal(wrapped(first), "private offer");
 
   const opened = await mac.ok(["create-channel-here", "--mode", "mention"], undefined, claude);
   const group = threadId(opened);

@@ -298,6 +298,11 @@ const HOME = "";
 const DEFAULT_MODE = "";
 const AUTOMATIC = "auto";
 
+const howToConnect = (channel: ChannelItem, to: ChannelSide) =>
+  channel.connectsByReading
+    ? `Ask ${sideAI(to)} on ${to.device} to check its messages. The first chat that does reads this one and connects.`
+    : `Paste the connection line into a ${sideAI(to)} chat on ${to.device} to read and reply.`;
+
 /** The choices of who answers a message that waits here. Each refresh reads them again, since a session can open or end at any time. */
 function AnswerMessage({ channel, to, answered }: { channel: ChannelItem; to: ChannelSide; answered: (said: string) => void }) {
   const { model, state } = useModel();
@@ -310,7 +315,7 @@ function AnswerMessage({ channel, to, answered }: { channel: ChannelItem; to: Ch
 
   if (choices === undefined) return <p className="secondary">Looking for AI sessions…</p>;
   if (choices === null || (!choices.programs.length && !choices.sessions.length)) return <>
-    <p className="secondary">Paste the connection line into a {sideAI(to)} chat on {to.device} to read and reply.</p>
+    <p className="secondary">{howToConnect(channel, to)}</p>
     {channel.line !== null && <div className="row actions"><CopyLine line={channel.line} /></div>}
   </>;
   return <AnswerForm channel={channel} to={to} choices={choices} answered={answered} />;
@@ -353,6 +358,7 @@ function AnswerForm({ channel, to, choices, answered }: { channel: ChannelItem; 
   return (
     <section className="answer-message card column" aria-label="Choose who answers">
       <h3>Who answers this message?</h3>
+      {channel.connectsByReading && <p className="small secondary">{howToConnect(channel, to)}</p>}
       <label className="row">Session
         <select className="picker fill" disabled={busy} value={gone ? "" : who} onChange={(e) => choose(e.target.value)}>
           {gone && <option value="" disabled>Choose who answers</option>}
@@ -744,7 +750,7 @@ function ChannelDetail(props: ChannelActions & { messages: Message[] }) {
       {answered !== null && !waitsHere && channel.state !== "closed" && <p className="secondary as-written" role="status">{answered}</p>}
       {waitsHere !== null && !canAnswer && (
         <p className="secondary" style={{ fontSize: 13, margin: 0 }}>
-          Paste the connection line into a {sideAI(waitsHere)} chat on {waitsHere.device} to read and reply.
+          {howToConnect(channel, waitsHere)}
         </p>
       )}
       <div className="row actions">

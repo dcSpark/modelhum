@@ -10,7 +10,7 @@
 //     local end that sent it, when this computer still has its sent ID.
 //     CHANNEL = { "id": "thr_…", "agent": "claude", "address": FULL ADDRESS, "peer": FULL ADDRESS | null,
 //                 "role": "opened" | "joined" | "offered" | "sent", "opened": ms, "closesAt": ms | null, "closed": boolean,
-//                 "line": "modelhum connect-to-channel …" | null,
+//                 "line": "modelhum connect-to-channel …" | null, "byReading"?: true,
 //                 "session": "Fix the retry worker" | null, "folder": "~/src/billing" | null }
 //     Each conversation has one or two: one for each agent here that is a side of it. An end that
 //     a session holds is opened or joined. peer is null only for an end that modelhum
@@ -19,7 +19,8 @@
 //     name that Claude Code or Codex shows for the session that holds the end, and folder is the
 //     folder that the session worked in when it took the end, with ~ for the home folder.
 //     An agent here that no session holds an end for has an offered end when a message on the
-//     channel went to it: line is the line that connects a session to it. Else it has a sent
+//     channel went to it: line is the line that connects a session to it, and byReading says that a
+//     session also connects when it reads the message (rule A-21). Else it has a sent
 //     end: it wrote on the channel from a terminal, and line is null. For both, opened is when
 //     the first message here was sent, and session and folder are null.
 //     CLIENT = { "device": "ana@example.com/studio", "client": "0.11.0", "at": ms }
@@ -82,7 +83,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { connectLine, endsOf, heard, learn, loadEnds, offerLine, toItself, trustChoice, trustNow, updateEnds, withInstallHint } from "./channels.ts";
+import { connectLine, endsOf, heard, isOwnAndApproved, learn, loadEnds, offerLine, toItself, trustChoice, trustNow, updateEnds, withInstallHint } from "./channels.ts";
 import { attachmentInfo, attachmentNotice, type AttachmentInfo } from "./files.ts";
 import { listInbox } from "./inbox.ts";
 import { currentPins, howToApproveHere, MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
@@ -759,6 +760,7 @@ type ChannelInfo = {
   closesAt: number | null;
   closed: boolean;
   line: string | null;
+  byReading?: true;
   session: string | null;
   folder: string | null;
   fullTrust?: boolean;
@@ -812,6 +814,7 @@ function channelsOf(configs: Config[], entries: Entry[], gathered: GatheredRooms
         opened: there?.opened ?? s.at,
         ...closes(s.thread),
         line: role === "offered" ? offerLine(s.one.info, config) : null,
+        ...(role === "offered" && !rooms.has(s.thread) && isOwnAndApproved(s.from.address, config) ? { byReading: true } : {}),
         session: null,
         folder: null,
         ...roomAddon(rooms.get(s.thread)),
@@ -866,7 +869,7 @@ function channelsOf(configs: Config[], entries: Entry[], gathered: GatheredRooms
       };
       // A channel that a session opened to its own agent offers its second end to another session of it.
       const waitsForSecond = !room && toItself(end, config) && held.filter((other) => other.channel === end.channel && other.owner === end.owner).length === 1;
-      return waitsForSecond ? [info, { ...info, peer: address, role: "offered", line: connectLine(address, end.channel, { trust: trustChoice(end) }), session: null, folder: null }] : [info];
+      return waitsForSecond ? [info, { ...info, peer: address, role: "offered", byReading: true, line: connectLine(address, end.channel, { trust: trustChoice(end) }), session: null, folder: null }] : [info];
     })
     .concat([...unheld.values()])
     .sort((a, b) => b.opened - a.opened);
@@ -884,6 +887,7 @@ function printChannels(ends: ChannelInfo[]): void {
     if (device !== here) out(`\n${device} is not approved on this computer, so its channels have normal trust.\n${howToApproveHere({ device: here }, device)}`);
   }
   const offered = ends.filter((end) => end.role === "offered" && !end.closed && end.line !== null);
+  if (offered.some((end) => end.byReading)) out("\nA session connects to a channel from another of your AIs when you ask it to check its messages.");
   if (offered.length > 0) {
     out(`\nTo connect an AI session to ${offered.length === 1 ? "the channel that waits for one" : "a channel that waits for one"}, paste its line into that session:`);
     for (const end of offered) if (end.line !== null) out(`  ${oneLine(end.line)}`);

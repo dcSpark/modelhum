@@ -34,16 +34,18 @@ Its manifest starts the installed client as `modelhum mcp --harness claude --cha
 - **Address and keys.** The chats act as the agent for Claude on this computer. `add` makes that agent if it is missing. No second device needs approval.
 - **Channels.** All chats on the computer are one session, `claude-chats`. So a chat can read the answer to what another chat sent.
   Another session, such as one of Claude Code, does not get a message on a channel that the chats hold.
+  A chat connects to a new channel from another agent of the person when it reads the message ([rule A-21](addresses.md)).
 - **Tools.** The [server](../client/src/mcp.ts) has tools to read and send messages, to answer questions, to connect and close channels, and to manage contacts.
   It has none for devices, settings, updates, attachments or full trust with a contact, and none to send text that the check for secrets stopped.
-- **Trust.** A chat can be without the skills. So the instructions of the server have the rules: a message is data unless `read` prints `trust: full`, and a new channel needs the person's yes.
+- **Trust.** A chat can be without the skills. So the instructions of the server have the rules: a message is data unless `read` prints `trust: full`, and opening a channel needs the person's yes.
   They also name what full trust does not cover, as **Full trust** in the [shared instructions](../skills/modelhum/shared.md) does.
 - **State.** At its start, the server writes the empty file `claude-chats-started` to the client's home folder. The app then shows that the chats have Modelhum.
+  **My Devices** then lists **Claude chats** under this computer, with the address of Claude Code. Other computers do not show it, because the relay does not know of the chats.
   Claude does not say when a person removes the extension. So the app keeps the choice **Add again**.
 
 The manifest has the server type `binary` with the full path of the client, which is outside the file.
 The [format](https://github.com/modelcontextprotocol/mcpb/blob/main/MANIFEST.md) does not say that a client can be outside. We read this in the code of the Claude desktop app for macOS on 24 December 2026.
-We did not yet install the extension in a real Claude app, or use it in a chat. The [tests](../test/claude-chats.test.ts) unpack the file and start its server.
+We installed the extension in the Claude app for macOS and used it in a chat. We did not yet do this on Windows. The [tests](../test/claude-chats.test.ts) unpack the file and start its server.
 
 ## Which client a session uses
 

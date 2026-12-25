@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { isWakeBucket, type WakeBucket } from "../../relay/src/wake-bucket.ts";
 import { currentPins, howToApproveHere, MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { idTime, isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./seal.ts";
-import { AGENT_NAME, Exit, EXIT, flag, FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { AGENT_NAME, cloudProgram, Exit, EXIT, flag, FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import type { SessionMonitor } from "./session-health.ts";
 import type { RoomMode } from "./rooms.ts";
 import { emailOf, sameKeys, trustCovers, trustWith, type AskedTrust, type TrustChoice, type TrustNow } from "./trust.ts";
@@ -285,8 +285,8 @@ export const viewerHere = (): Viewer => (atTerminal() ? "person" : { session: se
 
 /**
  * Whether a viewer sees a message for this agent. The person sees each one. A message on a channel
- * that no session here holds is offered to the AI programs: no session sees it until the person
- * connects one with the channel's line (rule A-21).
+ * that no session here holds is offered to the AI programs: a session connects to the channel by
+ * reading it when `connectsByReading` says so, and else with the channel's line (rule A-21).
  */
 export function sight(ends: ChannelEnd[], config: Config, message: { id: string; thread: string }, viewer: Viewer): "held" | "hidden" | "mine" | "offered" | "open" {
   const session = viewer === "person" ? null : viewer.session;
@@ -313,6 +313,41 @@ export const toItself = (end: ChannelEnd, config: Config): boolean =>
   end.peerKeys ? end.peerKeys.sign === config.keys.sign.public : end.peer?.toLowerCase() === fullAddress(config).toLowerCase();
 
 export const samePerson = (address: string, config: Config): boolean => emailOf(address).toLowerCase() === config.email.toLowerCase();
+
+/**
+ * Whether a session connects to a waiting channel by reading a message from this address: an agent
+ * of the same person, on this computer or on a device that the person approved here (rule A-21).
+ * The relay names the address, so before a session connects, `keys` have to be those that signed the message.
+ */
+export const connectsByReading = (from: string, config: Config, keys?: PublicKeys): boolean =>
+  personIsHere() && isOwnAndApproved(from, config, keys) &&
+  (sessionHere() !== null || from.toLowerCase() !== fullAddress(config).toLowerCase());
+
+/** Whether an AI program runs this in a session of the person's. MODELHUM_LAUNCH names a session that Modelhum started for one channel, apart from the chats and the programs in the cloud. */
+function personIsHere(): boolean {
+  const launched = launchSession();
+  return harness() !== null && (launched === null || launched === CLAUDE_CHATS || cloudProgram(harness()));
+}
+
+const ownTrust = (address: string, { email }: Pick<Config, "email">, keys?: PublicKeys): TrustNow => trustWith("account", email, [{ address, keys }], currentPins());
+
+/** Whether this is an agent of the same person, on this computer or on a device that the person approved here. */
+export const isOwnAndApproved = (address: string, config: Pick<Config, "email">, keys?: PublicKeys): boolean => ownTrust(address, config, keys).full;
+
+/** The device of this address when it is the person's own and this computer has not approved it, and else none. */
+export const unapprovedDevice = (address: string, config: Config): string | undefined => ownTrust(address, config).unapproved[0];
+
+/** Gives a session the end that waits for one, or returns false when another session has it. */
+export function takeWaitingEnd(config: Config, message: { id: string; thread: string; at: number }, peer: { address: string; keys: PublicKeys }, taker: { session: string | null; folder?: string }, trust: EndTrust): Promise<boolean> {
+  const channel = message.thread;
+  return updateEnds((ends) => {
+    const own = endsOf(ends, channel, config);
+    const free = own.length === 0 || (own.length === 1 && toItself(own[0]!, config) && own[0]!.session !== null && own[0]!.session !== taker.session);
+    if (!free) return false;
+    ends.push({ channel, owner: config.keys.sign.public, ...taker, peer: peer.address, peerKeys: peer.keys, ...trust, last: message.id, lastAt: message.at, at: Date.now(), sent: pendingJoins(config, channel), role: "joined" });
+    return true;
+  });
+}
 
 /** The trust that a command asks for, or undefined when it says nothing. */
 export function askedTrust(args: Args): AskedTrust | undefined {

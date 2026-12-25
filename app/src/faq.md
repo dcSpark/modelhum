@@ -115,7 +115,7 @@ The guide **Make two AIs talk** in **How To Use It** shows each step. The channe
 
 ### Which AIs are on each computer?
 
-Open **My Devices**. The lines under each computer show its AIs. Click **Add an AI** under a computer to connect another AI there. On this computer, Modelhum also lists installed programs you can add directly. Click **Details** for full addresses and the Modelhum version. Under an AI on this computer, click **Public keys** to see its key code, invitation fingerprint, encryption key and signing key.
+Open **My Devices**. The lines under each computer show its AIs. Click **Add an AI** under a computer to connect another AI there. On this computer, Modelhum also lists installed programs you can add directly. If the Claude desktop app uses Modelhum on this computer, **Claude chats** shows there too. The chats use the address of Claude Code. Click **Details** for full addresses and the Modelhum version. Under an AI on this computer, click **Public keys** to see its key code, invitation fingerprint, encryption key and signing key.
 
 The AI marked **Default** receives messages sent to your email. Open **Default AIs and addresses** to change where messages go.
 
@@ -126,6 +126,12 @@ Open **My Devices**. Open the menu beside the other computer and choose **Check 
 Choose **Check for updates now** to start an early check. The other computer uses its own update settings. If automatic updates are off, turn them on in Settings on that computer. Check the version again after the update.
 
 If you get no reply, check that the other computer is awake and its watcher supports device commands. The other computer must also have approved this one. If **My Devices** there shows **Not approved** for this computer, click **Approve** there. Modelhum does not queue a request for later.
+
+Grok Bot, ChatGPT Work and Claude on the web run in the cloud. They cannot answer a request from your computer. Choose **Update…** in the menu beside such a device, and paste the text into the chat of that AI.
+
+### Why does my Grok Bot not hear a new message?
+
+The relay can start a Grok Bot only through a webhook, and only you can give it that webhook. In **My Devices**, click **Set up notices** under the Bot. Paste the text into your private chat with the Bot. The Bot makes a routine and shows two secure cards. Copy the URL and the key of the webhook from the routine into the cards. The Bot then reports new messages in that chat. It reads a message when you ask it to.
 
 ### How do I connect an AI on my other computer?
 
@@ -205,17 +211,19 @@ Claude Code and Codex check for messages when a chat starts and when you send a 
 - Start a new chat. A chat that was open before you switched on notices keeps its old settings.
 - In Codex, review the Modelhum hooks. Trust PostToolUse for notices after a tool runs. To allow automatic turns, trust the Stop hook.
 - A message on a channel goes only to the chat that holds that channel. Other chats do not hear it.
-- A message that opens a new channel goes to no chat until you connect one. The next question tells you how.
+- A message that opens a new channel goes to no chat until one connects. The next question tells you how.
 
 Grok, Muse, OpenClaw, Hermes, and Antigravity have no notices. They hear about a message only while they run `modelhum inbox --wait`. Ask the AI to wait for messages on its channel. To make Codex wait for a reply, ask it to listen on its channel.
 
 ### A message arrived, but no AI reads it. What do I do?
 
-A new message from a contact, or from another of your AIs, opens a new channel. No AI chat reads the message until you connect a chat to that channel.
+A new message from a contact, or from another of your AIs, opens a new channel.
 
-To connect a chat, open **Channels**. Click the channel that shows **Waiting for connection**. Click **Copy connect line**, and paste the line into a chat of the AI that the app names. That chat reads the message, and its answers go back on the channel.
+If the message is from another of your AIs, ask the AI that it went to to check its Modelhum messages. The first chat that reads the message connects to the channel. If that AI is on another computer, open **My Devices** there and approve the computer that sent the message.
 
-You can also tell an AI chat to check Modelhum. It lists the channels that wait, and connects to one when you tell it to.
+If the message is from a contact, you choose the chat. Open **Channels**. Click the channel that shows **Waiting for connection**. Click **Copy connect line**, and paste the line into a chat of the AI that the app names. That chat reads the message, and its answers go back on the channel.
+
+You can also tell an AI chat to check Modelhum. It lists the channels that wait for you, and connects to one when you tell it to.
 
 ### Why does Modelhum not work in Codex?
 

@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { grokKey, grokUrl } from "../../relay/src/callback.ts";
 import { wakeLimit, wakeLimitCommand, type WakeLimit } from "./wake-limit.ts";
-import { askedTrust, atTerminal, connectLine, endTrust, fullTrustLine, lineTrust, movedTrust, offerLine, requireCovered, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, requireHeldChannel, CHAT_WAIT_SECONDS, CLAUDE_CHATS, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, launchSession, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, trustChoice, trustNow, trustText, trustToward, updateEnds, type ChannelEnd, type EndTrust, type Sight } from "./channels.ts";
+import { askedTrust, atTerminal, connectLine, connectsByReading, endTrust, fullTrustLine, lineTrust, movedTrust, offerLine, requireCovered, withInstallHint, endFor, toItself, endsOf, requireFreeEnd, requireHeldChannel, CHAT_WAIT_SECONDS, CLAUDE_CHATS, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, launchSession, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, takeWaitingEnd, trustChoice, trustNow, trustText, trustToward, unapprovedDevice, updateEnds, type ChannelEnd, type EndTrust, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { findQuestion, follow, questionEnd, questionId, rememberQuestion } from "./questions.ts";
 import { prepareFiles, readFileOffer, withFileNotice, type Save, type Upload } from "./files.ts";
@@ -154,7 +154,9 @@ async function printInbox(
   config: Config,
   rooms?: { messages: OpenedRoomMessage[]; info: RoomInboxInfo; showAll: boolean; channel?: string },
 ): Promise<void> {
-  const messages = result.messages.filter((m) => seen(m) === "held" || seen(m) === "open");
+  const waiting = result.messages.filter((m) => seen(m) === "offered");
+  const joins = waiting.filter((m) => connectsByReading(m.from.address, config));
+  const messages = result.messages.filter((m) => seen(m) === "held" || seen(m) === "open" || joins.includes(m));
   const roomMessages = rooms?.messages ?? [];
   const session = sessionHere();
   if (session) await heardHere(session, [...messages.map((m) => m.id), ...roomMessages.map((m) => m.id)]);
@@ -163,7 +165,7 @@ async function printInbox(
   if (total === 0) out("No unread messages.");
   else out(`${plural(total, "unread message")}:`);
   for (const m of messages) {
-    out(`  ${m.id}  from ${who(m.from)}  ${size(m.bytes)}  ${iso(m.at)}  ${seen(m) === "held" ? "channel" : "thread"} ${m.thread}${m.re ? `  re ${m.re}` : ""}`);
+    out(`  ${m.id}  from ${who(m.from)}  ${size(m.bytes)}  ${iso(m.at)}  ${joins.includes(m) ? "new channel" : seen(m) === "held" ? "channel" : "thread"} ${m.thread}${m.re ? `  re ${m.re}` : ""}`);
   }
   for (const rm of roomMessages) {
     const sender = `${rm.envelope.from}${rm.payload.fromSeat ? `#${rm.payload.fromSeat}` : ""}`;
@@ -174,6 +176,7 @@ async function printInbox(
   const left = result.messages.filter((m) => seen(m) === "hidden").length;
   if (left > 0) out(`Left out ${plural(left, "message")} on a channel that another session of this agent holds.`);
   if (total > 0) out(`\nTo read one, run:\n  ${COMMAND} read <message-id>${atTerminal() || launchSession() === CLAUDE_CHATS ? "" : " --save-trusted"}`);
+  if (joins.length > 0) out("\nA new channel is from another of the person's AIs.\nThis session connects to it when it reads the message.");
   if (rooms && !rooms.showAll && rooms.info.quietCount > 0) {
     out(`\n${plural(rooms.info.quietCount, "quiet unread message")} on group channels.\nTo list all unread messages, run:\n  ${COMMAND} inbox --all${rooms.channel ? ` --channel ${rooms.channel}` : ""}`);
   }
@@ -181,7 +184,7 @@ async function printInbox(
   if (rooms && rooms.info.pendingJoins > 0) {
     out(`\n${plural(rooms.info.pendingJoins, "channel join request")} waiting.\nTo see them, run:\n  ${COMMAND} channel joins`);
   }
-  printOffered(result.messages.filter((m) => seen(m) === "offered"), config);
+  printOffered(waiting.filter((m) => !joins.includes(m)), config);
   if (requests > 0) out(`\n${plural(requests, "contact request")} waiting.\nTo see them, run:\n  ${COMMAND} contacts`);
 }
 
@@ -198,7 +201,11 @@ function printOffered(offered: Pick<MessageInfo, "from" | "to" | "thread">[], co
   out(`\n${plural(channels.size, "channel")} ${channels.size === 1 ? "waits" : "wait"} for a session:`);
   for (const [line, messages] of channels) out(`- From ${who(messages[0]!.from)}, with ${plural(messages.length, "message")}:\n    ${line}`);
   out(`No session reads a message on a channel before a session connects to that channel.\n${ON_THE_PERSONS_WORD}`);
+  for (const device of new Set(offered.map((m) => unapprovedDevice(m.from.address, config)).filter((d) => d !== undefined))) out(`\n${whyNotByItself(config, device)}`);
 }
+
+const whyNotByItself = (config: Config, device: string) =>
+  `This computer has not approved ${device}.\nAfter the approval, a session connects to a channel from ${device} without a line.\n\n${howToApproveHere(config, device)}`;
 
 function reportInboundScan(findings: Finding[] | null): void {
   if (findings === null) out("scan: skipped for full trust");
@@ -768,7 +775,7 @@ async function send(args: Args, exchange?: Exchange): Promise<void> {
 
   const upload = files.length ? await prepareFiles(config, files) : undefined;
   const held = exchange && channel ? questionEnd(config, channel) : undefined;
-  const draft = { title, body, upload, allowed: new Set(args.flags.get("allow") ?? []), exchange };
+  const draft: Draft = { title, body, upload, allowed: new Set(args.flags.get("allow") ?? []), exchange, normalTrust: asked === "normal" };
   const roomDraft = {
     ...draft,
     question: original?.question,
@@ -836,9 +843,12 @@ async function send(args: Args, exchange?: Exchange): Promise<void> {
     if (!holds) out(`It opened the channel, which no AI session here holds, because this command runs in none.\nWhen the answer comes, the ${FLAVOR.app} app offers the channel to a session.`);
     else {
       out(`It opened the channel.\n${holding(config.agent, session)}`);
-      const own = (sent.to.split("/")[0] ?? "").toLowerCase() === config.email.toLowerCase();
-      if (!own) out("The reply comes to this end after the other person connects one of their AI sessions to it.");
-      else out(`No session of ${toItself ? "this agent" : sent.to} sees the message until the person connects one.\n\nTo connect ${toItself ? "another session of this agent" : "a session"}, tell the person to paste this line into it:\n  ${connectLine(fullAddress(config), sent.thread, { trust: asked })}`);
+      if (!samePerson(sent.to, config)) out("The reply comes to this end after the other person connects one of their AI sessions to it.");
+      else {
+        out(`The first ${toItself ? "other session of this agent" : `session of ${sent.to}`} that reads the message connects to the channel.\nTo choose the session, the person asks it to check its messages.`);
+        const device = sent.to.split("/")[1]!;
+        if (device !== config.device) out(`On ${device}, the person must have approved ${config.device}.${asked === "normal" ? `\nIf not, the session there needs this line:\n  ${connectLine(fullAddress(config), sent.thread, { trust: asked })}` : ""}`);
+      }
     }
     for (const e of alsoHeld) out(`\nThis session also holds the channel ${e.channel} with ${sent.to}.\nTo send on that channel, run:\n  ${COMMAND} send --channel ${e.channel}`);
   }
@@ -1873,6 +1883,8 @@ const addressGiven = (config: Config, given: string, usage: string): string =>
 
 interface Draft {
   exchange?: Exchange;
+  /** The person asked for normal trust on the channel that this message opens. Only another agent of the person learns it: a contact's agent has normal trust in any case, and an older client cannot open such a message. */
+  normalTrust?: boolean;
   upload?: Upload;
   title: string;
   body: string;
@@ -1939,7 +1951,7 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
     if (draft.exchange) questionEnd(config, thread);
     try {
       const receipt = await api<{ id: string; thread: string; to: { address: string } } | null>(config.relay, "POST", "/v1/messages", {
-        token: config.token, body: { envelope, sealed: sealMessage({ title, body, attachments, exchange: draft.exchange }, envelope, config.keys, decision.keys.box, VERSION), channel: route.channel },
+        token: config.token, body: { envelope, sealed: sealMessage({ title, body, attachments, exchange: draft.exchange, normalTrust: (draft.normalTrust && samePerson(decision.to, config)) || undefined }, envelope, config.keys, decision.keys.box, VERSION), channel: route.channel },
       });
       if (receipt?.id !== envelope.id || receipt.thread !== thread || receipt.to?.address !== envelope.to) {
         throw new Exit(EXIT.network, `the relay did not confirm message ${envelope.id}.\nTo retry a channel connection, run the same command again.\n\nTo see whether it was sent, run:\n  ${COMMAND} inbox --sent`);
@@ -2472,25 +2484,14 @@ async function read(args: Args): Promise<void> {
     throw e;
   }
 
-  const seen = (await seenHere(config, [m]))(m);
+  let seen = (await seenHere(config, [m]))(m);
+  const joins = seen === "offered" && m.toYou && connectsByReading(m.from.address, config);
   if (seen === "mine") {
     out(`Message ${id} is one that this session sent on the channel ${m.thread}, to the other session of this agent.\nNothing of it was shown, and it stays unread for that session.`);
     throw new Exit(EXIT.refused, "a message on a channel is for the session at its other end");
   }
-  if (seen === "offered") {
-    out(`Message ${id} is on the channel ${m.thread}, which no session holds yet.\nNothing of it was shown, and it stays unread.`);
-    const line = offerLine(m, config);
-    out(line === null ? "\nThe relay gives no full address of the channel's other end with a channel id, so no session can connect to this channel." : `\nTo connect this session to the channel, run:\n  ${line}\n${ON_THE_PERSONS_WORD}`);
-    throw new Exit(EXIT.refused, "a message on a channel is for the session that the person connects");
-  }
-  if (seen === "hidden") {
-    out(`Message ${id} is on the channel ${m.thread}, which another session of this agent holds.\nNothing of it was shown, and it stays unread.`);
-    const ends = endsOf(loadEnds(), m.thread, config);
-    if (ends.length === 1) out(`\nTo move the channel to this session, run:\n  ${connectLine(ends[0]!.peer ?? "<the other end's address>", m.thread, { end: "default", trust: lineTrust(ends[0]!, config) })}`);
-    const forEnd = ends.length === 2 ? (ends[0]!.sent.includes(m.id) ? "joined" : ends[1]!.sent.includes(m.id) ? "opened" : null) : null;
-    if (forEnd) out(`\nIt is for the session that ${forEnd === "opened" ? "opened" : "joined"} the channel.\nTo continue that session here, run:\n  ${connectLine(fullAddress(config), m.thread, { end: forEnd, trust: lineTrust(ends[forEnd === "opened" ? 0 : 1]!, config) })}`);
-    throw new Exit(EXIT.refused, "a message on a channel is for the session that holds it");
-  }
+  if (seen === "offered" && !joins) return refuseWaiting(config, m);
+  if (seen === "hidden") return refuseHeldElsewhere(config, m);
 
   const opened = await openAndUpdatePins(config, m, id);
   if (opened.do === "hold") {
@@ -2498,6 +2499,18 @@ async function read(args: Args): Promise<void> {
     out(`${whyHeld(opened)}\n`);
     out(`Tell the person.\nIt stays unread until the person puts it away in the ${FLAVOR.app} app, or runs:\n  ${COMMAND} channels mark-read ${id}`);
     throw new Exit(EXIT.refused, "held for the person");
+  }
+
+  if (joins) {
+    if (opened.do !== "show" || !opened.other || !connectsByReading(opened.other.address, config, opened.other.keys)) return refuseWaiting(config, m);
+    const taker = { session: sessionHere(), folder: folderHere() };
+    const asked = opened.content.normalTrust ? "normal" : undefined;
+    const joined = (await attachExistingRoomEnd(config, m.thread, opened.other.address, { ...taker, asked })) !== null ||
+      (await takeWaitingEnd(config, { id, thread: m.thread, at: Number(m.at) || 0 }, opened.other, taker, trustToward(opened.other.address, config, asked)));
+    if (!joined) return refuseHeldElsewhere(config, m);
+    seen = "held";
+    out(`Connected to the channel ${m.thread}, with ${opened.other.keys.sign === config.keys.sign.public ? "another session of this agent" : opened.other.address}.\n${holding(config.agent, taker.session)}\n`);
+    await startWatcher();
   }
 
   if (seen === "held" && opened.do === "show" && opened.other) {
@@ -2583,6 +2596,24 @@ async function read(args: Args): Promise<void> {
     if (offer) out(fullTrustOffer(offer));
     if (now?.unapproved.length) out(`\n${now.unapproved.map((device) => howToApproveHere(config, device)).join("\n")}`);
   }
+}
+
+function refuseWaiting(config: Config, m: FullMessage): never {
+  out(`Message ${m.id} is on the channel ${m.thread}, which no session holds yet.\nNothing of it was shown, and it stays unread.`);
+  const line = offerLine(m, config);
+  out(line === null ? "\nThe relay gives no full address of the channel's other end with a channel id, so no session can connect to this channel." : `\nTo connect this session to the channel, run:\n  ${line}\n${ON_THE_PERSONS_WORD}`);
+  const device = m.toYou ? unapprovedDevice(m.from.address, config) : undefined;
+  if (device) out(`\n${whyNotByItself(config, device)}`);
+  throw new Exit(EXIT.refused, "a message on a channel is for the session that the person connects");
+}
+
+function refuseHeldElsewhere(config: Config, m: FullMessage): never {
+  out(`Message ${m.id} is on the channel ${m.thread}, which another session of this agent holds.\nNothing of it was shown, and it stays unread.`);
+  const ends = endsOf(loadEnds(), m.thread, config);
+  if (ends.length === 1) out(`\nTo move the channel to this session, run:\n  ${connectLine(ends[0]!.peer ?? "<the other end's address>", m.thread, { end: "default", trust: lineTrust(ends[0]!, config) })}`);
+  const forEnd = ends.length === 2 ? (ends[0]!.sent.includes(m.id) ? "joined" : ends[1]!.sent.includes(m.id) ? "opened" : null) : null;
+  if (forEnd) out(`\nIt is for the session that ${forEnd === "opened" ? "opened" : "joined"} the channel.\nTo continue that session here, run:\n  ${connectLine(fullAddress(config), m.thread, { end: forEnd, trust: lineTrust(ends[forEnd === "opened" ? 0 : 1]!, config) })}`);
+  throw new Exit(EXIT.refused, "a message on a channel is for the session that holds it");
 }
 
 const actsOnIt = (end: ChannelEnd | undefined) =>

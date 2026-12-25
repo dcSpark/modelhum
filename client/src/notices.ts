@@ -14,7 +14,7 @@ import { registerClaude } from "./local-sessions.ts";
 import { claudeInbox } from "../../plugins/claude-code/inbox.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { deviceSignalResponder } from "./device-commands.ts";
-import { endsOf, heldBy, launchSession, learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
+import { endsOf, heldBy, isOwnAndApproved, launchSession, learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { retryRoomWakes, syncRoomEvents, type ChannelsResponse } from "./room-client.ts";
 import { sendCloudNotices } from "../../plugins/claude-code/cloud.ts";
@@ -411,6 +411,12 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
     if (once) notifying.push(told);
   }
 
+  /** A session reads a message of the person's own agent, and connects to its channel, when the person asks it to. */
+  function howToConnect(agent: string, waiting: Item[]): string {
+    if (waiting.every((i) => isOwnAndApproved(i.from, stored))) return `Ask ${PROGRAMS[stored.agents[agent]?.for ?? agent] ?? agent} to check its messages`;
+    return `Connect an AI session to ${waiting.length === 1 ? "it" : "them"} in Modelhum`;
+  }
+
   /** Tells the person of what is new, after the requests to start a session that other devices of theirs sent are answered: those are no news. */
   async function tell(agent: string, arrived: Item[], freshRequests: number): Promise<void> {
     let fresh = arrived;
@@ -429,9 +435,8 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
       const owner = stored.agents[agent]?.keys?.sign.public;
       const ends = loadEnds().filter((end) => end.owner === owner);
       const waiting = fresh.filter((i) => !ends.some((end) => end.channel === i.thread));
-      const offered = waiting.length;
-      const newest = (offered > 0 ? waiting : fresh).reduce<Item | null>((a, b) => (a && a.at >= b.at ? a : b), null);
-      await desktopNotify(`${describe(fresh, freshRequests)}${offered > 0 ? `. Connect an AI session to ${offered === 1 ? "it" : "them"} in Modelhum` : ""}`, newest ? `channels/${newest.thread}` : "people");
+      const newest = (waiting.length > 0 ? waiting : fresh).reduce<Item | null>((a, b) => (a && a.at >= b.at ? a : b), null);
+      await desktopNotify(`${describe(fresh, freshRequests)}${waiting.length > 0 ? `. ${howToConnect(agent, waiting)}` : ""}`, newest ? `channels/${newest.thread}` : "people");
     }
   }
 

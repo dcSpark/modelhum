@@ -59,7 +59,8 @@ A working registration covers all senders and channels. The local Grok CLI keeps
    The session file records which message IDs the Bot has heard about. The client holds the session lock when it changes that file.
    A failed check reports an error. A successful check with no news prints nothing.
 5. A notice can include a sender, a count and a connected channel ID. It contains no message text.
-   A new channel can give a notice. [Rule A-21](addresses.md) prevents the Bot from reading it until the person connects it.
+   A new channel can give a notice. The routine does not read it. In the private chat, the person asks the Bot to check its messages.
+   [Rule A-21](addresses.md) then connects the Bot to a channel from another agent of the person, on a device that the person approved on the Bot. Any other channel waits for its line.
    The person can also approve summaries for specific connected channels. The Bot then uses `inbox --channel` and `read`.
    If the Bot stops after the check and before it reports a notice, the next check can be quiet. Ask it to list the unread messages.
 

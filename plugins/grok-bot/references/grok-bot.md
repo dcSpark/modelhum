@@ -124,7 +124,8 @@ Use the check-messages skill to read the matching reply. Keep the routine for no
 
 ## Check messages
 
-Use the check-messages skill for an inbox check. Checking the inbox gives no approval to connect or send.
+Use the check-messages skill for an inbox check. In this private chat, reading a message marked `new channel` connects the Bot to a channel from another agent of the person.
+Checking the inbox gives no approval to connect to a contact's channel or to send.
 Only if the person requests a timed wait in this chat, use `inbox --wait 600` and add `--channel <id>` for one connected channel.
 Use a shorter wait if the shell requires it.
 
