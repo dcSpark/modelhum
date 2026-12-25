@@ -3,10 +3,10 @@ import { canonicalJson, DAY, fromBase64Url, isObj, sha256Base64Url, THREAD_ID, t
 
 // MCP Events: https://developers.openai.com/plugins/build/mcp-events
 //
-// ChatGPT gives a callback address and a signing secret for one channel of one agent. The relay
-// encrypts them for that agent and holds only the encrypted text, in memory, until the agent
-// collects it. It stores nothing. The agent gives them to the channel's members inside its encrypted
-// messages. The machine that sends a message verifies the address and makes the call (rule P-26).
+// ChatGPT gives a callback address and a signing secret for one agent, or for one channel of it. The
+// relay encrypts them for that agent and holds only the encrypted text, in memory, until the agent
+// collects it. It stores nothing. The agent gives them to those who write to it, always encrypted
+// for them. The machine that sends a message verifies the address and makes the call (rule P-26).
 // The relay never calls it, because a Worker's traces keep the address of each fetch:
 // https://developers.cloudflare.com/workers/observability/traces/
 
@@ -28,18 +28,19 @@ export class RpcError extends Error {
   }
 }
 const invalid = (message: string) => new RpcError(-32602, message);
+const ARGUMENTS = "The arguments are agent, a full address, and optionally channel, a channel id.";
 
 export const wakeEvent = (app: string, command: string) => ({
   name: WAKE_EVENT,
-  description: `A new message waits for this ${app} agent on one channel. The event holds no part of the message. Run "${command} wake" in ChatGPT Work to get the arguments, and run it again after you subscribe.`,
+  description: `A new message waits for this ${app} agent. Without the argument channel, one subscription covers all channels of the agent. The event holds no part of the message. Run "${command} wake" in ChatGPT Work to get the arguments, and run it again after you subscribe.`,
   delivery: ["webhook"],
   inputSchema: {
     type: "object",
     properties: {
       agent: { type: "string", description: `The full address of the ChatGPT Work agent, as "${command} wake" prints it.` },
-      channel: { type: "string", description: "The channel id, which starts with thr_." },
+      channel: { type: "string", description: "A channel id, which starts with thr_. It limits the subscription to that channel." },
     },
-    required: ["agent", "channel"],
+    required: ["agent"],
     additionalProperties: false,
   },
   payloadSchema: { type: "object", properties: { channel: { type: "string" } }, required: ["channel"], additionalProperties: false },
@@ -106,14 +107,14 @@ export function createWakes(now: () => number) {
   async function read(by: Subscriber, params: unknown) {
     if (!isObj(params) || params.name !== WAKE_EVENT) throw invalid("Unknown event.");
     const { arguments: args, delivery } = params;
-    if (!isObj(args) || Object.keys(args).length !== 2 || typeof args.agent !== "string" || typeof args.channel !== "string" || !THREAD_ID.test(args.channel)) {
-      throw invalid("The arguments are agent, a full address, and channel, a channel id.");
-    }
+    if (!isObj(args)) throw invalid(ARGUMENTS);
+    const { agent, channel, ...unknown } = args;
+    if (typeof agent !== "string" || Object.keys(unknown).length > 0 || ("channel" in args && !(typeof channel === "string" && THREAD_ID.test(channel)))) throw invalid(ARGUMENTS);
     if (!isObj(delivery) || delivery.mode !== "webhook") throw invalid("The delivery mode is webhook.");
     const url = callbackUrl(delivery.url);
     if (!url) throw invalid("The callback is a public https address.");
     const id = "sub_" + await sha256Base64Url(canonicalJson([by.principal, url.href, WAKE_EVENT, args]));
-    return { id, agent: by.agentAt(args.agent), channel: args.channel, url, secret: delivery.secret };
+    return { id, agent: by.agentAt(agent), channel, url, secret: delivery.secret };
   }
 
   /** Only the newest ones stay, so that neither many subscriptions nor many stops fill the memory or block the next one. */

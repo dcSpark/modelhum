@@ -124,7 +124,7 @@ test("the website prompt and the standalone ZIP both direct Work users to the st
   assert.equal(readFileSync(join(dir, "config.json"), "utf8"), "existing");
 });
 
-test("ChatGPT Work: skills on the same computer share a client and room tasks check the full agent address", { skip }, async () => {
+test("ChatGPT Work: skills on the same computer share a client, and tasks check the full agent address", { skip }, async () => {
   const { workspace, installer, from } = workRelease();
   const cloud = machine("cloud");
   let chats = 0;
@@ -152,7 +152,7 @@ test("ChatGPT Work: skills on the same computer share a client and room tasks ch
   for (const options of [[], ["--only", "codex"]]) {
     const notices = await first.run(["notices", "on", ...options]);
     assert.match(notices.stdout, /ChatGPT Work does not use local hooks\./);
-    assert.match(notices.stdout, /room monitoring/);
+    assert.match(notices.stdout, /turn on automatic answers/);
   }
   assert.deepEqual(readdirSync(join(first.home, ".codex")), []);
 
@@ -213,6 +213,16 @@ test("ChatGPT Work: skills on the same computer share a client and room tasks ch
   const received = await mac.ok(["read", messageId(reply.stdout), "--channel", thread], undefined, claude);
   assert.match(received, /reply from the Work task/);
 
+  const guide = packaged(mkdtempSync(join(root, "plugin-")), "check-messages/references/chatgpt.md");
+  const command = /^echo '(\{\})' \| sh <this skill's folder>\/scripts\/modelhum\.sh (--for-agent <full-address> notice hook --answer)$/m.exec(guide)!;
+  const check = () => second.run(command[2]!.replace("<full-address>", task[1]!).split(" "), command[1]);
+  const question = messageId(await mac.ok(["send", "--channel", thread], "what is two and two?", claude));
+  const started = await check();
+  assert.equal(started.code, 0, started.stderr);
+  assert.match(started.stdout, new RegExp(`\nRead and answer these messages now:\n  \\S+ read ${question} --save-trusted\n`), "the task that the guide gives reads and answers by itself");
+  assert.ok(guide.includes('After the line "Read and answer these messages now:", the check prints one `read` command for each message.'));
+  assert.deepEqual(await check(), { code: 0, stdout: "", stderr: "" });
+
   const room = await second.run(["create-channel-here"]);
   assert.equal(room.code, 0, room.stderr);
   const channel = threadId(room.stdout);
@@ -239,7 +249,7 @@ test("a local project with a /workspace folder uses the installed client", { ski
   const env = { PATH: process.env.PATH, HOME: home };
   const task = await run(["sh", launcher, "--for-agent", "ana@acme.test/chatgpt-work/chatgpt", "inbox"], env);
   assert.equal(task.code, 3);
-  assert.match(task.stderr, /Run this room task in ChatGPT Work/);
+  assert.match(task.stderr, /Run this task in ChatGPT Work/);
   const ran = await run(["sh", launcher, "inbox", "--channel", "a b"], env);
   assert.deepEqual(ran, { code: 7, stdout: "inbox\n--channel\na b\nharness=\nhome=\n", stderr: "" });
   assert.deepEqual(readdirSync(workspace), []);

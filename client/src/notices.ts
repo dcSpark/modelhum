@@ -14,7 +14,8 @@ import { registerClaude } from "./local-sessions.ts";
 import { claudeInbox } from "../../plugins/claude-code/inbox.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { deviceSignalResponder } from "./device-commands.ts";
-import { answerChoice, chooseAnswers } from "./answers.ts";
+import { answerChoice, answerCommand, chooseAnswers } from "./answers.ts";
+import { offerAgentWakeAgain, retryAgentWakes } from "./agent-wake.ts";
 import { endFor, endsOf, heldBy, isOwnAndApproved, launchSession, learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
 import { emailOf } from "./trust.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
@@ -501,6 +502,7 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
     await Promise.all(notifying);
     await reportRemoteSessionAlerts();
     await retryRoomWakes();
+    await retryAgentWakes();
     await sendCloudNotices(desktopNotify);
     return;
   }
@@ -508,6 +510,7 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
     for (;;) {
       try {
         await retryRoomWakes();
+        await retryAgentWakes();
       } catch (e) {
         logFailure("retry channel wakes", 0, e);
         await sleep(9000);
@@ -757,7 +760,7 @@ interface HookInput {
 }
 
 /**
- * What a Bot's routine does with new messages: it reads and answers those for which the person lets
+ * What Grok Bot or ChatGPT Work does with new messages: it reads and answers those for which the person lets
  * it answer every account on the channel, and it asks the person about each account with no choice yet.
  */
 function answerLines(items: Item[], groups: Map<string, string[]>, config: Config, session: string): string[] {
@@ -779,8 +782,8 @@ function answerLines(items: Item[], groups: Map<string, string[]>, config: Confi
       `The person has not decided who answers ${email}.`,
       "Ask them: automatic answers, or only when they ask?",
       "Then run the line for their choice:",
-      `  ${COMMAND} wake grok answer ${email} auto`,
-      `  ${COMMAND} wake grok answer ${email} manual`,
+      `  ${COMMAND} ${answerCommand()} ${email} auto`,
+      `  ${COMMAND} ${answerCommand()} ${email} manual`,
     ]),
   ];
 }
@@ -788,7 +791,7 @@ function answerLines(items: Item[], groups: Map<string, string[]>, config: Confi
 async function routineNotice(session: string, joinBot?: JoinBot, answers = false): Promise<void> {
   const config = await ready();
   mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
-  // The person approved automatic answers with this routine, and those start with their own agents.
+  // The person approved automatic answers with this routine or task, and those start with their own agents.
   if (answers) await chooseAnswers(config.email, "auto", true);
   for (;;) {
     const before = loadSession(session);
@@ -810,6 +813,7 @@ async function routineNotice(session: string, joinBot?: JoinBot, answers = false
     if (!news) continue;
     if (news.items.length || news.requests) out(`Modelhum notice: ${describe(news.items, news.requests, seen.held)}.`);
     for (const line of answers ? answerLines(news.items, seen.groups, config, session) : []) out(line);
+    await offerAgentWakeAgain(config);
     return;
   }
 }
@@ -1255,15 +1259,17 @@ function hookGate(session: string, input: HookInput): void {
 export async function notice(args: Args, joinBot?: JoinBot): Promise<void> {
   const mode = args.positional[0];
   const launched = launchSession();
-  only(args, joinBot ? ["sessions", "answer"] : harness() === "claude" ? ["channel"] : []);
+  // All chats of ChatGPT Work act as one agent and have no session id, so its checks share one.
+  const routine = harness() === "chatgpt-work" ? "chatgpt-work" : harness() === "grok-bot" ? launched : null;
+  only(args, joinBot ? ["sessions", "answer"] : harness() === "chatgpt-work" ? ["answer"] : harness() === "claude" ? ["channel"] : []);
   const channel = flag(args, "channel");
   if (channel !== undefined && !THREAD_ID.test(channel)) throw new Exit(EXIT.usage, "Expected a channel ID.");
   if (args.positional.length !== 1 || !["hook", "waiter", "gate", "turn"].includes(mode ?? "") || process.stdin.isTTY) {
     throw new Exit(EXIT.usage, `agent hooks run ${COMMAND} notice, with the hook's JSON on stdin.\n\nTo turn the hooks on, run:\n  ${COMMAND} notices on`);
   }
-  if (mode === "hook" && harness() === "grok-bot" && launched) {
+  if (mode === "hook" && routine) {
     const answers = flag(args, "answer") === "true";
-    return routineNotice(launched, answers || flag(args, "sessions") === "true" ? joinBot : undefined, answers);
+    return routineNotice(routine, answers || flag(args, "sessions") === "true" ? joinBot : undefined, answers);
   }
   try {
     const input = JSON.parse(await readStdin()) as HookInput;
@@ -1485,7 +1491,7 @@ export async function notices(args: Args): Promise<void> {
   }
   const program = harness();
   if (program === "chatgpt-work") {
-    return out(`ChatGPT Work does not use local hooks.\n\nAsk ChatGPT to check or change room monitoring in the ${FLAVOR.app} store plugin.`);
+    return out(`ChatGPT Work does not use local hooks.\n\nAsk ChatGPT to turn on automatic answers with the ${FLAVOR.app} store plugin.`);
   }
   if (asked === undefined && program !== null && !targets().some((t) => t.harness === program)) {
     return out(`${PROGRAMS[program] ?? program} has no hooks, so nothing changed.\nIt hears about messages only when it runs ${COMMAND} inbox --wait.`);

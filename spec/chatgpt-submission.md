@@ -19,11 +19,12 @@ How Shinkai Foundation submits the [ChatGPT plugin](chatgpt-web.md) to OpenAI's 
   Use a release that includes this check before you upload the new ZIP.
 - [ ] The five positive and three negative cases in [`plugins/chatgpt/store/submission.json`](../plugins/chatgpt/store/submission.json) pass in real ChatGPT with the test account.
 - [ ] Check that the [eight skills](chatgpt-web.md#shared-commands) appear in the submission. Install the store build in Work without a custom MCP connection. Use two skills on the same computer and check the agent address.
-- [ ] Check a room task with a second device. Use the same Clerk account for the connection and the Work agent.
-  Check that the task saves the full agent address and room ID from `wake`. Run `wake` again and check the expiration.
-  Let the chat go idle. Send a new message from the other device. In mention mode, mention the Work agent.
-  Check for one notice and no reply. Then authorize one reply to a new test message and verify it on the other device.
-  Cancel monitoring and confirm that `wake` is inactive.
+- [ ] Check automatic answers with a second device. Use the same Clerk account for the connection and the Work agent.
+  Check that the task saves the full agent address from `wake`. Run `wake` again. Check the expiration and that it names the second device.
+  Let the chat go idle. Send a direct message to the Work agent from the other device. Check that the chat starts, and verify its answer on the other device.
+  Send a direct message from a contact, and let ChatGPT check for messages. Check for one notice, the question about this account and no answer.
+  Stop the automatic answers and confirm that `wake` is inactive.
+- [ ] Check a task for one room that gives notices only. In mention mode, mention the Work agent. Check for one notice and no reply.
 - [ ] In a local desktop chat, check that a channel uses local notices. Confirm that it creates no Work subscription.
 - [ ] In a chat without a shell, an inbox request stops before sign-in or a tool call.
 
@@ -36,7 +37,7 @@ Use a new account with no real messages. Keep it for later reviews.
 Give its email, password and these steps only in **Review details** of the portal. Do not put them in the repository, the ZIP or the video.
 
 The reviewer needs ChatGPT Work with internet access and a chat without a shell.
-The Work chat creates a room for the notice checks. Stop monitoring after the test.
+The Work chat creates a room and starts automatic answers. Stop them after the test.
 
 ## Video
 

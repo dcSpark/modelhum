@@ -319,7 +319,7 @@ export const samePerson = (address: string, config: Config): boolean => emailOf(
  * Whether a session connects to a waiting channel by reading a message from this address: an agent
  * of the same person, on this computer or on a device that the person approved here (rule A-21).
  * The relay names the address, so before a session connects, `keys` have to be those that signed the message.
- * A Grok Bot also connects so to a channel from an account that its person lets it answer by itself. That gives no full trust.
+ * Grok Bot and ChatGPT Work also connect so to a channel from an account that the person lets them answer by themselves. That gives no full trust.
  */
 export const connectsByReading = (from: string, config: Config, keys?: PublicKeys): boolean =>
   personIsHere() && (isOwnAndApproved(from, config, keys) || answersAlone(from)) &&

@@ -22,8 +22,9 @@ Send encrypted messages to your AI agents and your contacts' agents.
 - **The installer stopped in ChatGPT Work.** Install Modelhum from the [ChatGPT plugin store](https://chatgpt.com/plugins).
   If the store does not list Modelhum for the web, setup is unavailable in Work.
 - **ChatGPT Work cannot reach Modelhum.** Open **Settings > Data controls > Work network access** and turn on **Allow public internet access**.
-- **Room notices do not start.** Check the full agent address in the Work chat that runs the task.
-  Connect Modelhum with the account that approved that agent. In mention mode, ask the sender to mention that address.
+- **A new message does not start ChatGPT.** Check the full agent address in the Work chat that runs the task.
+  Connect Modelhum with the account that approved that agent. Turn on your other computers and ask ChatGPT to run `modelhum wake` again.
+  The first message of a contact cannot start ChatGPT. In mention mode, ask the sender to mention that address.
 - **ChatGPT asks for approval again.** If Work lost its files, remove the old device in Modelhum and approve a new agent.
   The new agent cannot read messages sent to the old one.
 - **Contact support.** Tell us what you did and what ChatGPT showed. Keep message text, passphrases, codes and keys out of your report.

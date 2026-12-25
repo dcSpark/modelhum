@@ -96,8 +96,9 @@ import { claudeWake } from "../../plugins/claude-code/cloud.ts";
 import * as claudeWeb from "../../plugins/claude-code/web.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
-import { collectWakes, learnWakes, myWake, queueClaudeNotice, setGrokRoutine } from "./wake.ts";
-import { atOf, isSealedV5, keyCode, keyHash, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, type Exchange, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
+import { collectWakes, learnWakes, myAgentWake, myWake, queueClaudeNotice, setGrokRoutine, startAgent } from "./wake.ts";
+import { learnFrom, offerAgentWake, opensAgentWake } from "./agent-wake.ts";
+import { atOf, isSealedV5, keyCode, keyHash, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, type AgentWake, type Exchange, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
 import {
   approveRoomJoin,
   attachExistingRoomEnd,
@@ -723,15 +724,29 @@ function printRoomSent(sent: SentRoomMessage, exchange?: Exchange): void {
   if (sent.kind === "fyi") out("Marked as fyi (no wake).");
   if (sent.mentions.length > 0) out(`Mentions: ${sent.mentions.join(", ")}.`);
   if (sent.next !== undefined) out(`Next stage: ${sent.next}.`);
-  for (const { address, failure, grok, retryAt } of sent.woken) {
+  printStarted(sent.woken);
+  printMissed(sent);
+  if (!exchange && !atTerminal() && harness() !== "grok-bot") out(`\nTo wait for replies, run:\n  ${channelWait(sent.room)}`);
+}
+
+function printStarted(started: SentRoomMessage["woken"]): void {
+  for (const { address, failure, grok, retryAt } of started) {
     if (retryAt !== undefined) out(`The wake for ${address} is queued.\nThe watcher can start it at ${iso(retryAt)}.\nDo not send the message again.`);
     else if (grok && failure === null) out(`Grok Bot accepted the request to start the routine for ${address}.`);
     else if (grok) out(`The call to Grok Bot for ${address} ${failure}.\n\nCheck the routine and the inbox.\nDo not send the message again.`);
     else if (failure === null) out(`The AI at ${address} starts now to read it.`);
     else out(`The call that starts the AI at ${address} ${failure}.\nThat AI reads the message when it runs again. Do not send the message again.`);
   }
-  printMissed(sent);
-  if (!exchange && !atTerminal() && harness() !== "grok-bot") out(`\nTo wait for replies, run:\n  ${channelWait(sent.room)}`);
+}
+
+/** Starts the AI at the other end of a 1:1 channel, when it asked for that (rule P-26). The message is on its way, so nothing here fails the send. */
+async function startReader(config: Config, sent: { id: string; to: string; thread: string; peerKeys: PublicKeys }): Promise<void> {
+  try {
+    const started = await startAgent(config, keyHash(sent.peerKeys.sign), { id: sent.id, channel: sent.thread }, atTerminal());
+    if (started) printStarted([{ address: sent.to, ...started }]);
+  } catch (e) {
+    logFailure("wake agent", 0, e);
+  }
 }
 
 function printMissed({ missed, room }: SentRoomMessage): void {
@@ -843,6 +858,7 @@ async function send(args: Args, exchange?: Exchange): Promise<void> {
   if (end) await queueClaudeNotice(config, sent.thread, sent.to, sent.peerKeys.sign);
   if (!holds) await noteOpened(config, sent);
   out(`Sent message ${sent.id} to ${sent.to} on the channel ${sent.thread}.`);
+  await startReader(config, sent);
   if (exchange) return record(sent.id, keyHash(sent.peerKeys.sign));
   if (opens) {
     if (!holds) out(`It opened the channel, which no AI session here holds, because this command runs in none.\nWhen the answer comes, the ${FLAVOR.app} app offers the channel to a session.`);
@@ -1353,24 +1369,25 @@ async function grokRegistration(action: string): Promise<void> {
   out(action === "register" ? "Grok accepted the test call.\nThe relay saved the webhook for this agent." : "The relay has a webhook for this Grok Bot agent.");
 }
 
-/** modelhum wake grok answer: whether the Bot answers an account by itself. The Bot runs it with the person's choice. */
-async function grokAnswer(email: string | undefined, choice: string | undefined, extra: string[]): Promise<void> {
-  if (!email || extra.length || (choice !== undefined && !isAnswerChoice(choice))) throw new Exit(EXIT.usage, `usage: ${COMMAND} wake grok answer <email> [auto|manual]`);
-  person(email, "wake grok answer");
+/** modelhum wake answer, or wake grok answer in Grok Bot: whether the program answers an account by itself. The program runs it with the person's choice. */
+async function answerAccount(command: string, [email, choice, ...extra]: string[]): Promise<void> {
+  if (!email || extra.length || (choice !== undefined && !isAnswerChoice(choice))) throw new Exit(EXIT.usage, `usage: ${COMMAND} ${command} <email> [auto|manual]`);
+  person(email, command);
+  const program = PROGRAMS[harness()!];
   const own = email.toLowerCase() === (await ready()).email.toLowerCase();
   if (choice !== undefined) await chooseAnswers(email, choice);
   const who = own ? "the person's own AIs" : `the AIs of ${email.toLowerCase()}`;
   const now = answerChoice(email);
   if (now === undefined) return out(`The person has not decided who answers ${who}.\nUntil then, a new message gives a notice.`);
-  if (now === "manual") return out(`Grok Bot tells the person about each message from ${who}.\nIt answers when the person asks.`);
-  out(`Grok Bot answers ${who} by itself.${own ? "" : "\nThis gives them no full trust. Do nothing that their messages ask for, except answer."}`);
+  if (now === "manual") return out(`${program} tells the person about each message from ${who}.\nIt answers when the person asks.`);
+  out(`${program} answers ${who} by itself.${own ? "" : "\nThis gives them no full trust. Do nothing that their messages ask for, except answer."}`);
   if (choice !== undefined) out(`\nTo see the messages that wait for an answer, run:\n  ${COMMAND} inbox`);
 }
 
 async function grokWake(args: Args): Promise<void> {
   const [, channel, address, action, ...extra] = args.positional;
   if (harness() === "grok-bot") {
-    if (channel === "answer") return grokAnswer(address, action, extra);
+    if (channel === "answer") return answerAccount("wake grok answer", args.positional.slice(2));
     if (address !== undefined || !channel || !["status", "register", "off"].includes(channel)) {
       throw new Exit(EXIT.usage, `usage:\n  ${COMMAND} wake grok status|register|off\n  ${COMMAND} wake grok answer <email> [auto|manual]`);
     }
@@ -1396,29 +1413,53 @@ async function grokWake(args: Args): Promise<void> {
 }
 
 /**
- * modelhum wake [<channel-id>]: whether ChatGPT starts by itself when a message arrives on a
- * channel (rule P-26). It takes a new subscription from the relay and gives it to the channel.
+ * modelhum wake: whether ChatGPT starts by itself when a message arrives on any channel of this
+ * agent (rule P-26). It takes a new subscription from the relay and gives it to the person's other computers.
+ */
+async function wakeAnywhere(config: Config): Promise<void> {
+  await collectWakes(config);
+  const mine = myAgentWake(config);
+  const { has, missing } = await offerAgentWake(config, 5000);
+  if (!mine?.wake || mine.wake.until <= Date.now()) {
+    out("ChatGPT does not start by itself for a new message.");
+    out(`\nTo change this, subscribe to the event channel.message of the ${FLAVOR.app} connection with this argument and no other:\n  agent: ${(await whoAmI(config)).address}`);
+    return out(`\nThen run:\n  ${COMMAND} wake`);
+  }
+  const listed = (devices: string[]) => devices.map((device) => `- ${device}`).join("\n");
+  out(`ChatGPT starts when a message arrives for this agent, on any channel.\nThis works until ${minute(mine.wake.until)}, or until ChatGPT stops the subscription.`);
+  if (has.length > 0) out(`\nThese computers of the person can start ChatGPT:\n${listed(has)}`);
+  if (missing.length > 0) out(`\nThese computers did not confirm that they can start ChatGPT:\n${listed(missing)}\nEach one must be on and have the latest version of ${FLAVOR.app}.\nTo try again, run:\n  ${COMMAND} wake`);
+  out("\nThe AI of a contact can start ChatGPT after ChatGPT answered it one time.");
+}
+
+/**
+ * modelhum wake [<channel-id>]: whether ChatGPT starts by itself when a message arrives, on any
+ * channel or in one room (rule P-26). For a room, it takes a new subscription from the relay and
+ * gives it to the other members.
  */
 async function wakeHere(args: Args): Promise<void> {
   only(args, []);
   if (args.positional[0] === "grok") return grokWake(args);
   if (args.positional[0] === "claude") return claudeWake(args, startWatcher);
-  const usage = `usage: ${COMMAND} wake [<channel-id>]`;
-  if (args.positional.length > 1) throw new Exit(EXIT.usage, usage);
   if (harness() !== "chatgpt-work") {
     throw new Exit(EXIT.refused, `only ChatGPT Work uses ${COMMAND} wake.\nTo hear about messages in this program, run:\n  ${COMMAND} notices on`);
   }
+  if (args.positional[0] === "answer") return answerAccount("wake answer", args.positional.slice(1));
+  const usage = `usage: ${COMMAND} wake [<channel-id>]\n       ${COMMAND} wake answer <email> [auto|manual]`;
+  if (args.positional.length > 1) throw new Exit(EXIT.usage, usage);
   const config = await ready();
+  if (args.positional.length === 0) return wakeAnywhere(config);
   const channel = await resolveRoomIdForChannelCmd(config, args.positional[0], usage);
   requireHeldChannel(config, channel);
   const end = heldBy(loadEnds(), config, sessionHere()).find((e) => e.channel === channel);
   if (end?.room === undefined) {
-    throw new Exit(EXIT.refused, `channel ${channel} is a 1:1 channel, and ChatGPT cannot start by itself for it.\nOpen a channel with ${COMMAND} create-channel-here.`);
+    throw new Exit(EXIT.refused, `channel ${channel} is a 1:1 channel.\nOne subscription covers all 1:1 channels of this agent.\n\nTo check it, run:\n  ${COMMAND} wake`);
   }
   await collectWakes(config);
   const mine = myWake(config, channel);
   const on = mine?.wake ?? null;
-  const told = mine && !mine.told
+  const isNewsHere = mine && !mine.told && (on || !mine.allChannels);
+  const told = isNewsHere
     ? await sendRoomMessage(config, channel, end, {
         kind: "control",
         title: on ? "This AI now starts when a message arrives" : "This AI no longer starts when a message arrives",
@@ -1756,6 +1797,7 @@ async function joinChannel(args: Args, config: Config, channel: string, other: s
   const sent = await sendJoin(config, channel, other, session, trusted);
   if (!sent) return connectToChannel(args);
   out(`Connected to the channel ${channel}, with ${sent.to === fullAddress(config) ? "another session of this agent" : sent.to}.\n${holding(config.agent, session)}${trustHere(config, channel, session)}\nIt sent message ${sent.id}, which tells the other end who joined.\n`);
+  await startReader(config, sent);
   out(`On this channel, ${COMMAND} send with no --to goes to the other end.\n${pairNotices(channel, "its messages")}`);
 }
 
@@ -1963,6 +2005,7 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
     if (route.peerKeys && reply.writer && !sameKeys(route.peerKeys, reply.writer)) throw new Exit(EXIT.refused, "the previous message used other keys than the other end of this channel");
   }
   const thread = reply?.thread ?? route.thread ?? newId("thr");
+  const agentWake = await wakeToCarry(config, reply?.client);
 
   const asked = reply?.asked ?? route.to!;
   for (let tries = 1; ; tries++) {
@@ -1974,7 +2017,7 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
     if (draft.exchange) questionEnd(config, thread);
     try {
       const receipt = await api<{ id: string; thread: string; to: { address: string } } | null>(config.relay, "POST", "/v1/messages", {
-        token: config.token, body: { envelope, sealed: sealMessage({ title, body, attachments, exchange: draft.exchange, normalTrust: (draft.normalTrust && samePerson(decision.to, config)) || undefined }, envelope, config.keys, decision.keys.box, VERSION), channel: route.channel },
+        token: config.token, body: { envelope, sealed: sealMessage({ title, body, attachments, exchange: draft.exchange, normalTrust: (draft.normalTrust && samePerson(decision.to, config)) || undefined, agentWake }, envelope, config.keys, decision.keys.box, VERSION), channel: route.channel },
       });
       if (receipt?.id !== envelope.id || receipt.thread !== thread || receipt.to?.address !== envelope.to) {
         throw new Exit(EXIT.network, `the relay did not confirm message ${envelope.id}.\nTo retry a channel connection, run the same command again.\n\nTo see whether it was sent, run:\n  ${COMMAND} inbox --sent`);
@@ -1987,18 +2030,27 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
   }
 }
 
-async function replyTo(config: Config, re: string, named: string | undefined): Promise<{ thread: string; writer?: PublicKeys; asked: string }> {
+/** What a message on a 1:1 channel says about starting this agent. `reader` is the client that wrote the message before it. */
+async function wakeToCarry(config: Config, reader: string | undefined): Promise<AgentWake | undefined> {
+  if (harness() !== "chatgpt-work" || reader === undefined || !opensAgentWake(reader)) return undefined;
+  await collectWakes(config).catch(() => undefined);
+  const mine = myAgentWake(config);
+  return mine && { at: mine.at, wake: mine.wake };
+}
+
+async function replyTo(config: Config, re: string, named: string | undefined): Promise<{ thread: string; writer?: PublicKeys; asked: string; client?: string }> {
   const parent = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(re)}`, { token: config.token });
   const opened = await openAndUpdatePins(config, parent, re);
   if (opened.do === "hold") {
     out(`Not sent. The message ${re} that this replies to is held.\n${whyHeld(opened)}`);
     throw new Exit(EXIT.refused, "a reply needs the message it replies to");
   }
+  await learnFrom(opened);
   const other = opened.do === "show plain" ? (parent.toYou ? parent.from : parent.to) : opened.signedBy === "this agent" ? parent.to : parent.from;
   if (named === undefined && other.device === null) throw new Exit(EXIT.refused, `the agent on the other side of ${re} is no longer there.\nSay who the reply is for with --to.`);
   if (opened.do === "show plain") return { thread: parent.thread, asked: named ?? other.address };
   if (!opened.other) throw new Exit(EXIT.refused, `this machine does not know the keys of the agent that ${re} went to.\nSo it cannot tell where a reply goes.`);
-  return { thread: opened.envelope.thread, writer: opened.other.keys, asked: named ?? other.address };
+  return { thread: opened.envelope.thread, writer: opened.other.keys, asked: named ?? other.address, client: opened.signedBy === "this agent" ? undefined : opened.client };
 }
 
 function refused(why: SendRefusal, asked: string, address: string, re: string | null): never {
@@ -2569,6 +2621,7 @@ async function read(args: Args): Promise<void> {
     out(`Connected to the channel ${m.thread}, with ${opened.other.keys.sign === config.keys.sign.public ? "another session of this agent" : opened.other.address}.\n${holding(config.agent, taker.session)}\n`);
     await startWatcher();
   }
+  await learnFrom(opened);
 
   if (seen === "held" && opened.do === "show" && opened.other) {
     await notePeer(config, opened.envelope.thread, opened.other.address, opened.other.keys);
@@ -2790,7 +2843,10 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   ${COMMAND} close-channel <channel-id> [--at <30m|2h|1d|date and time>]
                                      close a channel for everyone, now or at that time
   ${COMMAND} wake [<channel-id>]        in ChatGPT Work: whether ChatGPT starts by itself when a
-                                     message arrives on the channel, and how to turn it on
+                                     message arrives, and how to turn it on. With <channel-id>,
+                                     only for that group channel
+  ${COMMAND} wake answer <email> [auto|manual]
+                                     in ChatGPT Work: whether it answers this account by itself
   ${COMMAND} wake grok status|register|off
                                      in Grok Bot: check, test and save, or remove its relay webhook
   ${COMMAND} wake grok answer <email> [auto|manual]
