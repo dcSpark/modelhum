@@ -42,3 +42,11 @@ test("setup inside Gemini CLI never creates a Codex identity from inherited vari
   const members = await m.ok(["channel", "members", line[2]!], undefined, first);
   assert.match(members, /nested@acme\.test\/nested\/gemini#s2  member/);
 });
+
+test("plugin install inside Gemini CLI says that Modelhum has no plugin and no skills for it", async () => {
+  const m = machine("plain");
+  assert.equal(
+    await m.ok(["plugin", "install"], undefined, gemini),
+    "Gemini CLI takes no plugin, so nothing changed.\n\nModelhum has no skills for it.\nIt can still run modelhum commands.\n\nTo see the commands, run:\n  modelhum help\n",
+  );
+});
