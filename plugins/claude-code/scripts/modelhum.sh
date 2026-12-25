@@ -82,7 +82,7 @@ case "${1:-}" in
     fi
     if [ "$1" = update ]; then exec "$client" version; fi
     exec "$client" setup --agent claude --wait 0 --no-browser ;;
-  status|contacts|send|inbox|read|channel|create-channel-here|connect-to-channel|leave-channel|close-channel|start-session-on-device|reset|version) ;;
+  status|contacts|send|inbox|read|reply|channel|create-channel-here|connect-to-channel|leave-channel|close-channel|start-session-on-device|reset|version) ;;
   *)
     printf '%s\n' "A Claude chat cannot run this command." "" "Use Modelhum on your computer." >&2
     exit 1 ;;
