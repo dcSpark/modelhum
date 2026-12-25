@@ -6,6 +6,7 @@ import { idTime, isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./se
 import { AGENT_NAME, cloudProgram, Exit, EXIT, flag, FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import type { SessionMonitor } from "./session-health.ts";
 import type { RoomMode } from "./rooms.ts";
+import { answersAlone } from "./answers.ts";
 import { emailOf, sameKeys, trustCovers, trustWith, type AskedTrust, type TrustChoice, type TrustNow } from "./trust.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
@@ -318,9 +319,10 @@ export const samePerson = (address: string, config: Config): boolean => emailOf(
  * Whether a session connects to a waiting channel by reading a message from this address: an agent
  * of the same person, on this computer or on a device that the person approved here (rule A-21).
  * The relay names the address, so before a session connects, `keys` have to be those that signed the message.
+ * A Grok Bot also connects so to a channel from an account that its person lets it answer by itself. That gives no full trust.
  */
 export const connectsByReading = (from: string, config: Config, keys?: PublicKeys): boolean =>
-  personIsHere() && isOwnAndApproved(from, config, keys) &&
+  personIsHere() && (isOwnAndApproved(from, config, keys) || answersAlone(from)) &&
   (sessionHere() !== null || from.toLowerCase() !== fullAddress(config).toLowerCase());
 
 /** Whether an AI program runs this in a session of the person's. MODELHUM_LAUNCH names a session that Modelhum started for one channel, apart from the chats and the programs in the cloud. */

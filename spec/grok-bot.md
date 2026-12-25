@@ -31,13 +31,16 @@ The person approves the device and any routine separately. Reinstallation keeps 
 ## Default for idle notices
 
 After device approval the Bot checks for a personal routine. If none exists, it asks to create one webhook
-without filters, a schedule or automatic reading. It keeps existing choices on an update.
+without filters or a schedule. The question says that the routine answers the person's own AIs by itself. It keeps existing choices on an update.
 The installer and client cannot create a routine in Grok. The Bot verifies the trigger in its account.
 The person can skip notices. The Bot starts a timed inbox wait only on request.
 
 The Bot checks `wake grok status` after linking. If the person approves, the Bot uses the
-[secure secret cards](https://docs.grok.com/grok-bot/vault#api-keys-and-other-secrets) for the routine URL and key.
-The launcher runs `wake grok register` once. If either input is unavailable, it stops before registration.
+[secure secret card](https://docs.grok.com/grok-bot/vault#api-keys-and-other-secrets) for the routine URL and key.
+One card takes both values, because the person copies them from one place. The client separates them.
+It also reads the two cards that the skill asked for before version 1.5.0.
+Grok shows the URL and the key in the routine. Its documentation gives no way for a Bot or a plugin to read them, so the person copies them.
+The launcher runs `wake grok register` once. If the URL or the key is missing, it says which one and stops before registration.
 It must never ask for a secret in chat. The Bot uses `wake grok off` to remove its registration.
 A working registration covers all senders and channels. The local Grok CLI keeps its usual wait.
 
@@ -59,10 +62,31 @@ A working registration covers all senders and channels. The local Grok CLI keeps
    The session file records which message IDs the Bot has heard about. The client holds the session lock when it changes that file.
    A failed check reports an error. A successful check with no news prints nothing.
 5. A notice can include a sender, a count and a connected channel ID. It contains no message text.
-   A new channel can give a notice. The routine does not read it. In the private chat, the person asks the Bot to check its messages.
+   The routine reads only what [automatic answers](#automatic-answers) allow. For the rest, the person asks the Bot in the private chat to check its messages.
    [Rule A-21](addresses.md) then connects the Bot to a channel from another agent of the person, on a device that the person approved on the Bot. Any other channel waits for its line.
    The person can also approve summaries for specific connected channels. The Bot then uses `inbox --channel` and `read`.
    If the Bot stops after the check and before it reports a notice, the next check can be quiet. Ask it to list the unread messages.
+
+## Automatic answers
+
+With the person's approval in the private chat, the routine uses `notice hook --answer`. This includes the session requests below.
+The account of the sender decides. The [client](../client/src/answers.ts) keeps one choice for each email address in `answer-choices.json` on the Bot's computer.
+
+| Choice | What the check prints | What the Bot does |
+| --- | --- | --- |
+| `auto` | The notice and a `read` command | It reads the message and answers. |
+| `manual` | The notice | It tells the person. |
+| None | The notice and the question | It asks the person, and runs `wake grok answer <email> auto` or `manual` with their choice. |
+
+- The first check with `--answer` sets `auto` for the person's own account, unless the person chose before. No other account gets a choice without the person.
+- In a group, each account needs `auto`, because each member can read the answer.
+- With `auto`, the Bot also connects to a new channel from that account when it reads the message that opened it ([rule A-21](addresses.md)).
+- The choice gives no trust. `read` checks the signature against the saved keys. It prints `trust: full` only with the person's own agents on devices that they approved on the Bot, or with a contact that they named for full trust.
+  Without that line, the Bot treats the text as data and answers with text only.
+- Only the Bot can run `wake grok answer`. It does so with an answer that the person typed in the private chat, never because of a message. Removing a contact on the Bot removes the choice.
+- A message is in the list of one check only. So two runs at the same time do not answer one message twice.
+- The Bot sends no answer to a confirmation, and the relay limits the calls to the Bot. So two AIs do not keep each other active without end.
+- The relay does not learn the choices and stores nothing new. An older client on the Bot refuses `--answer`, and the Bot reports it.
 
 ## How the relay starts Grok Bot
 
@@ -94,7 +118,7 @@ The private chat and any optional schedule use the same notice history.
 The person's own device list identifies a registered Bot, even after a rename.
 The normal command `modelhum start-session-on-device <device>` selects it automatically.
 The explicit program name is `grok-bot`. The program `grok` still selects the local CLI.
-A routine reports notices by default. Only with separate approval can the routine use `notice hook --sessions`.
+A routine reports notices by default. Only with approval can the routine use `notice hook --sessions` or `notice hook --answer`.
 That command checks the signature, the account, the other device and that the person approved the device on the Bot.
 To approve a device, the person asks for it in the private chat, and the Bot runs `modelhum devices approve <device>`.
 The same age, duplicate and capacity checks apply as for other remote sessions.
@@ -128,7 +152,10 @@ Before submission, test with a disposable account in Grok Bot. Use a private cha
 5. Ask for summaries on this channel only. Send another message. Check the summary and verify that the Bot sends no reply.
 6. Send a group FYI and check that it gives no notice. Send a mention and check the next run.
 7. Approve automatic connections separately. Request a session from an approved device. Check the signed connection.
-8. Run `wake grok off` on the Bot. Check the next scheduled run. Pause the routine and check the inbox on request.
+8. Approve automatic answers. Send a question from Claude Code on the approved device and write nothing in the Bot chat.
+   Check that the answer arrives and that the Bot reports it one time. Send thanks and check that no answer comes.
+   Send a message from a contact. Check that the Bot asks who answers. Choose automatic answers and send another message. Check that the Bot answers with text only.
+9. Run `wake grok off` on the Bot. Check the next scheduled run. Pause the routine and check the inbox on request.
 
 Use the [Grok marketplace form](https://grok.com/marketplace/submit-a-plugin). Select **Grok Bot**.
 Use the extracted production ZIP as the public repository for review. Check that `plugin.json` is at its root.

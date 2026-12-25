@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import { grokPasted } from "../relay/src/callback.ts";
 import { grokRoutines } from "../relay/src/grok.ts";
 import type { AccountId } from "../relay/src/core.ts";
 import { sqliteSql } from "../relay/src/node.ts";
@@ -25,9 +26,19 @@ const { relay, machine } = relayAndMachines({
   },
 });
 const bot = { MODELHUM_HARNESS: "grok-bot", MODELHUM_LAUNCH: "grok-bot:grok-bot" };
-const secrets = { ...bot, MODELHUM_GROK_WEBHOOK_URL: url, MODELHUM_GROK_WEBHOOK_KEY: key };
+const card = (pasted: string) => ({ ...bot, MODELHUM_GROK_WEBHOOK: pasted });
+const secrets = card(url + key);
 const claude = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "macbook" };
 const skip = process.env.MODELHUM_TEST_RELAY ? "uses a local relay with a mock Grok endpoint" : false;
+
+test("one card takes the URL and the key of a routine, however the person pastes them", () => {
+  const header = `Authorization: Bearer ${key}`;
+  for (const pasted of [url + key, `${url} ${key}`, `${url}\n${key}\n`, key + url, url + header, `  ${header}\n${url}`, `${url} bearer ${key}`]) {
+    const { url: found, key: used } = grokPasted(pasted);
+    assert.deepEqual([found?.href, used], [url, key], pasted);
+  }
+  assert.equal(grokPasted(url + "abcdef0123456789abcdef").key, "abcdef0123456789abcdef", "a key can start with the digits that an ID has");
+});
 
 test("one Grok registration covers direct messages, rooms and verified session requests", { skip }, async () => {
   const mac = machine("macbook");
@@ -42,10 +53,19 @@ test("one Grok registration covers direct messages, rooms and verified session r
   assert.match(await readStatus(), /no webhook/);
   const missing = await grok.run(register, undefined, bot);
   assert.notEqual(missing.code, 0);
-  assert.match(missing.stderr, /secure secret cards/);
-  const invalid = await grok.run(register, undefined, { ...secrets, MODELHUM_GROK_WEBHOOK_URL: url + "?wrong" });
-  assert.notEqual(invalid.code, 0);
-  assert.ok(!invalid.stderr.includes(key));
+  assert.match(missing.stderr, /needs the URL and the key[\s\S]*one secure card, with the name MODELHUM_GROK_WEBHOOK:/);
+  for (const [pasted, problem] of [
+    [url + "?wrong " + key, /has the webhook URL, but no valid key/],
+    [url, /has the webhook URL, but no valid key/],
+    [url + url, /has the webhook URL, but no valid key/],
+    [key, /has a key, but no webhook URL/],
+    [url.replace("api2.cursor.sh", "example.test") + " " + key, /needs the URL and the key/],
+  ] as const) {
+    const invalid = await grok.run(register, undefined, card(pasted));
+    assert.notEqual(invalid.code, 0);
+    assert.match(invalid.stderr, problem);
+    assert.ok(!invalid.stderr.includes(key) && !invalid.stderr.includes(webhookId), "an error never shows what the person pasted");
+  }
   assert.equal(calls.length, 0);
   status = 401;
   assert.notEqual((await grok.run(register, undefined, secrets)).code, 0);
@@ -141,17 +161,95 @@ test("one Grok registration covers direct messages, rooms and verified session r
   }
 });
 
+test("the Bot answers its own account by itself, and another account as the person chooses", { skip }, async () => {
+  const mac = machine("answers");
+  const other = machine("unapproved");
+  const grok = machine("helper");
+  const friend = machine("friend");
+  const address = "own@acme.test/helper/grok";
+  const say = (from: typeof mac, to: string[], text: string, session: Record<string, string> = claude) => from.ok(["send", ...to], text, session);
+  const read = (id: string) => grok.ok(["read", id, "--save-trusted"], undefined, bot);
+  const check = (...options: string[]) => grok.ok(["notice", "hook", ...options], "{}", bot);
+  const listed = (output: string) => [...output.matchAll(/^ {2}\S+ read (msg_[0-9A-Z]{26}) --save-trusted$/gm)].map((m) => m[1]!);
+  const trusted = /^trust: full$/m;
+
+  await mac.ok(["setup", "--email", "own@acme.test", "--agent", "claude"]);
+  await joinWith(mac, grok, { device: "helper", setup: ["--agent", "grok"], extra: bot });
+  await joinWith(mac, other, { device: "unapproved", setup: ["--agent", "claude"] });
+  await grok.ok(["wake", "grok", "register"], undefined, secrets);
+  await friend.ok(["setup", "--email", "friend@acme.test", "--agent", "claude"]);
+  await friend.ok(["contacts", "add", "own@acme.test"]);
+  await mac.ok(["contacts", "accept", "friend@acme.test"]);
+
+  await say(mac, ["--to", address], "for the person");
+  const plain = await check();
+  assert.match(plain, /1 new message/);
+  assert.deepEqual(listed(plain), [], "a routine for notices only gives a notice only");
+  assert.match(await grok.ok(["wake", "grok", "answer", "own@acme.test"], undefined, bot), /has not decided/);
+
+  const question = messageId(await say(mac, ["--to", address], "what is two and two?"));
+  const elsewhere = messageId(await say(other, ["--to", address], "from a device that the Bot did not approve"));
+  const asked = messageId(await say(friend, ["--to", address, "--new-agent"], "from a contact"));
+  const first = await check("--answer");
+  assert.match(first, /3 new messages/);
+  assert.deepEqual(listed(first).sort(), [question, elsewhere].sort(), "each message of the same account");
+  assert.match(first, /has not decided who answers friend@acme\.test\.[\s\S]*wake grok answer friend@acme\.test auto\n.*wake grok answer friend@acme\.test manual/);
+  assert.doesNotMatch(first, /two and two|did not approve|from a contact/, "a check never shows message text");
+  assert.equal(await check("--answer"), "", "no second run answers the same message");
+
+  const opened = await read(question);
+  assert.match(opened, trusted);
+  assert.equal(wrapped(opened), "what is two and two?");
+  const channel = threadId(opened);
+  await grok.ok(["send", "--channel", channel], "four", bot);
+  const answer = messageId(await mac.ok(["inbox", "--channel", channel], undefined, claude));
+  assert.equal(wrapped(await mac.ok(["read", answer], undefined, claude)), "four");
+  const careful = await read(elsewhere);
+  assert.equal(wrapped(careful), "from a device that the Bot did not approve");
+  assert.doesNotMatch(careful, trusted, "a task still needs an approved device");
+
+  const refused = await grok.run(["read", asked, "--save-trusted"], undefined, bot);
+  assert.notEqual(refused.code, 0);
+  assert.doesNotMatch(refused.stdout, /from a contact/, "nothing connects to a contact before the person chooses");
+  const outsider = await mac.run(["wake", "grok", "answer", "friend@acme.test", "auto"], undefined, claude);
+  assert.notEqual(outsider.code, 0, "only the Bot keeps this choice");
+  await grok.ok(["wake", "grok", "answer", "friend@acme.test", "auto"], undefined, bot);
+  const contact = await read(asked);
+  assert.equal(wrapped(contact), "from a contact");
+  assert.doesNotMatch(contact, trusted);
+  const again = messageId(await say(friend, ["--channel", threadId(contact)], "one more"));
+  assert.deepEqual(listed(await check("--answer")), [again]);
+  await grok.ok(["wake", "grok", "answer", "friend@acme.test", "manual"], undefined, bot);
+  await say(friend, ["--channel", threadId(contact)], "and one more");
+  const manual = await check("--answer");
+  assert.match(manual, /1 new message/);
+  assert.doesNotMatch(manual, /answer|decided/, "a manual choice gives a notice only");
+
+  const group = await mac.ok(["create-channel-here"], undefined, { ...claude, CLAUDE_CODE_SESSION_ID: "group" });
+  const join = /--join (\S+)/.exec(group)![1]!;
+  await grok.ok(["connect-to-channel", "own@acme.test/macbook/claude", threadId(group), "--join", join], undefined, bot);
+  await check("--answer");
+  const inGroup = messageId(await say(mac, ["--channel", threadId(group)], "in a group", { ...claude, CLAUDE_CODE_SESSION_ID: "group" }));
+  assert.deepEqual(listed(await check("--answer")), [inGroup], "a group that has only the person's own agents");
+  assert.equal(wrapped(await read(inGroup)), "in a group");
+
+  await grok.ok(["wake", "grok", "answer", "own@acme.test", "manual"], undefined, bot);
+  await say(mac, ["--channel", channel], "wait for the person");
+  assert.deepEqual(listed(await check("--answer")), [], "the person can also keep their own account manual");
+});
+
 test("Grok counts open session channels and releases capacity when the sender closes one", { skip }, async () => {
   const mac = machine("requests");
   const grok = machine("agent");
   await mac.ok(["setup", "--email", "team@acme.test", "--agent", "claude"]);
   await joinWith(mac, grok, { device: "agent", setup: ["--agent", "grok"], extra: bot });
-  await grok.ok(["wake", "grok", "register"], undefined, secrets);
+  // As the skill asked for them before: one card for each value.
+  await grok.ok(["wake", "grok", "register"], undefined, { ...bot, MODELHUM_GROK_WEBHOOK_URL: url, MODELHUM_GROK_WEBHOOK_KEY: key });
   const ask = async (session: string) => {
     const before = calls.length;
     const task = mac.start(["start-session-on-device", "agent", "--program", "grok-bot", "--wait", "12"], undefined, { ...claude, CLAUDE_CODE_SESSION_ID: session });
     await until(() => calls.length > before || task.ended(), "a new session request");
-    await grok.ok(["notice", "hook", "--sessions"], "{}", bot);
+    await grok.ok(["notice", "hook", "--answer"], "{}", bot);
     return task.done;
   };
   const first = await ask("one");

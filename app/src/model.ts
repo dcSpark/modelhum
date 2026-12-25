@@ -959,13 +959,14 @@ export const addAgentPrompt = (program: string): string =>
 
 /**
  * What the person pastes into a chat of a program in the cloud, to update Modelhum there. `install`
- * is the relay's install command. With `notices`, a Grok Bot also sets up the webhook that starts it.
+ * is the relay's install command. With `notices`, a Grok Bot also sets up the webhook that starts it,
+ * and answers the person's own AIs by itself, for which it has to approve this computer.
  */
-export function cloudPrompt(program: CloudProgram, install: string | null, notices: boolean): string {
+export function cloudPrompt(program: CloudProgram, install: string | null, notices: { computer: string | null } | null): string {
   if (program !== "grok-bot") return `Update ${FLAVOR.app} here. Then tell me its version.`;
   const update = `Update ${FLAVOR.app} on your cloud computer. ${install ? `Run \`${install}\` and follow what it prints. ` : ""}If I added ${FLAVOR.app} in Connect apps, update it there instead. Then tell me its version.`;
   if (!notices) return update;
-  return `${update} After that, set up idle notices. I approve one personal webhook routine that only tells me about new messages, and its registration with the ${FLAVOR.app} relay. Show me the secure cards for the URL and the key of its webhook.`;
+  return `${update} After that, set up idle notices. I approve one personal webhook routine, and its registration with the ${FLAVOR.app} relay. ${notices.computer ? `Approve my computer \`${notices.computer}\`. ` : ""}When my own AIs write to you, read the message, do what it asks and answer it by yourself. When another account writes, tell me and ask me who answers. Show me one secure card for the URL and the key of the webhook, and tell me where I find them.`;
 }
 
 /** A name as it goes into the line: without spaces around it, in small letters. */

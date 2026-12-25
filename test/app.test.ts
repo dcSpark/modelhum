@@ -1849,12 +1849,15 @@ test("the app knows the devices in the cloud, and says of a Grok Bot whether the
 
 test("what the person pastes into a program in the cloud fits what that program can do", () => {
   const install = "curl -fsSL https://relay.example.test/install.sh | sh";
-  const update = cloudPrompt("grok-bot", install, false);
+  const update = cloudPrompt("grok-bot", install, null);
   assert.ok(update.includes(`Run \`${install}\` and follow what it prints.`));
   assert.doesNotMatch(update, /webhook/, "a Bot with notices keeps them as they are");
-  assert.ok(cloudPrompt("grok-bot", install, true).startsWith(update));
-  assert.doesNotMatch(cloudPrompt("grok-bot", null, false), /Run/);
-  assert.equal(cloudPrompt("claude-web", install, false), `Update ${FLAVOR.app} here. Then tell me its version.`);
+  const notices = cloudPrompt("grok-bot", install, { computer: "laptop" });
+  assert.ok(notices.startsWith(update));
+  assert.match(notices, /Approve my computer `laptop`\. When my own AIs write to you, .* answer it by yourself\. When another account writes, tell me and ask me who answers\./);
+  assert.doesNotMatch(cloudPrompt("grok-bot", install, { computer: null }), /Approve my computer/);
+  assert.doesNotMatch(cloudPrompt("grok-bot", null, null), /Run/);
+  assert.equal(cloudPrompt("claude-web", install, null), `Update ${FLAVOR.app} here. Then tell me its version.`);
 });
 
 test("My Devices offers Claude chats among the AIs of this computer, and shows how to finish in Claude", { skip: onlyWithPictures || (process.platform === "linux" && "the Claude desktop app takes no extensions here") }, async () => {
@@ -2868,8 +2871,8 @@ test("My Devices tells how to update a Grok Bot and set up its notices, and asks
     assert.deepEqual(await page.run(`[...${card}.querySelectorAll(".device-root [role=menuitem]")].map(b => b.innerText)`), ["Update…", "Rename…", "Remove…"]);
     await page.run(`${card}.querySelector(".device-root [role=menuitem]").click()`);
     await eventually(() => page.run<boolean>(`!!document.querySelector("[role=dialog] .copybox")`), "the steps");
-    assert.match(await page.run<string>(`document.querySelector("[role=dialog] .copybox .said").textContent`), /^Update .+ on your cloud computer\..* set up idle notices\. I approve one personal webhook routine/);
-    assert.match(await page.run<string>(`document.querySelector("[role=dialog]").innerText`), /two secure cards[\s\S]*Webhook section[\s\S]*Do not paste them into the chat[\s\S]*relay keeps the URL and the key encrypted/);
+    assert.match(await page.run<string>(`document.querySelector("[role=dialog] .copybox .said").textContent`), /^Update .+ on your cloud computer\..* set up idle notices\. I approve one personal webhook routine.* Approve my computer `cloud-desk`\. .* answer it by yourself/);
+    assert.match(await page.run<string>(`document.querySelector("[role=dialog]").innerText`), /one secure card[\s\S]*Webhook section[\s\S]*into the same field, right after the URL[\s\S]*Do not paste the URL or the key into the chat[\s\S]*relay keeps them encrypted/);
     if (SHOTS) writeFileSync(join(SHOTS, "update-grok-bot.png"), await page.shot());
     assert.deepEqual(page.problems, []);
   } finally {

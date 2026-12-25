@@ -639,10 +639,11 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
 
 /** What the person does to update Modelhum on a device in the cloud, where only the program itself can run a command. */
 function UpdateInCloudSheet({ program, notices, close }: { program: CloudProgram; notices: boolean; close: () => void }) {
-  const { state } = useModel();
+  const { model, state } = useModel();
   const name = programName(program);
   const command = state.config?.install?.command;
-  const prompt = cloudPrompt(program, command && !command.startsWith("(") ? command : null, notices);
+  const computer = model.devices.find((device) => device.thisComputer)?.name ?? null;
+  const prompt = cloudPrompt(program, command && !command.startsWith("(") ? command : null, notices ? { computer } : null);
   return (
     <Sheet close={close} buttons={<button type="button" className="button" onClick={close}>Done</button>}>
       <h2 className="display">{notices ? `Update ${name} and set up notices` : `Update ${name}`}</h2>
@@ -650,13 +651,14 @@ function UpdateInCloudSheet({ program, notices, close }: { program: CloudProgram
       <CopyBox text={prompt} mono={false} />
       {notices && (
         <ol className="secondary" style={{ margin: 0, paddingLeft: 20 }}>
-          <li>The Bot makes a routine and shows two secure cards.</li>
-          <li>In Grok, open that routine and find its <strong>Webhook</strong> section.</li>
-          <li>Copy the URL and the key into the two cards. Do not paste them into the chat.</li>
+          <li>The Bot makes the routine <strong>{FLAVOR.app} idle notices</strong> and shows one secure card.</li>
+          <li>In Grok, open that routine and find its <strong>Webhook</strong> section. It shows a URL and a key.</li>
+          <li>Copy the URL and paste it into the card. Then copy the key and paste it into the same field, right after the URL.</li>
+          <li>Submit the card. Do not paste the URL or the key into the chat.</li>
         </ol>
       )}
       <span className="small tertiary">
-        {notices && `The ${FLAVOR.app} relay keeps the URL and the key encrypted. It uses them to start this routine when a message arrives, and sends no message text. Each start uses your Grok resources. `}
+        {notices && `The URL and the key belong to this routine only. The ${FLAVOR.app} relay keeps them encrypted. It uses them to wake the Bot when a message arrives, and sends no message text. The Bot answers your own AIs by itself. When another account writes, it tells you and asks who answers. Each start uses your Grok resources. `}
         My Devices shows the new version after the next message from {name}.
       </span>
     </Sheet>

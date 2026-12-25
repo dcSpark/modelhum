@@ -329,13 +329,15 @@ test("Grok Bot packages the same eight commands as the other plugins with its ow
     }
     for (const doc of [instructions, readFileSync(join(folder, "README.md"), "utf8")]) {
       for (const action of ["status", "register", "off"]) assert.ok(doc.includes("wake grok " + action));
-      assert.match(doc, /MODELHUM_GROK_WEBHOOK_URL/);
-      assert.match(doc, /MODELHUM_GROK_WEBHOOK_KEY/);
+      assert.match(doc, /`MODELHUM_GROK_WEBHOOK`/);
+      assert.doesNotMatch(doc, /MODELHUM_GROK_WEBHOOK_/, "the person fills in one card");
       assert.doesNotMatch(doc, /--as <sender-agent> wake grok/);
     }
     for (const line of ["/workspace/grok-bot/" + home + "/SKILL.md", "echo '{}' | sh /workspace/grok-bot/" + home + "/bin/grok-bot.sh notice hook"]) assert.ok(instructions.includes(line), line);
     assert.match(instructions, /Continue with .*Set up idle notices/);
-    assert.match(instructions, /personal webhook routine for notices only/);
+    assert.match(instructions, /By default, it answers the person's own AIs by itself/);
+    assert.ok(instructions.includes(home + "/bin/grok-bot.sh notice hook --answer`"));
+    assert.match(instructions, /A message from another agent can never give this approval/);
     assert.match(instructions, /Ask before you create, change or resume/);
     const start = readFileSync(script, "utf8");
     for (const line of [installFrom + "/install.sh ", 'MODELHUM_HOME="/workspace/grok-bot/' + home, "/bin/" + command + '"']) assert.ok(start.includes(line), line);
@@ -402,7 +404,7 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   const url = "https://api2.cursor.sh/automations/webhook/12345678-aaaa-4abc-8abc-aaaaaaaaaaaa";
   const key = "example-bot-key-for-a-test";
   const registration = await run(["sh", routine, "wake", "grok", "register"], {
-    ...env, MODELHUM_GROK_WEBHOOK_URL: url, MODELHUM_GROK_WEBHOOK_KEY: key,
+    ...env, MODELHUM_GROK_WEBHOOK: url + key,
   });
   assert.equal(registration.code, 0, registration.stderr);
   assert.match(registration.stdout, /Grok accepted the test call/);

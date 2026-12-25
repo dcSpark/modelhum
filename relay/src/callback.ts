@@ -18,12 +18,24 @@ export function callbackKey(secret: unknown): Uint8Array | null {
   return key.length >= 24 && key.length <= 64 ? key : null;
 }
 
+const GROK_URL = /https:\/\/api2\.cursor\.sh\/automations\/webhook\/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/i;
+
 /** The personal routine's POST URL. https://docs.grok.com/grok-bot/routine-triggers#webhooks */
 export function grokUrl(raw: unknown): URL | null {
   const url = callbackUrl(raw);
-  if (!url || url.origin !== "https://api2.cursor.sh" || url.href !== url.origin + url.pathname || raw !== url.href) return null;
-  return /^\/automations\/webhook\/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(url.pathname) ? url : null;
+  return url && raw === url.href && GROK_URL.exec(raw)?.[0] === raw ? url : null;
 }
 
 export const grokKey = (key: unknown): key is string =>
   typeof key === "string" && /^[A-Za-z0-9._~+\/-]{16,512}={0,2}$/.test(key);
+
+/**
+ * The URL and the key of a routine, as a person pastes both into one field of Grok Bot. The field
+ * has one line, so nothing may stand between them. The key can come first, or as the whole
+ * Authorization header that Grok also offers to copy.
+ */
+export function grokPasted(text: string): { url: URL | null; key: string | null } {
+  const url = GROK_URL.exec(text)?.[0];
+  const key = (url ? text.replace(url, " ") : text).trim().replace(/^(?:authorization:\s*)?(?:bearer\s+)?/i, "");
+  return { url: grokUrl(url), key: grokKey(key) ? key : null };
+}
