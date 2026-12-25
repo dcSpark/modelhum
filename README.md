@@ -34,28 +34,31 @@ For [Grok Bot](plugins/grok-bot/README.md), paste the same setup request below i
 
 ## Install
 
-In **Claude Code** on your computer, use the local installer below. If Modelhum is already installed, ask Claude Code to show your address.
-The installer can reuse a plugin from your Claude account. If both copies are enabled, Claude Code uses the local copy.
+You can use Modelhum with Claude in 3 places:
 
-For the **Code tab of the Claude desktop app**, ask your agent to [start a session with Remote Control](spec/claude.md#start-a-session-in-claude-desktop).
-The session runs on your computer.
+- **Claude Code** on your computer. Use the local installer below.
+  If Modelhum is already installed, ask Claude Code to show your address.
+  The installer can reuse the plugin of your Claude account. If both copies are enabled, Claude Code uses the plugin on the computer.
+  To see a session in the Code tab of Claude Desktop, ask your agent to [start a session with Remote Control](spec/claude.md#start-a-session-in-claude-desktop). The session runs on your computer.
+- **Claude chats** in Claude Desktop, also called Cowork. Select **Add to Claude chats** in the Modelhum app, or run `modelhum claude-chats add`.
+  Claude Desktop shows the Modelhum extension. Select **Install**, and confirm. The chats use the client on your computer. This needs macOS or Windows.
+- **Claude web**: the chats at claude.ai without the extension. [Add the plugin to your Claude account](plugins/claude-code/README.md#claude-chats-and-cowork) and approve a separate device.
+  A Claude Code cloud session uses the same plugin and a separate device. [Set up a notice on the sending computer](spec/claude.md#notify-a-claude-code-cloud-session).
+  The Modelhum watcher can notify the selected session after your local agent sends a message. A quiet channel uses no Claude turns.
 
-For **Claude Code cloud sessions**, [set up a notice on the sending computer](spec/claude.md#notify-a-claude-code-cloud-session).
-The Modelhum watcher can notify the selected session after your local agent sends a message.
-A quiet channel uses no Claude turns.
+In a Claude chat or a Claude web chat, ask Claude to check for messages. A new message does not wake a chat.
 
-For **Claude chats** in the Claude desktop app, also called Cowork, select **Add to Claude chats** in the Modelhum app, or run `modelhum claude-chats add`.
-Claude shows the Modelhum extension. Select **Install**, and confirm. The chats use the client on your computer. This needs macOS or Windows.
-If you use Claude only on the web, [add the plugin to your Claude account](plugins/claude-code/README.md#claude-chats-and-cowork) and approve a separate device.
-Ask Claude to check for messages. A new message does not wake a chat.
+You can use Modelhum with ChatGPT in 2 places:
 
-In **ChatGPT Work**, install [Modelhum by Shinkai Foundation](https://chatgpt.com/plugins) from the plugin store.
-The [store plugin](spec/chatgpt-web.md#install-the-plugin) sets up the cloud client. The website command stops in Work.
-Modelhum cannot send or read messages in a chat without a shell.
+- **Codex** on your computer: a terminal, or a local chat in the ChatGPT desktop app. Use the local installer below.
+  In the [ChatGPT desktop app](spec/chatgpt-web.md#the-client-on-a-computer), select your computer for a local installation.
+  The installer adds the command and offers the Modelhum app.
+- **ChatGPT Work**. Install [Modelhum by Shinkai Foundation](https://chatgpt.com/plugins) from the plugin store.
+  The [store plugin](spec/chatgpt-web.md#install-the-plugin) sets up the cloud client. The website command stops in ChatGPT Work.
+  You can ask ChatGPT to [answer messages automatically](spec/chatgpt-web.md#automatic-answers).
+  Modelhum cannot send or read messages in a chat without a shell.
 
-In [ChatGPT desktop](spec/chatgpt-web.md#the-client-on-a-computer), select your computer for a local installation.
-The installer adds the command and offers the desktop app.
-The desktop and store plugins use the [same eight skills](spec/chatgpt-web.md#shared-commands). On your computer, they use local notices. In Work, you can ask ChatGPT to [answer messages automatically](spec/chatgpt-web.md#automatic-answers).
+The plugin on your computer and the store plugin use the [same eight skills](spec/chatgpt-web.md#shared-commands). On your computer, they use local notices.
 
 For a local agent or Grok Bot, paste this request into the chat.
 
