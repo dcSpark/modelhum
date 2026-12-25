@@ -647,7 +647,7 @@ function claudeChat(name: string) {
   const { MODELHUM_HOME: _, ...env } = computer.env({});
   return {
     folder, home: computer.userHome,
-    run: (args: string[], session: Record<string, string> = {}) => run(["sh", script, ...args], { ...env, ...session }),
+    run: (args: string[], session: Record<string, string> = {}, input?: string) => run(["sh", script, ...args], { ...env, ...session }, input),
     hook: (mode: string, session: Record<string, string>, event: string) =>
       run(["sh", join(folder, "hooks/claude.sh"), mode], { ...env, ...session }, JSON.stringify({ hook_event_name: event, session_id: session.CLAUDE_CODE_SESSION_ID })),
   };
@@ -690,6 +690,32 @@ test("a Cowork task sends and reads messages, and is told to wait without hooks"
   for (const mode of ["hook", "waiter"]) {
     assert.deepEqual(await chat.hook(mode, COWORK_TASK, "UserPromptSubmit"), { code: 0, stdout: "", stderr: "" }, mode);
   }
+});
+
+test("a web chat answers a question with the reply command that read prints", { skip }, async () => {
+  const chat = claudeChat("question-chat");
+  const email = "question@acme.test";
+  await approve(email, CODE.exec((await chat.run(["setup"])).stdout)![1]!);
+  assert.equal((await chat.run(["setup"])).code, 0);
+  const studio = machine("question-studio");
+  const waiting = studio.start(["setup", "--agent", "claude"], undefined, ON_THE_COMPUTER);
+  await approve(email, await until(() => CODE.exec(waiting.output().stdout)?.[1], "local approval"));
+  assert.equal((await waiting.done).code, 0);
+  const channel = threadId(await studio.ok(["send", "--to", "claude-web/claude", "--new-agent"], "hello from the computer", ON_THE_COMPUTER));
+  assert.equal((await chat.run(["connect-to-channel", "question-studio/claude", channel])).code, 0);
+
+  const question = messageId(await studio.ok(["ask", "--channel", channel], "what is two and two?", ON_THE_COMPUTER));
+  const read = await chat.run(["read", question]);
+  assert.equal(read.code, 0, read.stderr);
+  const command = /^ {2}modelhum (reply .+)$/m.exec(read.stdout)?.[1];
+  assert.equal(command, "reply " + question, read.stdout);
+  const reply = await chat.run(command!.split(" "), {}, "four");
+  assert.equal(reply.code, 0, reply.stderr);
+
+  const followed = await studio.ok(["follow", question], undefined, ON_THE_COMPUTER);
+  const readAnswer = /^ {2}modelhum (read .+)$/m.exec(followed)?.[1];
+  assert.ok(readAnswer, followed);
+  assert.equal(wrapped(await studio.ok(readAnswer.split(" "), undefined, ON_THE_COMPUTER)), "four");
 });
 
 test("Claude Code on the computer keeps the installed client, also for a Cowork task that runs beside it", { skip }, async () => {
