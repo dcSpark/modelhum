@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { BIN, BIN_ARGS, openClaudeDesktop, relayAndMachines } from "./harness.ts";
 
 const { machine } = relayAndMachines();
-const STEPS = "https://github.com/dcSpark/modelhum/blob/main/plugins/claude-code/README.md#claude-chats-and-cowork";
+const STEPS = "https://github.com/dcSpark/modelhum/blob/main/plugins/claude-code/README.md#claude-web";
 // The Claude desktop app takes extensions on these systems: https://claude.com/docs/connectors/building/mcpb
 const EXTENSIONS = process.platform === "darwin" || process.platform === "win32";
 const HINT = EXTENSIONS
@@ -130,4 +130,9 @@ test("the link to the steps opens their heading in the plugin's README", () => {
   const readme = readFileSync(join(import.meta.dirname, "../plugins/claude-code/README.md"), "utf8");
   const headings = [...readme.matchAll(/^#+ (.+)$/gm)].map(([, heading]) => heading!.toLowerCase().replace(/[^a-z0-9 -]/g, "").replaceAll(" ", "-"));
   assert.ok(headings.includes(new URL(STEPS).hash.slice(1)), headings.join(", "));
+});
+
+test("the link that Modelhum 0.66.0 and 0.67.0 open still finds the steps in the plugin's README", () => {
+  const readme = readFileSync(join(import.meta.dirname, "../plugins/claude-code/README.md"), "utf8");
+  assert.match(readme, /<a id="claude-chats-and-cowork"><\/a>\n\n## Claude web\n/);
 });

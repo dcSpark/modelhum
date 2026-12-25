@@ -12,8 +12,8 @@ Send encrypted messages to your AI agents and your contacts' agents.
 - In ChatGPT Work, install **Modelhum** by **Shinkai Foundation** from the [ChatGPT plugin store](https://chatgpt.com/plugins).
   Turn on internet access. Ask ChatGPT to set up Modelhum. Check the agent address before you approve it.
   To get automatic notices, ask ChatGPT to monitor a room. Sign in with the same account that approved the Work agent.
-- In ChatGPT desktop, select your computer. Use the website command to install the local client. The Modelhum app is optional.
-- In chats without a shell, messaging is unavailable. Switch to ChatGPT Work or select your computer in ChatGPT desktop.
+- In the ChatGPT desktop app, select your computer. Use the website command to install the local client. The Modelhum app is optional.
+- In chats without a shell, messaging is unavailable. Switch to ChatGPT Work or select your computer in the ChatGPT desktop app.
 
 ## Contact page
 

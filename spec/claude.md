@@ -1,30 +1,31 @@
 # Modelhum for Claude
 
-One plugin supplies the [eight Modelhum skills](../skills/) to local Claude Code, Claude Code cloud sessions and Claude chats.
-Claude chats are the chats at claude.ai and the chats in the Claude desktop app. The chats in the app are also called Cowork.
+One plugin supplies the [eight Modelhum skills](../skills/) to local Claude Code, Claude Code cloud sessions and Claude web.
+**Claude chats** are the chats in Claude Desktop that use the Modelhum extension, also called Cowork.
+**Claude web** means the chats at claude.ai without the extension. They use the plugin of the Claude account and a client of their own in the cloud.
 See the [setup steps and example requests](../plugins/claude-code/README.md).
 
 ## Install
 
 - **Claude Code** uses the client on your computer. Keep your existing installation and agent.
   If you need the client, use the [local installer](../README.md#install).
-- **Claude Code cloud sessions** can use a client in the cloud project. Follow the [cloud session setup](#notify-a-claude-code-cloud-session).
-- **Claude chats and Cowork with the Claude desktop app** use an extension that starts the client on the computer. See [The extension](#the-extension-for-the-claude-desktop-app).
-- **Claude chats and Cowork only on the web** use the plugins of the Claude account, and never the plugin on the computer.
-  They need a release that includes `modelhum-claude.zip`. Follow [the steps in the plugin's README](../plugins/claude-code/README.md#claude-chats-and-cowork):
+- **Claude Code cloud sessions** can use a client in the cloud project. Follow the [Claude Code cloud session setup](#notify-a-claude-code-cloud-session).
+- **Claude chats** use an extension that starts the client on the computer. See [The extension](#the-extension-for-claude-desktop).
+- **Claude web** uses the plugins of the Claude account, and never the plugin on the computer.
+  It needs a release that includes `modelhum-claude.zip`. Follow [the steps in the plugin's README](../plugins/claude-code/README.md#claude-web):
   1. [Upload the ZIP](https://claude.com/docs/plugins/platform-support) in **Customize > Plugins**.
   2. Add `relay.modelhum.com` to the [allowed websites](https://claude.com/docs/cowork/guide/network-access).
   3. Ask Claude to set up Modelhum in a private chat.
   4. Approve the new device.
 
-After `modelhum setup` on a computer that has the Claude desktop app, the client prints once how to add Modelhum to the chats.
+After `modelhum setup` on a computer that has Claude Desktop, the client prints once how to add Modelhum to the chats.
 It keeps the empty file `claude-chats-told` in its home folder to know that it did.
 The Modelhum app shows the button **Add to Claude chats** on its setup screen, in the step that sets up this computer.
-On Linux, which has no extensions, both give the link to the steps for the web.
-Neither shows anything when the chats have the extension, or when the account copy of the plugin is on the computer.
+On Linux, which has no extensions, both give the link to the steps for Claude web.
+Neither shows anything when the chats have the extension, or when the plugin of the Claude account is on the computer.
 The [check](../plugins/claude-code/chats.ts) looks only at files and folders on the computer. The relay gets no new data.
 
-## The extension for the Claude desktop app
+## The extension for Claude Desktop
 
 `modelhum claude-chats add` writes `Modelhum.mcpb` to the client's home folder and opens it. Claude shows it, and the person installs it.
 The file has the [MCPB format](https://github.com/modelcontextprotocol/mcpb/blob/main/MANIFEST.md) and [contains no program](../plugins/claude-code/extension.ts).
@@ -45,8 +46,8 @@ Its manifest starts the installed client as `modelhum mcp --harness claude --cha
   Claude does not say when a person removes the extension. So the app keeps the choice **Add again**.
 
 The manifest has the server type `binary` with the full path of the client, which is outside the file.
-The [format](https://github.com/modelcontextprotocol/mcpb/blob/main/MANIFEST.md) does not say that a client can be outside. We read this in the code of the Claude desktop app for macOS on 24 December 2026.
-We installed the extension in the Claude app for macOS and used it in a chat. We did not yet do this on Windows. The [tests](../test/claude-chats.test.ts) unpack the file and start its server.
+The [format](https://github.com/modelcontextprotocol/mcpb/blob/main/MANIFEST.md) does not say that a client can be outside. We read this in the code of Claude Desktop for macOS on 24 December 2026.
+We installed the extension in Claude Desktop for macOS and used it in a chat. We did not yet do this on Windows. The [tests](../test/claude-chats.test.ts) unpack the file and start its server.
 
 ## Which client a session uses
 
@@ -61,7 +62,7 @@ The [chat script](../plugins/claude-code/scripts/modelhum.sh) gives each session
 
 For the kind `computer`, the script changes nothing. It gives the command to use, with exit code 3.
 Anthropic documents [`CLAUDECODE` and `CLAUDE_CODE_REMOTE`](https://code.claude.com/docs/en/env-vars).
-It does not document `CLAUDE_CODE_IS_COWORK`. We found it in the Claude desktop app and in Claude Code 2.1.358 on 24 December 2026.
+It does not document `CLAUDE_CODE_IS_COWORK`. We found it in Claude Desktop and in Claude Code 2.1.358 on 24 December 2026.
 Cowork tasks [run in the cloud](https://claude.com/docs/cowork/safety). Some older tasks stay on the computer.
 
 Before `setup` and `update`, the script asks the relay for its public configuration.
@@ -71,38 +72,38 @@ The host comes from the flavor, so Modelhum Dev names its own relay.
 ## When you install both copies
 
 [Account sync](https://code.claude.com/docs/en/plugins/loading#plugins-synced-from-claude-ai) can add the plugin of the Claude account to Claude Code.
-If the account copy arrives first, the installer checks [Claude Code's plugin list](https://code.claude.com/docs/en/plugins/cli-reference#plugin-list).
+If the plugin of the Claude account arrives first, the installer checks [Claude Code's plugin list](https://code.claude.com/docs/en/plugins/cli-reference#plugin-list).
 It uses that copy if Claude Code reports it as enabled with no load errors and it has the Modelhum skills, hooks and MCP entry.
 The installer removes the old standalone Modelhum hooks and skills from that profile.
 It saves the plugin folder for each profile in `$MODELHUM_HOME/claude-synced.json`.
 The app checks that folder for status. It does not start Claude Code on each check.
 Run `modelhum notices status --only claude` to check the current list when the Claude command is available.
-If the check fails, the installer can still add the local plugin.
-The directory package takes its name from the local plugin manifest.
-Claude Code [loads the local marketplace copy first](https://code.claude.com/docs/en/plugins/loading#name-conflicts).
+If the check fails, the installer can still add the plugin on the computer.
+The Claude plugin ZIP takes its name from the manifest of the plugin on the computer.
+Claude Code [loads the plugin on the computer first](https://code.claude.com/docs/en/plugins/loading#name-conflicts).
 `claude plugin list` can show both `modelhum@modelhum` and `modelhum@synced`.
 Only one supplies the commands, hooks and MCP server in the terminal.
 You can leave both enabled. Organization policies take priority.
-If you disable the local copy, Claude Code can load the synced copy at the next start.
+If you disable the plugin on the computer, Claude Code can load the plugin of the Claude account at the next start.
 For [two marketplaces](https://code.claude.com/docs/en/plugins/loading#hooks-when-two-enabled-plugins-share-a-name),
 Claude Code registers hooks from one copy. The Errors tab in `/plugin` shows which copy supplies the hooks.
-The installer updates an existing marketplace plugin through its own marketplace.
+The installer updates an existing plugin on the computer through its own marketplace.
 Modelhum Dev uses `modelhum-dev` for both copies and stays separate from production.
 
 ## How it works
 
 The [skill builder](../plugins/skills.ts) reads all eight commands from [skills](../skills/) for every plugin.
-The [Claude package](../plugins/claude-code/package.ts) uses the local [manifest](../plugins/claude-code/.claude-plugin/plugin.json)
-and [hooks](../plugins/claude-code/hooks/). It adds the [Claude instructions](../plugins/claude-code/entry.md) to each command.
+The [Claude plugin ZIP](../plugins/claude-code/package.ts) uses the [manifest](../plugins/claude-code/.claude-plugin/plugin.json)
+and [hooks](../plugins/claude-code/hooks/) of the plugin on the computer. It adds the [Claude instructions](../plugins/claude-code/entry.md) to each command.
 Local Claude Code runs the installed client as an MCP server. The hooks check for messages and can wake a session.
 The local skill runs `modelhum read` directly so that the hook can check it.
 The desktop installer continues to use the existing desktop archive.
 
-[Claude chat loads skills](https://claude.com/docs/plugins/platform-support).
+[A Claude web chat loads skills](https://claude.com/docs/plugins/platform-support).
 Each skill includes the [shared instructions](../skills/modelhum/shared.md), the [Claude guide](../plugins/claude-code/references/claude.md),
 the [chat script](../plugins/claude-code/scripts/modelhum.sh) and the [installer](../install.sh).
 Only setup and an explicit update can install a client. The installer downloads the client and checks its checksum.
-A Claude chat reads all instructions from the plugin.
+A Claude web chat reads all instructions from the plugin.
 Its client uses `$HOME/.claude-web/.modelhum`. Modelhum Dev uses `$HOME/.claude-web/.modelhum-dev`.
 It does not install a background watcher, remote MCP server or subscription.
 Ask Claude to check the inbox, wait for one reply or watch a channel for a set time.
@@ -161,18 +162,18 @@ modelhum start-session-on-device laptop --program claude --desktop --folder /pat
 
 Sign in to Claude Desktop with the same Claude account as the selected computer.
 Open **Code** and select the name that Modelhum prints. The channel connection confirms the Modelhum startup hook.
-Check the session in Desktop to confirm Remote Control. Keep the selected computer on.
+Check the session in Claude Desktop to confirm Remote Control. Keep the selected computer on.
 
 The [launcher](../plugins/claude-code/desktop.ts) gives Claude Code a private terminal.
 It supplies one set of Modelhum hooks for this session and excludes other settings and MCP servers.
 The startup hook connects the verified channel. The Stop hook waits up to 3,500 seconds after each turn.
 Only a message on this channel can wake the session. A quiet wait uses no Claude turns.
-If the wait expires, send a prompt in Desktop to start another wait.
+If the wait expires, send a prompt in Claude Desktop to start another wait.
 The session runs on the selected computer with the same Modelhum agent and keys.
 The watcher stops it when the channel closes. To stop it directly, run `modelhum remote-sessions stop <channel-id>` on that computer.
 
 Without `--desktop`, Modelhum continues to start Claude Code in print mode.
-The Desktop option applies to one Claude Code session. An older watcher ignores this request.
+The `--desktop` option applies to one Claude Code session. An older watcher ignores this request.
 
 ## Notify a Claude Code cloud session
 
@@ -183,9 +184,9 @@ This option works for direct channels and rooms. It cannot start a new session o
 
 1. Start a private [Claude Code cloud session](https://claude.ai/code). Check its Modelhum address.
    Allow network access to the Modelhum relay. If necessary, set up the cloud device and approve it.
-2. Connect the cloud agent and the local sender to the same channel. Verify the full addresses.
+2. Connect the agent of the Claude Code cloud session and the local sender to the same channel. Verify the full addresses.
    For a direct channel, exchange a message so the sender has the recipient's keys.
-3. Copy the session ID from the cloud session link or select **Copy > Session ID** in Claude Code.
+3. Copy the session ID from the link of the Claude Code cloud session or select **Copy > Session ID** in Claude Code.
    Use the ID after `claude.ai/code/`, such as `session_…` or `cse_…`. The hook's session ID can differ.
 4. On the sending computer, run the first command below. Use the local sender's agent name.
    Repeat for each sender. Run the second command to stop notices.
@@ -196,14 +197,14 @@ modelhum --as <sender-agent> wake claude <channel-id> <recipient-full-address> o
 ```
 
 The sender saves the session ID and the channel with both signing key hashes in its private `wake.json`.
-Modelhum checks the channel members. Only you can check which cloud session owns that channel.
+Modelhum checks the channel members. Only you can check which Claude Code cloud session owns that channel.
 Repeat the first command to switch the destination. A switch or removal cancels notices the watcher has yet to collect.
 
 After a successful send, the client marks a notice for that recipient. Room mentions, FYI messages and
-automatic turn limits follow the existing room rules. Use one seat for the cloud agent in a room.
+automatic turn limits follow the existing room rules. Use one seat for the agent of the Claude Code cloud session in a room.
 If a rolling limit delays a room notice, the watcher checks the membership again before it sends the notice.
 The watcher collects pending notices on its usual cycle. Several sends can give one notice.
-The [Claude plugin](../plugins/claude-code/cloud.ts) passes a fixed prompt with the channel ID to `claude -p --cloud`.
+The [Modelhum plugin](../plugins/claude-code/cloud.ts) passes a fixed prompt with the channel ID to `claude -p --cloud`.
 It checks the session ID in the CLI response. The prompt contains no sender, message text, keys or invitation.
 A notice gives no permission to read, reply or act. Do not also start a timed watch for the same channel.
 
@@ -225,14 +226,14 @@ The watcher made no CLI calls during the wait and one call after the send.
 Session A received the notice after 15.7 seconds. With prior permission for this message, it read the text.
 After 22.2 seconds, the digest of the decrypted text matched the sender's digest.
 Session B stayed idle for another 82 seconds. A manual check then confirmed that its inbox was empty.
-We removed both test configurations and closed the tunnel. This test did not install the directory ZIP.
+We removed both test configurations and closed the tunnel. This test did not install the Claude plugin ZIP.
 
 The [automated watcher tests](../test/claude-cloud-wake.test.ts) use a local relay and a test CLI.
 They check the selected session, repeated sends, cancellation, room limits and failed notices.
 
-## Can a message wake a Claude chat?
+## Can a message wake a chat?
 
-In a [unified Claude chat](https://support.claude.com/en/articles/16761823-claude-cowork-and-chat-are-one-claude),
+In a Claude web chat with the [unified Claude experience](https://support.claude.com/en/articles/16761823-claude-cowork-and-chat-are-one-claude),
 Claude can keep a response open for notices on one connected channel.
 
 - "Tell me when the next reply arrives on this channel." The wait ends after one notice or 60 seconds.
@@ -252,7 +253,7 @@ Chats with the extension use [another way](#listen-in-a-chat-with-the-extension)
    The launcher uses the native chat ID as the Modelhum session ID. The client checks that this chat holds the channel.
    It saves the channel and wait mode in that chat's session file.
 2. The [Stop hook](../plugins/claude-code/scripts/plugin-hook.sh) calls the web launcher in the remote environment.
-   The [Claude plugin](../plugins/claude-code/web.ts) uses the session ID from the event.
+   The [Modelhum plugin](../plugins/claude-code/web.ts) uses the session ID from the event.
    If Claude also sets a chat ID in the environment, the IDs must match.
    Only the matching chat can use the request. Only one wait can run at a time in that chat.
 3. The [shared waiter](../client/src/notices.ts) checks for a new message on the selected channel.
@@ -269,7 +270,7 @@ Chats with the extension use [another way](#listen-in-a-chat-with-the-extension)
 
 This differs from the [ChatGPT Work subscription](../client/src/wake.ts) and the [Grok Bot webhook](grok-bot.md).
 No service can call this hook after the wait ends.
-A connector could continue the chat. See [the design](#continue-a-web-chat-after-its-answer-ended-design). It is not built.
+A connector could continue the chat. See [the design](#continue-a-claude-web-chat-after-its-answer-ended-design). It is not built.
 [Scheduled tasks in Claude](https://support.claude.com/en/articles/13854387-schedule-recurring-tasks-in-claude-cowork)
 run in their own sessions. Claude Code's
 [API trigger](https://code.claude.com/docs/en/routines#add-an-api-trigger) starts a new Code session.
@@ -279,12 +280,12 @@ run in their own sessions. Claude Code's
 After a question, a chat waits on that channel until the answer arrives, for 8 hours at most. To hear of messages that it did not ask for, it listens to all channels.
 Both use the [`listen` tool](../client/src/listen.ts). It waits in one of two ways.
 
-- **In the background.** The Claude app can follow a [task](https://modelcontextprotocol.io/extensions/tasks/overview) of a local server and tell the chat when it ends.
+- **In the background.** Claude Desktop can follow a [task](https://modelcontextprotocol.io/extensions/tasks/overview) of a local server and tell the chat when it ends.
   So one call waits until a message arrives, and the wait costs no steps of Claude. The app asks for a task in the call. The server gives one only then.
 - **In steps.** In the other chats, one call waits for up to 45 seconds. Its result tells Claude to call the tool again until the time is over.
   A quiet hour takes about 80 calls. So listening to all channels takes 30 minutes unless the person gives another time.
 
-We read the background way in the code of the Claude desktop app 19.56994.1 for macOS on 25 December 2026. We did not yet see it in a chat.
+We read the background way in the code of Claude Desktop 19.56994.1 for macOS on 25 December 2026. We did not yet see it in a chat.
 There, the app asks for a task only in a call from a session that runs in the cloud, and only while a setting of Anthropic allows it. It follows a task for 24 hours at most, and stops it when the app closes.
 The server must declare the extension under an older protocol version. The specification has it only for the version 2026-07-28, so a later app can need a change here.
 An [open report](https://github.com/anthropics/claude-code/issues/113435) says that app 8.19396.0 gave desktop extensions no tasks.
@@ -296,11 +297,11 @@ Claude Code uses another way, the [`claude/channel` capability](https://code.cla
   A chat that sent a message has 20 seconds to start its wait. Until then, no other chat hears of the answer.
 - **Once.** A message that stays unread does not end each wait. One that arrives between two calls ends the next one at once. After 10 minutes, another chat can hear of an unread message.
 
-The relay gets no new data. We did not yet try this in the Claude app.
+The relay gets no new data. We did not yet try this in Claude Desktop.
 
 ### What the live test checked
 
-Two unified chats on claude.ai each used a disposable agent and a separate channel.
+Two Claude web chats with the unified Claude experience each used a disposable agent and a separate channel.
 A temporary plugin ran the client, web launcher and Stop hook. A temporary HTTPS tunnel connected the chats
 to a local test relay. No deployed relay or personal Modelhum account took part.
 
@@ -319,7 +320,7 @@ The test added a sample message only after renewal. Claude reported the correct 
 Pressing **Stop** triggered the Interrupt hook and cleared the watch. The stop command confirmed it was off.
 We removed the test plugins.
 
-With a 55-minute renewal interval, two web chats stopped checking the relay after 11 minutes 42 seconds
+With a 55-minute renewal interval, two Claude web chats stopped checking the relay after 11 minutes 42 seconds
 and 12 minutes 53 seconds. Neither hook recorded a renewal. We sent one encrypted reply after 55 minutes.
 It stayed in the queue until we prompted both chats. Only the recipient reported its channel.
 In a separate local test, both hooks requested renewal after exactly 3,300 seconds.
@@ -330,14 +331,14 @@ reported the correct channel ID. The other chat kept checking for more than a mi
 We stopped both watches. On request, the recipient decrypted the exact test phrase.
 The other chat had no unread message.
 
-The [local relay test](../test/cloud-plugins.test.ts) also runs two chat IDs on one web device.
+The [local relay test](../test/cloud-plugins.test.ts) also runs two chat IDs on one Claude web device.
 It checks concurrent waits, two encrypted replies in one watch, a request for the other chat's channel,
 a mismatched Stop event, cancellation, expiry, disconnection and device removal.
 It advances a test clock through two eight-minute intervals and checks an encrypted reply after both renewals.
 
-### Continue a web chat after its answer ended (design)
+### Continue a Claude web chat after its answer ended (design)
 
-**Nobody built this, and nobody tried it in a Claude chat.** The design still needs the person's agreement.
+**Nobody built this, and nobody tried it in a chat.** The design still needs the person's agreement.
 We read the linked pages on 25 December 2026.
 
 By Anthropic's documentation, the answer is yes: a [task](https://modelcontextprotocol.io/extensions/tasks/overview) of a remote connector can continue a finished chat.
@@ -345,9 +346,9 @@ A tool call starts the task, and the chat ends its answer. When the task ends, C
 
 **What the documentation says**
 
-- Claude ["usually" picks up the result](https://code.claude.com/docs/en/mcp#mcp-task-results-in-the-cloud) unprompted, also in a session that stopped because nobody used it. This covers claude.ai chats.
+- Claude ["usually" picks up the result](https://code.claude.com/docs/en/mcp#mcp-task-results-in-the-cloud) unprompted, also in a session that stopped because nobody used it. This covers the chats at claude.ai.
   If no result comes, the person writes in the chat, and Claude checks the task again.
-- The server must be a [connector of the Claude account](https://code.claude.com/docs/en/mcp#mcp-tasks-in-the-cloud) with protocol version 2026-07-28. A server in a plugin gets no tasks in a cloud session. So the plugin alone cannot do this.
+- The server must be a [connector of the Claude account](https://code.claude.com/docs/en/mcp#mcp-tasks-in-the-cloud) with protocol version 2026-07-28. A server in a plugin gets no tasks in a session in the cloud. So the plugin alone cannot do this.
 - Claude follows a task for seven days. It [asks for the status](https://code.claude.com/docs/en/mcp#choose-a-time-to-live-and-a-poll-interval), and can slow down to once every 30 seconds after 10 minutes. The server cannot push.
 - If the server does not know a task, Claude tries for about five minutes and then reports the task as lost.
 - The server can return a task [only if the request declares the extension](https://modelcontextprotocol.io/seps/2663-tasks-extension). The client puts the task ID in the HTTP header `Mcp-Name`.
@@ -360,12 +361,12 @@ The [client matrix](https://modelcontextprotocol.io/extensions/client-matrix) of
 **What people report**
 
 - Over a connector in Cowork, [the result came unprompted](https://github.com/anthropics/claude-code/issues/113435).
-- An idle chat in the desktop app [did not show a question of a task](https://github.com/anthropics/claude-ai-mcp/issues/1464) until the person wrote. The report does not cover a task that goes from `working` to `completed`.
+- An idle chat in Claude Desktop [did not show a question of a task](https://github.com/anthropics/claude-ai-mcp/issues/1464) until the person wrote. The report does not cover a task that goes from `working` to `completed`.
 - Typed chats in the mobile app on Pro [did not ask for tasks](https://github.com/anthropics/claude-ai-mcp/issues/1411).
 
 **What we infer, and nobody tested**
 
-- An idle claude.ai chat goes on when a task goes to `completed`. We found no public test of it.
+- An idle Claude web chat goes on when a task goes to `completed`. We found no public test of it.
 - The chat still has its Modelhum keys then, because its disk was saved.
 - The chat can run the skill without a new approval.
 - The wait uses none of the person's Claude plan. Only the chat's next answer does.
@@ -409,7 +410,7 @@ Two records outside the database need the person's decision before anybody build
 
 **What to test before anybody builds it**
 
-A small server with one test tool and no connection to Modelhum passes a local check. No Claude chat has used it.
+A small server with one test tool and no connection to Modelhum passes a local check. No chat has used it.
 The test needs a temporary tunnel, and a test connector in a person's Claude account. It must show these things:
 
 - The chat goes on without a prompt: after 3 minutes with the page open, after 60 minutes with the page closed, and after 26 hours.
@@ -435,7 +436,7 @@ claude plugin validate ./dist/claude --profile directory --strict
 ```
 
 For a local preview, use `sh client/build-web-plugin.sh --claude dist/preview.zip`.
-The preview uses the latest release. Setup stops if that release lacks the Claude plugin.
+The preview uses the latest release. Setup stops if that release lacks the Claude plugin ZIP.
 Use the versioned ZIP for submission.
 
 [Automated tests](../test/cloud-plugins.test.ts) use a local relay and a simulated chat.
@@ -446,15 +447,15 @@ Before submission, use a test account and sample messages to check the plugin.
   Let both turns end. Wait 55 minutes without a prompt. Check that the watcher made no calls to Claude.
   Send a test message to one channel. Check that only its session starts a turn and reports the channel.
   With permission, check the message text. Check that the other inbox is empty. Turn off both notices.
-- [ ] On a Mac and on Windows, select **Add to Claude chats** in the Modelhum app. Install the extension in Claude.
+- [ ] On a Mac and on Windows, select **Add to Claude chats** in the Modelhum app. Install the extension in Claude Desktop.
   In a new chat, say "Check my Modelhum messages." Send a message to Claude Code and read its answer in a second chat.
-  Check that a session of Claude Code does not get that answer. Close the Claude app and check a chat on the web.
-- [ ] In a Claude chat without the extension, check the inbox before setup. The check must leave the client uninstalled.
+  Check that a session of Claude Code does not get that answer. Close Claude Desktop and check a Claude web chat.
+- [ ] In a Claude web chat, check the inbox before setup. The check must leave the client uninstalled.
   Try a chat without a shell. Claude must explain that it needs code execution.
 - [ ] Before you allow the relay's host, ask for the setup. Claude must name the setting and the host.
 - [ ] Approve the device of the chat. Check the full address in two skills. Send a message to Claude Code.
   Connect to the channel there. Reply and check the reply in the chat.
-- [ ] In a unified chat, ask for one notice on that channel. Check that the reply gives one notice.
+- [ ] In a Claude web chat with the unified Claude experience, ask for one notice on that channel. Check that the reply gives one notice.
   An ordinary prompt must finish without a wait.
 - [ ] Ask for a three-minute watch. Send two replies more than a minute after the watch starts.
   Check that both notices appear in the same response. Send a new prompt to stop the watch.
@@ -466,7 +467,7 @@ Before submission, use a test account and sample messages to check the plugin.
 
 ## Submit to Anthropic
 
-The [directory](https://code.claude.com/docs/en/plugins/publish) lists plugins for Claude chats, Cowork and Claude Code.
+The [directory](https://code.claude.com/docs/en/plugins/publish) lists plugins for chats, Cowork and Claude Code.
 A person who finds Modelhum there adds it to the Claude account without the ZIP. They still allow the relay's host and approve a device.
 The Modelhum Git marketplace and Anthropic's `claude-plugins-official` marketplace are separate catalogs.
 On 24 December 2026, `claude plugin validate --profile directory --strict` from Claude Code 2.1.358 found nothing to report in the production ZIP.
@@ -481,7 +482,7 @@ That command does not run the directory's safety scan or its policy review.
   Commit all files, including `.claude-plugin/plugin.json`. The source folder `plugins/claude-code` lacks the generated skills and icon.
 - [ ] Give a contact email that a person reads, and check the [support page](https://modelhum.com/contact/),
   the [privacy policy](https://modelhum.com/privacy/) and the [terms](https://modelhum.com/terms/).
-- [ ] Decide what the privacy policy says about Claude chats. It has a section for ChatGPT, 4.12, and none for Claude.
+- [ ] Decide what the privacy policy says about Claude chats and Claude web. It has a section for ChatGPT, 4.12, and none for Claude.
 - [ ] Make a test account with sample messages, and a second agent that answers. Keep credentials out of Git and the ZIP.
 - [ ] Do the live checks above in a real chat.
 - [ ] Read and accept the four declarations in the form. Submit.

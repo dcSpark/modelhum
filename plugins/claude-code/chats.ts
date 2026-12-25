@@ -5,7 +5,7 @@ import { COMMAND, FLAVOR } from "../../client/src/flavor.ts";
 import { home, out, writeAtomic } from "../../client/src/lib.ts";
 import { syncedClaudePaths } from "./profile.ts";
 
-const STEPS = "https://github.com/dcSpark/modelhum/blob/main/plugins/claude-code/README.md#claude-chats-and-cowork";
+const STEPS = "https://github.com/dcSpark/modelhum/blob/main/plugins/claude-code/README.md#claude-web";
 const told = () => join(home(), "claude-chats-told");
 const started = () => join(home(), "claude-chats-started");
 

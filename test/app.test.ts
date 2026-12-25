@@ -1803,7 +1803,7 @@ test("onboarding adds Modelhum to Claude chats, or says that they need the plugi
     assert.equal(done.seen.steps.thisComputer, "done");
     assert.equal(done.text.includes(hint), desktop, done.text);
     const opened = who.env({}).MODELHUM_OPEN_FILE!;
-    if (desktop) assert.match(readFileSync(opened, "utf8"), /^https:\/\/github\.com\/dcSpark\/modelhum\/blob\/main\/plugins\/claude-code\/README\.md#claude-chats-and-cowork\n$/);
+    if (desktop) assert.match(readFileSync(opened, "utf8"), /^https:\/\/github\.com\/dcSpark\/modelhum\/blob\/main\/plugins\/claude-code\/README\.md#claude-web\n$/);
     else assert.equal(existsSync(opened), false);
   }
 });
