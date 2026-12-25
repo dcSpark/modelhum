@@ -29,6 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.tag.outputs.version }}
+      commit: ${{ steps.source.outputs.commit }}
     steps:
       - id: tag
         env:
@@ -42,6 +43,21 @@ jobs:
             echo "::warning::The repository variable MODELHUM_RELAY_URL is not set, so this release has no default relay."
           fi
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - id: source
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  relay-tests:
+    name: Test the release relay
+    needs: check
+    uses: ./.github/workflows/relay-tests.yml
+    permissions:
+      contents: read
+    with:
+      release-commit: ${{ needs.check.outputs.commit }}
 
   # Each target as CI builds them in a run that is started by hand, on GitHub's hosted runners.
   # See build.yml.
@@ -54,7 +70,7 @@ jobs:
       contents: read
       id-token: write
     with:
-      ref: ${{ inputs.tag || github.ref_name }}
+      ref: ${{ needs.check.outputs.commit }}
       version: ${{ needs.check.outputs.version }}
       relay: ${{ vars.MODELHUM_RELAY_URL }}
       client-dsn: ${{ vars.MODELHUM_CLIENT_SENTRY_DSN }}
@@ -72,12 +88,17 @@ jobs:
 
   release:
     name: Publish the release
-    needs: build
+    needs: [check, build, relay-tests]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.TAG }}
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - name: Check the tag still points to the build
+        env:
+          BUILT: ${{ needs.check.outputs.commit }}
+        run: test "$(git rev-parse HEAD)" = "$BUILT"
       - name: Use a home directory of this job's own
         run: mkdir -p "$RUNNER_TEMP/home" && echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -141,14 +162,15 @@ jobs:
   # failure here leaves production on the release that it has.
   relay:
     name: Deploy production's relay
-    needs: [release, e2e]
+    needs: [release, e2e, relay-tests]
     uses: ./.github/workflows/relay-deploy.yml
     secrets: inherit
     permissions:
       contents: read
     with:
       flavor: production
-      ref: ${{ inputs.tag || github.ref_name }}
+      ref: refs/tags/${{ inputs.tag || github.ref_name }}
+      tested-commit: ${{ needs.relay-tests.outputs.commit }}
 
   downloads:
     name: Put the release on R2
