@@ -24,6 +24,14 @@ async function contacts(a: string, b: string): Promise<[Machine, Machine]> {
   return [one, two];
 }
 
+/** A second folder of the client with the same sign-in, as another computer of the person. */
+function secondHome(m: Machine, name: string): Machine {
+  const second = machine(name);
+  mkdirSync(second.home, { recursive: true });
+  writeFileSync(join(second.home, "config.json"), JSON.stringify(m.config()));
+  return second;
+}
+
 /** The agent gets new keys, as after a new setup of its computer. */
 async function newKeys(m: Machine): Promise<void> {
   const config = m.config();
@@ -204,6 +212,33 @@ test("a removed AI of a contact does not wait for an approval", async () => {
   assert.deepEqual((await statusOf(yan))[0]!.waiting, []);
 });
 
+test("a send after the contact was removed and added again on another computer does not use the old trust", async () => {
+  const [cal, dee] = await contacts("cal", "dee");
+  await cal.ok(["contacts", "trust", "dee@acme.test"]);
+  await cal.ok(["send", "--to", "dee@acme.test"], "one");
+  const elsewhere = secondHome(cal, "cal-2");
+  await elsewhere.ok(["contacts", "remove", "dee@acme.test"]);
+  await elsewhere.ok(["contacts", "add", "dee@acme.test"]);
+  await dee.ok(["contacts", "accept", "cal@acme.test"]);
+  await newKeys(dee);
+  const refused = await cal.run(["send", "--to", "dee@acme.test"], "two");
+  assert.equal(refused.code, 3);
+  assert.doesNotMatch(refused.stdout, /The person trusts this contact/);
+  assert.deepEqual(await statusOf(cal), []);
+});
+
+test("an approval with a code covers only the keys of that code, also at first use", async () => {
+  const [fay, gus] = await contacts("fay", "gus");
+  const shown = (JSON.parse(await fay.ok(["contacts", "verify", "gus@acme.test", "--json"])) as Shown).keyCode;
+  await newKeys(gus);
+  const refused = await fay.run(["contacts", "approve", "gus@acme.test", "--key-code", shown, "--json"]);
+  assert.equal(refused.code, 3);
+  const { newKeys: asked, keyCode: now } = JSON.parse(refused.stdout) as { newKeys: unknown; keyCode: string };
+  assert.deepEqual(asked, [{ address: "gus@acme.test/gus/claude", keyCode: code(gus) }]);
+  assert.equal(existsSync(join(fay.home, "keys.json")), false, "nothing was accepted");
+  await fay.ok(["contacts", "approve", "gus@acme.test", "--key-code", now]);
+});
+
 interface Shown {
   target: string;
   keyCode: string;
@@ -277,9 +312,7 @@ test("the removal of a contact on another computer ends full trust here, also fo
   const before = messageId(await bea.ok(["send"], "one", there));
   assert.equal(trustLine(await abe.ok(["read", before], undefined, here)), "full");
   const waiting = messageId(await bea.ok(["send"], "two", there));
-  const elsewhere = machine("abe-2");
-  mkdirSync(elsewhere.home, { recursive: true });
-  writeFileSync(join(elsewhere.home, "config.json"), JSON.stringify(abe.config()));
+  const elsewhere = secondHome(abe, "abe-2");
   const again = async () => {
     await elsewhere.ok(["contacts", "add", "bea@acme.test"]);
     await bea.ok(["contacts", "accept", "abe@acme.test"]);

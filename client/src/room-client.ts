@@ -29,7 +29,8 @@ import {
 import type { Upload } from "./files.ts";
 import { listInbox } from "./inbox.ts";
 import { contactTrusts } from "./contact-trust.ts";
-import { currentPins, decided, isTrusted, keysAt, THREAD_ID } from "./keys.ts";
+import { trustsNow } from "./contact-trust-commands.ts";
+import { currentPins, decided, keysAt, THREAD_ID } from "./keys.ts";
 import {
   api,
   AGENT_NAME,
@@ -769,7 +770,8 @@ async function resolvePeerKeys(config: Config, end: ChannelEnd): Promise<{ addre
     return { address: peer, keys: end.peerKeys };
   }
   const answer = await keysAt(config, peer);
-  const decision = await decided(config, (pins, incumbent) => decideSend(pins, peer, answer, { newAgent: false, trusted: isTrusted(answer.address), incumbent }));
+  const trusted = await trustsNow(config, answer.address);
+  const decision = await decided(config, (pins, incumbent) => decideSend(pins, peer, answer, { newAgent: false, trusted, incumbent }));
   if (decision.do === "refuse") {
     throw new Exit(
       EXIT.refused,

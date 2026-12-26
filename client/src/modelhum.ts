@@ -14,8 +14,8 @@ import { doctor } from "./doctor.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { reset } from "./reset.ts";
 import { contactTrust, contactTrusts, howToConfirm, keysChanged, noteComparedLocked } from "./contact-trust.ts";
-import { approveContact, endContactTrust, endStaleTrust, endStaleTrusts, trustContact, untrustContact, verifyContact } from "./contact-trust-commands.ts";
-import { currentPins, decided, howToApproveHere, howToTrust, isTrusted, keysAt, keysOfKey, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
+import { approveContact, endContactTrust, endStaleTrust, endStaleTrusts, trustContact, trustsNow, untrustContact, verifyContact } from "./contact-trust-commands.ts";
+import { currentPins, decided, howToApproveHere, howToTrust, keysAt, keysOfKey, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
 import { comparisonPin, decideCompared, decideSend, decideTrust, emailOf, pinAt, reaches, sameKeys, tookOver, trustCovers, type AskedTrust, type SendRefusal } from "./trust.ts";
 import {
   agentForProgram,
@@ -1985,7 +1985,7 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
       re = null;
     }
     if (route.thread && reply.thread !== route.thread) throw new Exit(EXIT.refused, "the previous message is in another channel");
-    if (route.peerKeys && reply.writer && !sameKeys(route.peerKeys, reply.writer) && !isTrusted(reply.asked) && !tookOver(currentPins(), reply.asked, route.peerKeys, reply.writer)) throw new Exit(EXIT.refused, "the previous message used other keys than the other end of this channel");
+    if (route.peerKeys && reply.writer && !sameKeys(route.peerKeys, reply.writer) && !(await trustsNow(config, reply.asked)) && !tookOver(currentPins(), reply.asked, route.peerKeys, reply.writer)) throw new Exit(EXIT.refused, "the previous message used other keys than the other end of this channel");
   }
   const thread = reply?.thread ?? route.thread ?? newId("thr");
   const agentWake = await wakeToCarry(config, reply?.client);
@@ -1993,7 +1993,8 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
   const asked = reply?.asked ?? route.to!;
   for (let tries = 1; ; tries++) {
     const answer = await keysAt(config, asked);
-    const decision = await decided(config, (pins, incumbent) => decideSend(pins, asked, answer, { newAgent: route.newAgent || emailOf(answer.address) === config.email, writer: route.peerKeys ?? reply?.writer, trusted: isTrusted(answer.address), incumbent }));
+    const trusted = await trustsNow(config, answer.address);
+    const decision = await decided(config, (pins, incumbent) => decideSend(pins, asked, answer, { newAgent: route.newAgent || emailOf(answer.address) === config.email, writer: route.peerKeys ?? reply?.writer, trusted, incumbent }));
     if (decision.do === "refuse") refused(decision.why, asked, decision.address, re);
     if (decision.changed) out(`${keysChanged(decision.to)}\n`);
     const attachments = await draft.upload?.();

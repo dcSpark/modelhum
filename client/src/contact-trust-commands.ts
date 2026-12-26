@@ -109,8 +109,9 @@ function requireShown(args: Args, target: Target, keys: ContactKeys, agents: Con
   const accepted = args.flags.get("key-code") ?? [];
   const isShown = ({ address, keyCode: code }: ContactAgent) =>
     [code, keys.codes.keyCode, keys.codes.devices.find((one) => one.device === address.split("/")[1])!.keyCode].some((one) => accepted.includes(one));
-  // A first use needs no code, as for the first message to an agent, until the contact has full trust.
-  const waiting = agents.filter((agent) => (agent.state === "changed" || (agent.state === "new" && contactTrust(target.email)?.level === "full")) && !isShown(agent));
+  // A first use needs no code, as for the first message to an agent, until the contact has full trust. A code that is given has to be right.
+  const needsCode = accepted.length > 0 || contactTrust(target.email)?.level === "full";
+  const waiting = agents.filter((agent) => (agent.state === "changed" || (agent.state === "new" && needsCode)) && !isShown(agent));
   if (!waiting.length) return;
   const code = codeFor(target, keys);
   const newKeys = waiting.map(({ address, keyCode: own }) => ({ address, keyCode: own }));
@@ -276,6 +277,13 @@ export async function endStaleTrusts(config: Config, listed?: readonly { email: 
   const contacts = listed ?? (await api<{ contacts: { email: string; since: number }[] }>(config.relay, "GET", "/v1/contacts", { token: config.token })).contacts;
   const since = new Map(contacts.map((one) => [one.email.toLowerCase(), one.since]));
   for (const email of trusts.keys()) await endStaleTrust(email, since.get(email) ?? null);
+}
+
+/** Whether the person trusts the contact with this address, and it is still the contact that they trusted. */
+export async function trustsNow(config: Config, address: string): Promise<boolean> {
+  if (!contactTrust(address)) return false;
+  await endStaleTrusts(config);
+  return contactTrust(address) !== undefined;
 }
 
 /** modelhum contacts untrust <email>. An AI can run it, because it only takes trust away. */
