@@ -562,9 +562,7 @@ test("the Claude plugin ZIP keeps the identity, hooks and MCP server of the plug
     assert.ok(statSync(join(folder, "hooks/claude.sh")).mode & 0o100);
     if (flavor === "production") {
       const web = JSON.parse(read("hooks/claude.json"));
-      const { Interrupt, ...shared } = web.hooks;
-      assert.deepEqual(shared, JSON.parse(readFileSync(join(local, "hooks/claude.json"), "utf8")).hooks);
-      assert.match(Interrupt[0].hooks[0].command, /CLAUDE_CODE_REMOTE.*claude\.sh" interrupt$/);
+      assert.deepEqual(web, JSON.parse(readFileSync(join(local, "hooks/claude.json"), "utf8")));
       assert.equal(read("hooks/local.sh"), readFileSync(join(local, "hooks/claude.sh"), "utf8"));
     }
     assert.deepEqual(readdirSync(join(folder, "skills")).sort(), [...COMMAND_SKILLS].sort());
@@ -622,7 +620,7 @@ for (const [kind, home, session] of [
   });
 }
 
-test("a Cowork task sends and reads messages, and is told to wait without hooks", { skip }, async () => {
+test("a Cowork task sends and reads messages, waits once for an answer, and gets nothing from hooks", { skip }, async () => {
   const chat = claudeChat("cowork-task");
   const email = "cowork@acme.test";
   await approve(email, CODE.exec((await chat.run(["setup"], COWORK_TASK)).stdout)![1]!);
@@ -636,9 +634,10 @@ test("a Cowork task sends and reads messages, and is told to wait without hooks"
   const channel = threadId(opened);
   assert.equal((await chat.run(["connect-to-channel", "cowork-studio/claude", channel], COWORK_TASK)).code, 0);
   assert.equal(wrapped((await chat.run(["read", messageId(opened)], COWORK_TASK)).stdout), "hello from the computer");
-  const wait = await chat.run(["wait-for-reply", "--channel", channel], COWORK_TASK);
-  assert.equal(wait.code, 3);
-  assert.ok(wait.stderr.includes("inbox --wait 60 --channel " + channel), wait.stderr);
+  const asked = await chat.run(["send", "--channel", channel], COWORK_TASK, "Is it ready?");
+  assert.ok(asked.stdout.includes("inbox --wait 60 --channel " + channel), asked.stdout + asked.stderr);
+  const wait = await chat.run(["inbox", "--wait", "2", "--channel", channel], COWORK_TASK);
+  assert.equal(wait.stdout, "Nothing new after 2 seconds.\nDo not wait again in this turn.\nTell the person that this chat looks for messages again when they write.\n");
   for (const mode of ["hook", "waiter"]) {
     assert.deepEqual(await chat.hook(mode, COWORK_TASK, "UserPromptSubmit"), { code: 0, stdout: "", stderr: "" }, mode);
   }
@@ -865,10 +864,7 @@ test("Claude web uses one approved device across skills and exchanges messages w
   for (const args of [["watch", "install"], ["notices", "on"], ["wake"], ["inbox", "--listen"], ["inbox", "--as=other"], ["devices", "remove", "studio-claude"], ["--harness", "none", "status"], ["start-session-on-device", "--here"]]) {
     assert.equal((await check(args)).code, 1, args.join(" "));
   }
-  const remote = {
-    ...env, CLAUDECODE: "1", CLAUDE_CODE_REMOTE: "true", CLAUDE_CODE_SESSION_ID: "test-chat",
-    MODELHUM_WAITER_RELAY_MS: "100", MODELHUM_WAITER_POLL_MS: "100", MODELHUM_HEARD_GRACE_MS: "100",
-  };
+  const remote = { ...env, CLAUDECODE: "1", CLAUDE_CODE_REMOTE: "true", CLAUDE_CODE_SESSION_ID: "test-chat" };
   const second = { ...remote, CLAUDE_CODE_SESSION_ID: "second-chat" };
   const openChannel = async (chat: typeof remote, text: string) => {
     const sent = await send(["send", "--to", "studio-claude/claude", "--new-agent"], text, chat);
@@ -885,136 +881,48 @@ test("Claude web uses one approved device across skills and exchanges messages w
   const webKey = await check(["status", "--key"]);
   const room = await launcher("create-channel-here")(["create-channel-here"], undefined, remote);
   assert.equal(room.code, 0, room.stderr);
-  assert.ok(room.stdout.includes("wait-for-reply --channel " + threadId(room.stdout)));
+  assert.ok(room.stdout.includes("inbox --wait 60 --channel " + threadId(room.stdout)));
   assert.equal((await manage(["update"])).code, 0);
   assert.deepEqual(await check(["status", "--key"]), webKey);
-  const wait = (id: string, chat = remote, ...options: string[]) =>
-    check(["wait-for-reply", "--channel", id, ...options], undefined, chat);
-  const stop = (chat = remote, event = "Stop", session = chat.CLAUDE_CODE_SESSION_ID) =>
-    run(["sh", join(folder, "hooks/claude.sh"), event === "Interrupt" ? "interrupt" : "waiter"], chat, JSON.stringify({ hook_event_name: event, session_id: session }));
+  const hook = (chat: typeof remote, event: object, mode = "hook") =>
+    run(["sh", join(folder, "hooks/claude.sh"), mode], chat, JSON.stringify({ session_id: chat.CLAUDE_CODE_SESSION_ID || "test-chat", ...event }));
+  const prompt = (chat = remote, text = "What is the weather?") => hook(chat, { hook_event_name: "UserPromptSubmit", prompt: text });
   const quiet = { code: 0, stdout: "", stderr: "" };
-  assert.deepEqual(await stop(), quiet, "an ordinary turn starts no wait");
-  const fallback = await check(["wait-for-reply", "--channel", channel]);
-  assert.equal(fallback.code, 3);
-  assert.ok(fallback.stderr.includes("inbox --wait 60 --channel " + channel));
-  assert.equal((await wait("thr_" + "0".repeat(26))).code, 3);
-  assert.equal((await wait(channel)).code, 0);
-  assert.equal((await wait(channel, second)).code, 3, "another chat cannot wait on this chat's channel");
-  const session = join(state, "sessions/test-chat.json");
-  const expired = JSON.parse(readFileSync(session, "utf8"));
-  expired.channelWait.until = Date.now() - 1;
-  writeFileSync(session, JSON.stringify(expired));
-  assert.deepEqual(await stop(), quiet, "the chat cannot start an expired wait");
-  assert.equal((await wait(channel)).code, 0);
-  assert.deepEqual(await stop(second), quiet);
-  assert.equal((await wait(otherChannel, second)).code, 0);
-  assert.deepEqual(await stop(remote, "Stop", "second-chat"), quiet, "a mismatched hook cannot take the second wait");
-  assert.deepEqual(await stop(remote, "UserPromptSubmit"), quiet);
-  assert.deepEqual(await stop(), quiet, "a new prompt cancels a pending wait");
-  assert.equal((await wait(channel)).code, 0);
-  const waiter = join(state, "sessions/test-chat.waiter");
-  const otherWaiter = join(state, "sessions/second-chat.waiter");
-  const notice = stop();
-  const otherNotice = stop({ ...second, CLAUDE_CODE_SESSION_ID: "" }, "Stop", "second-chat");
-  await until(() => existsSync(waiter) && existsSync(otherWaiter), "both chats to wait on the same Claude web device");
-  assert.deepEqual(await stop(), quiet, "only one Stop hook takes the request");
-  const reply = await local.ok(["send", "--channel", channel], "from Claude Code", code);
-  const woke = await notice;
-  assert.equal(woke.code, 2, woke.stderr);
-  assert.equal(woke.stdout, "");
-  assert.ok(woke.stderr.includes(channel));
-  assert.doesNotMatch(woke.stderr, /from Claude Code|@acme.test|msg_|--save-trusted/);
-  assert.deepEqual(await stop(), quiet, "the notice does not start another wait");
-  assert.ok(existsSync(otherWaiter), "the first reply leaves the second chat waiting");
-  await local.ok(["send", "--channel", otherChannel], "for the second chat", code);
-  const otherWoke = await otherNotice;
-  assert.equal(otherWoke.code, 2, otherWoke.stderr);
-  assert.ok(otherWoke.stderr.includes(otherChannel));
-  assert.ok(!otherWoke.stderr.includes(channel));
-  assert.ok(!woke.stderr.includes(otherChannel));
-  assert.ok(!(await check(["inbox"], undefined, second)).stdout.includes(messageId(reply)), "the first reply stays in the first chat");
+  await prompt();
+  await prompt(second);
+  assert.deepEqual(await prompt(), quiet, "a prompt with nothing new adds nothing");
+
+  const reply = messageId(await local.ok(["send", "--channel", channel], "from Claude Code", code));
+  for (const mode of ["waiter", "gate"]) {
+    for (const event of ["Stop", "UserPromptSubmit"]) assert.deepEqual(await hook(remote, { hook_event_name: event }, mode), quiet, "no message starts a turn");
+  }
+  assert.deepEqual(await hook(remote, { hook_event_name: "SessionStart" }), quiet);
+  assert.deepEqual(await prompt(second), quiet, "another chat does not hear of this chat's channel");
+  assert.deepEqual(await prompt(remote, `Automatic modelhum notice. No person sent this prompt. A message is waiting on connected channel ${channel}.`), quiet);
+  assert.deepEqual(await hook(remote, { hook_event_name: "UserPromptSubmit", session_id: "second-chat" }), quiet, "the event of another chat");
+  const news = await prompt({ ...remote, CLAUDE_CODE_SESSION_ID: "" });
+  assert.equal(news.code, 0, news.stderr);
+  assert.ok(news.stdout.startsWith(`Modelhum notice: 1 new message from "claude@acme.test/studio-claude/claude", on this session's channel ${channel}.\n`), news.stdout);
+  assert.match(news.stdout, /modelhum:check-messages skill to read the new messages, and show the person/);
+  assert.match(news.stdout, /If modelhum read prints "trust: full"[\s\S]*\nThen answer the person's own message\.\n$/);
+  assert.doesNotMatch(news.stdout, /from Claude Code|msg_/);
+  assert.deepEqual(await prompt(), quiet, "a chat hears of a message once");
+  assert.ok(!(await check(["inbox"], undefined, second)).stdout.includes(reply), "the reply stays in the first chat");
   const list = await check(["inbox", "--wait", "5", "--channel", channel], undefined, remote);
-  assert.equal(messageId(list.stdout), messageId(reply));
-  assert.equal(wrapped((await check(["read", messageId(reply)], undefined, remote)).stdout), "from Claude Code");
+  assert.equal(messageId(list.stdout), reply);
+  assert.equal(wrapped((await check(["read", reply], undefined, remote)).stdout), "from Claude Code");
 
-  for (const invalid of ["0", "3.5", "3501", "forever"]) {
-    assert.equal((await wait(channel, remote, "--watch", invalid)).code, 1);
-  }
-  assert.equal((await wait(channel, remote, "--watch", "10", "--watch", "30")).code, 1);
-  assert.equal((await wait(channel, second, "--watch", "120")).code, 3);
-  assert.equal((await wait(channel, remote, "--watch", "1")).code, 0);
-  assert.deepEqual(await stop(), quiet, "a quiet watch ends without another turn");
-  assert.deepEqual(await stop(), quiet, "an expired watch stays off");
-  assert.equal((await wait(channel, remote, "--watch", "120")).code, 0);
-  const deadline = JSON.parse(readFileSync(session, "utf8")).channelWait.until;
-  for (const body of ["first reply", "second reply"]) {
-    const listening = stop();
-    await until(() => existsSync(waiter), "the next wait in the same chat");
-    assert.deepEqual(await stop(second, "UserPromptSubmit"), quiet);
-    assert.ok(existsSync(waiter));
-    await local.ok(["send", "--channel", channel], body, code);
-    const result = await listening;
-    assert.equal(result.code, 2, result.stderr);
-    assert.equal(result.stderr, woke.stderr);
-    assert.equal(JSON.parse(readFileSync(session, "utf8")).channelWait.until, deadline);
-  }
-  const interrupted = stop();
-  await until(() => existsSync(waiter), "the last wait");
-  assert.deepEqual(await stop(remote, "UserPromptSubmit"), quiet);
-  assert.deepEqual(await interrupted, quiet);
-  assert.deepEqual(await stop(), quiet, "a cancelled watch stays off");
+  await local.ok(["send", "--channel", otherChannel], "for the second chat", code);
+  assert.match((await prompt(second)).stdout, new RegExp(`^Modelhum notice: 1 new message .*${otherChannel}\\.\n`), "a second prompt within a minute asks the relay again");
+  const opened = await local.ok(["send", "--to", "claude-web/claude", "--new-agent"], "a new topic", code);
+  assert.match((await prompt()).stdout, /^Modelhum notice: 1 new message from "claude@acme\.test\/studio-claude\/claude"\.\n/, "a message that opens a channel");
+  assert.match((await check(["inbox"], undefined, remote)).stdout, new RegExp(`${messageId(opened)} .*new channel`));
+  assert.equal(wrapped((await check(["read", messageId(opened)], undefined, remote)).stdout), "a new topic");
 
-  const keepWatching = () => wait(channel, remote, "--watch", "until-stopped");
-  assert.equal((await keepWatching()).code, 0);
-  const clock = join(folder, "clock.cjs");
-  const advance = join(folder, "advance");
-  writeFileSync(clock, `const now = Date.now;
-    const { existsSync } = require("node:fs");
-    Date.now = () => now() + (existsSync(${JSON.stringify(advance)}) ? 8 * 60_000 : 0);
-    setTimeout(() => { throw new Error("No renewal after eight quiet minutes"); }, 8000).unref();`);
-  const fast = { ...remote, NODE_OPTIONS: "--require=" + JSON.stringify(clock) };
-  for (let cycle = 0; cycle < 2; cycle++) {
-    const renewing = stop(fast);
-    await until(() => existsSync(waiter), "the quiet watch");
-    assert.deepEqual(await stop(), quiet, "a duplicate Stop cannot start a second watch");
-    writeFileSync(advance, "");
-    const tick = await renewing;
-    rmSync(advance);
-    assert.equal(tick.code, 2, tick.stderr);
-    assert.match(tick.stderr, /watch renewal/);
-    assert.doesNotMatch(tick.stderr, /New messages|thr_|msg_/);
-  }
-  assert.deepEqual(await stop(remote, "UserPromptSubmit"), quiet);
-  const next = stop();
-  await until(() => existsSync(waiter), "the renewed watch");
-  assert.equal((await check(["stop-watching"], undefined, second)).code, 0);
-  await local.ok(["send", "--channel", channel], "after renewal", code);
-  assert.deepEqual(await next, woke, "a new reply after renewal gives one real notice");
-  const active = stop();
-  await until(() => existsSync(waiter), "the watch after the notice");
-  assert.equal((await check(["stop-watching"], undefined, remote)).code, 0);
-  assert.deepEqual(await active, quiet);
-  assert.deepEqual(await stop(), quiet, "an explicit stop also cancels renewal");
-  for (const event of ["Interrupt", "StopFailure"]) {
-    assert.equal((await keepWatching()).code, 0);
-    assert.deepEqual(await stop(remote, event), quiet);
-    assert.deepEqual(await stop(), quiet, event + " stops the watch");
-  }
-
-  const roomId = threadId(room.stdout);
-  assert.equal((await wait(roomId, remote, "--watch", "until-stopped")).code, 0);
-  const disconnected = stop();
-  await until(() => existsSync(waiter), "the room wait");
-  const other = messageId(await local.ok(["send", "--channel", channel], "another channel", code));
-  await until(() => existsSync(join(state, "relay-check.json")) && readFileSync(join(state, "relay-check.json"), "utf8").includes(other), "the waiter to see the other channel");
-  const leave = await check(["leave-channel", roomId], undefined, remote);
-  assert.equal(leave.code, 0, leave.stderr);
-  assert.deepEqual(await disconnected, quiet, "leaving the channel ends the wait");
-  assert.deepEqual(await stop(), quiet, "the disconnected channel stays off");
-  assert.ok(!existsSync(waiter));
+  const down = await run(["sh", join(folder, "hooks/claude.sh"), "hook"], { ...remote, HTTPS_PROXY: "http://127.0.0.1:9", HTTP_PROXY: "http://127.0.0.1:9" }, JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "test-chat", prompt: "Hello" }));
+  assert.equal(down.code, 0, "a relay that does not answer stops no prompt");
   assert.deepEqual(readdirSync(web), [".modelhum"], "no watcher or desktop skills");
-  assert.equal((await wait(channel)).code, 0);
   assert.equal(JSON.parse((await manage(["reset", "--yes", "--json"])).stdout).relay, "removed");
-  assert.deepEqual(await stop(), quiet, "the device has been removed");
+  assert.deepEqual(await prompt(), quiet, "the device has been removed");
   assert.equal(await local.ok(["status", "--key"], undefined, code), localKey);
 });

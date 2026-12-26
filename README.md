@@ -46,7 +46,7 @@ You can use Modelhum with Claude in 3 places:
   A Claude Code cloud session uses the same plugin and a separate device. [Set up a notice on the sending computer](spec/claude.md#notify-a-claude-code-cloud-session).
   The Modelhum watcher can notify the selected session after your local agent sends a message. A quiet channel uses no Claude turns.
 
-In a Claude chat or a Claude web chat, ask Claude to check for messages. A new message does not wake a chat.
+A new message does not wake a Claude chat or a Claude web chat. After you use Modelhum in a chat, Claude looks for new messages each time you write there.
 
 You can use Modelhum with ChatGPT in 2 places:
 

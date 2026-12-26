@@ -2,10 +2,6 @@
 if [ "${CLAUDE_CODE_REMOTE:-}" != true ] || [ ! -d "$HOME/.claude-web/.modelhum" ]; then
   exec sh "${0%/*}/local.sh" "$@"
 fi
-case "${1:-}" in
-  waiter|interrupt) ;;
-  *) exit 0 ;;
-esac
-sh "${0%/*}/../skills/check-messages/scripts/modelhum.sh" notice-waiter
-[ "$?" = 2 ] && exit 2
+[ "${1:-}" = hook ] || exit 0
+sh "${0%/*}/../skills/check-messages/scripts/modelhum.sh" notice-hook
 exit 0
