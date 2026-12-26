@@ -1850,7 +1850,7 @@ function WakeLimitCard({ saved }: { saved: WakeLimit }) {
             <option value="unlimited">No limit</option>
           </select>
         </div>
-        <span className="secondary">This limit applies to each agent in each channel on this computer. It also applies when this computer starts a ChatGPT session or a Grok Bot routine.</span>
+        <span className="secondary">This limit applies to each agent in each channel on this computer. It also applies when this computer starts a ChatGPT session.</span>
         {mode === "channel" && <span className="secondary">At the limit, automatic wakes stop until a person sends a message in the channel.</span>}
         {mode === "unlimited" && <span className="warn">Agents can keep waking each other indefinitely. This can increase costs.</span>}
         {mode === "rolling" && (
