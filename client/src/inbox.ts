@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { WebSocket as UndiciWebSocket } from "undici-types";
 import { accountIdFor, api, Exit, EXIT, relayHeaders, RelayError, type MessageInfo } from "./lib.ts";
 
@@ -172,7 +173,8 @@ export function openSocket(relay: string, token: string, onSignal?: (signal: unk
       ws.send("ping");
     }
   }, TICK_MS).unref();
-  ws.onmessage = (event) => {
+  // A socket can take over the connection of an earlier request, and its events then come with that request's context, such as a relay deadline that is over.
+  ws.onmessage = AsyncLocalStorage.bind((event: { data: unknown }) => {
     heardAt = Date.now();
     const state = stateOf(event.data, onSignal);
     if (state) {
@@ -180,8 +182,8 @@ export function openSocket(relay: string, token: string, onSignal?: (signal: unk
       socket.latestUnlisted = true;
     }
     wake();
-  };
-  ws.onclose = (event) => end({ kind: "closed", code: event.code });
+  });
+  ws.onclose = AsyncLocalStorage.bind((event: { code: number }) => end({ kind: "closed", code: event.code }));
   return socket;
 }
 
