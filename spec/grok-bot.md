@@ -103,7 +103,9 @@ This includes offers, paired channels and encrypted session requests.
 For rooms the sender applies the usual wake rules. It sends the signing key hashes of eligible members as a temporary hint.
 The relay checks membership, excludes the sender and ignores duplicate sends. It does not store the hint in the message.
 An older client can omit the hint. All other members with a registration can then get a check.
-A sender with an older local webhook continues to call it directly. Remove old registrations after migration.
+With the current client, only the relay calls the routine. An older client could also save the URL and key on a sending computer and call it from there.
+The current client does not use such a copy. Its watcher removes the copy when it starts.
+A computer with an older client can use its copy until the person rotates the key in Grok.
 The receiving client checks permissions and wake limits before it displays a notice.
 
 The relay sends only `{}` over HTTPS to the approved Grok endpoint. It refuses redirects.

@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 
 import { randomBytes } from "node:crypto";
-import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { grokPasted } from "../../relay/src/callback.ts";
@@ -95,7 +94,7 @@ import { claudeWake } from "../../plugins/claude-code/cloud.ts";
 import * as claudeWeb from "../../plugins/claude-code/web.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
-import { collectWakes, learnWakes, myAgentWake, myWake, queueClaudeNotice, setGrokRoutine, startAgent } from "./wake.ts";
+import { collectWakes, learnWakes, myAgentWake, myWake, queueClaudeNotice, startAgent } from "./wake.ts";
 import { learnFrom, offerAgentWake, opensAgentWake } from "./agent-wake.ts";
 import { atOf, isSealedV5, keyCode, keyHash, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, type AgentWake, type Exchange, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
 import {
@@ -729,10 +728,8 @@ function printRoomSent(sent: SentRoomMessage, exchange?: Exchange): void {
 }
 
 function printStarted(started: SentRoomMessage["woken"]): void {
-  for (const { address, failure, grok, retryAt } of started) {
+  for (const { address, failure, retryAt } of started) {
     if (retryAt !== undefined) out(`The wake for ${address} is queued.\nThe watcher can start it at ${iso(retryAt)}.\nDo not send the message again.`);
-    else if (grok && failure === null) out(`Grok Bot accepted the request to start the routine for ${address}.`);
-    else if (grok) out(`The call to Grok Bot for ${address} ${failure}.\n\nCheck the routine and the inbox.\nDo not send the message again.`);
     else if (failure === null) out(`The AI at ${address} starts now to read it.`);
     else out(`The call that starts the AI at ${address} ${failure}.\nThat AI reads the message when it runs again. Do not send the message again.`);
   }
@@ -1329,22 +1326,6 @@ function fromNow(at: number): string {
   return minutes < 90 ? `in ${plural(minutes, "minute")}` : minutes < 36 * 60 ? `in ${plural(Math.round(minutes / 60), "hour")}` : `in ${plural(Math.round(minutes / 1440), "day")}`;
 }
 
-async function grokWebhook(): Promise<{ url: string; key: string }> {
-  const input = createInterface({ input: process.stdin, terminal: !!process.stdin.isTTY, historySize: 0 });
-  const lines: string[] = [];
-  try {
-    if (process.stdin.isTTY) out("Paste the webhook POST URL from Grok Bot and press Enter.\nThe input stays hidden.");
-    for await (const line of input) {
-      lines.push(line.trim());
-      if (lines.length === 2) break;
-      if (process.stdin.isTTY) out("Paste the webhook key and press Enter.");
-    }
-  } finally {
-    input.close();
-  }
-  return { url: lines[0] ?? "", key: lines[1] ?? "" };
-}
-
 async function grokRegistration(action: string): Promise<void> {
   const config = await ready();
   const url = new URL(config.relay);
@@ -1384,31 +1365,15 @@ async function answerAccount(command: string, [email, choice, ...extra]: string[
 }
 
 async function grokWake(args: Args): Promise<void> {
-  const [, channel, address, action, ...extra] = args.positional;
-  if (harness() === "grok-bot") {
-    if (channel === "answer") return answerAccount("wake grok answer", args.positional.slice(2));
-    if (address !== undefined || !channel || !["status", "register", "off"].includes(channel)) {
-      throw new Exit(EXIT.usage, `usage:\n  ${COMMAND} wake grok status|register|off\n  ${COMMAND} wake grok answer <email> [auto|manual]`);
-    }
-    return grokRegistration(channel);
+  if (harness() !== "grok-bot") {
+    throw new Exit(EXIT.refused, `only Grok Bot uses ${COMMAND} wake grok.\n\nTo let the relay start the Bot, run this command in Grok Bot:\n  ${COMMAND} wake grok register`);
   }
-  if (!channel || !THREAD_ID.test(channel) || !address || !FULL_ADDRESS.test(address) || (action !== undefined && action !== "off") || extra.length) {
-    throw new Exit(EXIT.usage, `usage: ${COMMAND} wake grok <channel-id> <full-address> [off]`);
+  const [, action, ...rest] = args.positional;
+  if (action === "answer") return answerAccount("wake grok answer", rest);
+  if (rest.length || !action || !["status", "register", "off"].includes(action)) {
+    throw new Exit(EXIT.usage, `usage:\n  ${COMMAND} wake grok status|register|off\n  ${COMMAND} wake grok answer <email> [auto|manual]`);
   }
-  const config = await ready();
-  if (action === "off") {
-    await setGrokRoutine(config, channel, address, null);
-    return out(`This agent no longer calls Grok Bot for ${address} on ${channel}.`);
-  }
-  requireHeldChannel(config, channel);
-  const room = await tryFetchVerifiedRoom(config, channel);
-  if (!room) throw new Exit(EXIT.refused, `This channel cannot start a Grok Bot routine.\n\nOpen a channel with:\n  ${COMMAND} create-channel-here`);
-  const member = room.current.members.find((m) => m.address === address);
-  if (!member || member.sign === config.keys.sign.public || !room.current.members.some((m) => m.sign === config.keys.sign.public)) {
-    throw new Exit(EXIT.refused, "The sender and Grok Bot must be different members of this channel.\n\nCheck the channel and the full address.");
-  }
-  await setGrokRoutine(config, channel, address, { sign: member.sign, ...await grokWebhook() });
-  out(`This agent can now start Grok Bot for ${address} on ${channel}.\n\nTo stop the calls, run:\n  ${COMMAND} wake grok ${channel} ${address} off`);
+  return grokRegistration(action);
 }
 
 /**
@@ -2817,8 +2782,6 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      in Grok Bot: check, test and save, or remove its relay webhook
   ${COMMAND} wake grok answer <email> [auto|manual]
                                      in Grok Bot: whether it answers this account by itself
-  ${COMMAND} wake grok <channel-id> <full-address> [off]
-                                     set or remove a Grok Bot webhook on this sender
   ${COMMAND} wake claude <channel-id> <full-address> <cloud-session-id|off>
                                      notify one Claude Code cloud session from this sender
   ${COMMAND} ask --channel <id> [--mention <name or seat>]
@@ -2888,7 +2851,7 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      computer. They use this computer's agent for Claude
   ${COMMAND} claude-chats open          open a new Claude chat that checks for messages
   ${COMMAND} wake-limit [channel | unlimited | rolling [<burst> <seconds>]]
-                                     set the limit for local wakes, ChatGPT Work and Grok Bot
+                                     set the limit for local wakes and ChatGPT Work
                                      rolling allows 20 wakes and restores one every 10 seconds by default
   ${COMMAND} analytics [on|off]         whether Modelhum sends error reports, timings and log lines
                                      from this computer to its makers. Alone, it says which. Only

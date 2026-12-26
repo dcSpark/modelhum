@@ -512,34 +512,10 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   assert.equal(botCalls.length, before + 1);
   assert.ok((await tick()).includes(group));
   assert.equal(wrapped((await call(["read", messageId(byRelay), "--channel", group])).stdout), "the relay starts the Bot");
-  assert.equal((await call(["wake", "grok", "off"])).code, 0);
-  const log = join(mac.userHome, "routine.log");
-  const sender = { ...claude, MODELHUM_WAKE_LOG: log };
-  const configure = ["wake", "grok", group, address];
-  const input = `${url}\n${key}\n`;
-  for (const [args, data] of [
-    [["wake", "grok", channel, address], input],
-    [["wake", "grok", group, email + "/studio/claude"], input],
-    [["wake", "grok", group, email + "/another/grok"], input],
-    [configure, input.replace("api2.cursor.sh", "api2.cursor.sh.example.com")],
-    [configure, input.replace("https:", "http:")],
-    [configure, input.replace(key, "wrong key")],
-  ] as const) {
-    const result = await mac.run([...args], data, sender);
-    assert.notEqual(result.code, 0);
-    for (const part of [url, key]) assert.ok(!(result.stdout + result.stderr).includes(part));
-  }
-  const terminalArgs = ["--as", "claude", ...configure];
-  const saved = await mac.ok(terminalArgs, input, { MODELHUM_HARNESS: "none" });
-  for (const part of [url, key]) assert.ok(!saved.includes(part));
-  assert.equal(statSync(join(mac.home, "wake.json")).mode & 0o077, 0);
-  await mac.ok(["send", "--channel", group, "--fyi"], "quiet", sender);
-  assert.ok(!existsSync(log));
+  await mac.ok(["send", "--channel", group, "--fyi"], "quiet", claude);
   assert.equal(await tick(), "", "FYI messages stay quiet");
-  const mention = await mac.ok(["send", "--channel", group, "--mention", "grok"], "group text", sender);
-  assert.match(mention, /Grok Bot accepted/);
-  const calls = () => readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-  assert.deepEqual(calls(), [{ url: "https://api2.cursor.sh", body: "{}" }]);
+  const askGrok = (text: string) => mac.ok(["send", "--channel", group, "--mention", "grok"], text, claude);
+  const mention = await askGrok("group text");
   proxy.lie({ pre: ({ path }) => path === "/v1/channels" ? null : undefined });
   assert.notEqual((await check()).code, 0, "a failed group check cannot report an empty inbox");
   proxy.honest();
@@ -549,38 +525,14 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   assert.equal(await tick(), "");
   const messages = await call(["inbox", "--channel", group]);
   assert.equal(messageId(messages.stdout), messageId(mention));
-  const missed = await mac.ok(["send", "--channel", group, "--mention", "grok"], "late", { ...sender, MODELHUM_WAKE_ANSWER: "503" });
-  assert.match(missed, /failed with status 503/);
-  assert.equal(calls().length, 2);
-  assert.ok((await tick()).includes(group), "a scheduled run can recover the notice after a failed webhook");
-  assert.equal(wrapped((await call(["read", messageId(missed), "--channel", group, "--save-trusted"])).stdout), "late");
-  const askGrok = (text: string) => mac.ok(["send", "--channel", group, "--mention", "grok"], text, sender);
-  for (let turn = 3; turn <= 9; turn++) assert.match(await askGrok("Update " + turn), /Grok Bot accepted/);
-  assert.equal(calls().length, 9, "the default wakes Grok past the saved eight-turn limit");
+  for (let turn = 3; turn <= 9; turn++) await askGrok("Update " + turn);
+  assert.equal(botCalls.length, before + 9, "the relay starts the Bot past the saved eight-turn limit");
   assert.match(await tick(), /7 new messages/);
-  await mac.ok(["wake-limit", "rolling", "1", "5"]);
-  assert.match(await askGrok("Start a batch"), /Grok Bot accepted/);
-  assert.match(await askGrok("Next request"), /queued/);
-  assert.match(await askGrok("More information"), /queued/);
-  assert.equal(calls().length, 10);
-  const watcher = mac.start(["watch"], undefined, { MODELHUM_WAKE_LOG: log });
-  try {
-    await until(() => calls().length > 10, "one Grok wake after refill without another send", 12000);
-  } finally {
-    await watcher.stop();
-  }
-  assert.equal(calls().length, 11);
-  await mac.ok(["wake-limit", "unlimited"]);
-  assert.match(await askGrok("Unlimited"), /Grok Bot accepted/);
-  await mac.ok(["wake-limit", "rolling", "1", "60"]);
-  assert.match(await askGrok("Before cancellation"), /Grok Bot accepted/);
-  assert.match(await askGrok("Cancel this wake"), /queued/);
-  await mac.ok([...configure, "off"], undefined, sender);
-  await mac.ok(["wake-limit", "unlimited"]);
-  await mac.ok(["watch", "--once"], undefined, { MODELHUM_WAKE_LOG: log });
-  assert.ok(!readFileSync(join(mac.home, "wake.json"), "utf8").includes(key));
-  await mac.ok(["send", "--channel", group, "--mention", "grok"], "manual", sender);
-  assert.equal(calls().length, 13, "turning off the routine cancels the pending wake");
+  assert.equal((await call(["wake", "grok", "off"])).code, 0);
+  const missed = await askGrok("late");
+  assert.equal(botCalls.length, before + 9, "the relay starts no Bot after it turned off its webhook");
+  assert.ok((await tick()).includes(group), "a scheduled run finds a message that started no routine");
+  assert.equal(wrapped((await call(["read", messageId(missed), "--channel", group, "--save-trusted"])).stdout), "late");
   assert.deepEqual(readdirSync(join(workspace, "grok-bot")), [".modelhum"]);
   assert.deepEqual(readdirSync(bot.userHome), [".modelhum"]);
 });

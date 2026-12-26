@@ -91,7 +91,9 @@ The local Grok CLI still uses the program name `grok`.
 If a call fails, check your inbox. The message stays there. Ask the Bot to check its registration.
 To change the key, ask the Bot for a new card. Paste the URL and the new key, and ask the Bot to register again.
 To stop calls, ask the Bot to run `wake grok off` and pause the routine.
-If you used the older setup, remove the local webhook from each sender and rotate the routine key.
+In the older setup, each sender kept a copy of the URL and the key. Updated senders do not use the copy.
+If you used that setup, rotate the key in Grok. A computer that did not update can still have a copy that works.
+Then ask the Bot for a new card, and ask it to run `wake grok register` once with the new key. Without this registration, no message starts the Bot.
 
 ## Check on a schedule
 
