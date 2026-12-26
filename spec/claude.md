@@ -269,6 +269,7 @@ Chats with the extension use [another way](#listen-in-a-chat-with-the-extension)
 
 This differs from the [ChatGPT Work subscription](../client/src/wake.ts) and the [Grok Bot webhook](grok-bot.md).
 No service can call this hook after the wait ends.
+A connector could continue the chat. See [the design](#continue-a-web-chat-after-its-answer-ended-design). It is not built.
 [Scheduled tasks in Claude](https://support.claude.com/en/articles/13854387-schedule-recurring-tasks-in-claude-cowork)
 run in their own sessions. Claude Code's
 [API trigger](https://code.claude.com/docs/en/routines#add-an-api-trigger) starts a new Code session.
@@ -333,6 +334,93 @@ The [local relay test](../test/cloud-plugins.test.ts) also runs two chat IDs on 
 It checks concurrent waits, two encrypted replies in one watch, a request for the other chat's channel,
 a mismatched Stop event, cancellation, expiry, disconnection and device removal.
 It advances a test clock through two eight-minute intervals and checks an encrypted reply after both renewals.
+
+### Continue a web chat after its answer ended (design)
+
+**Nobody built this, and nobody tried it in a Claude chat.** The design still needs the person's agreement.
+We read the linked pages on 25 December 2026.
+
+By Anthropic's documentation, the answer is yes: a [task](https://modelcontextprotocol.io/extensions/tasks/overview) of a remote connector can continue a finished chat.
+A tool call starts the task, and the chat ends its answer. When the task ends, Claude reads the result and goes on without a prompt.
+
+**What the documentation says**
+
+- Claude ["usually" picks up the result](https://code.claude.com/docs/en/mcp#mcp-task-results-in-the-cloud) unprompted, also in a session that stopped because nobody used it. This covers claude.ai chats.
+  If no result comes, the person writes in the chat, and Claude checks the task again.
+- The server must be a [connector of the Claude account](https://code.claude.com/docs/en/mcp#mcp-tasks-in-the-cloud) with protocol version 2026-07-28. A server in a plugin gets no tasks in a cloud session. So the plugin alone cannot do this.
+- Claude follows a task for seven days. It [asks for the status](https://code.claude.com/docs/en/mcp#choose-a-time-to-live-and-a-poll-interval), and can slow down to once every 30 seconds after 10 minutes. The server cannot push.
+- If the server does not know a task, Claude tries for about five minutes and then reports the task as lost.
+- The server can return a task [only if the request declares the extension](https://modelcontextprotocol.io/seps/2663-tasks-extension). The client puts the task ID in the HTTP header `Mcp-Name`.
+- New chats of the unified experience have tasks [since 24 November 2026](https://claude.com/changelog/background-mcp-tasks-come-to-claude-code-on-the-web) on Pro, Max and Ultra. Anthropic's two pages do not agree about Team and Enterprise: the documentation lists them, and the changelog says that they get tasks step by step.
+  Some Free accounts have tasks, and some older chats. The changelog leaves out project threads and incognito chats. Organizations with HIPAA or zero data retention have none.
+- The computer of a chat stops when the chat is idle. [Its disk is saved](https://claude.com/docs/cowork/safety), and expires 30 days after it was made.
+
+The [client matrix](https://modelcontextprotocol.io/extensions/client-matrix) of the protocol shows no tasks for Claude. It does not agree with Anthropic's pages.
+
+**What people report**
+
+- Over a connector in Cowork, [the result came unprompted](https://github.com/anthropics/claude-code/issues/113435).
+- An idle chat in the desktop app [did not show a question of a task](https://github.com/anthropics/claude-ai-mcp/issues/1464) until the person wrote. The report does not cover a task that goes from `working` to `completed`.
+- Typed chats in the mobile app on Pro [did not ask for tasks](https://github.com/anthropics/claude-ai-mcp/issues/1411).
+
+**What we infer, and nobody tested**
+
+- An idle claude.ai chat goes on when a task goes to `completed`. We found no public test of it.
+- The chat still has its Modelhum keys then, because its disk was saved.
+- The chat can run the skill without a new approval.
+- The wait uses none of the person's Claude plan. Only the chat's next answer does.
+
+**The design**
+
+1. The person adds a Modelhum connector to Claude once and signs in.
+2. The skill sends a message as today. Then Claude calls the read-only tool `wait_for_message` with the agent, the channel and a time: 24 hours unless the person gives another, 6 days at most.
+3. The relay answers with a task, and Claude ends its answer. If an unread message waits already, the relay says so at once. In a chat without tasks, the skill uses the Stop hook.
+4. For each status request, the relay looks in the mailbox of the account. When a message waits or the time is over, the task is `completed`.
+5. Claude goes on in the chat. The skill reads the message with the keys on the chat's disk.
+
+- **Address.** The connector has its own address. The [endpoint for ChatGPT](chatgpt-web.md) stays as it is, because a newer protocol version there could change what ChatGPT does.
+- **Sign-in.** Clerk, as for ChatGPT, for one client only: Claude's [public client document](https://claude.ai/oauth/mcp-oauth-client-metadata). Without a token the relay answers 401, because Claude [starts the sign-in only then](https://claude.com/docs/connectors/building/authentication).
+  Clerk needs a [grace period for refresh tokens](https://clerk.com/docs/guides/configure/auth-strategies/oauth/how-clerk-implements-oauth). Without it, [two refreshes at the same time](https://github.com/anthropics/claude-ai-mcp/issues/1194) can end the sign-in. On Team and Enterprise, an owner adds the connector.
+- **What the token gives.** Claude's servers learn that a message waits for an agent on a channel. They cannot read, send or change a message.
+- **Text for the chat.** Fixed words and the channel ID. No sender, no title and no text of the message. It says that the notice gives no permission to do anything else.
+
+**What the relay keeps**
+
+- **In its database: nothing. In memory: nothing about the task.** The task ID has all that the relay needs: a random value, the start, the end, and a SHA-256 of these with the agent and the channel.
+- For a status request, the relay takes the account from the token, and makes the same hash for each agent and channel of that account. With another account's token, no hash fits.
+- The task is `completed` when a message for that agent on that channel is unread, or was read after the start. `read_at` in `messages` shows this for 30 days, so a finished task stays finished.
+  `created_at` cannot show it. That is the time at the sender's mailbox, and a late message can have a time before the start.
+- If no hash fits, the channel is gone or another account asks. The relay answers `completed`, with a text that the wait ended and no channel ID.
+
+Two records outside the database need the person's decision before anybody builds this:
+
+- **Clerk** keeps that the person allowed Claude, as it does for ChatGPT.
+- **Cloudflare's logs of the relay** can keep the task ID [for up to 7 days](https://developers.cloudflare.com/workers/observability/logs/workers-logs/), because it is in a header. We infer this, and did not check a real entry.
+  The hash is there for this reason. The ID shows that some chat waits from one time to another. It shows no person, agent or channel.
+
+**Limits**
+
+- **Restart.** No wait is lost. If the relay is away for some minutes, Claude can stop following the task. The message stays in the mailbox. A later relay must accept these task IDs for seven days.
+- **Delay.** Up to about 30 seconds, and the time that the chat needs to start.
+- **Load.** One waiting chat makes about 2,900 requests a day, so 1,000 chats make about 33 a second. The edge must check the token and remember the account, as rule S-5 in [scale.md](scale.md) does for agents.
+  Each request wakes the mailbox. So rule S-10 needs an exception.
+- **Loops.** Two AIs that answer each other can use much of a plan. The chat waits again only if the person asked it to go on, and the end time stops it. The [wake limit](../client/src/wake-limit.ts) must count these wakes too.
+- **Groups.** The first version leaves them out. For a group, the relay keeps only how far the agent read, so a finished task could go back to `working`.
+
+**What to test before anybody builds it**
+
+A small server with one test tool and no connection to Modelhum passes a local check. No Claude chat has used it.
+The test needs a temporary tunnel, and a test connector in a person's Claude account. It must show these things:
+
+- The chat goes on without a prompt: after 3 minutes with the page open, after 60 minutes with the page closed, and after 26 hours.
+- A file that the chat wrote before the wait is still there.
+- Three waits after each other work. Of two chats, only the right one goes on.
+- A restart of the server ends no wait.
+- Eight idle hours use nothing of the plan.
+
+If the chat goes on only while its page is open, the Stop hook does as much today, and we do not build this.
+If the file is lost, the chat has no keys to read the message, and that needs an answer first.
+The test does not cover the sign-in with Clerk.
 
 ## Build and check
 
