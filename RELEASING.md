@@ -40,7 +40,7 @@ Run `sh build-plugin.sh --release dist` for the desktop plugins and standalone s
 The desktop and ZIP builds read `skills/` directly. Keep generated files out of the source tree.
 For a local marketplace, extract `dist/modelhum-plugin.tar.gz` and add the extracted folder.
 
-The [desktop](.agents/plugins/marketplace.json) and [Claude Code](.claude-plugin/marketplace.json) Git catalogs use the complete plugins from `desktop-plugins-0.67.0`.
+The [desktop](.agents/plugins/marketplace.json) and [Claude Code](.claude-plugin/marketplace.json) Git catalogs use the complete plugins from `desktop-plugins-0.68.0`.
 The source tag does not contain the generated skills in the plugin folders.
 When either plugin changes, verify the checksum of `modelhum-plugin.tar.gz` from the production release.
 Extract the archive into an empty Git repository. Commit its contents and publish the tag `desktop-plugins-<version>`.
