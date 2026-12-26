@@ -902,7 +902,7 @@ test("a contact's trust: the app gives it, asks about new keys for full trust, a
 });
 
 test("a run with --do gives a contact no trust and approves none of their keys, because nobody clicks", { skip }, async () => {
-  const { here, token, email } = await contactsHere("una", "vik");
+  const { here, token, email } = await contactsHere("wim", "yara");
   for (const action of ["trust-contact", "full-trust-contact", "approve-contact-keys"]) {
     const refused = await run(here, token, ["--do", action, email]);
     assert.equal(refused.code, 3, action);
