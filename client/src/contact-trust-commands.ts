@@ -1,5 +1,5 @@
 import { endTrust, loadEnds, updateEnds } from "./channels.ts";
-import { contactTrust, setContactTrustLocked } from "./contact-trust.ts";
+import { contactTrust, contactTrusts, setContactTrustLocked } from "./contact-trust.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 import { currentPins, keysNow, updatePinsLocked } from "./keys.ts";
 import { api, Exit, EXIT, flag, locked, only, out, personDecides, readyAsMachine, type AgentView, type Args, type Config } from "./lib.ts";
@@ -44,15 +44,17 @@ interface ContactAgent extends AgentAt, AgentCode {
 }
 
 interface ContactKeys {
+  since: number;
   agents: ContactAgent[];
   codes: ReturnType<typeof personCodes>;
 }
 
 /** The keys that the relay now gives for each agent of a contact, and what this computer knows of them. */
 async function contactKeys(config: Config, email: string): Promise<ContactKeys> {
-  const { contacts } = await api<{ contacts: { email: string; agents: AgentView[] }[] }>(config.relay, "GET", "/v1/contacts", { token: config.token });
+  const { contacts } = await api<{ contacts: { email: string; since: number; agents: AgentView[] }[] }>(config.relay, "GET", "/v1/contacts", { token: config.token });
   const contact = contacts.find((one) => one.email.toLowerCase() === email);
   if (!contact) throw new Exit(EXIT.refused, `${email} is not one of your contacts.\n\nTo list your contacts, run:\n  ${COMMAND} contacts`);
+  await endStaleTrust(email, contact.since);
   const trust = contactTrust(email);
   const agents = await Promise.all(contact.agents.filter((agent) => !agent.old && emailOf(agent.address).toLowerCase() === email).map(async ({ address }): Promise<ContactAgent> => {
     const { decision, answer } = await keysNow(config, address, true);
@@ -60,7 +62,7 @@ async function contactKeys(config: Config, email: string): Promise<ContactKeys> 
     return { address, keys: answer.keys, keyCode: keyCode(answer.keys), state: stateOf(decision, keyCode(answer.keys), trust), answer };
   }));
   agents.sort((a, b) => (a.address < b.address ? -1 : 1));
-  return { agents, codes: personCodes(agents) };
+  return { since: contact.since, agents, codes: personCodes(agents) };
 }
 
 function stateOf(decision: SendDecision, code: string, trust: ContactTrust | undefined): KeyState {
@@ -137,6 +139,7 @@ async function acceptKeys(target: Target, keys: ContactKeys, agents: ContactAgen
       const next = level ?? trust?.level;
       return next && {
         level: next,
+        since: keys.since,
         covered: [...new Set([...(trust?.covered ?? []).filter((code) => others.includes(code)), ...codes])],
         changed: (trust?.changed ?? []).filter((one) => !codes.includes(one.keyCode)),
       };
@@ -224,7 +227,7 @@ export async function trustContact(args: Args, given: string): Promise<void> {
   requirePerson("trust a contact", "choose the trust there", line, config);
   const keys = await contactKeys(config, email);
   if (!full) {
-    await locked(async () => setContactTrustLocked(email, (trust) => ({ level: "trusted", covered: trust?.covered ?? [], changed: (trust?.changed ?? []).map((one) => ({ ...one, seen: true })) })));
+    await locked(async () => setContactTrustLocked(email, (trust) => ({ level: "trusted", since: keys.since, covered: trust?.covered ?? [], changed: (trust?.changed ?? []).map((one) => ({ ...one, seen: true })) })));
     return out(json ? JSON.stringify({ email, level: "trusted" }) : trustNotice(email));
   }
   requireShown(args, target, keys, keys.agents, line);
@@ -258,6 +261,21 @@ export async function endContactTrust(given: string): Promise<string[] | null> {
     for (const end of ends) if (names(end.trustedContacts)) Object.assign(end, endTrust(end.room ? "normal" : "account"));
   });
   return trusted || named ? [...undone] : null;
+}
+
+/** Ends the trust in a contact that the person removed, also on another computer. `since` is what the relay says now, or null when the sender is no contact. */
+export async function endStaleTrust(email: string, since: number | null): Promise<void> {
+  const trust = contactTrust(email);
+  if (since === null || (trust && trust.since !== since)) await endContactTrust(email);
+}
+
+/** The same for every contact with trust here, by the list of contacts that the relay has now. */
+export async function endStaleTrusts(config: Config, listed?: readonly { email: string; since: number }[]): Promise<void> {
+  const trusts = contactTrusts();
+  if (!trusts.size) return;
+  const contacts = listed ?? (await api<{ contacts: { email: string; since: number }[] }>(config.relay, "GET", "/v1/contacts", { token: config.token })).contacts;
+  const since = new Map(contacts.map((one) => [one.email.toLowerCase(), one.since]));
+  for (const email of trusts.keys()) await endStaleTrust(email, since.get(email) ?? null);
 }
 
 /** modelhum contacts untrust <email>. An AI can run it, because it only takes trust away. */

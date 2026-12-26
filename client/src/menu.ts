@@ -11,7 +11,7 @@ import { listInbox } from "./inbox.ts";
 import { contactTrusts, howToConfirm } from "./contact-trust.ts";
 import { currentPins, howToApproveHere, keysAt } from "./keys.ts";
 import { isApproved, pinAt, type TrustNow } from "./trust.ts";
-import { contactTrustState, type ContactTrustState } from "./contact-trust-commands.ts";
+import { contactTrustState, endStaleTrusts, type ContactTrustState } from "./contact-trust-commands.ts";
 import { hooksState, tryStartWatcher, watcherState } from "./notices.ts";
 import { pluginReview } from "../../plugins/chatgpt/desktop/install.ts";
 import { claudeChatsSteps, claudeExtension } from "../../plugins/claude-code/chats.ts";
@@ -167,7 +167,7 @@ async function gather(): Promise<Status> {
     const config = identity(machine, machineAgent(machine));
     const me = await whoAmI(config);
     const stored = loadStored()!;
-    const contacts = await api<{ contacts: (Party & { agents: AgentView[] })[]; incoming: Party[]; outgoing: { email: string }[] }>(stored.relay, "GET", "/v1/contacts", { token: config.token });
+    const contacts = await api<{ contacts: (Party & { since: number; agents: AgentView[] })[]; incoming: Party[]; outgoing: { email: string }[] }>(stored.relay, "GET", "/v1/contacts", { token: config.token });
     for (const [name, entry] of Object.entries(stored.agents)) {
       if (ids.has(name) || !entry.registered) continue;
       const inbox = await listInbox(stored.relay, entry.token);
@@ -186,6 +186,7 @@ async function gather(): Promise<Status> {
       agents: c.agents.map((a) => ({ device: a.device, agent: a.agent, address: a.address, default: a.default, deviceDefault: a.deviceDefault })),
     }));
     const active = new Set(contacts.contacts.flatMap((c) => c.agents.filter((a) => !a.old).map((a) => a.address)));
+    await endStaleTrusts(config, contacts.contacts);
     status.contactTrust = [...contactTrusts()].map(([email, trust]) => contactTrustState(email, trust, active));
     status.incoming = contacts.incoming.map((c) => ({ email: c.email, name: c.name }));
     status.outgoing = contacts.outgoing.map((c) => ({ email: c.email }));

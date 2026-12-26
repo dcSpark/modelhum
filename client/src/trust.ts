@@ -252,6 +252,8 @@ export type AskedTrust = "full" | "normal" | FullTrustWith;
 export interface ContactTrust {
   /** "trusted": new keys and new agents need no question. "full": channels with the contact also have full trust by default. */
   level: "trusted" | "full";
+  /** Since when the relay lists the contact. A contact that was removed and added again, on any computer, has another time, and this trust does not cover it. */
+  since: number;
   /** The codes of the keys that the person confirmed for full trust. */
   covered: readonly string[];
   /** Keys that this computer took over with no question, each with the code of the keys before it. `seen` when the person put the notice away. */

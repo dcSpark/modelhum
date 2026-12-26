@@ -12,6 +12,7 @@ const isContactTrust = (value: unknown): value is ContactTrust => {
   const trust = value as Partial<ContactTrust> | null;
   return (
     (trust?.level === "trusted" || trust?.level === "full") &&
+    typeof trust.since === "number" &&
     Array.isArray(trust.covered) && trust.covered.every((code) => typeof code === "string") &&
     Array.isArray(trust.changed) && trust.changed.every((one) => typeof one?.address === "string" && typeof one.keyCode === "string" && typeof one.was === "string" && typeof one.at === "number" && typeof one.seen === "boolean")
   );

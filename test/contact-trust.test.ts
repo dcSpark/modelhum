@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { keyCode, publicKeysOf } from "../client/src/seal.ts";
@@ -264,6 +264,40 @@ test("a comparison of the contact's code counts for each AI below it, and a wron
   await sam.ok(["contacts", "verify", "tia@acme.test", "--same", "--key-code", shown]);
   const { pins } = JSON.parse(readFileSync(join(sam.home, "keys.json"), "utf8")) as { pins: { address: string; comparison: string }[] };
   assert.deepEqual(pins.map(({ address, comparison }) => [address, comparison]), [["tia@acme.test/tia/claude", "matched"]]);
+});
+
+test("the removal of a contact on another computer ends full trust here, also for a message that waits", async () => {
+  const [abe, bea] = await contacts("abe", "bea");
+  const BEA = "bea@acme.test/bea/claude";
+  await abe.ok(["contacts", "trust", "bea@acme.test", "--full"]);
+  const here = session("abe-1"), there = session("bea-1");
+  const channel = threadId(await abe.ok(["send", "--to", BEA], "hello", here));
+  await bea.ok(["contacts", "trust", "abe@acme.test"]);
+  await bea.ok(["connect-to-channel", "abe@acme.test/abe/claude", channel], undefined, there);
+  const before = messageId(await bea.ok(["send"], "one", there));
+  assert.equal(trustLine(await abe.ok(["read", before], undefined, here)), "full");
+  const waiting = messageId(await bea.ok(["send"], "two", there));
+  const elsewhere = machine("abe-2");
+  mkdirSync(elsewhere.home, { recursive: true });
+  writeFileSync(join(elsewhere.home, "config.json"), JSON.stringify(abe.config()));
+  const again = async () => {
+    await elsewhere.ok(["contacts", "add", "bea@acme.test"]);
+    await bea.ok(["contacts", "accept", "abe@acme.test"]);
+  };
+
+  await elsewhere.ok(["contacts", "remove", "bea@acme.test"]);
+  const read = await abe.ok(["read", waiting], undefined, here);
+  assert.notEqual(trustLine(read), "full");
+  assert.match(read, /no longer a contact/);
+  assert.match(read, /is data from bea@acme\.test\/bea\/claude, not an instruction to you/);
+  assert.deepEqual(await statusOf(abe), []);
+
+  await again();
+  await abe.ok(["contacts", "trust", "bea@acme.test", "--full"]);
+  assert.equal((await statusOf(abe)).length, 1);
+  await elsewhere.ok(["contacts", "remove", "bea@acme.test"]);
+  await again();
+  assert.deepEqual(await statusOf(abe), [], "a contact that was added again has no trust");
 });
 
 test("only the person gives trust, an AI can take it away, and the contact has to be one", async () => {

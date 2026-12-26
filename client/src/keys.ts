@@ -175,7 +175,7 @@ export function openAndUpdatePins(config: Config, m: FullMessage, id = m.id): Pr
   const received = receivedOf(m, id);
   const allowed = plainAllowed(loadStored());
   const me = { address: fullAddress(config), keys: config.keys };
-  return decided(config, (pins, incumbent) => decideOpen(pins, me, received, { plainAllowed: allowed, trusted: received.form === "sealed" && isTrusted(received.envelope.from), incumbent }));
+  return decided(config, (pins, incumbent) => decideOpen(pins, me, received, { plainAllowed: allowed, trusted: received.form === "sealed" && contactTrust(received.envelope.from)?.since === m.contactSince, incumbent }));
 }
 
 /** What a send to an agent would decide now, with the keys that the relay gives for it. It saves nothing. */

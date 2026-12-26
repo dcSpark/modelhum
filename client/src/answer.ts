@@ -1,4 +1,5 @@
 import { contactTrusts } from "./contact-trust.ts";
+import { endStaleTrusts } from "./contact-trust-commands.ts";
 import { loadEnds, endsOf, endTrust, pendingJoins, samePerson, newEndTrust, updateEnds, type ChannelEnd } from "./channels.ts";
 import { COMMAND } from "./flavor.ts";
 import { listInbox } from "./inbox.ts";
@@ -55,6 +56,7 @@ const openSessions = async ({ config }: Offered) =>
 
 async function printChoices(channel: string, offer: Offered): Promise<void> {
   const contact = samePerson(offer.peer, offer.config) ? null : emailOf(offer.peer).toLowerCase();
+  await endStaleTrusts(offer.config);
   const pins = currentPins();
   const compared = pins.some((pin) => pin.comparison === "matched" && pin.address?.toLowerCase() === offer.peer.toLowerCase());
   out(JSON.stringify({

@@ -14,7 +14,7 @@ import { doctor } from "./doctor.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { reset } from "./reset.ts";
 import { contactTrust, contactTrusts, howToConfirm, keysChanged, noteComparedLocked } from "./contact-trust.ts";
-import { approveContact, endContactTrust, trustContact, untrustContact, verifyContact } from "./contact-trust-commands.ts";
+import { approveContact, endContactTrust, endStaleTrust, endStaleTrusts, trustContact, untrustContact, verifyContact } from "./contact-trust-commands.ts";
 import { currentPins, decided, howToApproveHere, howToTrust, isTrusted, keysAt, keysOfKey, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
 import { comparisonPin, decideCompared, decideSend, decideTrust, emailOf, pinAt, reaches, sameKeys, tookOver, trustCovers, type AskedTrust, type SendRefusal } from "./trust.ts";
 import {
@@ -698,6 +698,7 @@ async function contacts(args: Args): Promise<void> {
   if (action !== undefined) throw new Exit(EXIT.usage, usage);
 
   const list = await api<ContactList>(config.relay, "GET", "/v1/contacts", { token: config.token });
+  await endStaleTrusts(config, list.contacts);
   out(`Contacts (${list.contacts.length}):`);
   const mark = (p: Party) => (p.verified ? "  signed in" : "");
   const trusts = contactTrusts();
@@ -2313,6 +2314,7 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
 
   const session = sessionHere();
   const terminal = atTerminal();
+  await endStaleTrusts(config);
 
   for (const roomId of candidates) {
     let verified = await tryFetchVerifiedRoom(config, roomId);
@@ -2542,6 +2544,9 @@ async function read(args: Args): Promise<void> {
     }
     throw e;
   }
+
+  // Another computer of the person can have removed the contact after this message was sent.
+  if (m.toYou && emailOf(m.from.address).toLowerCase() !== config.email.toLowerCase()) await endStaleTrust(emailOf(m.from.address), m.contactSince);
 
   let seen = (await seenHere(config, [m]))(m);
   const joins = seen === "offered" && m.toYou && connectsByReading(m.from.address, config);

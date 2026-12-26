@@ -903,7 +903,7 @@ test("full trust covers the person's own agents, by default only while each is a
 
   const bobs = keyCode(publicKeysOf(bob.keys));
   const trusts = (level: ContactTrust["level"], covered: string[], changed: string[] = []): ContactTrusts =>
-    new Map([["bob@acme.test", { level, covered, changed: changed.map((code) => ({ address: bob.address, keyCode: code, was: "", at: 0, seen: true })) }]]);
+    new Map([["bob@acme.test", { level, since: 1, covered, changed: changed.map((code) => ({ address: bob.address, keyCode: code, was: "", at: 0, seen: true })) }]]);
   const paused = { full: false, unapproved: [], newKeys: ["bob@acme.test"] };
   assert.deepEqual(roomTrust("account", withBob, email, approved, trusts("full", [bobs])), full);
   assert.deepEqual(roomTrust("normal", withBob, email, approved, trusts("full", [bobs])), normal);
