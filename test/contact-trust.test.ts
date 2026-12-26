@@ -161,6 +161,49 @@ test("new keys also stop full trust that one channel has, until the person appro
   assert.equal(trustLine(await kai.ok(["read", second], undefined, here)), "full");
 });
 
+test("a channel goes on after the person approves the new keys of a contact without trust", async () => {
+  const [uma, vic] = await contacts("uma", "vic");
+  const VIC = "vic@acme.test/vic/claude";
+  const here = session("uma-1"), there = session("vic-1");
+  const channel = threadId(await uma.ok(["send", "--to", VIC, "--new-agent"], "hello", here));
+  await vic.ok(["connect-to-channel", "uma@acme.test/uma/claude", channel], undefined, there);
+  const theirs = messageId(await vic.ok(["send"], "hi", there));
+  assert.equal(wrapped(await uma.ok(["read", theirs], undefined, here)), "hi");
+
+  await newKeys(vic);
+  assert.equal((await uma.run(["send"], "not to new keys", here)).code, 3);
+  await uma.ok(["contacts", "approve", VIC, "--key-code", code(vic)]);
+  const sent = await uma.ok(["send"], "to the approved keys", here);
+  assert.equal(threadId(sent), channel);
+  assert.equal(wrapped(await vic.ok(["read", messageId(sent)], undefined, terminal)), "to the approved keys");
+});
+
+test("the end of trust forgets keys that nobody approved, also when approved keys took their place", async () => {
+  const [wes, xia] = await contacts("wes", "xia");
+  await wes.ok(["contacts", "trust", "xia@acme.test"]);
+  await wes.ok(["send", "--to", "xia@acme.test"], "first");
+  await newKeys(xia);
+  await wes.ok(["send", "--to", "xia@acme.test"], "second");
+  const between = messageId(await xia.ok(["send", "--to", "wes@acme.test", "--new-agent"], "with keys that nobody approved"));
+  await newKeys(xia);
+  await wes.ok(["contacts", "approve", "xia@acme.test", "--key-code", code(xia)]);
+  await wes.ok(["contacts", "untrust", "xia@acme.test"]);
+  const held = await wes.run(["read", between]);
+  assert.equal(held.code, 3);
+  assert.doesNotMatch(held.stdout, /with keys that nobody approved/);
+  await wes.ok(["send", "--to", "xia@acme.test"], "the approved keys stay");
+});
+
+test("a removed AI of a contact does not wait for an approval", async () => {
+  const [yan, zed] = await contacts("yan", "zed");
+  await yan.ok(["contacts", "trust", "zed@acme.test", "--full"]);
+  await zed.ok(["agents", "add"], undefined, { CODEX_THREAD_ID: "t" });
+  await yan.ok(["send", "--to", "zed@acme.test/zed/codex"], "hello");
+  assert.deepEqual((await statusOf(yan))[0]!.waiting.map(({ address }) => address), ["zed@acme.test/zed/codex"]);
+  await zed.ok(["agents", "remove", "codex"]);
+  assert.deepEqual((await statusOf(yan))[0]!.waiting, []);
+});
+
 interface Shown {
   target: string;
   keyCode: string;
@@ -181,6 +224,11 @@ test("one code for a contact and for each device: it changes with any key below 
   await quinn.ok(["contacts", "approve", "rae@acme.test"]);
   assert.deepEqual(await states(), [["claude", "known"], ["codex", "known"]]);
   await quinn.ok(["send", "--to", "rae@acme.test/rae/codex"], "needs no --new-agent");
+
+  const terminalCodes = await rae.ok(["status", "--key"]);
+  for (const one of [own.keyCode, own.deviceKeyCode, own.accountKeyCode]) assert.ok(terminalCodes.includes(one), "a terminal shows each code without --as");
+  const terminalJson = JSON.parse(await rae.ok(["status", "--key", "--json"])) as { agents: { address: string }[]; accountKeyCode: string };
+  assert.deepEqual([terminalJson.agents.map(({ address }) => address).sort(), terminalJson.accountKeyCode], [["rae@acme.test/rae/claude", "rae@acme.test/rae/codex"], own.accountKeyCode]);
 
   await newKeys(rae);
   const after = await show();

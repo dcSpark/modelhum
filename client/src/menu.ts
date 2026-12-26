@@ -1,5 +1,5 @@
 import { platform } from "node:os";
-import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, hintOwnAgent, home, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, PROGRAMS, programsHere, ready, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Config, type Party, type Stored } from "./lib.ts";
+import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, harness, hintOwnAgent, home, identities, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, PROGRAMS, programsHere, ready, readyAsMachine, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Config, type Party, type Stored } from "./lib.ts";
 import { wakeLimit, type WakeLimit } from "./wake-limit.ts";
 import { analyticsState } from "./telemetry.ts";
 import { connectLine, heldBy, loadEnds, sessionHere, trustChoice, trustNow, withInstallHint } from "./channels.ts";
@@ -185,6 +185,8 @@ async function gather(): Promise<Status> {
       name: c.name,
       agents: c.agents.map((a) => ({ device: a.device, agent: a.agent, address: a.address, default: a.default, deviceDefault: a.deviceDefault })),
     }));
+    const active = new Set(contacts.contacts.flatMap((c) => c.agents.filter((a) => !a.old).map((a) => a.address)));
+    status.contactTrust = [...contactTrusts()].map(([email, trust]) => contactTrustState(email, trust, active));
     status.incoming = contacts.incoming.map((c) => ({ email: c.email, name: c.name }));
     status.outgoing = contacts.outgoing.map((c) => ({ email: c.email }));
     if (acting !== null) {
@@ -242,26 +244,39 @@ async function ownCodes(config: Config): Promise<{ device: string | null; accoun
   return { device: here?.keyCode ?? null, account: missing.length ? null : codes.keyCode, unapproved: [...new Set(missing.map(({ device }) => device))] };
 }
 
+function sharedCodes(config: Config, codes: Awaited<ReturnType<typeof ownCodes>> | null): void {
+  if (codes?.device) out(`\nThe key code of ${config.device}, with all of its AIs, is ${codes.device}.\nA contact compares it with:\n  ${COMMAND} contacts verify ${config.email}/${config.device}`);
+  if (codes?.account) out(`\nThe key code of ${config.email}, with all of your AIs, is ${codes.account}.\nA contact compares it with:\n  ${COMMAND} contacts verify ${config.email}`);
+  else if (codes?.unapproved.length) out(`\nOne code for all of your AIs needs your approval of ${codes.unapproved.join(" and ")} on this computer.`);
+}
+
 export async function status(args: Args): Promise<void> {
   only(args, ["json", "key"]);
   if (args.positional.length > 0) throw new Exit(EXIT.usage, `usage: ${COMMAND} status [--key] [--json]`);
   // Rule P-10: the code of this agent's keys, which a contact's machine compares with its own.
   if (flag(args, "key") === "true") {
-    const config = await ready();
-    const address = fullAddress(config);
-    const keys = publicKeysOf(config.keys);
+    const machine = await settle();
+    // A person at a terminal names no agent, and a contact needs only the codes for all of them.
+    const all = machine !== null && !harness() && actingAgent(machine) === null;
+    const config = all ? await readyAsMachine() : await ready();
     const codes = await ownCodes(config).catch((e: unknown) => {
       if (e instanceof RelayError || (e instanceof Exit && e.code === EXIT.network)) return null;
       throw e;
     });
-    if (flag(args, "json") === "true") return out(JSON.stringify({ address, keyCode: keyCode(keys), fingerprint: fingerprint(keys), ...keys, deviceKeyCode: codes?.device ?? null, accountKeyCode: codes?.account ?? null }));
+    const shared = { deviceKeyCode: codes?.device ?? null, accountKeyCode: codes?.account ?? null };
+    if (all) {
+      const agents = identities(machine).map((one) => ({ address: fullAddress(one), keyCode: keyCode(publicKeysOf(one.keys)) }));
+      if (flag(args, "json") === "true") return out(JSON.stringify({ agents, ...shared }));
+      out(`The key codes of the AIs on ${config.device} are:\n${agents.map((one) => `  ${one.address}\n    ${one.keyCode}`).join("\n")}`);
+      return sharedCodes(config, codes);
+    }
+    const address = fullAddress(config);
+    const keys = publicKeysOf(config.keys);
+    if (flag(args, "json") === "true") return out(JSON.stringify({ address, keyCode: keyCode(keys), fingerprint: fingerprint(keys), ...keys, ...shared }));
     out(`The key code of ${address} is ${keyCode(keys)}.\n`);
     out(`To see the code that a contact's machine has for this agent, run this there:\n  ${COMMAND} contacts verify ${address}`);
     out("If the two codes are the same, the relay gave out the right keys.");
-    if (codes?.device) out(`\nThe key code of ${config.device}, with all of its AIs, is ${codes.device}.\nA contact compares it with:\n  ${COMMAND} contacts verify ${config.email}/${config.device}`);
-    if (codes?.account) out(`\nThe key code of ${config.email}, with all of your AIs, is ${codes.account}.\nA contact compares it with:\n  ${COMMAND} contacts verify ${config.email}`);
-    else if (codes?.unapproved.length) out(`\nOne code for all of your AIs needs your approval of ${codes.unapproved.join(" and ")} on this computer.`);
-    return;
+    return sharedCodes(config, codes);
   }
   const s = await gather();
   if (flag(args, "json") === "true") return out(JSON.stringify(s, null, 2));

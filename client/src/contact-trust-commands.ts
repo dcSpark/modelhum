@@ -21,8 +21,9 @@ export interface ContactTrustState {
   waiting: AgentCode[];
 }
 
-export function contactTrustState(email: string, trust: ContactTrust): ContactTrustState {
-  const pins = currentPins().filter((pin) => pin.address !== null && emailOf(pin.address).toLowerCase() === email && pin.comparison !== "mismatched");
+/** `active` are the addresses that the contact has now, when the relay was reached. The keys of a removed agent stay remembered, but nobody can approve them. */
+export function contactTrustState(email: string, trust: ContactTrust, active?: ReadonlySet<string>): ContactTrustState {
+  const pins = currentPins().filter((pin) => pin.address !== null && (!active || active.has(pin.address)) && emailOf(pin.address).toLowerCase() === email && pin.comparison !== "mismatched");
   const current = pins.map((pin) => ({ address: pin.address!, keyCode: keyCode(pin.keys) }));
   return {
     email,

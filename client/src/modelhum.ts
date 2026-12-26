@@ -16,7 +16,7 @@ import { reset } from "./reset.ts";
 import { contactTrust, contactTrusts, howToConfirm, keysChanged, noteComparedLocked } from "./contact-trust.ts";
 import { approveContact, endContactTrust, trustContact, untrustContact, verifyContact } from "./contact-trust-commands.ts";
 import { currentPins, decided, howToApproveHere, howToTrust, isTrusted, keysAt, keysOfKey, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
-import { comparisonPin, decideCompared, decideSend, decideTrust, emailOf, pinAt, reaches, sameKeys, trustCovers, type AskedTrust, type SendRefusal } from "./trust.ts";
+import { comparisonPin, decideCompared, decideSend, decideTrust, emailOf, pinAt, reaches, sameKeys, tookOver, trustCovers, type AskedTrust, type SendRefusal } from "./trust.ts";
 import {
   agentForProgram,
   withProcessLock,
@@ -1984,7 +1984,7 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
       re = null;
     }
     if (route.thread && reply.thread !== route.thread) throw new Exit(EXIT.refused, "the previous message is in another channel");
-    if (route.peerKeys && reply.writer && !sameKeys(route.peerKeys, reply.writer) && !isTrusted(reply.asked)) throw new Exit(EXIT.refused, "the previous message used other keys than the other end of this channel");
+    if (route.peerKeys && reply.writer && !sameKeys(route.peerKeys, reply.writer) && !isTrusted(reply.asked) && !tookOver(currentPins(), reply.asked, route.peerKeys, reply.writer)) throw new Exit(EXIT.refused, "the previous message used other keys than the other end of this channel");
   }
   const thread = reply?.thread ?? route.thread ?? newId("thr");
   const agentWake = await wakeToCarry(config, reply?.client);

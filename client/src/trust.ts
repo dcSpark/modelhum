@@ -85,6 +85,12 @@ export interface SendOptions {
 /** Whether these are the keys that the agent at this address has here, or had before others took their place. */
 const wasAt = (pins: Pins, address: string, keys: PublicKeys) => pins.some((pin) => pin.email === emailOf(address) && sameKeys(pin.keys, keys) && (pin.address === address || pin.address === null));
 
+/** Whether an agent now has these keys here in place of the ones it had before, because the person or their trust in the contact accepted them. */
+export function tookOver(pins: Pins, address: string, keys: PublicKeys, before: PublicKeys): boolean {
+  const pin = pinAt(pins, address);
+  return pin !== undefined && sameKeys(pin.keys, keys) && wasAt(pins, address, before);
+}
+
 export function decideSend(pins: Pins, asked: string, answer: KeyAnswer, opts: SendOptions): SendDecision {
   const refuse = (why: SendRefusal): SendDecision => ({ do: "refuse", why, address: answer.address });
   if (!reaches(asked, answer.address)) return refuse("wrong address");
@@ -331,12 +337,14 @@ export function decideVouched(pins: Pins, email: string, vouched: readonly Vouch
   return pins.some(covers) ? pins.map((pin) => (covers(pin) ? matched(pin, true) : pin)) : pins;
 }
 
-/** Without trust in the contact, keys that nobody confirmed lose their address to the keys from before them. Messages with them are held again. */
+/** Without trust in the contact, keys that nobody confirmed are forgotten, also when later keys took their place. An address that they had goes back to the keys from before them. Messages with them are held again. */
 export function decideUntrusted(pins: Pins, trust: ContactTrust): Pins {
   return trust.changed.filter(({ keyCode: code }) => !trust.covered.includes(code)).reduceRight<Pins>((left, { address, keyCode: code, was }) => {
-    const taken = left.find((pin) => pin.address === address && keyCode(pin.keys) === code && pin.comparison === "unchecked");
+    const taken = left.find((pin) => pin.email === emailOf(address) && keyCode(pin.keys) === code && pin.comparison === "unchecked");
     if (!taken) return left;
-    return left.filter((pin) => pin !== taken).map((pin) => (pin.address === null && pin.email === taken.email && keyCode(pin.keys) === was ? { ...pin, address } : pin));
+    const kept = left.filter((pin) => pin !== taken);
+    if (taken.address === null || pinAt(kept, address)) return kept;
+    return kept.map((pin) => (pin.address === null && pin.email === taken.email && keyCode(pin.keys) === was ? { ...pin, address } : pin));
   }, pins);
 }
 

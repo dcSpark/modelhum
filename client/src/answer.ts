@@ -1,4 +1,4 @@
-import { contactTrust } from "./contact-trust.ts";
+import { contactTrusts } from "./contact-trust.ts";
 import { loadEnds, endsOf, endTrust, pendingJoins, samePerson, newEndTrust, updateEnds, type ChannelEnd } from "./channels.ts";
 import { COMMAND } from "./flavor.ts";
 import { listInbox } from "./inbox.ts";
@@ -11,7 +11,7 @@ import { listChannelsAndRooms } from "./room-client.ts";
 import { sessionLog } from "./session-health.ts";
 import { sessionName } from "./sessions.ts";
 import { NotStarted, prepareAnswer, startAnswer, startablePrograms } from "./start-session.ts";
-import { emailOf } from "./trust.ts";
+import { emailOf, trustWith } from "./trust.ts";
 
 interface Offered {
   config: Config;
@@ -55,9 +55,10 @@ const openSessions = async ({ config }: Offered) =>
 
 async function printChoices(channel: string, offer: Offered): Promise<void> {
   const contact = samePerson(offer.peer, offer.config) ? null : emailOf(offer.peer).toLowerCase();
-  const compared = currentPins().some((pin) => pin.comparison === "matched" && pin.address?.toLowerCase() === offer.peer.toLowerCase());
+  const pins = currentPins();
+  const compared = pins.some((pin) => pin.comparison === "matched" && pin.address?.toLowerCase() === offer.peer.toLowerCase());
   out(JSON.stringify({
-    channel, from: offer.peer, agent: offer.config.agent, program: offer.program, contact, compared, fullTrust: contact !== null && contactTrust(contact)?.level === "full",
+    channel, from: offer.peer, agent: offer.config.agent, program: offer.program, contact, compared, fullTrust: contact !== null && trustWith("account", offer.config.email, [{ address: offer.peer }], pins, contactTrusts()).full,
     programs: await startablePrograms(), sessions: await openSessions(offer), folders: knownFolders(),
   }));
 }
