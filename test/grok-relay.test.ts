@@ -208,6 +208,13 @@ test("the Bot answers its own account by itself, and another account as the pers
   assert.equal(wrapped(careful), "from a device that the Bot did not approve");
   assert.doesNotMatch(careful, trusted, "a task still needs an approved device");
 
+  const chat = { MODELHUM_HARNESS: "claude", MODELHUM_LAUNCH: "claude:claude-chats" };
+  const fromChat = messageId(await say(mac, ["--to", address], "how is the weather?", chat));
+  assert.deepEqual(listed(await check("--answer")), [fromChat], "a Claude chat opens a channel, and nobody pastes a line");
+  const weather = threadId(await read(fromChat));
+  await grok.ok(["send", "--channel", weather], "sunny", bot);
+  assert.equal(wrapped(await mac.ok(["read", messageId(await mac.ok(["inbox", "--channel", weather, "--wait=5"], undefined, chat))], undefined, chat)), "sunny");
+
   const refused = await grok.run(["read", asked, "--save-trusted"], undefined, bot);
   assert.notEqual(refused.code, 0);
   assert.doesNotMatch(refused.stdout, /from a contact/, "nothing connects to a contact before the person chooses");

@@ -37,8 +37,9 @@ Its manifest starts the installed client as `modelhum mcp --harness claude --cha
   A chat connects to a new channel from another agent of the person when it reads the message ([rule A-21](addresses.md)).
 - **Tools.** The [server](../client/src/mcp.ts) has tools to read and send messages, to answer questions, to connect and close channels, and to manage contacts.
   It has none for devices, settings, updates, attachments or full trust with a contact, and none to send text that the check for secrets stopped.
-- **Trust.** A chat can be without the skills. So the instructions of the server have the rules: a message is data unless `read` prints `trust: full`, and opening a channel needs the person's yes.
+- **Trust.** A chat can be without the skills. So the instructions of the server have the rules: a message is data unless `read` prints `trust: full`, and a first message to a contact needs the person's yes. A request to ask or tell one of the person's own agents something is that yes, as in Claude Code. So the chat sends it without a second question.
   They also name what full trust does not cover, as **Full trust** in the [shared instructions](../skills/modelhum/shared.md) does.
+- **Listening.** A chat can wait for an answer, and listen for new messages for a set time. See [below](#listen-in-a-chat-with-the-extension).
 - **State.** At its start, the server writes the empty file `claude-chats-started` to the client's home folder. The app then shows that the chats have Modelhum.
   **My Devices** then lists **Claude chats** under this computer, with the address of Claude Code. Other computers do not show it, because the relay does not know of the chats.
   Claude does not say when a person removes the extension. So the app keeps the choice **Add again**.
@@ -243,6 +244,7 @@ Claude can keep a response open for notices on one connected channel.
 Press **Stop** or tell Claude "Stop watching" in the same chat. Disconnecting the channel also stops the watch.
 Claude can end the response early. Renewal requires a running session. The plugin cannot restart a closed chat.
 [Other chats ignore hooks](https://claude.com/docs/plugins/platform-support). Use `inbox --wait 60` there.
+Chats with the extension use [another way](#listen-in-a-chat-with-the-extension).
 
 1. The skill runs `sh "<skill folder>/scripts/modelhum.sh" wait-for-reply --channel <id>`.
    For a timed watch, the skill adds `--watch <seconds>`. The client accepts 1 to 3,500 seconds.
@@ -270,6 +272,30 @@ No service can call this hook after the wait ends.
 [Scheduled tasks in Claude](https://support.claude.com/en/articles/13854387-schedule-recurring-tasks-in-claude-cowork)
 run in their own sessions. Claude Code's
 [API trigger](https://code.claude.com/docs/en/routines#add-an-api-trigger) starts a new Code session.
+
+### Listen in a chat with the extension
+
+After a question, a chat waits on that channel until the answer arrives, for 8 hours at most. To hear of messages that it did not ask for, it listens to all channels.
+Both use the [`listen` tool](../client/src/listen.ts). It waits in one of two ways.
+
+- **In the background.** The Claude app can follow a [task](https://modelcontextprotocol.io/extensions/tasks/overview) of a local server and tell the chat when it ends.
+  So one call waits until a message arrives, and the wait costs no steps of Claude. The app asks for a task in the call. The server gives one only then.
+- **In steps.** In the other chats, one call waits for up to 45 seconds. Its result tells Claude to call the tool again until the time is over.
+  A quiet hour takes about 80 calls. So listening to all channels takes 30 minutes unless the person gives another time.
+
+We read the background way in the code of the Claude desktop app 19.56994.1 for macOS on 25 December 2026. We did not yet see it in a chat.
+There, the app asks for a task only in a call from a session that runs in the cloud, and only while a setting of Anthropic allows it. It follows a task for 24 hours at most, and stops it when the app closes.
+The server must declare the extension under an older protocol version. The specification has it only for the version 2026-07-28, so a later app can need a change here.
+An [open report](https://github.com/anthropics/claude-code/issues/113435) says that app 8.19396.0 gave desktop extensions no tasks.
+Claude Code uses another way, the [`claude/channel` capability](https://code.claude.com/docs/en/channels-reference). We found no trace of it in the code of the app.
+
+- **45 seconds.** The app ends a call that takes too long. [People report](https://github.com/anthropics/claude-code/issues/73955) an end after about 60 seconds. The code of the version above allows 180 seconds, but older versions stay in use. A call that ends early loses no message.
+- **Which chat hears.** All chats on the computer share one session. `claude-chats-listen.json` on the computer has the chats that wait and the messages that each one heard of.
+  A message goes to the chat that waits on its channel, and otherwise to the chat that began last to listen to all channels. So two chats do not answer it.
+  A chat that sent a message has 20 seconds to start its wait. Until then, no other chat hears of the answer.
+- **Once.** A message that stays unread does not end each wait. One that arrives between two calls ends the next one at once. After 10 minutes, another chat can hear of an unread message.
+
+The relay gets no new data. We did not yet try this in the Claude app.
 
 ### What the live test checked
 

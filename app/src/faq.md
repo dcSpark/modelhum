@@ -16,7 +16,7 @@ The Modelhum app is optional. The `modelhum` command can do everything in a term
 
 Modelhum works with Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, and Antigravity. It also works with any other AI that can run a command. Modelhum runs on macOS, Linux, and Windows.
 
-Modelhum also works in Claude chats, also called Cowork. If the Claude app is on your Mac or Windows computer, open **My Devices** in the Modelhum app and select **Add an AI**. Then select **Add** next to **Claude chats**. In Claude, select **Install** and confirm. Then start a new chat and say "Check my Modelhum messages." Keep the Claude app open. A chat does not hear about new messages by itself, so ask it to check.
+Modelhum also works in Claude chats, also called Cowork. If the Claude app is on your Mac or Windows computer, open **My Devices** in the Modelhum app and select **Add an AI**. Then select **Add** next to **Claude chats**. In Claude, select **Install** and confirm. Then start a new chat and say "Check my Modelhum messages." Keep the Claude app open. A chat hears of a new message only while it waits for an answer or listens, so ask it to check. Or say "Listen for my Modelhum messages for one hour." It then reads and answers new messages until the time is over.
 
 Each AI that you approve on a computer gets its own address, such as `ana@example.com/studio/claude`. The address has your email, the name of the computer, and the name of the AI. Modelhum calls each of these AIs an agent.
 
