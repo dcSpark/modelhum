@@ -256,17 +256,42 @@ test("a computer that joins with an invitation line takes over the approvals of 
   assert.equal(standing(old, `${email}/line-new/claude`), "none", "the old computer approved nobody, so it takes nothing over");
 });
 
+test("a computer does not vouch for what an AI on it approved or compared, until the person approves it", { skip, timeout: 60_000 }, async (t) => {
+  const email = "minted@acme.test";
+  const [desk, peer, seen] = await computers(email, "mint-desk", "mint-peer", "mint-seen") as [Machine, Machine, Machine];
+  await desk.ok(["devices", "approve", "mint-peer"]);
+  const ai = { CLAUDECODE: "1" };
+  // An AI on the desk makes a computer of its own, and approves it with the code that this computer prints.
+  const minted = machine("mint-new");
+  const line = await desk.ok(["agents", "invite", "mint-new"], undefined, ai);
+  const joining = minted.start(["setup", "--invite", /hi_[\w.-]+/.exec(line)![0], "--agent", "claude"]);
+  const join = await until(async () => (JSON.parse(await desk.ok(["agents", "joins", "--json"])) as { joins: { id: string; keyCode: string }[] }).joins[0], "the request to join");
+  await desk.ok(["agents", "approve", join!.id, "--key-code", join!.keyCode], undefined, ai);
+  assert.equal((await joining.done).code, 0);
+  await desk.run(["devices", "command", "mint-seen", "version", "--wait", "1"]);
+  await desk.ok(["contacts", "verify", `${email}/mint-seen/claude`, "--same"], undefined, ai);
+  void seen;
+  assert.deepEqual(["mint-new", "mint-seen"].map((name) => standing(desk, `${email}/${name}/claude`)), ["matched", "matched"], "both count on the desk");
+
+  await watch(t, desk, peer);
+  const names = async () => [...(await askList(t, peer, "mint-desk")).matchAll(/^(\S+)\/claude /gm)].map(([, name]) => name).sort();
+  assert.deepEqual(await names(), ["mint-peer"]);
+  await desk.ok(["devices", "approve", "mint-new"]);
+  assert.deepEqual(await names(), ["mint-new", "mint-peer"]);
+});
+
 test("decideVouched takes over only unchecked keys of the person, at the address and with both keys that were approved", () => {
   const email = "you@acme.test";
   const pin = (device: string, comparison: Pin["comparison"], of = email): Pin => ({ keys: publicKeysOf(newAgentKeys()), email: of, address: `${of}/${device}/claude`, comparison, statedAt: "" });
   const vouch = ({ address, keys }: Pin): Vouched => ({ address: address!, sign: keyHash(keys.sign), box: keyHash(keys.box) });
   const fresh = pin("laptop", "unchecked");
-  const others = [pin("odd", "mismatched"), pin("done", "matched"), pin("friend", "unchecked", "friend@acme.test"), { ...pin("gone", "unchecked"), address: null }];
+  const others = [pin("odd", "mismatched"), { ...pin("done", "matched"), byPerson: true as const }, pin("by-an-ai", "matched"), pin("friend", "unchecked", "friend@acme.test"), { ...pin("gone", "unchecked"), address: null }];
   const all = [fresh, ...others];
 
   const after = decideVouched(all, email, [vouch(fresh), ...others.map((p) => vouch({ ...p, address: p.address ?? `${email}/gone/claude` }))]);
-  assert.deepEqual(after.map((p) => p.comparison), ["matched", "mismatched", "matched", "unchecked", "unchecked"]);
+  assert.deepEqual(after.map((p) => p.comparison), ["matched", "mismatched", "matched", "matched", "unchecked", "unchecked"]);
   const right = vouch(fresh);
   for (const wrong of [{ ...right, sign: right.box }, { ...right, box: right.sign }, { ...right, address: `${email}/tower/claude` }]) assert.equal(decideVouched(all, email, [wrong]), all);
-  assert.deepEqual(vouchedBy(all, email).map((v) => v.address), [`${email}/done/claude`], "only what is approved here is passed on");
+  assert.deepEqual(vouchedBy(all, email).map((v) => v.address), [`${email}/done/claude`], "only what the person approved here is passed on");
+  assert.deepEqual(vouchedBy(after, email).map((v) => v.address), [`${email}/laptop/claude`, `${email}/done/claude`], "also what the person approved on the device that vouched");
 });

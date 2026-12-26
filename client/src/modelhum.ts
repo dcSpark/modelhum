@@ -38,6 +38,7 @@ import {
   FULL_ADDRESS,
   fullAddress,
   GLOBAL_FLAGS,
+  givenByPerson,
   harness,
   home,
   identity,
@@ -676,7 +677,7 @@ async function contacts(args: Args): Promise<void> {
       return;
     }
     await decided(config, (pins) => {
-      const compared = decideCompared(pins, full, said, pin.keys, renamed);
+      const compared = decideCompared(pins, full, said, pin.keys, renamed, givenByPerson());
       if (!compared) throw new Exit(EXIT.refused, `the keys for ${full} changed during the comparison.\nCompare the new code again.`);
       return { do: "compared", pins: compared };
     });
