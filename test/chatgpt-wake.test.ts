@@ -292,8 +292,14 @@ test("a direct message from the person's own AI starts ChatGPT to read and answe
     await chatgpt(["send", "--channel", channel], "four");
     const answer = messageId(await mac.ok(["inbox", "--channel", channel], undefined, macLog.claude));
     assert.equal(wrapped(await mac.ok(["read", answer], undefined, macLog.claude)), "four");
-    assert.match(await say(mac, ["--channel", channel], "thanks"), starts);
+    const again = await mac.ok(["ask", "--channel", channel], "what is three and three?", macLog.claude);
+    assert.match(again, starts);
     assert.equal(macLog.calls().length, 3, "this machine verified the address before");
+    const matched = messageId(again);
+    assert.deepEqual(toAnswer(await check()), [matched]);
+    assert.ok((await chatgpt(["read", matched, "--save-trusted"])).includes(`\n  modelhum reply ${matched}\n`));
+    const reply = messageId(await chatgpt(["reply", matched], "six"));
+    assert.ok((await mac.ok(["follow", matched], undefined, macLog.claude)).includes(`modelhum read ${reply} `));
 
     const first = await say(friend, ["--to", chat, "--new-agent"], "from a contact");
     assert.doesNotMatch(first, starts, "a contact gets the address only with an answer");

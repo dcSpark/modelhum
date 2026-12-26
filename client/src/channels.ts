@@ -23,7 +23,7 @@ export interface RoomState {
 export interface Question {
   id: string;
   direction: "sent" | "received";
-  session: string;
+  session: ChannelEnd["session"];
   seat?: string;
   peerSign: string;
   room?: { epoch: number; seq: number; target: string };
@@ -193,7 +193,7 @@ export function loadEnds(): ChannelEnd[] {
     accountTrust: typeof end.accountTrust === "boolean" ? end.accountTrust : undefined,
     sent: ids(end.sent),
     questions: Array.isArray(end.questions) ? end.questions.filter((q) =>
-      typeof q?.id === "string" && MESSAGE_ID.test(q.id) && typeof q.session === "string" && SESSION_ID.test(q.session) &&
+      typeof q?.id === "string" && MESSAGE_ID.test(q.id) && orNull(q.session, (s) => SESSION_ID.test(s)) &&
       (q.direction === "sent" || q.direction === "received") && isDigest(q.peerSign) &&
       (q.replied === undefined || MESSAGE_ID.test(q.replied)) &&
       (q.room === undefined || (Number.isSafeInteger(q.room?.epoch) && Number.isSafeInteger(q.room?.seq) && typeof q.room?.target === "string"))

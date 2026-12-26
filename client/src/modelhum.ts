@@ -2469,7 +2469,7 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
       if (session) await heardHere(session, [id]);
       if (answer) return true;
       if (payload.exchange === "question") {
-        if (session && !terminal && end?.session === session && payload.kind === "message" && payload.mentions.length === 1 &&
+        if (!terminal && end?.session === session && payload.kind === "message" && payload.mentions.length === 1 &&
             payload.mentions[0] === memberKey({ address: fullAddress(config), seat: viewerSeat })) {
           await rememberQuestion(end, {
             id, direction: "received", peerSign: envelope.fromSign,
@@ -2626,7 +2626,7 @@ async function read(args: Args): Promise<void> {
     await api(config.relay, "POST", `/v1/messages/${encodeURIComponent(id)}/read`, { token: config.token });
     const session = sessionHere();
     if (session) await heardHere(session, [id]);
-    if (opened.do === "show" && content.exchange === "question" && session && end?.session === session && opened.other && !atTerminal()) {
+    if (opened.do === "show" && content.exchange === "question" && end?.session === session && opened.other && !atTerminal()) {
       await rememberQuestion(end, { id, direction: "received", peerSign: keyHash(opened.other.keys.sign) });
       out(`\nTo reply${mayAnswer ? "" : " after the person agrees"}, give the text on stdin to:\n  ${COMMAND} reply ${id}`);
     } else if (!content.exchange && (shown.from !== fullAddress(config) || seen === "held")) {
