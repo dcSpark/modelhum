@@ -87,6 +87,8 @@ pub fn run(args: &[String], input: Option<&str>, only_files: bool) -> Output {
     }
     if crate::one_action() {
         starting.env("MODELHUM_SENTRY_DSN", "off");
+        // No person clicks in such a run, so the client does not count its approvals as the person's.
+        starting.env("MODELHUM_ONE_ACTION", "1");
     }
     starting.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match starting.spawn() {
