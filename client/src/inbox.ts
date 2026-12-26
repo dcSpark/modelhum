@@ -131,7 +131,7 @@ interface InboxSocket {
   close(): void;
 }
 
-export function openSocket(relay: string, token: string, onSignal?: (signal: unknown) => void): InboxSocket {
+export function openSocket(relay: string, token: string, onSignal?: (signal: unknown) => void, onOpen?: () => void): InboxSocket {
   // TypeScript's DOM library types the browser's WebSocket, whose constructor takes no headers. Node's is undici's, and Bun's takes them too.
   const ws = new (WebSocket as unknown as typeof UndiciWebSocket)(`${relay.replace(/^http/, "ws")}/v1/inbox/socket`, { headers: relayHeaders(token, accountIdFor(relay, token)) });
   let wake = () => {};
@@ -178,8 +178,10 @@ export function openSocket(relay: string, token: string, onSignal?: (signal: unk
     heardAt = Date.now();
     const state = stateOf(event.data, onSignal);
     if (state) {
+      const opened = socket.latest === null;
       socket.latest = state;
       socket.latestUnlisted = true;
+      if (opened) onOpen?.();
     }
     wake();
   });
@@ -231,7 +233,8 @@ function socketOffer(relay: string): () => Promise<boolean | null> {
   };
 }
 
-export function watchInbox(relay: string, token: string, onSignal?: (signal: unknown) => void): InboxWatch {
+/** `onOpen` runs each time a socket is ready: signals sent before that are lost. */
+export function watchInbox(relay: string, token: string, onSignal?: (signal: unknown) => void, onOpen?: () => void): InboxWatch {
   const offersSocket = socketOffer(relay);
   let socket: InboxSocket | null = null;
   let endedWithoutState = false;
@@ -257,7 +260,7 @@ export function watchInbox(relay: string, token: string, onSignal?: (signal: unk
           await sleep(Math.min(until, reopen.at) - Date.now());
           if (Date.now() < reopen.at) return QUIET;
         }
-        const open = (socket ??= openSocket(relay, token, onSignal));
+        const open = (socket ??= openSocket(relay, token, onSignal, onOpen));
         const unlistedChange = () => open.latestUnlisted && open.latest !== null && (open.latest.revision !== seen.revision || open.latest.requests !== seen.requests);
         await open.waitFor(() => open.ended !== null || unlistedChange(), until);
         if (unlistedChange()) return listed(await listTheLatest(open));

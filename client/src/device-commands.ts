@@ -124,7 +124,7 @@ export async function approveAfterSetup(): Promise<void> {
     const { agents } = await whoAmI(config);
     if (!unapprovedOf(config, agents).length) return;
     // A computer that joined with an invitation line has an approved one already, which can know the others.
-    const shared = await learnApprovals(config, SHARE_MS);
+    const shared = await learnApprovals(SHARE_MS);
     if (shared.length) out("");
     for (const { device, by } of shared) out(`${device} is now approved, because you approved it on ${by}.`);
     devices = unapprovedOf(config, agents);
@@ -152,7 +152,7 @@ export async function approveAfterSetup(): Promise<void> {
 /** An approval counts on each approved device of the person, so this one takes over theirs and tells them of its own. */
 async function share(config: Config, agents: AgentView[]): Promise<Shared[]> {
   try {
-    const [shared] = await Promise.all([unapprovedOf(config, agents).length ? learnApprovals(config, SHARE_MS) : [], tellApprovals(config, SHARE_MS)]);
+    const [shared] = await Promise.all([unapprovedOf(config, agents).length ? learnApprovals(SHARE_MS) : [], tellApprovals(SHARE_MS)]);
     return shared;
   } catch (e) {
     // The approval holds here. The watchers share it later.

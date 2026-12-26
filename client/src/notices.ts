@@ -358,7 +358,7 @@ async function activeRooms(agent: string, rooms: RoomSnap[]): Promise<TurnRoom[]
 
 const APPROVAL_NOTICE_MS = 10 * 60_000;
 const MOST_APPROVAL_NOTICES = 5;
-/** A computer that slept did not hear that another one approved a device. */
+/** On a network that lets no WebSocket through, no news of an approval arrives. */
 const APPROVALS_EVERY_MS = 60 * 60_000;
 
 async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<void> {
@@ -422,6 +422,14 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
     if (once) notifying.push(told);
   });
 
+  /** Until an agent's socket is ready, the news of an approval does not arrive. So the first look waits for it, or for a short time when the relay offers none. */
+  let lookAt = Date.now() + 10_000;
+  function lookForApprovals(): void {
+    if (once) return;
+    lookAt = Date.now() + APPROVALS_EVERY_MS;
+    void approvals.look();
+  }
+
   /** A session reads a message of the person's own agent, and connects to its channel, when the person asks it to. */
   function howToConnect(agent: string, waiting: Item[]): string {
     if (waiting.every((i) => isOwnAndApproved(i.from, stored))) return `Ask ${PROGRAMS[stored.agents[agent]?.for ?? agent] ?? agent} to check its messages`;
@@ -455,7 +463,7 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
   const revoked = new Map<string, string>();
 
   async function follow(agent: string, token: string): Promise<void> {
-    const mail = watchInbox(stored.relay, token, deviceSignalResponder(agent, token, asksApproval, approvals));
+    const mail = watchInbox(stored.relay, token, deviceSignalResponder(agent, token, asksApproval, approvals), lookForApprovals);
     let revision: string | undefined;
     const recordRevision = (listing: InboxListing) => {
       revision = listing.revision;
@@ -526,7 +534,6 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
   }
   void followWakes();
   const following = new Map<string, Promise<void>>();
-  let lookedAt = 0;
   for (;;) {
     void updateItself("due");
     void sendCloudNotices(desktopNotify).catch((e) => logFailure("wake claude", 0, e));
@@ -534,11 +541,7 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
     for (const [agent, entry] of Object.entries(loadStored()?.agents ?? {})) {
       if (!following.has(agent) && revoked.get(agent) !== entry.token) following.set(agent, follow(agent, entry.token).finally(() => following.delete(agent)));
     }
-    // After the connections above start, so that an approval made during the look is heard.
-    if (Date.now() - lookedAt >= APPROVALS_EVERY_MS) {
-      lookedAt = Date.now();
-      void approvals.look();
-    }
+    if (Date.now() >= lookAt) lookForApprovals();
     await Promise.race([...following.values(), sleep(10_000)]);
   }
 }
