@@ -399,6 +399,8 @@ export interface ChannelEnd {
   closed: boolean;
   /** The line that connects another AI session, while the channel waits for it. */
   line: string | null;
+  /** Whether a session of the agent that the message went to connects to the channel when it reads the message. */
+  byReading?: boolean;
   /** The name that Claude Code or Codex shows for the session that holds this end, when it has one. */
   session: string | null;
   /** The folder that the session worked in when it took this end, with ~ for the home folder. */
@@ -422,6 +424,7 @@ const channelEnd = shape<ChannelEnd>({
   closesAt: maybe(count),
   closed: flag,
   line: maybe(text),
+  byReading: optional(flag),
   session: maybe(text),
   folder: maybe(text),
   isGroup: optional(flag),

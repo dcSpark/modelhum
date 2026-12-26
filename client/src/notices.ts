@@ -14,7 +14,9 @@ import { registerClaude } from "./local-sessions.ts";
 import { claudeInbox } from "../../plugins/claude-code/inbox.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { deviceSignalResponder } from "./device-commands.ts";
-import { endsOf, heldBy, launchSession, learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
+import { answerChoice, chooseAnswers } from "./answers.ts";
+import { endFor, endsOf, heldBy, isOwnAndApproved, launchSession, learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
+import { emailOf } from "./trust.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { retryRoomWakes, syncRoomEvents, type ChannelsResponse } from "./room-client.ts";
 import { sendCloudNotices } from "../../plugins/claude-code/cloud.ts";
@@ -207,7 +209,7 @@ async function seenWithRooms(
   snap: Snapshot,
   source: "hook" | "routine",
   channel?: string,
-): Promise<{ snap: Snapshot; held: Set<string> }> {
+): Promise<{ snap: Snapshot; held: Set<string>; groups: Map<string, string[]> }> {
   if (channel) snap = { unread: snap.unread.filter((item) => item.thread === channel), rooms: snap.rooms?.filter((room) => room.thread === channel), requests: 0 };
   const held = new Set<string>();
   const unread = snap.unread.filter((item) => {
@@ -215,7 +217,9 @@ async function seenWithRooms(
     if (view === "held") held.add(item.thread);
     return view === "held" || view === "open" || (source === "routine" && view === "offered");
   });
-  const base = { snap: { unread, requests: snap.requests }, held };
+  /** The addresses of the members of each group with news. */
+  const groups = new Map<string, string[]>();
+  const base = { snap: { unread, requests: snap.requests }, held, groups };
   if (!snap.rooms || snap.rooms.length === 0) return base;
   const heldEnds = heldBy(ends, config, session);
   const existingIds = new Set(base.snap.unread.map((i) => i.id));
@@ -234,6 +238,7 @@ async function seenWithRooms(
         existingIds.add(msg.id);
         base.snap.unread.push(itemOf({ id: msg.id, thread: msg.envelope.room, from: msg.envelope.from, at: msg.at }));
         base.held.add(ref.thread);
+        groups.set(ref.thread, synced.verified.current.members.map((member) => member.address));
       }
     } catch (error) {
       if (source === "routine") throw error;
@@ -411,6 +416,12 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
     if (once) notifying.push(told);
   }
 
+  /** A session reads a message of the person's own agent, and connects to its channel, when the person asks it to. */
+  function howToConnect(agent: string, waiting: Item[]): string {
+    if (waiting.every((i) => isOwnAndApproved(i.from, stored))) return `Ask ${PROGRAMS[stored.agents[agent]?.for ?? agent] ?? agent} to check its messages`;
+    return `Connect an AI session to ${waiting.length === 1 ? "it" : "them"} in Modelhum`;
+  }
+
   /** Tells the person of what is new, after the requests to start a session that other devices of theirs sent are answered: those are no news. */
   async function tell(agent: string, arrived: Item[], freshRequests: number): Promise<void> {
     let fresh = arrived;
@@ -429,9 +440,8 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
       const owner = stored.agents[agent]?.keys?.sign.public;
       const ends = loadEnds().filter((end) => end.owner === owner);
       const waiting = fresh.filter((i) => !ends.some((end) => end.channel === i.thread));
-      const offered = waiting.length;
-      const newest = (offered > 0 ? waiting : fresh).reduce<Item | null>((a, b) => (a && a.at >= b.at ? a : b), null);
-      await desktopNotify(`${describe(fresh, freshRequests)}${offered > 0 ? `. Connect an AI session to ${offered === 1 ? "it" : "them"} in Modelhum` : ""}`, newest ? `channels/${newest.thread}` : "people");
+      const newest = (waiting.length > 0 ? waiting : fresh).reduce<Item | null>((a, b) => (a && a.at >= b.at ? a : b), null);
+      await desktopNotify(`${describe(fresh, freshRequests)}${waiting.length > 0 ? `. ${howToConnect(agent, waiting)}` : ""}`, newest ? `channels/${newest.thread}` : "people");
     }
   }
 
@@ -746,9 +756,40 @@ interface HookInput {
   tool_input?: { command?: unknown };
 }
 
-async function routineNotice(session: string, joinBot?: JoinBot): Promise<void> {
+/**
+ * What a Bot's routine does with new messages: it reads and answers those for which the person lets
+ * it answer every account on the channel, and it asks the person about each account with no choice yet.
+ */
+function answerLines(items: Item[], groups: Map<string, string[]>, config: Config, session: string): string[] {
+  const read: string[] = [];
+  const undecided = new Set<string>();
+  const ends = loadEnds();
+  for (const item of items) {
+    const members = groups.get(item.thread) ?? (endFor(ends, item.thread, config, session)?.room ? [] : [item.from]);
+    const choices = members.map((address) => [emailOf(address).toLowerCase(), answerChoice(address)] as const);
+    if (!item.thread || !item.from || choices.length === 0 || choices.some(([, choice]) => choice === "manual")) continue;
+    const open = choices.filter(([, choice]) => choice === undefined);
+    if (open.length === 0) read.push(`  ${COMMAND} read ${item.id} --save-trusted`);
+    for (const [email] of open) undecided.add(email);
+  }
+  return [
+    ...(read.length ? ["", "Read and answer these messages now:", ...read] : []),
+    ...[...undecided].flatMap((email) => [
+      "",
+      `The person has not decided who answers ${email}.`,
+      "Ask them: automatic answers, or only when they ask?",
+      "Then run the line for their choice:",
+      `  ${COMMAND} wake grok answer ${email} auto`,
+      `  ${COMMAND} wake grok answer ${email} manual`,
+    ]),
+  ];
+}
+
+async function routineNotice(session: string, joinBot?: JoinBot, answers = false): Promise<void> {
   const config = await ready();
   mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
+  // The person approved automatic answers with this routine, and those start with their own agents.
+  if (answers) await chooseAnswers(config.email, "auto", true);
   for (;;) {
     const before = loadSession(session);
     const listing = await listInbox(config.relay, config.token);
@@ -768,6 +809,7 @@ async function routineNotice(session: string, joinBot?: JoinBot): Promise<void> 
     const news = await updateSession(session, (state) => isDeepStrictEqual(state, before) ? takeUnheard(state, seen.snap) : null);
     if (!news) continue;
     if (news.items.length || news.requests) out(`Modelhum notice: ${describe(news.items, news.requests, seen.held)}.`);
+    for (const line of answers ? answerLines(news.items, seen.groups, config, session) : []) out(line);
     return;
   }
 }
@@ -1213,14 +1255,15 @@ function hookGate(session: string, input: HookInput): void {
 export async function notice(args: Args, joinBot?: JoinBot): Promise<void> {
   const mode = args.positional[0];
   const launched = launchSession();
-  only(args, joinBot ? ["sessions"] : harness() === "claude" ? ["channel"] : []);
+  only(args, joinBot ? ["sessions", "answer"] : harness() === "claude" ? ["channel"] : []);
   const channel = flag(args, "channel");
   if (channel !== undefined && !THREAD_ID.test(channel)) throw new Exit(EXIT.usage, "Expected a channel ID.");
   if (args.positional.length !== 1 || !["hook", "waiter", "gate", "turn"].includes(mode ?? "") || process.stdin.isTTY) {
     throw new Exit(EXIT.usage, `agent hooks run ${COMMAND} notice, with the hook's JSON on stdin.\n\nTo turn the hooks on, run:\n  ${COMMAND} notices on`);
   }
   if (mode === "hook" && harness() === "grok-bot" && launched) {
-    return routineNotice(launched, flag(args, "sessions") === "true" ? joinBot : undefined);
+    const answers = flag(args, "answer") === "true";
+    return routineNotice(launched, answers || flag(args, "sessions") === "true" ? joinBot : undefined, answers);
   }
   try {
     const input = JSON.parse(await readStdin()) as HookInput;

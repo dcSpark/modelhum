@@ -44,6 +44,18 @@ test("the app can find a verified agent, and never infers a reply from registrat
   }
 });
 
+test("a device in the cloud has no watcher, so the client says how to update it", { skip: !!process.env.MODELHUM_TEST_RELAY }, async () => {
+  const desk = machine("cloud-desk");
+  await desk.ok(["setup", "--agent", "codex", "--email", "cloudy@acme.test"]);
+  for (const [device, name, agent] of [["grok-bot", "Grok Bot", "grok"], ["claude-web-2", "Claude web", "claude"]] as const) {
+    const cloud = machine(device);
+    await joinWith(desk, cloud, { device, setup: ["--agent", agent] });
+    const asked = await desk.run(["devices", "command", device, "version", "--wait", "1"]);
+    assert.equal(asked.code, 2);
+    assert.equal(asked.stderr, `modelhum: No reply from ${device}.\n${name} runs in the cloud and has no watcher, so it does not answer device commands.\n\nTo update Modelhum there, ask ${name} in its chat.\n`);
+  }
+});
+
 test("a verified route follows renames of both computers without accepting new keys", { skip: !!process.env.MODELHUM_TEST_RELAY }, async () => {
   const desk = machine("rename-desk");
   const book = machine("rename-book");

@@ -5,7 +5,7 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFil
 import { homedir, hostname, platform } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { isBoxKey, isBoxSeed, isSignKey, isSignSeed, newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type PublicKeys, type Statement } from "./seal.ts";
-import { CLOUD_PROGRAMS } from "../../relay/src/cloud.ts";
+import { CLOUD_PROGRAMS, isCloudProgram } from "../../relay/src/cloud.ts";
 import { claudePluginOn, claudeSkillFiles, claudeSkills } from "../../plugins/claude-code/profile.ts";
 import { codexPluginOn } from "../../plugins/chatgpt/desktop/profile.ts";
 import { report, timed, type Failure } from "./telemetry.ts";
@@ -51,7 +51,7 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["export", "release", "save-trusted", "help", "once", "sent", "sessions", "listen", "json", "check", "background", "key", "new", "new-agent", "normal-trust", "same", "differ", "browser", "no-browser", "yes", "pair", "full-trust", "fyi", "all", "here", "desktop", "unless-kept", "local-only", "chats"]);
+const BOOLEAN_FLAGS = new Set(["answer", "export", "release", "save-trusted", "help", "once", "sent", "sessions", "listen", "json", "check", "background", "key", "new", "new-agent", "normal-trust", "same", "differ", "browser", "no-browser", "yes", "pair", "full-trust", "fyi", "all", "here", "desktop", "unless-kept", "local-only", "chats"]);
 export const GLOBAL_FLAGS = { as: "MODELHUM_AGENT", harness: "MODELHUM_HARNESS" } as const;
 
 export function parseArgs(argv: string[]): Args {
@@ -219,7 +219,7 @@ export function deviceName(): string {
 
 export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes", antigravity: "Antigravity", ...CLOUD_PROGRAMS };
 
-export const cloudProgram = (program: string | null) => program !== null && Object.hasOwn(CLOUD_PROGRAMS, program);
+export const cloudProgram = isCloudProgram;
 
 /** The folders that show that a program is on this machine: any one of them. */
 function foldersOf(program: string): string[] {
@@ -381,7 +381,7 @@ export const NOT_SET_UP = `Modelhum is not set up on this machine.\n\nTo set it 
 
 export function nextAfterSetup(program: string | null): string {
   if (program === "grok-bot") {
-    return "Follow the Grok Bot skill to set up idle notices with one personal webhook routine.\nCheck for an existing routine first.\nAsk before you create, change or resume a routine.\nCheck the relay with the Grok Bot launcher and wake grok status.\nAfter approval, use wake grok register once for this agent.";
+    return "Follow the Grok Bot skill to set up idle notices with one personal webhook routine.\nCheck for an existing routine first.\nAsk before you create, change or resume a routine.\nTell the person that you then answer their own AIs by yourself.\nCheck the relay with the Grok Bot launcher and wake grok status.\nAfter approval, use wake grok register once for this agent.";
   }
   return `To add a contact, run:\n  ${COMMAND} contacts add <colleague's email>`;
 }

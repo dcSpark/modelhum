@@ -10,7 +10,7 @@
 //            takes an end and sends nothing, or on a channel with no message between the two agents
 //            it sends the first message, which joins it
 //   send     modelhum send with no --to, in a session
-//   read     modelhum read, in a session
+//   read     modelhum read, in a session: it takes the end that waits on a channel from the person's own agent
 //   say      modelhum send --channel at a terminal, as the agent that a message went to, far too
 
 module channels {
@@ -237,7 +237,13 @@ module channels {
       all {
         made' = made,
         if (seen == "hidden") refuse("hidden")
-        else if (seen == "offered") refuse("offered")
+        else if (seen == "offered" and m.from == FAR) refuse("offered")
+        else if (seen == "offered") all {
+          messages' = messages.map(k => if (k.id == m.id) { ...k, read: true } else k),
+          ends' = ends.union(Set({ n: nextId, channel: m.thread, agent: agentOf(s), session: s, peer: m.from, sent: Set() })),
+          nextId' = nextId + 1,
+          answer' = "took",
+        }
         else if (seen == "mine") refuse("mine")
         else all {
           messages' = messages.map(k => if (k.id == m.id) { ...k, read: true } else k),
@@ -280,7 +286,7 @@ module channels {
   val neverItsOwn = SESSIONS.keys().forall(s => unreadFor(ends, messages, s).forall(m =>
     endFor(ends, m.thread, agentOf(s), s).forall(e => e.n != m.byEnd)))
 
-  // A message on a channel that no session here holds waits for the person to connect one.
+  // A message on a channel that no session here holds waits for a session to connect: by reading it, or from far, with the person's line.
   val everyMessageHasAReader = messages.filter(m => not(m.read) and m.to != FAR).forall(m =>
     SESSIONS.keys().exists(s => agentOf(s) == m.to and Set("held", "offered").contains(sight(ends, m, s))))
 

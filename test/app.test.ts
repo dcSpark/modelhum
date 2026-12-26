@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { AppModel, canApprove, channelList, channelMine, closeVerb, doctorParagraphs, findChannel, here, isOlder, menuLines, menuList, sideAI } from "../app/src/model.ts";
+import { AppModel, canApprove, channelList, channelMine, closeVerb, cloudPrompt, doctorParagraphs, findChannel, here, isOlder, menuLines, menuList, sideAI } from "../app/src/model.ts";
 import type { ChannelEnd, ClientStatus, Conversation, JoinRequest, Side } from "../app/src/types.ts";
 import type { Tray } from "../app/src/backend.ts";
 import { doInNode, fakeClerk, standIn, windowBuilt, windowServer, type Instead, type WindowServer } from "./app-backend.ts";
@@ -538,7 +538,7 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
     "[waiting] main ↔ Claude Code · bob · Bob Lee ↔ ana",
     "Connect a Claude Code session to read it",
     "[waiting] Claude Code ↔ Codex",
-    "Connect a Codex session to read it",
+    "Ask Codex to check its messages",
     "[active] Claude Code ↔ main · ana ↔ bob · Bob Lee",
     "Waits for Claude Code · They were migrated by hand. · <age>",
   ]);
@@ -1331,6 +1331,9 @@ test("Channels and the tray: a channel that another person's message opened wait
   // Claude Code wrote to Codex from a terminal, and a Codex session took its end. Codex's session holds the only end here, so it leaves the channel.
   const sentHere: ChannelEnd = { ...opened, id: "thr_s", role: "sent", session: null };
   const joinedHere: ChannelEnd = { ...waiting, id: "thr_s", role: "joined", line: null, session: "Review" };
+  // A session connects to the channel of an own AI by reading, so the person has no line to carry.
+  const reads = findChannel(channelList([opened, { ...waiting, byReading: true }], [], new Map([[claude.address, "claude"], [codex.address, "codex"]]), now), "thr_h")!;
+  assert.equal(menuLines(menuList({ groups: [{ state: "waiting", items: [reads] }] }, [], [], { kind: "unknown" }, now))[1], "Ask Codex to check its messages");
   const both = findChannel(channelList([joinedHere, sentHere], [], new Map([[claude.address, "claude"], [codex.address, "codex"]]), now), "thr_s")!;
   assert.deepEqual([sideAI(both.opener), sideAI(channelMine(both)), closeVerb(both)], ["Claude Code", "Codex", "Leave"]);
 
@@ -1822,6 +1825,41 @@ test("the app opens the extension for Claude chats, says what to do in Claude, a
   assert.equal((await press(lea, token(), "show")).claudeExtension, "added");
 });
 
+test("the app knows the devices in the cloud, and says of a Grok Bot whether the relay starts it for a message", async () => {
+  const pam = machine("cloud-pam");
+  const token = person("pam@acme.test", "Pam");
+  await setUp(pam, token, "claude");
+  const base = standIn(environment(pam, token), { mode: "window", section: null, action: null });
+  const answered = await base.client(["status", "--json"]);
+  const seen = async (reachable: boolean, ...agents: [device: string, name: string, program: string | null][]) => {
+    const status = JSON.parse(answered.out);
+    const elsewhere = agents.map(([device, name, program]) => ({ ...status.agents[0], device, name, program, address: `pam@acme.test/${device}/${name}`, here: false }));
+    const model = new AppModel({ ...base, client: async (args, options) => (args[0] === "status" ? { ...answered, out: JSON.stringify({ ...status, reachable, agents: [...status.agents, ...elsewhere] }) } : base.client(args, options)) });
+    try {
+      await model.start();
+      return model.devices.filter((device) => !device.thisComputer).map(({ name, cloud, noNotices }) => [name, cloud, noNotices]);
+    } finally {
+      model.stop();
+    }
+  };
+  assert.deepEqual(await seen(true, ["grok-bot", "grok", null], ["laptop", "grok", null], ["claude-web-2", "claude", null]), [["claude-web-2", "claude-web", false], ["grok-bot", "grok-bot", true], ["laptop", null, false]]);
+  assert.deepEqual(await seen(true, ["renamed", "grok", "grok-bot"]), [["renamed", "grok-bot", false]], "the relay names a Bot that registered its webhook");
+  assert.deepEqual(await seen(false, ["grok-bot", "grok", null]), [["grok-bot", "grok-bot", false]], "nobody knows while the relay does not answer");
+});
+
+test("what the person pastes into a program in the cloud fits what that program can do", () => {
+  const install = "curl -fsSL https://relay.example.test/install.sh | sh";
+  const update = cloudPrompt("grok-bot", install, null);
+  assert.ok(update.includes(`Run \`${install}\` and follow what it prints.`));
+  assert.doesNotMatch(update, /webhook/, "a Bot with notices keeps them as they are");
+  const notices = cloudPrompt("grok-bot", install, { computer: "laptop" });
+  assert.ok(notices.startsWith(update));
+  assert.match(notices, /Approve my computer `laptop`\. When my own AIs write to you, .* answer it by yourself\. When another account writes, tell me and ask me who answers\./);
+  assert.doesNotMatch(cloudPrompt("grok-bot", install, { computer: null }), /Approve my computer/);
+  assert.doesNotMatch(cloudPrompt("grok-bot", null, null), /Run/);
+  assert.equal(cloudPrompt("claude-web", install, null), `Update ${FLAVOR.app} here. Then tell me its version.`);
+});
+
 test("My Devices offers Claude chats among the AIs of this computer, and shows how to finish in Claude", { skip: onlyWithPictures || (process.platform === "linux" && "the Claude desktop app takes no extensions here") }, async () => {
   const mia = machine("chats-mia");
   const token = () => person("mia@acme.test", "Mia");
@@ -1834,6 +1872,9 @@ test("My Devices offers Claude chats among the AIs of this computer, and shows h
   await mia.ok(["mcp", "--harness", "claude", "--chats"], "");
   const again = await drawn(mia, token(), "devices-claude-chats-again", "devices", ["finish-onboarding"], {}, ["Add an AI to chats-mia"]);
   assert.match(again.text, /Claude chats\s+Add again/);
+  assert.doesNotMatch(offered.text, /Same address as Claude Code/);
+  const listed = await drawn(mia, token(), "devices-claude-chats-listed", "devices", ["finish-onboarding"]);
+  assert.match(listed.text, /2 AIs[\s\S]*Claude Code[\s\S]*Claude chats\s+Same address as Claude Code/);
 });
 
 test("Welcome opens the FAQ that is in app/src/faq.md, a page that the sidebar does not list", { skip: onlyWithPictures }, async () => {
@@ -2457,7 +2498,6 @@ test("channels: the app groups this computer's channels, closes one, and removes
   // Lea has Claude Code and Codex, and each of their sessions is named, as in test/channels.test.ts.
   const claude = (session: string) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session });
   const codex = (session: string) => ({ CODEX_THREAD_ID: session });
-  const line = /\n {2}modelhum connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n/;
   const lea = plain.machine("lea");
   await lea.ok(["setup", "--email", "lea@acme.test", "--name", "Lea"], undefined, claude("setup"));
   await lea.ok(["agents", "add"], undefined, codex("setup"));
@@ -2470,11 +2510,10 @@ test("channels: the app groups this computer's channels, closes one, and removes
   mkdirSync(join(lea.userHome, ".claude", "projects", "-work-relay"), { recursive: true });
   writeFileSync(join(lea.userHome, ".claude", "projects", "-work-relay", "left.jsonl"), `${JSON.stringify({ type: "custom-title", customTitle: "Fix the relay", sessionId: "left" })}\n`);
   const opened = await lea.ok(["send", "--to", "codex"], "Opening the channel", claude("left"), work("relay"));
-  const [, address, open] = line.exec(opened)!;
-  await lea.ok(["connect-to-channel", address!, open!], undefined, codex("right"), work("notes"));
-  await lea.ok(["read", messageId(opened)], undefined, codex("right"));
+  const open = threadId(opened);
+  await lea.ok(["read", messageId(opened)], undefined, codex("right"), work("notes"));
   await lea.ok(["send", "--channel", open!], "Connected", codex("right"));
-  const [, , waiting] = line.exec(await lea.ok(["send", "--to", "codex"], "No session of Codex holds this one", claude("third"), work("deploy")))!;
+  const waiting = threadId(await lea.ok(["send", "--to", "codex"], "No session of Codex holds this one", claude("third"), work("deploy")));
   const ends = (seen: Seen) => seen.channels.map((c) => [c.id, c.agent, c.peer, c.role, c.state]).sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`));
   const claudeAt = "lea@acme.test/lea/claude", codexAt = "lea@acme.test/lea/codex";
 
@@ -2490,7 +2529,7 @@ test("channels: the app groups this computer's channels, closes one, and removes
   ].sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`)));
   // Each names its sessions: by the name that Claude Code gave one, else by its folder.
   const [waits, connect, active, answers] = shown.menu.slice(0, 4).map((row) => row.replace(/ · .+ · just now$/, " · … · just now"));
-  assert.deepEqual([active, answers, connect], ["[active] Claude Code ↔ Codex · Fix the relay ↔ notes", "Waits for Claude Code · … · just now", "Connect a Codex session to read it"]);
+  assert.deepEqual([active, answers, connect], ["[active] Claude Code ↔ Codex · Fix the relay ↔ notes", "Waits for Claude Code · … · just now", "Ask Codex to check its messages"]);
   assert.match(waits!, /^\[waiting\] Claude Code ↔ Codex\b/);
   // Its activity is its messages, with their text, from the client on this computer.
   assert.ok((await press(lea, "", "thread", open!)).messages.length > 0, "the channel's messages are on show");
@@ -2502,7 +2541,7 @@ test("channels: the app groups this computer's channels, closes one, and removes
   assert.deepEqual(ends(closed).filter((e) => e[0] === open).map((e) => e[4]), ["closed", "closed"]);
   assert.ok(closed.conversations.some((c) => c.id === open), "a closed channel keeps its messages until they are removed");
   assert.match(closed.menu[0]!, /^\[waiting\] Claude Code ↔ Codex\b/);
-  assert.equal(closed.menu[1], "Connect a Codex session to read it");
+  assert.equal(closed.menu[1], "Ask Codex to check its messages");
   // Remove from this computer takes its messages away here.
   assert.equal((await press(lea, "", "delete", open!)).conversations.some((c) => c.id === open), false);
 });
@@ -2806,6 +2845,35 @@ test("My Devices groups connected AIs by computer and keeps available programs s
     assert.equal(await page.run(`document.querySelectorAll(".routes .route").length`), 3);
     await page.run(`document.querySelector(".route .menu button").click()`);
     await eventually(() => page.run<boolean>(`document.querySelectorAll(".route [role=menuitem]").length === 5`), "all five default choices");
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
+});
+
+test("My Devices tells how to update a Grok Bot and set up its notices, and asks it for nothing that it cannot answer", { skip: onlyWithPictures }, async () => {
+  const desk = machine("cloud-desk");
+  const token = person("cloud@acme.test", "Kim");
+  await setUp(desk, token, "claude", { CLAUDECODE: "1" });
+  assert.equal((await asPerson(token, "/v1/agents", { device: "grok-bot", agent: "grok" })).status, 201);
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).page(environment(desk, token), "devices", ["show"]), { width: 940, height: 820 });
+  try {
+    const card = `document.querySelector('.device-tree[aria-label="grok-bot"]')`;
+    await eventually(() => page.run<boolean>(`!!${card}?.querySelector(".device-root .menu > button")`), "the Bot's menu");
+    const said = await page.run<string>(`${card}.innerText`);
+    assert.match(said, /In the cloud · 1 AI/);
+    assert.match(said, /\nGrok Bot$/);
+    assert.match(said, /Modelhum does not start Grok Bot when a message arrives\. Set up notices/);
+    assert.doesNotMatch(said, /Add an AI/, "the Bot's launcher takes no other agent");
+    await page.run(`${card}.querySelector(".device-root .menu > button").click()`);
+    assert.deepEqual(await page.run(`[...${card}.querySelectorAll(".device-root [role=menuitem]")].map(b => b.innerText)`), ["Update…", "Rename…", "Remove…"]);
+    await page.run(`${card}.querySelector(".device-root [role=menuitem]").click()`);
+    await eventually(() => page.run<boolean>(`!!document.querySelector("[role=dialog] .copybox")`), "the steps");
+    assert.match(await page.run<string>(`document.querySelector("[role=dialog] .copybox .said").textContent`), /^Update .+ on your cloud computer\..* set up idle notices\. I approve one personal webhook routine.* Approve my computer `cloud-desk`\. .* answer it by yourself/);
+    assert.match(await page.run<string>(`document.querySelector("[role=dialog]").innerText`), /one secure card[\s\S]*Webhook section[\s\S]*into the same field, right after the URL[\s\S]*Do not paste the URL or the key into the chat[\s\S]*relay keeps them encrypted/);
+    if (SHOTS) writeFileSync(join(SHOTS, "update-grok-bot.png"), await page.shot());
     assert.deepEqual(page.problems, []);
   } finally {
     await page.close();

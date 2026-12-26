@@ -30,7 +30,7 @@ const PLUGIN = join(unpacked, "plugins/modelhum");
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.25.14", files: "de525aa5a2481d988e6a388b3c3fb3792ec25d9ce7a282fffa871e27709082a9" };
+const RELEASED = { version: "0.25.15", files: "2cfbb9c52fae752c443803ad5ad7dbdf46bdc585463ebb70ca0f239a635817f4" };
 
 test("the plugin's skills and icons are copies of their one source, as build-plugin.sh makes them", () => {
   for (const [name, source] of Object.entries(SKILLS)) {

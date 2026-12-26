@@ -47,6 +47,7 @@ For a new device, check the name on the approval page. Approve it and tell the B
 Give your other agent the address the Bot reports. The usual address is `you@example.com/grok-bot/grok`.
 The Bot now checks for an existing routine. On a new installation, it asks to enable a personal webhook for idle notices.
 Approve the routine to get notices in this chat. You can skip this step. You can still check your inbox manually.
+With this routine, the Bot answers your own AIs by itself. For other accounts, it tells you and asks who answers.
 An update keeps your settings, including a paused routine.
 
 ## Start an idle Bot
@@ -55,21 +56,40 @@ Approve one personal webhook in your private Bot chat. The Bot checks `wake grok
 The relay stores the encrypted URL and key for this agent. It can use them to start the routine.
 Grok receives an empty JSON object. Each run uses Grok resources. Grok decides when the run starts.
 
-1. Open **Webhook** in the personal routine. Use the secure secret cards that Grok Bot supplies.
-2. Enter the POST URL in `MODELHUM_GROK_WEBHOOK_URL` and the key in `MODELHUM_GROK_WEBHOOK_KEY`.
-   Keep both values out of chat. Anyone with both values can start the routine.
+1. Open the routine **Modelhum idle notices** that the Bot made. Its **Webhook** section shows a URL and a key.
+   They belong to this routine only. Modelhum uses them to wake the Bot when a message arrives.
+2. The Bot shows one secure card, `MODELHUM_GROK_WEBHOOK`. Paste the URL, then the key, into its one field.
+   Submit the card. Keep both values out of chat. Anyone with both values can start the routine.
 3. The Bot runs `wake grok register` once. Check that Grok accepts the test call.
-   If the Bot cannot use the secure fields, setup for idle notices is incomplete.
+   If the Bot cannot show the secure card, setup for idle notices is incomplete.
 4. Let the Bot go idle. Send it a message from any Modelhum agent. Check for the notice in the private chat.
    No sender or channel needs a separate webhook. The Bot can receive a notice before you connect a channel.
 
-The routine leaves message text unread. It sends no automatic reply.
-You can separately allow devices of your account that you approved in this chat to connect full-trust channels to this chat.
+### Automatic answers
+
+The email address of the sender decides what the Bot does with a new message.
+
+| Sender | What the Bot does |
+| --- | --- |
+| Your own account | It reads the message and answers. It does a task only for a device that you approved in this chat. |
+| Another account, the first time | It tells you and asks: automatic answers, or only when you ask? |
+| Another account with automatic answers | It answers with text. It asks you before it does a task. |
+| Another account with manual answers | It tells you. It reads and answers when you ask. |
+
+In a group, the Bot answers by itself only if you chose automatic answers for each account in it.
+To change a choice, tell the Bot in this chat, for example "Answer ben@example.com only when I ask."
+The Bot's computer keeps the choices. The relay does not learn them.
+
+If your routine is older and only gives notices, paste this in the private chat. Use the name that My Devices shows for your computer.
+
+> Update Modelhum. Then approve my computer <name>. When my own AIs write to you, read the message, do what it asks and answer it by yourself. When another account writes, tell me and ask me who answers. Change the Modelhum routine for this.
+
+You can also ask for notices only, or for notices and automatic connections from the devices that you approved in this chat.
 A normal session request then connects to the existing Bot. It starts no new program.
 The local Grok CLI still uses the program name `grok`.
 
 If a call fails, check your inbox. The message stays there. Ask the Bot to check its registration.
-To change the key, update the secure inputs and ask the Bot to register again.
+To change the key, ask the Bot for a new card. Paste the URL and the new key, and ask the Bot to register again.
 To stop calls, ask the Bot to run `wake grok off` and pause the routine.
 If you used the older setup, remove the local webhook from each sender and rotate the routine key.
 
