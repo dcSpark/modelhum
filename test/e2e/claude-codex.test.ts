@@ -5,7 +5,7 @@
 //     node --test --test-reporter=spec test/e2e/claude-codex.test.ts
 //
 // Without MODELHUM_E2E_RELEASE, as in CI, the run is skipped. With it, each other input must be
-// there, or the run fails. The run writes its transcripts to claude-codex in that folder. The
+// there, or the run fails. MODELHUM_E2E_SUITE selects recovery, idle sessions, projects, own devices or one directed pair. The
 // checks that judge the end of a run always run, on channels that the client of this checkout
 // makes.
 //
@@ -13,52 +13,38 @@
 // installed with the installer that a relay of the test's own serves, in a home folder of their
 // own. Claude Code opens a channel, and Codex connects to it with the line that Claude Code
 // shows. Each sends the other a random code, which only Modelhum carries. The run needs the
-// claude and codex programs on PATH, OPENAI_API_KEY for Codex, and for Claude Code either
-// ANTHROPIC_API_KEY or the variables of workload identity federation.
+// claude, codex, agy and litellm programs on PATH and OPENROUTER_API_KEY.
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { accessSync, constants, cpSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { folderStore, serve, sqliteSql } from "../../relay/src/node.ts";
-import { messageId, relayAndMachines } from "../harness.ts";
+import { messageId, relayAndMachines, until } from "../harness.ts";
+import { Bucket } from "../attachment-bucket.ts";
+import { onPath as executable } from "../../plugins/commands.ts";
+import { shellQuote } from "../../client/src/notices.ts";
+import { checkDownload, checkExchange, models, pairFor, pairPrompt, type ChannelList, type ChannelView } from "./directed-pair.ts";
+import { idleSessions } from "./desktop.ts";
+import { projectSessions } from "./projects.ts";
+import { ownDevices } from "./own-devices.ts";
+import { clerk } from "../fake-clerk.ts";
+import { botLauncher, deviceEnv, joinDevice, type Client, type Env, type Result as Ran } from "./devices.ts";
+import { sessionRecovery } from "./session-recovery.ts";
 
-const CLAUDE_MODEL = "claude-haiku-5-5";
-const CODEX_MODEL = "gpt-6-luna";
-
-/**
- * What Claude Code signs in with: an API key, or workload identity federation, where it trades
- * the identity token for its own once. Only the claude -p process gets them, because the
- * identity token works for one trade. An empty one can take the place of one that is set, so
- * none goes empty.
- */
-const CLAUDE_SIGN_IN = [
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_FEDERATION_RULE_ID",
-  "ANTHROPIC_ORGANIZATION_ID",
-  "ANTHROPIC_IDENTITY_TOKEN_FILE",
-  "ANTHROPIC_IDENTITY_TOKEN",
-  "ANTHROPIC_SERVICE_ACCOUNT_ID",
-  "ANTHROPIC_WORKSPACE_ID",
-] as const;
-
+const { claude: CLAUDE_MODEL, codex: CODEX_MODEL } = models;
 const MINUTE = 60_000;
 const CONNECT_LINE = /modelhum connect-to-channel ([^\s"'`\\]+) (thr_[0-9A-Z]{26})(?: --join [A-Za-z0-9_-]{43})?/;
 
-type Env = Record<string, string>;
-type Ran = { code: number | null; stdout: string; stderr: string };
 /** text is the agent's last message. code is null when the agent was stopped. */
 type Turn = { done: Promise<{ code: number | null; text: string }>; stop(): Promise<void> };
 type Codes = { claude: string; codex: string };
-/** What modelhum channels --json and modelhum channels <thread> --json print, as far as the checks read it. */
-type ChannelList = { channels: { id: string; agent: string; role: string }[] };
-type ChannelView = { id: string; messages: { from: { agent: string | null }; state: string; body: string | null }[] };
 
 function failures(list: ChannelList, view: ChannelView, claudeText: string, codexText: string, codes: Codes): string[] {
   const sides = [
@@ -289,28 +275,26 @@ const readOr = (file: string, otherwise: string) => (existsSync(file) ? readFile
 const ending = (name: string, code: number | null) => `${name} ${code === null ? "was stopped" : `ended with exit code ${code}`}.`;
 
 const RELEASE = process.env.MODELHUM_E2E_RELEASE;
+const suite = process.env.MODELHUM_E2E_SUITE ?? "recovery";
 
 test(
-  "Claude Code and Codex send each other a code through a release of Modelhum",
-  { skip: RELEASE ? false : "needs a release's files in MODELHUM_E2E_RELEASE, which the E2E workflow gives", timeout: 25 * MINUTE },
+  `Live agents test Modelhum (${suite})`,
+  { skip: RELEASE ? false : "needs a release's files in MODELHUM_E2E_RELEASE, which the E2E workflow gives", timeout: 35 * MINUTE },
   async (t) => {
     const env = process.env;
+    const remote = suite.startsWith("remote-");
+    const pair = ["recovery", "idle", "projects", "own-devices"].includes(suite) ? undefined : pairFor(suite.replace(/^remote-/, ""));
     assert.ok(RELEASE);
     const tag = env.MODELHUM_E2E_TAG ?? "";
     assert.match(tag, /^v\d[\w.-]*$/, `MODELHUM_E2E_TAG is "${tag}", which is not a release tag. A release tag starts with v and a number.`);
     assert.ok(existsSync(join(RELEASE, "checksums.txt")), `${RELEASE} has no checksums.txt, so it does not hold a release's files.`);
     const transcriptsFolder = env.MODELHUM_E2E_TRANSCRIPTS;
     assert.ok(transcriptsFolder, "Set MODELHUM_E2E_TRANSCRIPTS to the folder for the transcripts.");
-    const { OPENAI_API_KEY, PATH = "" } = env;
-    const claudeSignIn = nonEmpty(env, CLAUDE_SIGN_IN);
-    const federated = claudeSignIn.ANTHROPIC_FEDERATION_RULE_ID && claudeSignIn.ANTHROPIC_ORGANIZATION_ID && (claudeSignIn.ANTHROPIC_IDENTITY_TOKEN_FILE || claudeSignIn.ANTHROPIC_IDENTITY_TOKEN);
-    assert.ok(
-      claudeSignIn.ANTHROPIC_API_KEY || federated,
-      "Claude Code has nothing to sign in with.\nSet one of these:\n- ANTHROPIC_API_KEY\n- ANTHROPIC_FEDERATION_RULE_ID, ANTHROPIC_ORGANIZATION_ID, and ANTHROPIC_IDENTITY_TOKEN_FILE or ANTHROPIC_IDENTITY_TOKEN",
-    );
-    assert.ok(OPENAI_API_KEY, "Set OPENAI_API_KEY.\nCodex signs in with it.");
-    const missing = ["claude", "codex"].filter((program) => !onPath(program, PATH));
-    if (missing.length > 0) assert.fail(`${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} not on PATH.\nInstall the Claude Code and Codex CLIs first.`);
+    const { OPENROUTER_API_KEY, PATH = "" } = env;
+    assert.ok(OPENROUTER_API_KEY, "Set OPENROUTER_API_KEY.");
+    const missing = ["claude", "codex", "agy", "litellm"].filter((program) => !onPath(program, PATH));
+    assert.deepEqual(missing, [], `Install the missing programs on PATH: ${missing.join(", ")}.`);
+    const adapterKey = "sk-" + randomBytes(24).toString("hex");
 
     const undo: (() => void | Promise<void>)[] = [];
     let cleaning: Promise<void> | undefined;
@@ -329,10 +313,10 @@ test(
     // When node --test is stopped, it stops this file's process with SIGTERM.
     for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) process.once(signal, () => void cleanUp().finally(() => process.exit(code)));
 
-    const transcripts = resolve(transcriptsFolder, "claude-codex");
+    const transcripts = resolve(transcriptsFolder, suite === "recovery" ? "claude-codex" : suite);
     mkdirSync(transcripts, { recursive: true });
     // The first step in, so the last step out: after the processes that write the files stop.
-    undo.push(() => hideSecrets(transcripts, nonEmpty(env, ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_IDENTITY_TOKEN"])));
+    undo.push(() => hideSecrets(transcripts, { OPENROUTER_API_KEY, LITELLM_MASTER_KEY: adapterKey }));
     const claudeTranscript = join(transcripts, "claude.jsonl");
     const codexTranscript = join(transcripts, "codex.jsonl");
     const codexLast = join(transcripts, "codex-last.txt");
@@ -354,11 +338,17 @@ test(
     writeFileSync(join(downloads, "latest"), `${tag}\n`);
 
     const sql = sqliteSql(join(work, "relay.db"));
-    const { server } = serve({ sql, installScript: readFileSync(new URL("../../install.sh", import.meta.url), "utf8") }, folderStore(downloads));
+    const { server } = serve({ sql, ...(suite === "own-devices" ? { clerk } : {}), attachments: new Bucket(), installScript: readFileSync(new URL("../../install.sh", import.meta.url), "utf8") }, folderStore(downloads));
+    // Node's closeAllConnections leaves upgraded inbox sockets open if a listener outlives its CLI.
+    const sockets = new Set<Socket>();
+    server.on("connection", (socket) => {
+      sockets.add(socket);
+      socket.once("close", () => sockets.delete(socket));
+    });
     await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
-    undo.push(() => {
-      server.closeAllConnections();
-      server.close();
+    undo.push(async () => {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((closed) => server.close(() => closed()));
       sql.close();
     });
     const relay = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -370,6 +360,8 @@ test(
     const base: Env = {
       PATH: `${join(home, ".modelhum", "bin")}${delimiter}${PATH}`,
       HOME: home,
+      MODELHUM_HOME: join(home, ".modelhum"),
+      MODELHUM_NOTIFY_LOG: join(work, "notifications.log"),
       ...nonEmpty(env, ["LANG", "TMPDIR", "RUNNER_TRACKING_ID"]),
       MODELHUM_RELAY: relay,
       MODELHUM_NO_APP: "1",
@@ -378,8 +370,24 @@ test(
       MODELHUM_AUTO_UPDATE: "off",
       MODELHUM_SENTRY_DSN: "off",
     };
-    // Codex keeps the key in $HOME/.codex, and not in the system's keychain.
-    const codexFileAuth = ["-c", 'cli_auth_credentials_store="file"'];
+    const claudeProvider = {
+      ANTHROPIC_BASE_URL: "https://openrouter.ai/api",
+      ANTHROPIC_AUTH_TOKEN: OPENROUTER_API_KEY,
+      ANTHROPIC_API_KEY: "",
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: CLAUDE_MODEL,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    };
+    const claudeEnv = { ...base, ...claudeProvider };
+    const codexEnv = { ...base, OPENROUTER_API_KEY };
+    const codexProvider = [
+      "--json", "--dangerously-bypass-hook-trust", "-c", 'model_provider="openrouter"',
+      "-c", 'model_providers.openrouter={name="OpenRouter",base_url="https://openrouter.ai/api/v1",env_key="OPENROUTER_API_KEY",wire_api="responses"}',
+      "-c", 'shell_environment_policy.exclude=["OPENROUTER_API_KEY"]',
+    ];
+
+    const codexArgs = ["exec", ...codexProvider, "-m", CODEX_MODEL, "-s", "danger-full-access", "--skip-git-repo-check", "-C", project];
+    const agyOutput = ["--no-server", "--output-format", "stream-json"];
+    const agyArgs = [...agyOutput, "--model", models.antigravity, "--settings", JSON.stringify({ permissions: { allow: ["command(modelhum)"] } })];
 
     const start = (...args: Parameters<typeof startTurn>): Turn => {
       assert.equal(cleaning, undefined, "The test stopped before the agent started.");
@@ -389,21 +397,26 @@ test(
     };
 
     let failed = false;
-    const step = async (name: string, body: () => Promise<void>) => {
+    const step = async (name: string, body: (check: TestContext) => Promise<void>) => {
       if (failed) return;
       let passed = false;
-      await t.test(name, async () => {
-        await body();
+      await t.test(name, async (check) => {
+        await body(check);
         passed = true;
       });
       failed = !passed;
     };
 
-    await step("the installer from the relay installs the release", async () => {
-      console.log(await must("sh", ["-c", 'curl -fsSL "$0/install.sh" | sh', relay], base, { minutes: 5 }));
-      const version = (await must("modelhum", ["version"], base)).trim();
+    const install = async (device: Env) => {
+      console.log(await must("sh", ["-c", 'curl -fsSL "$0/install.sh" | sh', relay], device, { minutes: 5 }));
+      const version = (await must("modelhum", ["version"], device)).trim();
       assert.equal(version, tag.slice(1), `The installed client is ${version}, not ${tag.slice(1)}.`);
-    });
+    };
+    const client = (device: Env): Client => (args, input) => run("modelhum", args, device, { input });
+    const host = client(base);
+    const watch = (device: Env, name = "watch") => start("modelhum", ["watch"], device, work, join(transcripts, name + ".jsonl"), () => {}, () => "");
+
+    await step("the installer from the relay installs the release", () => install(base));
 
     await step("Claude Code and Codex have the Modelhum plugin on", async () => {
       const claudePlugins = await must("claude", ["plugin", "list", "--json"], base);
@@ -418,11 +431,134 @@ test(
       );
     });
 
-    await step("Codex signs in, and Modelhum sets up an agent for Claude Code and one for Codex", async () => {
-      await must("codex", ["login", ...codexFileAuth, "--with-api-key"], base, { input: OPENAI_API_KEY });
+    if (suite === "own-devices") {
+      await step("the person's own devices need one approval, and say when a device has new keys", async (check) => {
+        const { script, env } = botLauncher(work, base);
+        const bot: Client = (args, input) => run("sh", [script, ...args], env, { input });
+        await ownDevices({ t: check, relay, host, bot, env: base, watch: (name) => watch({ ...claudeEnv, ANTHROPIC_MODEL: CLAUDE_MODEL }, name) });
+      });
+      return;
+    }
+
+    await step("Modelhum sets up an agent for Claude Code and one for Codex", async () => {
       await must("modelhum", ["setup", "--email", "e2e@modelhum.test", "--name", "Modelhum e2e", "--device", "e2e", "--relay", relay], { ...base, MODELHUM_HARNESS: "claude" });
       await must("modelhum", ["agents", "add", "codex"], { ...base, MODELHUM_HARNESS: "codex" });
     });
+
+    const antigravityEnv = async (profile = home) => {
+      const config = join(import.meta.dirname, "gemini.yaml");
+      const adapter = start("litellm", ["--config", config, "--host", "127.0.0.1", "--port", "0"], {
+        ...base, OPENROUTER_API_KEY, LITELLM_MASTER_KEY: adapterKey, LITELLM_LOCAL_MODEL_COST_MAP: "True", LITELLM_TELEMETRY: "False",
+      }, work, join(transcripts, "adapter.jsonl"), () => {}, () => "");
+      const url = await Promise.race([
+        until(() => /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/.exec(readOr(join(transcripts, "adapter.stderr.txt"), ""))?.[1], "the Gemini adapter", MINUTE),
+        adapter.done.then(() => assert.fail("The Gemini adapter stopped. See adapter.stderr.txt.")),
+      ]);
+      const configDir = join(profile, ".gemini", "antigravity-cli");
+      mkdirSync(configDir, { recursive: true });
+      const settings = join(configDir, "settings.json");
+      writeFileSync(settings, JSON.stringify({ ...JSON.parse(readOr(settings, "{}")), modelProvider: "gemini" }));
+      return { MODELHUM_HARNESS: "antigravity", GEMINI_API_KEY: adapterKey, GOOGLE_GEMINI_BASE_URL: url };
+    };
+
+    const play = async (name: string, program: string, args: string[], environment: Env, minutes = 3) => {
+      const file = join(transcripts, name + ".jsonl");
+      const turn = start(program, args, environment, work, file, () => {}, () => readOr(file, ""));
+      const end = await Promise.race([turn.done, delay(minutes * MINUTE, null, { ref: false })]);
+      assert.ok(end, `${name} did not finish in ${minutes} minutes. See ${file}.`);
+      assert.equal(end.code, 0, `${ending(program, end.code)} See ${file} and its stderr file.`);
+      return end.text;
+    };
+
+    if (suite === "idle" || suite === "projects") {
+      const name = suite === "idle" ? "idle desktop sessions wake and answer in both directions" : "Grok Bot selects and starts Claude Code sessions by project";
+      await step(name, async (check) => {
+        const context = { t: check, project, transcripts, host, claude: claudeEnv, codex: codexEnv, codexConfig: codexProvider.slice(2) };
+        if (suite === "idle") {
+          watch(base);
+          await idleSessions(context);
+          return;
+        }
+        const { script, env } = botLauncher(work, base);
+        const bot: Client = (args, input) => run("sh", [script, ...args], env, { input });
+        await joinDevice(host, bot, "grok-bot", "grok");
+        await must("modelhum", ["agents", "rename", "claude", "writer"], base);
+        watch({ ...claudeEnv, ANTHROPIC_MODEL: CLAUDE_MODEL });
+        await projectSessions(context, bot);
+      });
+      return;
+    }
+
+    if (pair) {
+      const { from, to } = pair;
+      await step(`${from} starts ${to} and both exchange messages and a file without another prompt`, async () => {
+        if (from === "antigravity" || to === "antigravity") await must("modelhum", ["agents", "add", "antigravity"], base);
+        const destination = remote ? deviceEnv(base, join(work, "away")) : base;
+        const remoteFolder = remote ? join(destination.HOME!, "workspace") : undefined;
+        if (remoteFolder) {
+          for (const folder of [remoteFolder, join(destination.HOME!, ".claude"), join(destination.HOME!, ".codex")]) mkdirSync(folder, { recursive: true });
+          await install(destination);
+          await joinDevice(host, client(destination), "away", to);
+          if (to === "codex") await must("modelhum", ["remote-sessions", "modes", "on"], destination);
+          undo.push(() => {
+            const logs = join(destination.MODELHUM_HOME!, "logs");
+            if (existsSync(logs)) cpSync(logs, join(transcripts, "away-logs"), { recursive: true });
+          });
+        }
+        const providers = {
+          codex: { OPENROUTER_API_KEY },
+          claude: claudeProvider,
+          antigravity: from === "antigravity" || to === "antigravity" ? await antigravityEnv(to === "antigravity" ? destination.HOME : home) : {},
+        };
+        const command = { claude: "claude", codex: "codex", antigravity: "agy" };
+        const receiver = executable(command[to]);
+        assert.ok(receiver);
+        const outgoing = join(work, "outgoing");
+        const incoming = join(work, "incoming");
+        for (const folder of [outgoing, incoming]) mkdirSync(folder);
+        // Shell tools can filter the parent's API key. Configure the new CLI at launch, outside the project and the transcripts.
+        const launcher = join(destination.MODELHUM_HOME!, "bin", command[to]);
+        const output = { claude: ["--output-format", "stream-json", "--verbose"], codex: codexProvider, antigravity: agyOutput };
+        writeFileSync(launcher, [
+          "#!/bin/sh", "set -eu",
+          "unset OPENROUTER_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL GEMINI_API_KEY GOOGLE_GEMINI_BASE_URL",
+          ...Object.entries({ ...providers[to], TMPDIR: incoming }).map(([key, value]) => `export ${key}=${shellQuote([value])}`),
+          ...(to === "codex" ? ['test "$1" = exec', "shift"] : []),
+          `exec ${shellQuote([receiver, ...(to === "codex" ? ["exec"] : []), ...output[to]])} "$@"`,
+        ].join("\n") + "\n", { mode: 0o700, flag: "wx" });
+
+        const code = randomBytes(6).toString("hex");
+        const bytes = Buffer.from("Test sample " + randomBytes(16).toString("hex") + "\n");
+        writeFileSync(join(project, "sample.txt"), bytes);
+        const prompt = pairPrompt(pair, code, project, remoteFolder);
+        const args = {
+          claude: ["-p", prompt, "--model", CLAUDE_MODEL, ...output.claude, "--allowedTools", "Bash"],
+          codex: [...codexArgs, prompt],
+          antigravity: [...agyArgs, "-p", prompt],
+        };
+        const launches = () => parsed<{ started: { channel: string; program: string; folder: string }[] }>("Session launches", readOr(join(destination.MODELHUM_HOME!, "started-sessions.json"), '{"started":[]}')).started;
+        if (remote) watch(destination);
+        undo.push(async () => {
+          for (const { channel } of launches()) await run("modelhum", ["remote-sessions", "stop", channel], destination);
+        });
+        await play(from, command[from], args[from], { ...base, ...providers[from], TMPDIR: outgoing }, 6);
+        const started = launches();
+        assert.deepEqual(started.map((child) => child.program), [to], "Expected one new session of the requested program.");
+        const { list, view } = await channelOf((args) => run("modelhum", args, base), started[0]!.channel);
+        if (remote) {
+          assert.equal(started[0]!.folder, remoteFolder);
+          const other = await channelOf(client(destination), view.id);
+          list.channels.push(...other.list.channels);
+          assert.deepEqual(other.view.messages.map((m) => m.id), view.messages.map((m) => m.id));
+        }
+        for (const m of view.messages) console.log(`${m.from.agent} to ${m.to.agent}, ${m.state}, ${m.attachments?.length ?? 0} files`);
+        checkExchange(pair, list, view, code, bytes.length, remote);
+        checkDownload(incoming, bytes);
+        checkDownload(outgoing, bytes);
+        await must("modelhum", ["close-channel", view.id], base);
+      });
+      return;
+    }
 
     const codes: Codes = { claude: `claude-${randomBytes(3).toString("hex")}`, codex: `codex-${randomBytes(3).toString("hex")}` };
     let claude!: Turn;
@@ -440,7 +576,7 @@ test(
       claude = start(
         "claude",
         ["-p", claudePrompt(codes.claude), "--model", CLAUDE_MODEL, "--output-format", "stream-json", "--verbose", "--allowedTools", "Bash,Read,Glob,Grep,Skill"],
-        { ...base, ...claudeSignIn },
+        claudeEnv,
         work,
         claudeTranscript,
         (output) => {
@@ -473,8 +609,8 @@ test(
       console.log(`Start Codex on ${CODEX_MODEL}.`);
       const codex = start(
         "codex",
-        ["exec", "--json", "-m", CODEX_MODEL, ...codexFileAuth, "-s", "danger-full-access", "--dangerously-bypass-hook-trust", "--skip-git-repo-check", "-C", project, "-o", codexLast, codexPrompt(line, codes.codex)],
-        base,
+        [...codexArgs, "-o", codexLast, codexPrompt(line, codes.codex)],
+        codexEnv,
         work,
         codexTranscript,
         () => {},
@@ -505,6 +641,18 @@ test(
       ];
       if (found.length > 0) assert.fail(`Claude Code and Codex did not send each other a code through Modelhum ${tag}.\n${found.join("\n")}\n\n${where}`);
       console.log(`Claude Code and Codex sent each other a code through Modelhum ${tag}.`);
+    });
+
+    await sessionRecovery({
+      server, project, step,
+      modelhum: (args) => must("modelhum", args, base),
+      channel: async (thread) => (await channelOf((args) => run("modelhum", args, base), thread)).view,
+      codex: (name, prompt, session) => play(name, "codex", [...codexArgs, ...(session ? ["resume", session] : []), prompt], codexEnv),
+      claude: (name, prompt, session) => play(name, "claude", [
+        "-p", prompt, "--model", CLAUDE_MODEL, "--output-format", "stream-json", "--verbose", "--include-hook-events",
+        "--allowedTools", "Bash", ...(session ? ["--resume", session] : []),
+      ], claudeEnv),
+      antigravity: async (prompt) => play("antigravity", "agy", [...agyArgs, "-p", prompt], { ...base, ...await antigravityEnv() }),
     });
   },
 );

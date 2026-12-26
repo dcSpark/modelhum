@@ -1,7 +1,7 @@
 name: E2E
 
 # Runs the end-to-end tests in test/e2e against a release of Modelhum, on a Linux runner with the
-# Claude Code and Codex CLIs. A test installs the release as a person would, from a relay of its
+# Claude Code, Codex and Antigravity CLIs. A test installs the release as a person would, from a relay of its
 # own, so it never reaches the deployed relay. node --test gives each test the release's tag, its
 # folder, and a folder for transcripts, in MODELHUM_E2E_TAG, MODELHUM_E2E_RELEASE and
 # MODELHUM_E2E_TRANSCRIPTS. Without MODELHUM_E2E_RELEASE, as in CI, a test skips its run. Release
@@ -12,8 +12,7 @@ name: E2E
 #
 #   gh workflow run E2E -f tag=v0.22.0
 #
-# It needs the repository secrets ANTHROPIC_API_KEY, which Claude Code signs in with, and
-# OPENAI_API_KEY, which Codex signs in with.
+# All three CLIs use the repository secret OPENROUTER_API_KEY.
 on:
   workflow_call:
     inputs:
@@ -29,6 +28,8 @@ on:
     paths:
       - .github/workflows/e2e.yml
       - test/e2e/**
+      - test/local-sessions/codex.ts
+      - plugins/grok-bot/scripts/modelhum.sh
 
 permissions:
   contents: read
@@ -38,12 +39,33 @@ env:
 
 jobs:
   e2e:
-    name: End-to-end tests
+    name: End-to-end tests (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      # OpenRouter reserves credit for each request in progress.
+      max-parallel: 5
+      matrix:
+        suite:
+          - recovery
+          - idle
+          - projects
+          - own-devices
+          - claude-to-codex
+          - codex-to-claude
+          - claude-to-antigravity
+          - antigravity-to-claude
+          - codex-to-antigravity
+          - antigravity-to-codex
+          - remote-claude-to-codex
+          - remote-codex-to-claude
+          - remote-claude-to-antigravity
+          - remote-antigravity-to-claude
+          - remote-codex-to-antigravity
+          - remote-antigravity-to-codex
     runs-on: ubuntu-latest
-    # A pull request from a fork gets no secrets. These tests need ANTHROPIC_API_KEY and
-    # OPENAI_API_KEY, so for a fork the job would only fail.
+    # A pull request from a fork gets no secrets.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/own-home
@@ -66,15 +88,15 @@ jobs:
           echo "$sha  $RUNNER_TEMP/$archive.tar.gz" | sha256sum --check --quiet
           tar -xzf "$RUNNER_TEMP/$archive.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/$archive/bin" >> "$GITHUB_PATH"
-      - name: Check that the API keys are there
+      - name: Check for the OpenRouter key
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
-          if [ -z "$ANTHROPIC_API_KEY" ] || [ -z "$OPENAI_API_KEY" ]; then
-            echo "::error::Add the repository secrets ANTHROPIC_API_KEY and OPENAI_API_KEY, then run this workflow again."
+          if [ -z "$OPENROUTER_API_KEY" ]; then
+            echo "::error::Add the repository secret OPENROUTER_API_KEY. Run this workflow again."
             exit 1
           fi
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Download the release's files for this runner and check them
         if: github.event_name != 'pull_request'
         env:
@@ -112,25 +134,43 @@ jobs:
           (cd "$release" && sha256sum modelhum-* *.md install.sh > checksums.txt)
           echo "TAG=v$VERSION" >> "$GITHUB_ENV"
           echo "RELEASE=$release" >> "$GITHUB_ENV"
-      - name: Install the Claude Code and Codex CLIs
+      - name: Install the agent CLIs and the Gemini API adapter
         run: |
           npm install --global --prefix "$RUNNER_TEMP/agents" @anthropic-ai/claude-code @openai/codex
+          # Google publishes a SHA-512 checksum for each archive in the CLI installer's platform manifest.
+          case "$(uname -m)" in
+            x86_64)
+              archive=linux-x64/cli_linux_x64.tar.gz
+              checksum=97ce6d696c04f8cc871a92097c043e0f9d092298963a7ec2af8d9b5f72d83dc2b62ebb067fbf2ab8d4d06bbabb91408504dbfd24f93f557fd39d40088cdae971 ;;
+            arm64|aarch64)
+              archive=linux-arm/cli_linux_arm64.tar.gz
+              checksum=5c5bdf9015fb5df32726e4e79d87ff19739288135281958f8c79291e2b14421283a454c3933600cc11dc0e4bc905bc62103d09df5b53046604afea968a35d05d ;;
+            *) exit 1 ;;
+          esac
+          curl -fsSL "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/$archive" -o "$RUNNER_TEMP/agy.tar.gz"
+          echo "$checksum  $RUNNER_TEMP/agy.tar.gz" | sha512sum --check --quiet
+          tar -xOzf "$RUNNER_TEMP/agy.tar.gz" antigravity > "$RUNNER_TEMP/agents/bin/agy"
+          chmod +x "$RUNNER_TEMP/agents/bin/agy"
           echo "$RUNNER_TEMP/agents/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/agents/bin/claude" --version
           "$RUNNER_TEMP/agents/bin/codex" --version
+          "$RUNNER_TEMP/agents/bin/agy" --version
+          python3 -m venv "$RUNNER_TEMP/adapter"
+          "$RUNNER_TEMP/adapter/bin/pip" install --quiet 'litellm[proxy]==1.114.2'
+          echo "$RUNNER_TEMP/adapter/bin" >> "$GITHUB_PATH"
       - name: Run the end-to-end tests
         env:
+          MODELHUM_E2E_SUITE: ${{ matrix.suite }}
           MODELHUM_E2E_TAG: ${{ env.TAG }}
           MODELHUM_E2E_RELEASE: ${{ env.RELEASE }}
           MODELHUM_E2E_TRANSCRIPTS: ${{ runner.temp }}/transcripts
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           TMPDIR: ${{ runner.temp }}
         run: node --test --test-reporter=spec 'test/e2e/*.test.ts'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: e2e-transcripts
+          name: e2e-transcripts-${{ matrix.suite }}
           path: ${{ runner.temp }}/transcripts
           retention-days: 14
           if-no-files-found: ignore

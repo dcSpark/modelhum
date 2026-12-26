@@ -1,0 +1,11 @@
+# Antigravity CLI sends generateContent requests. LiteLLM converts them to OpenRouter chat completions.
+model_list:
+  - model_name: gemini-3.5-flash-lite
+    litellm_params:
+      model: openrouter/google/gemini-3.5-flash-lite
+      api_key: os.environ/OPENROUTER_API_KEY
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+litellm_settings:
+  callbacks: [antigravity.tools]
+  drop_params: true

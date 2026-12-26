@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { installClient, messageId, relayAndMachines, threadId, until } from "../harness.ts";
-import { codexServer } from "./codex.mjs";
+import { codexServer } from "./codex.ts";
 import { grokBot } from "./grok.mjs";
 import { models } from "./models.mjs";
 
