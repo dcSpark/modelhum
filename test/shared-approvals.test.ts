@@ -31,13 +31,12 @@ async function computers(email: string, ...names: string[]): Promise<Machine[]> 
   return made;
 }
 
-/** With `asker`, a computer that `who` approved, this waits until the watcher answers it. An open connection can also be of the look for approvals. */
+/** Give `asker`, a computer that `who` approved, when there is one: an open connection of `who` can then also be of its look for approvals. */
 async function watch(t: TestContext, who: Machine, asker?: Machine) {
-  const open = relay.sockets()!;
   const watcher = who.start(["watch"], undefined, { PATH: "/usr/bin:/bin" });
   t.after(async () => { await watcher.stop(); });
-  await until(() => relay.sockets()! > open, "the watcher to listen");
-  if (asker) await until(async () => (await asker.run(["devices", "command", who.config().device!, "version"])).code === 0, "the watcher to answer", 20_000);
+  if (!asker) await until(() => Object.values(who.config().agents).every(({ token }) => relay.sockets(token)! > 0), "the watcher to listen");
+  else await until(async () => (await asker.run(["devices", "command", who.config().device!, "version"])).code === 0, "the watcher to answer", 20_000);
   return watcher;
 }
 
@@ -87,7 +86,7 @@ test("a computer that was off takes over the approval when its watcher starts", 
   await book.ok(["devices", "approve", "desk"]);
   assert.equal(standing(book, "off@acme.test/late/claude"), "none");
   await watch(t, desk, book);
-  await watch(t, book);
+  await watch(t, book, desk);
   await until(() => standing(book, "off@acme.test/late/claude") === "matched", "the approval", 15_000);
 });
 
@@ -95,11 +94,11 @@ test("a request of a computer that another one approved goes on with no question
   const [one, two, three] = await computers("ask@acme.test", "one", "two", "three") as [Machine, Machine, Machine];
   await one.ok(["devices", "approve", "two"]);
   await two.ok(["devices", "approve", "one"]);
-  await watch(t, two);
+  await watch(t, two, one);
   await one.ok(["devices", "approve", "three"]);
   // two looks for 3 seconds, one more time for the news, and then not again for 10 seconds. The watcher of one is off until all of that is over.
   await new Promise((resolve) => setTimeout(resolve, 14_000));
-  await watch(t, one);
+  await watch(t, one, two);
   assert.notEqual(standing(two, "ask@acme.test/three/claude"), "matched");
   assert.match(await three.ok(["devices", "command", "two", "version", "--wait", "10"]), /^two reported Modelhum /);
   assert.doesNotMatch(told(two), /asks to use this computer/);
@@ -108,7 +107,7 @@ test("a request of a computer that another one approved goes on with no question
 test("an approval never spreads from a computer that is not approved, to keys that differ, or to changed keys", { skip, timeout: 60_000 }, async (t) => {
   const [home, away, odd, fresh] = await computers("limits@acme.test", "home", "away", "odd", "fresh") as [Machine, Machine, Machine, Machine];
   await home.ok(["devices", "approve", "away", "odd", "fresh"]);
-  await watch(t, home);
+  await watch(t, home, away);
 
   assert.equal(await askList(t, away, "home").then((said) => /^\S+\/claude \S{43} \S{43}\n/.test(said)), true, "an approved computer gets the list");
   const watcher = await watch(t, away);
@@ -135,13 +134,13 @@ test("an AI that is added on an approved computer is not approved until the pers
   await attic.ok(["devices", "approve", "den", "loft"]);
   await den.ok(["agents", "add", "codex"], undefined, { CLAUDECODE: "1" });
   const added = `${email}/den/codex`;
-  await watch(t, den);
+  await watch(t, den, loft);
   assert.doesNotMatch(await askList(t, loft, "den"), /den\//, "den does not vouch for its own agents");
   await loft.ok(["devices", "approve", "attic"]);
   assert.notEqual(standing(loft, added), "matched");
 
-  await watch(t, loft);
-  await watch(t, attic);
+  await watch(t, loft, attic);
+  await watch(t, attic, loft);
   await loft.ok(["devices", "approve", "den"]);
   await until(() => standing(attic, added) === "matched", "the person's approval on the third computer", 15_000);
 });
@@ -153,16 +152,15 @@ test("a large account's approvals fit in one answer", { skip, timeout: 60_000 },
   const known = file.pins.find((pin: StoredPin) => pin.address?.includes("/asker/"));
   for (let i = 0; i < 60; i++) file.pins.push({ ...known, keys: publicKeysOf(newAgentKeys()), address: known.address.replace("/asker/", `/computer-number-${i}/`) });
   writeFileSync(pinsFile(big), JSON.stringify(file));
-  await watch(t, big);
+  await watch(t, big, asker);
   const list = (await askList(t, asker, "big")).split("\n");
   assert.ok(list.length >= 40 && list.length <= 60, `${list.length} agents`);
 });
 
 test("a device that nobody approved hears so in time, also while an approved computer is off", { skip, timeout: 60_000 }, async (t) => {
   const [open, off, stranger] = await computers("slow@acme.test", "open", "off", "stranger") as [Machine, Machine, Machine];
-  void off;
   await open.ok(["devices", "approve", "off"]);
-  await watch(t, open);
+  await watch(t, open, off);
   const refused = await stranger.run(["devices", "command", "open", "version"]);
   assert.equal(refused.code, 3, refused.stderr);
   assert.match(refused.stderr, /^modelhum: open has not approved this computer, stranger\./);
@@ -206,7 +204,7 @@ test("a computer that joins with an invitation line takes over the approvals of 
   const email = "line@acme.test";
   const [desk, old] = await computers(email, "line-desk", "line-old") as [Machine, Machine];
   await desk.ok(["devices", "approve", "line-old"]);
-  await watch(t, desk);
+  await watch(t, desk, old);
   const added = machine("line-new");
   const line = await desk.ok(["agents", "invite", "line-new"]);
   const joining = added.start(["setup", "--invite", /hi_[\w.-]+/.exec(line)![0], "--agent", "claude"]);
