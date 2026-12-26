@@ -728,14 +728,14 @@ test("My Devices shows whether each other computer of the person is approved, an
 
 test("one confirmation approves all other computers of the person, on the setup screen and in My Devices", { skip: onlyWithPictures }, async () => {
   const lena = machine("lenas-macbook");
-  const token = person("lena@acme.test", "Lena Park");
+  const token = person("lena.park@acme.test", "Lena Park");
   await setUp(lena, token, "claude", { CLAUDECODE: "1" });
   for (const device of ["studio", "tower"]) assert.equal((await asPerson(token, "/v1/agents", { device, agent: "claude" })).status, 201);
   browser ??= launch(chrome!);
   served ??= windowServer();
   const card = `document.querySelector(".approve-others")`;
   const button = `${card}?.querySelector("button")`;
-  const differs = "The person reported a different key code for lena@acme.test/tower/claude.";
+  const differs = "The person reported a different key code for lena.park@acme.test/tower/claude.";
   let answer = { code: 3, out: JSON.stringify({ approved: [], shared: [], said: "Approved studio.\n1 agent of that computer can now start AI sessions.", refused: [{ device: "tower", said: differs, newKeys: [] }] }), err: `modelhum: ${differs}\n` };
   const asks = withApprovals(environment(lena, token), () => false, async () => answer);
   const page = await (await browser).open((await served).pageFor(asks.backend), { width: 940, height: 620 });
@@ -761,14 +761,14 @@ test("one confirmation approves all other computers of the person, on the setup 
 
 test("a computer with new keys: the app shows their codes, and approves it with exactly those when the person accepts them", { skip: onlyWithPictures }, async () => {
   const ines = machine("ines-macbook");
-  const token = person("ines@acme.test", "Ines Mora");
+  const token = person("ines.mora@acme.test", "Ines Mora");
   await setUp(ines, token, "claude", { CLAUDECODE: "1" });
   assert.equal((await asPerson(token, "/v1/agents", { device: "tower", agent: "claude" })).status, 201);
   browser ??= launch(chrome!);
   served ??= windowServer();
   const code = "1111 2222 3333 4444 5555 6666 7777 8888 9999 0000";
   const later = code.replace("1111", "1234");
-  const address = "ines@acme.test/tower/claude";
+  const address = "ines.mora@acme.test/tower/claude";
   const changed = (keyCode: string) => {
     const said = `The relay now gives other keys for ${address} than this computer remembers.\nrun:\n  modelhum contacts trust ${address}`;
     return { code: 3, out: JSON.stringify({ approved: [], shared: [], said: "", refused: [{ device: "tower", said, newKeys: [{ address, keyCode }] }] }), err: `modelhum: ${said}\n` };

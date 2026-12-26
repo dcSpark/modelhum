@@ -31,11 +31,13 @@ async function computers(email: string, ...names: string[]): Promise<Machine[]> 
   return made;
 }
 
-async function watch(t: TestContext, who: Machine) {
+/** With `asker`, a computer that `who` approved, this waits until the watcher answers it. An open connection can also be of the look for approvals. */
+async function watch(t: TestContext, who: Machine, asker?: Machine) {
   const open = relay.sockets()!;
   const watcher = who.start(["watch"], undefined, { PATH: "/usr/bin:/bin" });
   t.after(async () => { await watcher.stop(); });
   await until(() => relay.sockets()! > open, "the watcher to listen");
+  if (asker) await until(async () => (await asker.run(["devices", "command", who.config().device!, "version"])).code === 0, "the watcher to answer", 20_000);
   return watcher;
 }
 
@@ -63,8 +65,8 @@ test("an approval on one computer counts on the person's other approved computer
   const [studio, laptop, tower] = await computers("share@acme.test", "studio", "laptop", "tower") as [Machine, Machine, Machine];
   await studio.ok(["devices", "approve", "laptop"]);
   await laptop.ok(["devices", "approve", "studio"]);
-  await watch(t, studio);
-  await watch(t, laptop);
+  await watch(t, studio, laptop);
+  await watch(t, laptop, studio);
   assert.equal((await tower.run(["devices", "command", "laptop", "version"])).code, 3, "nobody approved it yet");
 
   await studio.ok(["devices", "approve", "tower"]);
@@ -84,7 +86,7 @@ test("a computer that was off takes over the approval when its watcher starts", 
   await desk.ok(["devices", "approve", "book", "late"]);
   await book.ok(["devices", "approve", "desk"]);
   assert.equal(standing(book, "off@acme.test/late/claude"), "none");
-  await watch(t, desk);
+  await watch(t, desk, book);
   await watch(t, book);
   await until(() => standing(book, "off@acme.test/late/claude") === "matched", "the approval", 15_000);
 });

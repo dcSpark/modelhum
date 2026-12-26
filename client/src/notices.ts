@@ -528,15 +528,16 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
   const following = new Map<string, Promise<void>>();
   let lookedAt = 0;
   for (;;) {
-    if (Date.now() - lookedAt >= APPROVALS_EVERY_MS) {
-      lookedAt = Date.now();
-      void approvals.look();
-    }
     void updateItself("due");
     void sendCloudNotices(desktopNotify).catch((e) => logFailure("wake claude", 0, e));
     await reportRemoteSessionAlerts().catch((e) => logFailure("report session alerts", 0, e));
     for (const [agent, entry] of Object.entries(loadStored()?.agents ?? {})) {
       if (!following.has(agent) && revoked.get(agent) !== entry.token) following.set(agent, follow(agent, entry.token).finally(() => following.delete(agent)));
+    }
+    // After the connections above start, so that an approval made during the look is heard.
+    if (Date.now() - lookedAt >= APPROVALS_EVERY_MS) {
+      lookedAt = Date.now();
+      void approvals.look();
     }
     await Promise.race([...following.values(), sleep(10_000)]);
   }
