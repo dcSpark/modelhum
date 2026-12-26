@@ -41,7 +41,7 @@ const WAKE_GRACE_MS = Number(process.env.MODELHUM_WAKE_GRACE_MS ?? 5000);
 /** How long a waiter holds a wake, so that a session that lists or reads the message itself in that time is not told of it again. */
 const HEARD_GRACE_MS = Number(process.env.MODELHUM_HEARD_GRACE_MS ?? 3000);
 const WAITER_POLL_MS = Number(process.env.MODELHUM_WAITER_POLL_MS ?? 1500);
-export const WAITER_SECONDS = 3500;
+const WAITER_SECONDS = 3500;
 const CODEX_WAIT_SECONDS = 24 * 60 * 60;
 const WAITER_HOOK_TIMEOUT = 24 * 60 * 60;
 const INBOX_WAIT_SECONDS = WAITER_HOOK_TIMEOUT - 100;
@@ -90,10 +90,6 @@ interface WatchState {
   agents: Record<string, AgentWatch>;
 }
 
-type TimedWait = { channel: string; until: number; repeat: boolean };
-type ChannelWait = TimedWait | { channel: string; until: "stopped" };
-type ChannelWake = { channel: string } | "renew";
-
 interface CodexTurn {
   id: string;
   owner: string;
@@ -108,7 +104,6 @@ interface SessionState {
   woken: boolean;
   wokenAt: number;
   lastWake: number;
-  channelWait?: ChannelWait;
 }
 
 const watchFile = () => join(home(), "watch.json");
@@ -208,7 +203,7 @@ async function seenWithRooms(
   config: Config,
   session: string,
   snap: Snapshot,
-  source: "hook" | "routine",
+  source: "hook" | "prompt" | "routine",
   channel?: string,
 ): Promise<{ snap: Snapshot; held: Set<string>; groups: Map<string, string[]> }> {
   if (channel) snap = { unread: snap.unread.filter((item) => item.thread === channel), rooms: snap.rooms?.filter((room) => room.thread === channel), requests: 0 };
@@ -216,7 +211,7 @@ async function seenWithRooms(
   const unread = snap.unread.filter((item) => {
     const view = sight(ends, config, item, { session });
     if (view === "held") held.add(item.thread);
-    return view === "held" || view === "open" || (source === "routine" && view === "offered");
+    return view === "held" || view === "open" || (source !== "hook" && view === "offered");
   });
   /** The addresses of the members of each group with news. */
   const groups = new Map<string, string[]>();
@@ -233,7 +228,7 @@ async function seenWithRooms(
       : Math.max(end.room?.readSeq ?? 0, Math.max(0, ref.lastSeq - ref.unread));
     if (ref.lastSeq <= afterSeq) continue;
     try {
-      const synced = await syncRoomEvents(config, ref.thread, end, afterSeq, { timeoutMs: source === "hook" ? RELAY_CHECK_TIMEOUT_MS : undefined });
+      const synced = await syncRoomEvents(config, ref.thread, end, afterSeq, { timeoutMs: source === "routine" ? undefined : RELAY_CHECK_TIMEOUT_MS });
       for (const msg of synced.messages) {
         if (!msg.wake || end.sent.includes(msg.id) || existingIds.has(msg.id)) continue;
         existingIds.add(msg.id);
@@ -662,13 +657,10 @@ export async function watch(args: Args, joinProject?: JoinProject): Promise<void
 
 function loadSession(id: string): SessionState {
   const raw = readJson<Partial<SessionState>>(sessionFile(id));
-  const wait = raw?.channelWait;
   const turn = raw?.codexTurn;
   return {
     ...(turn && typeof turn.id === "string" && typeof turn.home === "string" && typeof turn.owner === "string" &&
       typeof turn.active === "boolean" ? { codexTurn: turn } : {}),
-    ...(wait && typeof wait.channel === "string" && THREAD_ID.test(wait.channel) &&
-      (wait.until === "stopped" || (Number.isFinite(wait.until) && wait.until > Date.now())) ? { channelWait: wait } : {}),
     heard: Array.isArray(raw?.heard) ? raw.heard.filter((x): x is string => typeof x === "string") : [],
     requestsHeard: Number(raw?.requestsHeard) || 0,
     woken: raw?.woken === true,
@@ -818,6 +810,24 @@ async function routineNotice(session: string, joinBot?: JoinBot, answers = false
   }
 }
 
+/** For a chat that no message can wake. It has an agent of its own, so it hears also of a message that opens a channel. */
+export async function promptNotice(session: string): Promise<void> {
+  const config = await loadConfig(AbortSignal.timeout(HOOK_CONFIG_TIMEOUT_MS));
+  const snap = config && (await currentSnapshot(config, 0));
+  if (!snap) return;
+  mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
+  await learn(config, snap.unread.map((i) => ({ id: i.id, thread: i.thread, at: i.at, from: i.from || null })));
+  const seen = await seenWithRooms(loadEnds(), config, session, snap, "prompt");
+  const { items, requests } = await updateSession(session, (state) => takeUnheard(state, seen.snap));
+  if (items.length === 0 && requests === 0) return;
+  const next = [
+    items.length > 0 ? `First use the ${COMMAND}:check-messages skill to read the new messages, and show the person what each one says.\n${MESSAGE_TRUST}` : "",
+    requests > 0 ? "Tell the person about each contact request. Accept one only when they ask." : "",
+    "Then answer the person's own message.",
+  ];
+  out([`Modelhum notice: ${describe(items, requests, seen.held)}.`, FROM_CLIENT, ...next.filter(Boolean)].join("\n"));
+}
+
 async function hookAnnounce(config: Config, session: string, input: HookInput, channel?: string): Promise<void> {
   mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
   if (harness() === "codex") {
@@ -940,60 +950,6 @@ function connectedChannels(ends: ChannelEnd[], config: Config, session: string):
   return new Set(heldBy(ends, config, session).filter((end) => end.session !== null).map((end) => end.channel));
 }
 
-export async function requestChannelWait(session: string, wait: ChannelWait): Promise<void> {
-  const config = await ready();
-  if (!connectedChannels(loadEnds(), config, session).has(wait.channel)) {
-    throw new Exit(EXIT.refused, "Connect to this channel before you wait for a reply.");
-  }
-  await updateSession(session, (state) => {
-    rmSync(waiterFile(session), { force: true });
-    state.channelWait = wait;
-  });
-}
-
-export async function cancelChannelWait(session: string, reason: "prompt" | "stop"): Promise<void> {
-  if (!loadSession(session).channelWait && !existsSync(waiterFile(session))) return;
-  await updateSession(session, (state) => {
-    if (reason === "stop" || state.channelWait?.until !== "stopped") delete state.channelWait;
-    rmSync(waiterFile(session), { force: true });
-  });
-}
-
-export async function waitForChannelReply(session: string, renewAfterSeconds: number): Promise<ChannelWake | void> {
-  if (!loadSession(session).channelWait) return;
-  const config = await loadConfig();
-  if (!config) return;
-  const wait = await updateSession(session, (state) => {
-    const pending = state.channelWait;
-    if (!pending) return;
-    if (hookWaits(session)) return;
-    writeAtomic(waiterFile(session), String(process.pid));
-    if (pending.until !== "stopped") delete state.channelWait;
-    return pending;
-  });
-  if (!wait) return;
-  const window = wait.until === "stopped"
-    ? { channel: wait.channel, until: Date.now() + renewAfterSeconds * 1000, repeat: false }
-    : wait;
-  let wake: ChannelWake | void = undefined;
-  try {
-    const channel = await hookWaiter(config, session, window);
-    if (channel) wake = { channel };
-    else if (wait.until === "stopped" && Date.now() >= window.until && connectedChannels(loadEnds(), config, session).has(wait.channel)) {
-      wake = "renew";
-    }
-  } finally {
-    const owned = existsSync(waiterFile(session)) && await updateSession(session, (state) => {
-      if (readText(waiterFile(session)) !== String(process.pid)) return false;
-      rmSync(waiterFile(session), { force: true });
-      if (!wake && wait.until === "stopped") delete state.channelWait;
-      return true;
-    });
-    if (!owned) wake = undefined;
-  }
-  return wake;
-}
-
 // A background hook cannot start a Codex turn. Queued text is user input, so only
 // a fixed notice and local channel IDs belong here. Never resume a closed thread.
 // https://learn.chatgpt.com/docs/hooks#how-background-hooks-run
@@ -1082,20 +1038,19 @@ function stillHeld(config: Config, session: string, before: ChannelEnd[], items:
  * (https://github.com/anthropics/claude-code/issues/102635). From the first prompt on, the waiters
  * of the later events keep the session open for a wake.
  */
-async function hookWaiter(config: Config, session: string, target?: { codex: string } | TimedWait | { channel: string }): Promise<string | void> {
+async function hookWaiter(config: Config, session: string, target?: { codex: string } | { channel: string }): Promise<void> {
   const channel = target && "channel" in target ? target.channel : undefined;
   const codex = target && "codex" in target ? target.codex : undefined;
-  const scope = target && "until" in target ? target : undefined;
-  if (!scope && !codex) {
+  if (!codex) {
     mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
     writeAtomic(waiterFile(session), String(process.pid));
   }
-  const inbox = !scope && harness() === "claude" && process.env.MODELHUM_CLAUDE_INBOX === "1" ? claudeInbox(session) : undefined;
+  const inbox = harness() === "claude" && process.env.MODELHUM_CLAUDE_INBOX === "1" ? claudeInbox(session) : undefined;
   const holdsWait = () => readText(waiterFile(session)) === String(process.pid);
   using registration = target ? undefined : registerClaude(session, holdsWait);
   const current = () => holdsWait() && (inbox?.current() ?? registration?.current() ?? true);
   const seconds = codex ? CODEX_WAIT_SECONDS : inbox || registration ? INBOX_WAIT_SECONDS : WAITER_SECONDS;
-  const deadline = scope?.until ?? Date.now() + seconds * 1000;
+  const deadline = Date.now() + seconds * 1000;
   let freshSince = 0;
   while (Date.now() < deadline) {
     await sleep(WAITER_POLL_MS);
@@ -1142,11 +1097,9 @@ async function hookWaiter(config: Config, session: string, target?: { codex: str
         state.wokenAt = Date.now();
       }
       state.lastWake = Date.now();
-      if (scope?.repeat === true) state.channelWait ??= scope;
       return { ...unheard, onChannels };
     });
     if (!news) continue;
-    if (scope) return scope.channel;
     if (codex || (inbox && news.onChannels)) {
       const channels = [...new Set(news.items.map((i) => i.thread))];
       const eligible = () => current() && stillHeld(config, session, ends, news.items);

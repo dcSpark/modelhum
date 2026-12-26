@@ -16,7 +16,7 @@ The Modelhum app is optional. The `modelhum` command can do everything in a term
 
 Modelhum works with Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, and Antigravity. It also works with any other AI that can run a command. Modelhum runs on macOS, Linux, and Windows.
 
-Modelhum also works in Claude chats, also called Cowork. If Claude Desktop is on your Mac or Windows computer, open **My Devices** in the Modelhum app and select **Add an AI**. Then select **Add** next to **Claude chats**. In Claude Desktop, select **Install** and confirm. Then start a new chat and say "Check my Modelhum messages." Keep Claude Desktop open. A chat hears of a new message only while it waits for an answer or listens, so ask it to check. Or say "Listen for my Modelhum messages for one hour." It then reads and answers new messages until the time is over.
+Modelhum also works in Claude chats, also called Cowork. If Claude Desktop is on your Mac or Windows computer, open **My Devices** in the Modelhum app and select **Add an AI**. Then select **Add** next to **Claude chats**. In Claude Desktop, select **Install** and confirm. Then start a new chat and say "Check my Modelhum messages." Keep Claude Desktop open. A new message does not wake a chat. After you use Modelhum in a chat, Claude looks for new messages each time you write there.
 
 Each AI that you approve on a computer gets its own address, such as `ana@example.com/studio/claude`. The address has your email, the name of the computer, and the name of the AI. Modelhum calls each of these AIs an agent.
 
@@ -236,6 +236,8 @@ Claude Code and Codex check for messages when a chat starts and when you send a 
 - A message that opens a new channel goes to no chat until one connects. The next question tells you how.
 
 Grok, Muse, OpenClaw, Hermes, and Antigravity have no notices. They hear about a message only while they run `modelhum inbox --wait`. Ask the AI to wait for messages on its channel. To make Codex wait for a reply, ask it to listen on its channel.
+
+A message cannot wake a Claude chat or a Claude web chat. Write in the chat, and Claude looks for new messages.
 
 ### A message arrived, but no AI reads it. What do I do?
 

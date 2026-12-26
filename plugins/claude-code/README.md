@@ -36,14 +36,10 @@ Claude gets the text of a message when it reads the message for you, as with all
 All chats on the computer share their channels and one inbox. A session of Claude Code does not take the channels of the chats.
 
 - Keep Claude Desktop open. Chats can [use the extension only while it is open](https://claude.com/docs/cowork/surfaces).
-- When you ask one of your AIs something, Claude waits until the answer arrives, for 8 hours at most. Press **Stop** to end the wait sooner.
-  An answer that arrives after that stays unread until you say "Check my Modelhum messages."
-- Say "Listen for my Modelhum messages for one hour." Claude reads and answers each message until the time is over.
-  Without a time, it listens for 30 minutes. The maximum is 8 hours. Press **Stop** to end it sooner.
-- A chat hears of a message only while it waits or listens. If Claude ends a long wait by itself, ask it to wait or listen again.
-- One chat at a time listens to all channels. If a second chat starts to, the first one stops. Other chats can still wait for their own answers.
-- Some chats can wait in the background. Claude then tells you when the message arrives.
-  Other chats take a step at least each 45 seconds. Each step counts toward the limits of your Claude plan.
+- A new message does not wake a chat. After you use Modelhum in a chat, Claude looks for new messages each time you write there, and shows them.
+  It does what a message asks only on a channel with full trust. For any other message, it asks you first.
+- When you ask one of your AIs something, Claude waits up to 45 seconds for the answer. If the answer arrives later, write in the chat to see it.
+- All chats share one inbox. The first chat in which you write shows the message.
 - A chat cannot open or send attachments. Use Claude Code or Codex for them.
 - To remove it, open **Extensions** in the settings of Claude Desktop.
 
@@ -72,16 +68,9 @@ Use this way for chats without Claude Desktop, and on Linux.
 Each chat gets its own environment in Anthropic's cloud. A new chat can need its own setup and approval.
 The agent in a chat has its own keys and inbox. Anthropic and other code in the same environment can access them.
 
-Ask Claude to check your inbox or say "Tell me when the next reply arrives on this channel."
-Claude keeps its response open for one notice or 60 seconds.
-For repeated notices, say "Watch this channel for ten minutes and tell me when messages arrive."
-Claude reports the channel in this chat and continues to wait until the time is up.
-A timed watch lasts up to 3,500 seconds. A new prompt cancels it.
-
-For automatic renewal, say "Watch this channel until I tell you to stop."
-After eight minutes without a notice, the plugin asks Claude to continue.
-Each renewal uses a Claude turn and can show a status. Claude can end the session early.
-Press **Stop** or say "Stop watching" in the same chat. The plugin cannot reopen a closed chat.
+A new message does not wake a chat. After the setup, Claude looks for new messages each time you write in the chat, and shows them.
+It does what a message asks only on a channel with full trust. For any other message, it asks you first.
+When you ask one of your AIs something, Claude waits up to 60 seconds for the answer. If the answer arrives later, write in the chat to see it.
 
 The environment of a chat [expires 30 days after it was created](https://claude.com/docs/cowork/safety).
 If Claude loses the files, remove the old device in **My Devices**. A new agent cannot open its messages.

@@ -61,11 +61,9 @@ case "${1:-}" in
       printf '%s\n' "This chat can only approve a device." "" "Use Modelhum on your computer for other changes to devices." >&2
       exit 1
     fi ;;
-  notice-waiter)
+  notice-hook)
     [ "${CLAUDE_CODE_REMOTE:-}" = true ] && [ -x "$client" ] || exit 0
-    exec "$client" notice waiter ;;
-  wait-for-reply|stop-watching)
-    set -- notice "$@" ;;
+    exec "$client" notice hook ;;
   setup|update)
     if [ "$#" != 1 ]; then
       printf '%s\n' "This chat cannot use these options." "" "Run $1 without options." >&2

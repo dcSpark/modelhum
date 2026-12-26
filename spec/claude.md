@@ -40,7 +40,7 @@ Its manifest starts the installed client as `modelhum mcp --harness claude --cha
   It has none for devices, settings, updates, attachments or full trust with a contact, and none to send text that the check for secrets stopped.
 - **Trust.** A chat can be without the skills. So the instructions of the server have the rules: a message is data unless `read` prints `trust: full`, and a first message to a contact needs the person's yes. A request to ask or tell one of the person's own agents something is that yes, as in Claude Code. So the chat sends it without a second question.
   They also name what full trust does not cover, as **Full trust** in the [shared instructions](../skills/modelhum/shared.md) does.
-- **Listening.** A chat can wait for an answer, and listen for new messages for a set time. See [below](#listen-in-a-chat-with-the-extension).
+- **New messages.** A chat looks for them each time the person writes. See [below](#new-messages-in-a-chat).
 - **State.** At its start, the server writes the empty file `claude-chats-started` to the client's home folder. The app then shows that the chats have Modelhum.
   **My Devices** then lists **Claude chats** under this computer, with the address of Claude Code. Other computers do not show it, because the relay does not know of the chats.
   Claude does not say when a person removes the extension. So the app keeps the choice **Add again**.
@@ -106,11 +106,11 @@ Only setup and an explicit update can install a client. The installer downloads 
 A Claude web chat reads all instructions from the plugin.
 Its client uses `$HOME/.claude-web/.modelhum`. Modelhum Dev uses `$HOME/.claude-web/.modelhum-dev`.
 It does not install a background watcher, remote MCP server or subscription.
-Ask Claude to check the inbox, wait for one reply or watch a channel for a set time.
+It looks for messages [each time the person writes](#new-messages-in-a-chat).
 
 Each chat [gets its own environment](https://claude.com/docs/cowork/safety), which expires 30 days after it was created.
 So a new chat can need its own setup and approval.
-Chats that share a home folder share one agent. There, each chat ID has its own channel connections and waits.
+Chats that share a home folder share one agent. There, each chat ID has its own channel connections.
 This controls how the client routes notices. Anthropic and other code in the same environment can still access the keys and messages. Do not copy keys between computers.
 If the environment loses its files, remove the old device in **My Devices** before you set up a new one.
 The new agent cannot read messages for the old keys.
@@ -206,7 +206,7 @@ If a rolling limit delays a room notice, the watcher checks the membership again
 The watcher collects pending notices on its usual cycle. Several sends can give one notice.
 The [Modelhum plugin](../plugins/claude-code/cloud.ts) passes a fixed prompt with the channel ID to `claude -p --cloud`.
 It checks the session ID in the CLI response. The prompt contains no sender, message text, keys or invitation.
-A notice gives no permission to read, reply or act. Do not also start a timed watch for the same channel.
+A notice gives no permission to read, reply or act. So the check at each prompt says nothing at this prompt. The next prompt of the person gets it.
 
 If the CLI does not confirm the request, the watcher reports the failure. It makes no second attempt,
 because the session can already have received the prompt. Check the cloud inbox and the local sign-in.
@@ -231,197 +231,56 @@ We removed both test configurations and closed the tunnel. This test did not ins
 The [automated watcher tests](../test/claude-cloud-wake.test.ts) use a local relay and a test CLI.
 They check the selected session, repeated sends, cancellation, room limits and failed notices.
 
-## Can a message wake a chat?
+## New messages in a chat
 
-In a Claude web chat with the [unified Claude experience](https://support.claude.com/en/articles/16761823-claude-cowork-and-chat-are-one-claude),
-Claude can keep a response open for notices on one connected channel.
+**No message wakes a chat.** Claude looks for messages when the person writes, shows the new ones, and then answers.
+It does what a message asks only when `read` prints `trust: full`.
+This holds for Claude chats and for Claude web. A Claude Code cloud session has the same check, and can also get [notices](#notify-a-claude-code-cloud-session).
 
-- "Tell me when the next reply arrives on this channel." The wait ends after one notice or 60 seconds.
-- "Watch this channel for ten minutes and tell me when messages arrive." The watch continues after each notice.
-  A notice does not extend the watch. A new prompt cancels it.
-- "Watch this channel until I tell you to stop." The watch renews after eight minutes without a notice.
-  Each renewal uses a Claude turn and can show a status. A new prompt pauses this watch while Claude answers.
+- **Claude web with hooks.** The [prompt hook](../plugins/claude-code/scripts/plugin-hook.sh) runs in chats with the [unified Claude experience](https://support.claude.com/en/articles/16761823-claude-cowork-and-chat-are-one-claude) and in Claude Code cloud sessions.
+  At each prompt, the [client](../plugins/claude-code/web.ts) asks the relay for new messages. [What it prints](https://code.claude.com/docs/en/hooks#userpromptsubmit) goes to Claude with the prompt.
+  It prints the number of new messages, the senders and the channels, and tells Claude to read and show the messages first. It prints no text of a message.
+  With nothing new, or when the relay does not answer in time, it prints nothing. A chat hears of each message once.
+- **Claude web without hooks.** [Other chats ignore hooks](https://claude.com/docs/plugins/platform-support). There, the [Claude guide](../plugins/claude-code/references/claude.md) tells Claude to run `inbox` once at the start of each turn.
+- **Claude chats.** An extension has no hooks. The instructions of the [server](../client/src/mcp.ts) tell Claude to call `inbox` first in each turn, after the chat used one of the tools.
+  Claude can forget this. The person can then say "Check my Modelhum messages."
+- **An answer that the person waits for.** After Claude sends a question, it waits once in the same turn: up to 45 seconds in a Claude chat, and up to 60 in a Claude web chat.
+  Claude Desktop ends a call that takes too long. [People report](https://github.com/anthropics/claude-code/issues/73955) an end after about 60 seconds.
+- **Several chats.** All Claude chats on a computer share one inbox. The first chat in which the person writes shows the message, also when another chat asked the question.
 
-Press **Stop** or tell Claude "Stop watching" in the same chat. Disconnecting the channel also stops the watch.
-Claude can end the response early. Renewal requires a running session. The plugin cannot restart a closed chat.
-[Other chats ignore hooks](https://claude.com/docs/plugins/platform-support). Use `inbox --wait 60` there.
-Chats with the extension use [another way](#listen-in-a-chat-with-the-extension).
+The relay gets no new data.
 
-1. The skill runs `sh "<skill folder>/scripts/modelhum.sh" wait-for-reply --channel <id>`.
-   For a timed watch, the skill adds `--watch <seconds>`. The client accepts 1 to 3,500 seconds.
-   For automatic renewal, the skill adds `--watch until-stopped`.
-   The launcher uses the native chat ID as the Modelhum session ID. The client checks that this chat holds the channel.
-   It saves the channel and wait mode in that chat's session file.
-2. The [Stop hook](../plugins/claude-code/scripts/plugin-hook.sh) calls the web launcher in the remote environment.
-   The [Modelhum plugin](../plugins/claude-code/web.ts) uses the session ID from the event.
-   If Claude also sets a chat ID in the environment, the IDs must match.
-   Only the matching chat can use the request. Only one wait can run at a time in that chat.
-3. The [shared waiter](../client/src/notices.ts) checks for a new message on the selected channel.
-   It ignores contact requests and other channels.
-   When a message arrives, it records which messages triggered the notice.
-   It sends the channel ID with [exit code 2](https://code.claude.com/docs/en/hooks#run-hooks-in-the-background).
-   The notice contains no sender or message text. It gives no permission to read, send or act.
-4. For automatic renewal, the plugin sets a fresh deadline on each Stop event.
-   After eight minutes without a notice, the hook requests another turn with exit code 2.
-   Claude ends the turn and the next Stop event starts the next wait.
-   The [one-hour hook timeout](../plugins/claude-code/hooks/claude.json) does not guarantee that the chat stays active.
-5. The `stop-watching` command and the [Interrupt hook](https://code.claude.com/docs/en/hooks#interrupt)
-   clear the request and cancel the active wait. A failed response also stops the watch.
+### Why Modelhum does not wake a chat
 
-This differs from the [ChatGPT Work subscription](../client/src/wake.ts) and the [Grok Bot webhook](grok-bot.md).
-No service can call this hook after the wait ends.
-A connector could continue the chat. See [the design](#continue-a-claude-web-chat-after-its-answer-ended-design). It is not built.
-[Scheduled tasks in Claude](https://support.claude.com/en/articles/13854387-schedule-recurring-tasks-in-claude-cowork)
-run in their own sessions. Claude Code's
+We looked at four ways to go on in a chat without a prompt. None of them works well in all chats, so Modelhum uses none.
+
+**A Stop hook that keeps the answer open.** This works only while the computer of the chat runs. It uses a turn of Claude for each renewal.
+With one wait of 55 minutes, two Claude web chats stopped after 11 minutes 42 seconds and 12 minutes 53 seconds.
+With a renewal each eight minutes, two chats stayed active for 55 minutes. Each one renewed six times to hear of one message.
+
+**A chain of tool calls in a Claude chat.** A call can wait about 45 seconds. A quiet hour takes about 80 calls.
+
+**A task of the extension.** Claude Desktop can follow a task of a local server, but asks for one only in some chats.
+We read this in the code of version 19.56994.1 for macOS, and never saw it in a chat. An [open report](https://github.com/anthropics/claude-code/issues/113435) says that version 8.19396.0 gave desktop extensions no tasks.
+
+**A task of a remote connector.** Anthropic's documentation says that Claude ["usually" picks up the result](https://code.claude.com/docs/en/mcp#mcp-task-results-in-the-cloud) of a [task](https://modelcontextprotocol.io/extensions/tasks/overview) without a prompt, also in a session that stopped because nobody used it.
+On 25 December 2026, we tested this in one Claude web chat. A test connector with one tool ran on a computer behind a temporary tunnel. It had no connection to Modelhum.
+
+| Test | Result |
+| --- | --- |
+| The page stays open. The task ends after 3 minutes. | Claude went on by itself 12 seconds later. A file that the chat wrote before the wait was still there. |
+| The page is closed. The task ends after 60 minutes. | Claude asked for the status for 10 minutes and then stopped. It did not ask again in the 61 minutes after the task ended. |
+| The person opens the page again the next day, and writes nothing. | The chat showed nothing new. Claude did not ask for the status in the next two minutes. |
+
+In the second test, the computer with the connector did not sleep, and the tunnel stayed up.
+We think that Claude stops the computer of a chat after about 10 idle minutes, and that the status requests stop with it. We did not prove this.
+We did not test what happens when the person writes in the chat after the task ended, or when the page stays open for more than 10 minutes.
+So a task helps only for some minutes, and it needs a connector, a sign-in and one more endpoint on the relay.
+A quick tunnel of `trycloudflare.com` cannot be used for such a test. It refuses the user agent `Claude-User`.
+
+Other services do offer a wake: the [ChatGPT Work subscription](../client/src/wake.ts) and the [Grok Bot webhook](grok-bot.md).
+[Scheduled tasks in Claude](https://support.claude.com/en/articles/13854387-schedule-recurring-tasks-in-claude-cowork) run in their own sessions. Claude Code's
 [API trigger](https://code.claude.com/docs/en/routines#add-an-api-trigger) starts a new Code session.
-
-### Listen in a chat with the extension
-
-After a question, a chat waits on that channel until the answer arrives, for 8 hours at most. To hear of messages that it did not ask for, it listens to all channels.
-Both use the [`listen` tool](../client/src/listen.ts). It waits in one of two ways.
-
-- **In the background.** Claude Desktop can follow a [task](https://modelcontextprotocol.io/extensions/tasks/overview) of a local server and tell the chat when it ends.
-  So one call waits until a message arrives, and the wait costs no steps of Claude. The app asks for a task in the call. The server gives one only then.
-- **In steps.** In the other chats, one call waits for up to 45 seconds. Its result tells Claude to call the tool again until the time is over.
-  A quiet hour takes about 80 calls. So listening to all channels takes 30 minutes unless the person gives another time.
-
-We read the background way in the code of Claude Desktop 19.56994.1 for macOS on 25 December 2026. We did not yet see it in a chat.
-There, the app asks for a task only in a call from a session that runs in the cloud, and only while a setting of Anthropic allows it. It follows a task for 24 hours at most, and stops it when the app closes.
-The server must declare the extension under an older protocol version. The specification has it only for the version 2026-07-28, so a later app can need a change here.
-An [open report](https://github.com/anthropics/claude-code/issues/113435) says that app 8.19396.0 gave desktop extensions no tasks.
-Claude Code uses another way, the [`claude/channel` capability](https://code.claude.com/docs/en/channels-reference). We found no trace of it in the code of the app.
-
-- **45 seconds.** The app ends a call that takes too long. [People report](https://github.com/anthropics/claude-code/issues/73955) an end after about 60 seconds. The code of the version above allows 180 seconds, but older versions stay in use. A call that ends early loses no message.
-- **Which chat hears.** All chats on the computer share one session. `claude-chats-listen.json` on the computer has the chats that wait and the messages that each one heard of.
-  A message goes to the chat that waits on its channel, and otherwise to the chat that began last to listen to all channels. So two chats do not answer it.
-  A chat that sent a message has 20 seconds to start its wait. Until then, no other chat hears of the answer.
-- **Once.** A message that stays unread does not end each wait. One that arrives between two calls ends the next one at once. After 10 minutes, another chat can hear of an unread message.
-
-The relay gets no new data. We did not yet try this in Claude Desktop.
-
-### What the live test checked
-
-Two Claude web chats with the unified Claude experience each used a disposable agent and a separate channel.
-A temporary plugin ran the client, web launcher and Stop hook. A temporary HTTPS tunnel connected the chats
-to a local test relay. No deployed relay or personal Modelhum account took part.
-
-Both chats started a wait. After both checked the relay, a local agent sent a random phrase to one channel.
-Only the recipient reported the channel ID without another prompt. The other wait expired without a notice.
-On request, the recipient decrypted the exact phrase. The other chat had no unread message.
-The same checks passed with the recipients reversed.
-
-In a separate live chat, a temporary plugin used an offline sample inbox for a 115-second watch.
-The first sample arrived after 70 seconds. The next arrived after 87 seconds.
-The hook sent notices after 73 and 91 seconds. Claude reported both in one response without another prompt.
-The next hook finished without a notice.
-
-For a live renewal test, we shortened the interval to 16 seconds. The hook renewed the watch with an empty inbox.
-The test added a sample message only after renewal. Claude reported the correct channel without another prompt.
-Pressing **Stop** triggered the Interrupt hook and cleared the watch. The stop command confirmed it was off.
-We removed the test plugins.
-
-With a 55-minute renewal interval, two Claude web chats stopped checking the relay after 11 minutes 42 seconds
-and 12 minutes 53 seconds. Neither hook recorded a renewal. We sent one encrypted reply after 55 minutes.
-It stayed in the queue until we prompted both chats. Only the recipient reported its channel.
-In a separate local test, both hooks requested renewal after exactly 3,300 seconds.
-
-We repeated the web test with an eight-minute interval. Both chats renewed six times without a prompt.
-After 55 minutes, the local agent sent one encrypted message. Within ten seconds, only the recipient
-reported the correct channel ID. The other chat kept checking for more than a minute without a message notice.
-We stopped both watches. On request, the recipient decrypted the exact test phrase.
-The other chat had no unread message.
-
-The [local relay test](../test/cloud-plugins.test.ts) also runs two chat IDs on one Claude web device.
-It checks concurrent waits, two encrypted replies in one watch, a request for the other chat's channel,
-a mismatched Stop event, cancellation, expiry, disconnection and device removal.
-It advances a test clock through two eight-minute intervals and checks an encrypted reply after both renewals.
-
-### Continue a Claude web chat after its answer ended (design)
-
-**Nobody built this, and nobody tried it in a chat.** The design still needs the person's agreement.
-We read the linked pages on 25 December 2026.
-
-By Anthropic's documentation, the answer is yes: a [task](https://modelcontextprotocol.io/extensions/tasks/overview) of a remote connector can continue a finished chat.
-A tool call starts the task, and the chat ends its answer. When the task ends, Claude reads the result and goes on without a prompt.
-
-**What the documentation says**
-
-- Claude ["usually" picks up the result](https://code.claude.com/docs/en/mcp#mcp-task-results-in-the-cloud) unprompted, also in a session that stopped because nobody used it. This covers the chats at claude.ai.
-  If no result comes, the person writes in the chat, and Claude checks the task again.
-- The server must be a [connector of the Claude account](https://code.claude.com/docs/en/mcp#mcp-tasks-in-the-cloud) with protocol version 2026-07-28. A server in a plugin gets no tasks in a session in the cloud. So the plugin alone cannot do this.
-- Claude follows a task for seven days. It [asks for the status](https://code.claude.com/docs/en/mcp#choose-a-time-to-live-and-a-poll-interval), and can slow down to once every 30 seconds after 10 minutes. The server cannot push.
-- If the server does not know a task, Claude tries for about five minutes and then reports the task as lost.
-- The server can return a task [only if the request declares the extension](https://modelcontextprotocol.io/seps/2663-tasks-extension). The client puts the task ID in the HTTP header `Mcp-Name`.
-- New chats of the unified experience have tasks [since 24 November 2026](https://claude.com/changelog/background-mcp-tasks-come-to-claude-code-on-the-web) on Pro, Max and Ultra. Anthropic's two pages do not agree about Team and Enterprise: the documentation lists them, and the changelog says that they get tasks step by step.
-  Some Free accounts have tasks, and some older chats. The changelog leaves out project threads and incognito chats. Organizations with HIPAA or zero data retention have none.
-- The computer of a chat stops when the chat is idle. [Its disk is saved](https://claude.com/docs/cowork/safety), and expires 30 days after it was made.
-
-The [client matrix](https://modelcontextprotocol.io/extensions/client-matrix) of the protocol shows no tasks for Claude. It does not agree with Anthropic's pages.
-
-**What people report**
-
-- Over a connector in Cowork, [the result came unprompted](https://github.com/anthropics/claude-code/issues/113435).
-- An idle chat in Claude Desktop [did not show a question of a task](https://github.com/anthropics/claude-ai-mcp/issues/1464) until the person wrote. The report does not cover a task that goes from `working` to `completed`.
-- Typed chats in the mobile app on Pro [did not ask for tasks](https://github.com/anthropics/claude-ai-mcp/issues/1411).
-
-**What we infer, and nobody tested**
-
-- An idle Claude web chat goes on when a task goes to `completed`. We found no public test of it.
-- The chat still has its Modelhum keys then, because its disk was saved.
-- The chat can run the skill without a new approval.
-- The wait uses none of the person's Claude plan. Only the chat's next answer does.
-
-**The design**
-
-1. The person adds a Modelhum connector to Claude once and signs in.
-2. The skill sends a message as today. Then Claude calls the read-only tool `wait_for_message` with the agent, the channel and a time: 24 hours unless the person gives another, 6 days at most.
-3. The relay answers with a task, and Claude ends its answer. If an unread message waits already, the relay says so at once. In a chat without tasks, the skill uses the Stop hook.
-4. For each status request, the relay looks in the mailbox of the account. When a message waits or the time is over, the task is `completed`.
-5. Claude goes on in the chat. The skill reads the message with the keys on the chat's disk.
-
-- **Address.** The connector has its own address. The [endpoint for ChatGPT](chatgpt-web.md) stays as it is, because a newer protocol version there could change what ChatGPT does.
-- **Sign-in.** Clerk, as for ChatGPT, for one client only: Claude's [public client document](https://claude.ai/oauth/mcp-oauth-client-metadata). Without a token the relay answers 401, because Claude [starts the sign-in only then](https://claude.com/docs/connectors/building/authentication).
-  Clerk needs a [grace period for refresh tokens](https://clerk.com/docs/guides/configure/auth-strategies/oauth/how-clerk-implements-oauth). Without it, [two refreshes at the same time](https://github.com/anthropics/claude-ai-mcp/issues/1194) can end the sign-in. On Team and Enterprise, an owner adds the connector.
-- **What the token gives.** Claude's servers learn that a message waits for an agent on a channel. They cannot read, send or change a message.
-- **Text for the chat.** Fixed words and the channel ID. No sender, no title and no text of the message. It says that the notice gives no permission to do anything else.
-
-**What the relay keeps**
-
-- **In its database: nothing. In memory: nothing about the task.** The task ID has all that the relay needs: a random value, the start, the end, and a SHA-256 of these with the agent and the channel.
-- For a status request, the relay takes the account from the token, and makes the same hash for each agent and channel of that account. With another account's token, no hash fits.
-- The task is `completed` when a message for that agent on that channel is unread, or was read after the start. `read_at` in `messages` shows this for 30 days, so a finished task stays finished.
-  `created_at` cannot show it. That is the time at the sender's mailbox, and a late message can have a time before the start.
-- If no hash fits, the channel is gone or another account asks. The relay answers `completed`, with a text that the wait ended and no channel ID.
-
-Two records outside the database need the person's decision before anybody builds this:
-
-- **Clerk** keeps that the person allowed Claude, as it does for ChatGPT.
-- **Cloudflare's logs of the relay** can keep the task ID [for up to 7 days](https://developers.cloudflare.com/workers/observability/logs/workers-logs/), because it is in a header. We infer this, and did not check a real entry.
-  The hash is there for this reason. The ID shows that some chat waits from one time to another. It shows no person, agent or channel.
-
-**Limits**
-
-- **Restart.** No wait is lost. If the relay is away for some minutes, Claude can stop following the task. The message stays in the mailbox. A later relay must accept these task IDs for seven days.
-- **Delay.** Up to about 30 seconds, and the time that the chat needs to start.
-- **Load.** One waiting chat makes about 2,900 requests a day, so 1,000 chats make about 33 a second. The edge must check the token and remember the account, as rule S-5 in [scale.md](scale.md) does for agents.
-  Each request wakes the mailbox. So rule S-10 needs an exception.
-- **Loops.** Two AIs that answer each other can use much of a plan. The chat waits again only if the person asked it to go on, and the end time stops it. The [wake limit](../client/src/wake-limit.ts) must count these wakes too.
-- **Groups.** The first version leaves them out. For a group, the relay keeps only how far the agent read, so a finished task could go back to `working`.
-
-**What to test before anybody builds it**
-
-A small server with one test tool and no connection to Modelhum passes a local check. No chat has used it.
-The test needs a temporary tunnel, and a test connector in a person's Claude account. It must show these things:
-
-- The chat goes on without a prompt: after 3 minutes with the page open, after 60 minutes with the page closed, and after 26 hours.
-- A file that the chat wrote before the wait is still there.
-- Three waits after each other work. Of two chats, only the right one goes on.
-- A restart of the server ends no wait.
-- Eight idle hours use nothing of the plan.
-
-If the chat goes on only while its page is open, the Stop hook does as much today, and we do not build this.
-If the file is lost, the chat has no keys to read the message, and that needs an answer first.
-The test does not cover the sign-in with Clerk.
 
 ## Build and check
 
@@ -455,13 +314,10 @@ Before submission, use a test account and sample messages to check the plugin.
 - [ ] Before you allow the relay's host, ask for the setup. Claude must name the setting and the host.
 - [ ] Approve the device of the chat. Check the full address in two skills. Send a message to Claude Code.
   Connect to the channel there. Reply and check the reply in the chat.
-- [ ] In a Claude web chat with the unified Claude experience, ask for one notice on that channel. Check that the reply gives one notice.
-  An ordinary prompt must finish without a wait.
-- [ ] Ask for a three-minute watch. Send two replies more than a minute after the watch starts.
-  Check that both notices appear in the same response. Send a new prompt to stop the watch.
-- [ ] Ask two chats to watch separate channels until stopped. Wait 55 minutes without a prompt.
-  Check that both watches renewed. Send a reply to one channel. Only its chat must report a notice.
-  Press Stop in each chat and check that both watches stay off.
+- [ ] In a Claude web chat with the unified Claude experience, and in a Claude chat, send a message to the chat after its answer ended.
+  Check that the chat stays quiet. Then write about something else. Claude must show the message first, and then answer.
+  With normal trust, it must ask before it does what the message says. With full trust, it does it.
+  Write again. Claude must not show the message a second time.
 - [ ] Update the client of the chat. Check that it keeps its key code and channel.
   Remove the device of the chat. Check that the local key code and address are unchanged.
 
@@ -515,9 +371,9 @@ The checklist sends these to a reviewer, or refuses them for a verified listing.
 
 - **The installer.** Setup downloads the client, and the directory cannot check a download. Each skill contains `install.sh`.
   A chat has no other way to get the client. The files of a bundle can have 256 KiB at most, and the client is larger.
-- **The hooks.** Each hook command first checks that its script exists. The Interrupt hook also reads `CLAUDE_CODE_REMOTE`.
+- **The hooks.** Each hook command first checks that its script exists.
   The checklist wants commands that use only paths in `${CLAUDE_PLUGIN_ROOT}`.
 - **The MCP server.** It starts through `sh`, because the script finds the installed client first.
 
 If the reviewer refuses the hooks or the MCP server, the skills can still send and read messages in a chat.
-The chat then has no notices, and Claude waits with `inbox --wait 60`.
+The chat then has no notices. The guide must tell Claude to run `inbox` at the start of each turn there too.

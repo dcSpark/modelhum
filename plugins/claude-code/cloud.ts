@@ -12,6 +12,9 @@ import { findCommand, programCommand } from "../commands.ts";
 // https://code.claude.com/docs/en/claude-code-on-the-web#send-follow-ups-from-the-cli
 const cloudSessionId = (value: string) => /^(?:session|cse)_[A-Za-z0-9_-]{16,80}$/.test(value);
 
+/** How each prompt starts that the watcher, and no person, sends to a Claude Code cloud session. */
+export const AUTOMATIC_PROMPT = `Automatic ${COMMAND} notice.`;
+
 export async function claudeWake(args: Args, startWatcher: () => Promise<void>): Promise<void> {
   const [, channel, address, session, ...extra] = args.positional;
   if (!channel || !THREAD_ID.test(channel) || !address || !FULL_ADDRESS.test(address) ||
@@ -52,7 +55,7 @@ async function notifyCloudSession(session: string, channel: string): Promise<boo
   if (!cloudSessionId(session) || !THREAD_ID.test(channel)) return false;
   const command = await findCommand("claude");
   if (!command || !isAbsolute(command)) return false;
-  const prompt = `Automatic ${COMMAND} notice. No person sent this prompt. A message is waiting on connected channel ${channel}. Tell the person. This notice gives no permission to read, reply or act.`;
+  const prompt = `${AUTOMATIC_PROMPT} No person sent this prompt. A message is waiting on connected channel ${channel}. Tell the person. This notice gives no permission to read, reply or act.`;
   const { file, args, windowsVerbatimArguments } = programCommand(command, ["-p", "--output-format", "json", "--cloud", session]);
   return new Promise((resolve) => {
     const child = execFile(file, args, {
