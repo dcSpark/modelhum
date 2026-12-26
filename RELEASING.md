@@ -40,12 +40,10 @@ Run `sh build-plugin.sh --release dist` for the desktop plugins and standalone s
 The desktop and ZIP builds read `skills/` directly. Keep generated files out of the source tree.
 For a local marketplace, extract `dist/modelhum-plugin.tar.gz` and add the extracted folder.
 
-The [desktop](.agents/plugins/marketplace.json) and [Claude Code](.claude-plugin/marketplace.json) Git catalogs use the complete plugins from `desktop-plugins-0.68.0`.
+The [desktop](.agents/plugins/marketplace.json) and [Claude Code](.claude-plugin/marketplace.json) Git catalogs use the complete plugins from the branch `desktop-plugins`.
 The source tag does not contain the generated skills in the plugin folders.
-When either plugin changes, verify the checksum of `modelhum-plugin.tar.gz` from the production release.
-Extract the archive into an empty Git repository. Commit its contents and publish the tag `desktop-plugins-<version>`.
-Use the Modelhum release version without the initial `v`. Tags that start with `v` start a production release.
-Verify both plugin folders against the archive. Update both catalogs and their tests to use the new tag.
+Each production release [puts its plugins on that branch](.github/scripts/publish-plugins.sh), so the catalogs do not change. Do not delete the branch.
+Claude Code takes the new plugins with its next update. Codex updates a catalog only when main has a new commit, so it takes them after the next merge to main.
 The installers always use the two plugins in the archive for their own release.
 
 Keep the desktop plugin at `plugins/modelhum` in release archives. Existing installers use this path.
@@ -85,8 +83,9 @@ The Release workflow starts for the tag. It does these steps in this sequence:
 3. It runs the end-to-end tests on the release.
 4. It deploys production's relay at the tag.
 5. It puts the files on R2 under the tag, and points `latest` at the tag.
+6. It puts the plugins on the branch `desktop-plugins`, which both Git catalogs use.
 
-A step starts only when the step before it passed. So when a step fails, production stays on the release that it has. If a job fails because of a runner or a service, run the failed jobs of the run again. If the code has the fault, fix it on main and make a new tag.
+A step starts only when the step before it passed. So when one of the first five steps fails, production stays on the release that it has. When the last step fails, production has the new release, and only the Git catalogs keep the plugins before it. If a job fails because of a runner or a service, run the failed jobs of the run again. If the code has the fault, fix it on main and make a new tag.
 
 To go back to an earlier release, deploy its relay, then point `latest` at its tag. Downloads does not move `latest` to an older tag, so write the key yourself:
 
@@ -94,6 +93,15 @@ To go back to an earlier release, deploy its relay, then point `latest` at its t
 gh workflow run "Relay deploy" -f flavor=production -f ref=v0.43.0
 printf 'v0.43.0\n' > latest
 npx wrangler r2 object put modelhum-downloads/latest --file latest --remote
+```
+
+The branch `desktop-plugins` has one commit for each release that changed the plugins. If a release that you leave has a commit there, take that commit back. Start with the newest:
+
+```bash
+git clone --single-branch --branch desktop-plugins git@github.com:dcSpark/modelhum.git ../desktop-plugins
+git -C ../desktop-plugins log --oneline
+git -C ../desktop-plugins revert --no-edit <commit>
+git -C ../desktop-plugins push
 ```
 
 Before you go back, make sure that the earlier relay can read the data that the later relay stored. For an example of a relay that cannot, see stage 3 in [spec/scale.md](spec/scale.md).

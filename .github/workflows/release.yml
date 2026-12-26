@@ -2,8 +2,8 @@ name: Release
 
 # For a tag: builds Modelhum, the production flavor, publishes it as a GitHub release, and runs
 # the end-to-end tests on it. Then it deploys production's relay at the tag, puts the files on
-# R2, and points "latest" at the tag. Modelhum Dev gets each push to main instead: see dev.yml
-# and RELEASING.md.
+# R2, points "latest" at the tag, and updates the plugin catalogs. Modelhum Dev gets each push to
+# main instead: see dev.yml and RELEASING.md.
 
 on:
   push:
@@ -157,3 +157,24 @@ jobs:
       tag: ${{ inputs.tag || github.ref_name }}
       flavor: production
     secrets: inherit
+
+  # The plugin catalogs on main name the branch desktop-plugins. So they give the plugins of this
+  # release, and main needs no change after it.
+  plugins:
+    name: Update the plugin catalogs
+    needs: downloads
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: desktop-plugins
+          path: desktop-plugins
+      - name: Put the plugins on the branch desktop-plugins
+        run: |
+          release="$RUNNER_TEMP/release"
+          gh release download "$TAG" --dir "$release" --pattern modelhum-plugin.tar.gz --pattern checksums.txt
+          (cd "$release" && sha256sum --check --ignore-missing checksums.txt)
+          sh .github/scripts/publish-plugins.sh "$TAG" "$release/modelhum-plugin.tar.gz" desktop-plugins
+        env:
+          GH_TOKEN: ${{ github.token }}
