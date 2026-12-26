@@ -1,6 +1,7 @@
 // `Modelhum --do <action> [<value>...]` does what a button in the window does, through the same
 // code the button runs, and prints what the app then knows as JSON. This is how the buttons are
-// checked without a person at the window.
+// checked without a person at the window. The client refuses an approval, and trust in a contact,
+// from such a run, because an AI can start one. The tests press those buttons in the window's mode.
 //
 //   show
 //   accept | decline | connect | remove-contact <email>

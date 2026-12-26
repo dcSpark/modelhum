@@ -48,6 +48,7 @@ import {
   loadStored,
   logFailure,
   newMachineId,
+  nobodyClicks,
   only,
   out,
   parseArgs,
@@ -478,6 +479,7 @@ async function agents(args: Args): Promise<void> {
       await declineJoin(config, id);
       return out(`Declined ${id}.\nThat computer was not set up.`);
     }
+    if (nobodyClicks()) throw new Exit(EXIT.refused, `Only the person can approve a computer that asks to join.\n\nThe person does one of these on ${config.device}:\n- In the ${FLAVOR.app} app, open My Devices.\n- At a terminal, run:\n  ${COMMAND} agents approve ${id}`);
     // An AI session approves only the computer that it reached itself: it gives the key code that that computer printed (rule A-23).
     if (!atTerminal() && flag(args, "key-code") === undefined) {
       throw new Exit(
