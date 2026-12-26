@@ -59,25 +59,17 @@ import {
 } from "./types.ts";
 import { COMMAND, FLAVOR, flavorNamed, type Flavor } from "../../client/src/flavor.ts";
 import { CLOUD_PROGRAMS, cloudDevice, isCloudProgram, type CloudProgram } from "../../relay/src/cloud.ts";
+import { EQUIPPED_PROGRAMS, LOCAL_PROGRAMS } from "../../relay/src/programs.ts";
 
 // ---- words ----------------------------------------------------------------------------------
 
 /** The programs Modelhum installs its skill for, and what people call them. */
-export const PROGRAMS: { id: string; name: string }[] = [
-  { id: "claude", name: "Claude Code" },
-  { id: "codex", name: "Codex" },
-  { id: "grok", name: "Grok" },
-  { id: "muse", name: "Muse" },
-  { id: "openclaw", name: "OpenClaw" },
-  { id: "hermes", name: "Hermes" },
-  { id: "antigravity", name: "Antigravity" },
-];
+export const PROGRAMS: { id: string; name: string }[] = EQUIPPED_PROGRAMS.map(({ id, name }) => ({ id, name }));
 
 export function programName(id: string | null | undefined): string | null {
   if (!id) return null;
-  if (id === "gemini") return "Gemini CLI";
   if (isCloudProgram(id)) return CLOUD_PROGRAMS[id];
-  return PROGRAMS.find((program) => program.id === id)?.name ?? id;
+  return LOCAL_PROGRAMS.find((program) => program.id === id)?.name ?? id;
 }
 
 /**
@@ -2610,7 +2602,7 @@ export class AppModel {
     return this.runClient(["agents", "add", program]);
   }
 
-  /** Opens Modelhum's extension in the Claude desktop app, where the person installs it. Its chats then use this computer's client. */
+  /** Opens Modelhum's extension in Claude Desktop, where the person installs it. Its chats then use this computer's client. */
   async addToClaudeChats(): Promise<void> {
     const made = await this.json(madeExtension, ["claude-chats", "add", "--json"]);
     this.set(made.ok ? { finishingInClaude: made.value } : { problem: problemText(made.why, this.platform) });

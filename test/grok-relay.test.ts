@@ -293,16 +293,18 @@ test("the sender can use any harness and has no Grok setup", { skip }, async () 
   assert.equal(await recipient.ok(["notice", "hook"], "{}", bot), "");
 });
 
+const owner = "acct-a" as AccountId;
+const botAgent = () => ({
+  id: "agent-a", name: "grok", device: "cloud", token_hash: "first", sign_key: "sign", box_key: "box",
+  created_at: 1, old: 0, identity_default: 1, device_default: 1, statement: null, machine: null,
+});
+const request = (body?: object) => new Request("https://relay.example.test/v1/grok-webhook", body
+  ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {});
+
 test("P-27: the relay limits calls, checks the binding and cancels a queued wake on removal", async (t) => {
   const sql = sqliteSql(":memory:");
   t.after(() => sql.close());
-  const owner = "acct-a" as AccountId;
-  const agent = {
-    id: "agent-a", name: "grok", device: "cloud", token_hash: "first", sign_key: "sign", box_key: "box",
-    created_at: 1, old: 0, identity_default: 1, device_default: 1, statement: null, machine: null,
-  };
-  const request = (body?: object) => new Request("https://relay.example.test/v1/grok-webhook", body
-    ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {});
+  const agent = botAgent();
   const disabled = grokRoutines(sql, {});
   await assert.rejects(disabled.configure(owner, request({ url, key }), () => agent), { code: "grok_unavailable" });
   const runs: Promise<unknown>[] = [];
@@ -342,4 +344,40 @@ test("P-27: the relay limits calls, checks the binding and cancels a queued wake
   await Promise.all(runs);
   assert.equal(total, 24);
   assert.deepEqual(await state(), { state: "off" });
+});
+
+test("P-27: the relay does not repeat a call that Grok did not confirm, and only status 200 confirms a call", async (t) => {
+  const sql = sqliteSql(":memory:");
+  t.after(() => sql.close());
+  const agent = botAgent();
+  const runs: Promise<unknown>[] = [];
+  const confirmed = () => new Response(null, { status: 200 });
+  let total = 0;
+  let answer = confirmed;
+  const routines = grokRoutines(sql, {
+    grokStorageKey: "af".repeat(32),
+    grokFetch: async () => { total++; return answer(); },
+    waitUntil: (job: Promise<unknown>) => { runs.push(job); },
+  });
+  const register = () => routines.configure(owner, request({ url, key }), () => agent);
+  const state = async () => (await routines.configure(owner, request(), () => agent)).json();
+  const start = async () => {
+    routines.wake(owner, [agent]);
+    await Promise.all(runs);
+  };
+  await register();
+  for (const [problem, unconfirmed] of [
+    ["no answer", () => { throw new Error("timeout"); }],
+    ["status 202", () => new Response(null, { status: 202 })],
+  ] as const) {
+    answer = unconfirmed;
+    const before = total;
+    await start();
+    assert.equal(total, before + 1, `${problem}: Grok cannot tell a second call from a new one, so a second call can start the routine twice`);
+    assert.deepEqual(await state(), { state: "failed" }, problem);
+    await assert.rejects(register(), { code: "grok_refused" }, problem);
+    answer = confirmed;
+    await start();
+    assert.deepEqual(await state(), { state: "active" }, problem);
+  }
 });

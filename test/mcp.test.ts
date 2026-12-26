@@ -173,7 +173,7 @@ test("modelhum mcp answers a line that is not a request it can do with a JSON-RP
   assert.equal(answers.length, 8);
 });
 
-/** One call of a tool from a Claude chat on ana's machine. Each has a server of its own, as another chat or a restarted Claude app has. */
+/** One call of a tool from a Claude chat on ana's machine. Each has a server of its own, as another chat or a restarted Claude Desktop has. */
 async function chat(name: string, args?: Record<string, unknown>): Promise<{ said: string; failed: boolean }> {
   const { answer } = await session([call(1, name, args)], "--chats");
   const { result, error } = answer(1);
@@ -338,7 +338,7 @@ test("the answer goes to the chat that asked, also while another chat listens to
   assert.ok((await chat("listen", { again: next(others)! })).said.includes(more), "a chat that waits no more leaves its channel to the one that listens");
 });
 
-test("where the Claude app follows tasks, one call of listen waits in the background until the answer arrives, and a cancelled one stops", { timeout: 60_000 }, async (t) => {
+test("where Claude Desktop follows tasks, one call of listen waits in the background until the answer arrives, and a cancelled one stops", { timeout: 60_000 }, async (t) => {
   const hal = machine("hal");
   await hal.ok(["setup", "--email", "hal@acme.test"]);
   await hal.ok(["contacts", "add", "ana@acme.test"]);

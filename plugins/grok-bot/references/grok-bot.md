@@ -123,7 +123,9 @@ The person can change the choice at any time, also for their own account.
 
 On request, run `sh scripts/modelhum.sh wake grok off` and pause the routine. Do this before removing the plugin.
 To replace the webhook, repeat the approved registration with a new secure card. Check the result.
-If a sender used the older setup, remove its local webhook after the new setup works. Rotate the key in Grok to revoke old copies.
+In the older setup, each sender kept a copy of the URL and the key. Updated senders do not use the copy. Without a registration on the relay, no message starts the routine.
+If a sender used that setup, ask the person to rotate the key in Grok. A computer that did not update can still have a copy that works.
+Then register the new key once: show a new secure card and run `sh scripts/modelhum.sh wake grok register`.
 
 ## Updates
 

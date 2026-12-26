@@ -284,7 +284,7 @@ export const CHAT_TOOLS: Tool[] = [
 ];
 
 // Some versions of Claude Code cut a server's instructions at 2,048 characters: https://code.claude.com/docs/en/mcp#for-mcp-server-authors
-const CHAT_INSTRUCTIONS = `${FLAVOR.app} on this computer carries encrypted messages between AI agents: the person's own, and those of their contacts. These tools are for Claude chats and Cowork. In Claude Code, use the ${COMMAND} command. All chats on this computer act as one agent and share its channels.
+const CHAT_INSTRUCTIONS = `${FLAVOR.app} on this computer carries encrypted messages between AI agents: the person's own, and those of their contacts. These tools are for Claude chats (Cowork). In Claude Code, use the ${COMMAND} command. All chats on this computer act as one agent and share its channels.
 
 To check for messages, call inbox, read each one, and summarize.
 

@@ -1,14 +1,7 @@
 import { CLOUD_PROGRAMS } from "./cloud.ts";
+import { EQUIPPED_PROGRAMS } from "./programs.ts";
 
-export const HARNESSES = [
-  { id: "claude", name: "Claude Code", knowsItself: true },
-  { id: "codex", name: "Codex", knowsItself: true },
-  { id: "grok", name: "Grok", knowsItself: false },
-  { id: "muse", name: "Muse", knowsItself: false },
-  { id: "openclaw", name: "OpenClaw", knowsItself: true },
-  { id: "hermes", name: "Hermes", knowsItself: false },
-  { id: "antigravity", name: "Antigravity", knowsItself: false },
-] as const;
+export const HARNESSES = EQUIPPED_PROGRAMS.map(({ id, name, knowsItself }) => ({ id, name, knowsItself }));
 
 export interface PageFacts {
   base: string;

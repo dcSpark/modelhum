@@ -42,7 +42,7 @@ export async function claudeWake(args: Args, startWatcher: () => Promise<void>):
 export async function sendCloudNotices(desktopNotify: (message: string) => Promise<void>): Promise<void> {
   for (const { session, channel } of await takeClaudeNotices()) {
     if (await notifyCloudSession(session, channel)) continue;
-    const problem = "Claude Code did not confirm the cloud notice.\nCheck the cloud session and the Claude Code sign-in on this computer.";
+    const problem = "Claude Code did not confirm the cloud notice.\nCheck the Claude Code cloud session and the Claude Code sign-in on this computer.";
     logFailure("wake claude", EXIT.network, new Exit(EXIT.network, problem));
     await desktopNotify(problem);
   }

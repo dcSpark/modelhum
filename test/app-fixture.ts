@@ -228,7 +228,7 @@ if (folder === undefined) {
   const setup = await browser.open(served.page({ ...fresh.env, MODELHUM_APP_PERSON_TOKEN: person("ana@example.com", "Ana Pérez"), MODELHUM_BIN: bin }, null, ["set-up-here"]), size);
   await ready(setup);
   await save(setup, "setup");
-  // The same computer once it is approved, with the Claude desktop app, and what the app shows after Add to Claude chats.
+  // The same computer once it is approved, with Claude Desktop, and what the app shows after Add to Claude chats.
   if (process.platform === "darwin" || process.platform === "win32") {
     openClaudeDesktop(fresh);
     const chats = await browser.open(served.page({ ...fresh.env, MODELHUM_APP_PERSON_TOKEN: person("ana@example.com", "Ana Pérez"), MODELHUM_BIN: bin }, null, ["approve-here"]), size);
@@ -238,7 +238,7 @@ if (folder === undefined) {
     await chats.run(`${add}.scrollIntoView({ block: "center" })`);
     writeFileSync(join(folder, "setup-claude-chats.png"), await chats.shot());
     await chats.run(`${add}.click()`);
-    await eventually(() => chats.run<boolean>(`document.querySelector(".sheet") !== null`), "the steps in Claude");
+    await eventually(() => chats.run<boolean>(`document.querySelector(".sheet") !== null`), "the steps in Claude Desktop");
     await save(chats, "finish-in-claude");
   }
   // The app's own sign-in screen, with a stand-in for the sign-in service.

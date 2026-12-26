@@ -6,6 +6,7 @@ import { homedir, hostname, platform } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { isBoxKey, isBoxSeed, isSignKey, isSignSeed, newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type PublicKeys, type Statement } from "./seal.ts";
 import { CLOUD_PROGRAMS, isCloudProgram } from "../../relay/src/cloud.ts";
+import { LOCAL_PROGRAMS, type ProgramThatGets, type ProgramThatKnowsItself } from "../../relay/src/programs.ts";
 import { claudePluginOn, claudeSkillFiles, claudeSkills } from "../../plugins/claude-code/profile.ts";
 import { codexPluginOn } from "../../plugins/chatgpt/desktop/profile.ts";
 import { report, timed, type Failure } from "./telemetry.ts";
@@ -217,7 +218,7 @@ export function deviceName(): string {
   return fitDeviceName(hostname().split(".")[0] ?? "");
 }
 
-export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes", antigravity: "Antigravity", ...CLOUD_PROGRAMS };
+export const PROGRAMS: Record<string, string> = { ...Object.fromEntries(LOCAL_PROGRAMS.map(({ id, name }) => [id, name])), ...CLOUD_PROGRAMS };
 
 export const cloudProgram = isCloudProgram;
 
@@ -239,17 +240,17 @@ export function harness(): string | null {
   return markedBy();
 }
 
-const MARKS: [string, string[]][] = [
+const MARKS_IN_DETECTION_ORDER = {
   // Gemini CLI sets GEMINI_CLI in its shell, which may also inherit Codex variables. https://geminicli.com/docs/tools/shell/#environment-variables
-  ["gemini", ["GEMINI_CLI", "GEMINI_SESSION_ID"]],
-  ["codex", ["CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SANDBOX"]],
-  ["openclaw", ["OPENCLAW_SHELL"]],
-  ["claude", ["CLAUDECODE"]],
-];
+  gemini: ["GEMINI_CLI", "GEMINI_SESSION_ID"],
+  codex: ["CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SANDBOX"],
+  openclaw: ["OPENCLAW_SHELL"],
+  claude: ["CLAUDECODE"],
+} satisfies Record<ProgramThatKnowsItself, string[]>;
 
-export const markedBy = (): string | null => MARKS.find(([, variables]) => variables.some((variable) => process.env[variable]))?.[0] ?? null;
+export const markedBy = (): string | null => Object.entries(MARKS_IN_DETECTION_ORDER).find(([, variables]) => variables.some((variable) => process.env[variable]))?.[0] ?? null;
 
-export const unmarked = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "MODELHUM_LAUNCH" && !MARKS.some(([, variables]) => variables.includes(name))));
+export const unmarked = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "MODELHUM_LAUNCH" && !Object.values(MARKS_IN_DETECTION_ORDER).some((variables) => variables.includes(name))));
 
 export function actingAgent(stored: Stored): string | null {
   const names = Object.keys(stored.agents);
@@ -303,7 +304,7 @@ const SKILL_FOLDERS: Record<string, string> = {
   hermes: ".hermes/skills",
   // The Antigravity App, CLI and IDE all read it: https://antigravity.google/docs/skills
   antigravity: ".gemini/config/skills",
-};
+} satisfies Record<"claude" | ProgramThatGets<"skills">, string>;
 
 const SKILLS = SKILL_FILES.map(({ name, file, installed }) => ({
   name: skillFolder(FLAVOR, name),

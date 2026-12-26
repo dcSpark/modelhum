@@ -436,7 +436,7 @@ test("modelhum plugin: a claude command that only the person's shell has on its 
   assert.equal(existsSync(join(kai.userHome, ".claude", "skills")), false, "the skills come from the plugin, not as files");
 });
 
-test("modelhum plugin: on a Mac with only Claude's desktop app, the newest copy of Claude Code in the app adds the plugin", { skip: process.platform !== "darwin" }, async () => {
+test("modelhum plugin: on a Mac with only Claude Desktop, the newest copy of Claude Code in it adds the plugin", { skip: process.platform !== "darwin" }, async () => {
   const mia = machine("mia");
   const claude = fakeClaude();
   placePlugin(mia);
@@ -636,7 +636,7 @@ test("an unavailable, disabled or unrelated synced plugin does not prevent local
   }
 });
 
-test("disabling the account copy leaves Claude Code free to install and update the local plugin", { skip: onWindows }, async () => {
+test("disabling the plugin of the Claude account leaves Claude Code free to install and update the plugin on the computer", { skip: onWindows }, async () => {
   const user = machine("synced");
   const claude = fakeClaude();
   placePlugin(user);

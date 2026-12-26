@@ -9,15 +9,19 @@ Modelhum has two flavors. `flavors.json` gives all the names of each flavor.
 
 Each flavor's relay answers `/download/latest` with the tag that its key on R2 names. An installed client updates to that tag with the relay's `install.sh`. So the key on R2 and the relay decide what each flavor has.
 
-Both workflows build the [ChatGPT plugin](spec/chatgpt-web.md) and include its checksum.
-Dev builds `modelhum-dev-web.zip`. Production builds `modelhum-web.zip`.
-These ZIPs support local use. Only the [production store package](spec/chatgpt-submission.md#zip) includes the Work setup script and MCP connection.
+The workflows do not build the [store plugin](spec/chatgpt-web.md). ChatGPT Work gets it from the store, and a computer gets Modelhum from the installer.
+Build the [production store package](spec/chatgpt-submission.md#zip) by hand for each submission. Only that package includes the Work setup script and MCP connection.
+To test the plugin from a ZIP, build the ZIP yourself. The ZIP has the eight commands. It has no Work setup script and no MCP connection.
+
+```sh
+MODELHUM_FLAVOR=dev sh client/build-web-plugin.sh <file>.zip
+```
 
 Each build also includes the [Grok Bot plugin](spec/grok-bot.md) and its checksum.
 Dev builds `modelhum-dev-grok-bot.zip`. Production builds `modelhum-grok-bot.zip`.
 The marketplace requires a separate submission after the in-app tests. Give the reviewers the link to the new release folder.
 
-Both workflows build the [Claude directory plugin](spec/claude.md) and include its checksum.
+Both workflows build the [Claude plugin ZIP](spec/claude.md) and include its checksum.
 Dev builds `modelhum-dev-claude.zip`. Production builds `modelhum-claude.zip`.
 The ZIP includes the Claude Code hooks and MCP server configuration. Claude web uses the client from the same release.
 To submit a release to Anthropic, follow the [directory instructions](spec/claude.md#submit-to-anthropic).
@@ -29,8 +33,8 @@ Keep each plugin's guide, launcher and package rules in its own folder.
 The [ZIP builder](plugins/package.ts) adds the same commands to each package.
 The [package test](test/plugin-flavors.test.ts) compares every command with its desktop copy in both builds.
 
-- [ChatGPT desktop](plugins/chatgpt/desktop/) and [Claude Code](plugins/claude-code/) use local hooks.
-- [ChatGPT store](plugins/chatgpt/store/), [Grok Bot](plugins/grok-bot/) and the [Claude directory plugin](plugins/claude-code/) include a guide and a launcher with each command.
+- [ChatGPT desktop app](plugins/chatgpt/desktop/) and [Claude Code](plugins/claude-code/) use local hooks.
+- [ChatGPT store](plugins/chatgpt/store/), [Grok Bot](plugins/grok-bot/) and the [Claude plugin ZIP](plugins/claude-code/) include a guide and a launcher with each command.
 
 Run `sh build-plugin.sh --release dist` for the desktop plugins and standalone skills.
 The desktop and ZIP builds read `skills/` directly. Keep generated files out of the source tree.
@@ -42,7 +46,7 @@ When either plugin changes, verify the checksum of `modelhum-plugin.tar.gz` from
 Extract the archive into an empty Git repository. Commit its contents and publish the tag `desktop-plugins-<version>`.
 Use the Modelhum release version without the initial `v`. Tags that start with `v` start a production release.
 Verify both plugin folders against the archive. Update both catalogs and their tests to use the new tag.
-The installers always use the two local plugins in the archive for their own release.
+The installers always use the two plugins in the archive for their own release.
 
 Keep the desktop plugin at `plugins/modelhum` in release archives. Existing installers use this path.
 Keep the store files outside the desktop folder. A change to a file in that folder can require a new approval for hooks.

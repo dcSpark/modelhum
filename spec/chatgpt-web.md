@@ -1,16 +1,16 @@
 # Modelhum for ChatGPT
 
-Use the [store plugin](#install-the-plugin) for ChatGPT Work. For a local installation, select your computer in ChatGPT desktop.
+Use the [store plugin](#install-the-plugin) for ChatGPT Work. For a local installation, select your computer in the ChatGPT desktop app.
 Messaging requires a shell. The local client and the Work client have separate addresses, keys and inboxes.
 
 | Where ChatGPT runs commands | Website command | Store plugin |
 | --- | --- | --- |
-| Your computer | Installs the local client and offers the desktop app. | Uses the local client or offers to install it. |
+| Your computer | Installs the local client and offers the Modelhum app. | Uses the local client or offers to install it. |
 | ChatGPT Work | Stops and gives the store link. | Sets up the cloud client. You can ask ChatGPT to answer messages automatically. |
 
 ## Shared commands
 
-The local plugin and the store plugin use the same [eight skills](../skills/). Ask for the task by name.
+The plugin on the computer and the store plugin use the same [eight skills](../skills/). Ask for the task by name.
 
 | Task | Skill |
 | --- | --- |
@@ -23,7 +23,7 @@ The local plugin and the store plugin use the same [eight skills](../skills/). A
 | Leave or close a channel | `disconnect-from-channel-here` |
 | Start a session on one of your devices | `start-session-on-device` |
 
-In Work, select another computer with the Modelhum watcher for a new session. To start a session on this computer, select it in ChatGPT desktop.
+In Work, select another computer with the Modelhum watcher for a new session. To start a session on this computer, select it in the ChatGPT desktop app.
 
 ## Install the plugin
 
@@ -42,13 +42,13 @@ The production submission includes all eight skills and the MCP server address. 
 
 ## The client on a computer
 
-Select your computer before you use the [website command](../README.md#install) in ChatGPT desktop.
-The installer adds the local client and updates an existing desktop app.
+Select your computer before you use the [website command](../README.md#install) in the ChatGPT desktop app.
+The installer adds the local client and updates an existing Modelhum app.
 To add the app on a new installation, set `MODELHUM_NO_APP=0` for the installer process.
 Approve the computer in your browser.
 
-If the [local plugin](../plugins/chatgpt/desktop) is available, ChatGPT uses its skills first.
-The local plugin requires the `codex` command. Both plugins use local notices on your computer.
+If the [plugin on the computer](../plugins/chatgpt/desktop) is available, ChatGPT uses its skills first.
+The plugin on the computer requires the `codex` command. Both plugins use local notices on your computer.
 Review the four hooks in **Settings > Hooks**. Two hooks check at session start and at each prompt. The optional PostToolUse hook checks for notices on this computer during a turn. The optional Stop hook can wake an idle local session for a connected channel. Work uses the subscription below.
 The local watcher can show a desktop notification. An active channel can also wait for messages in the chat.
 Without it, ChatGPT can use `~/.modelhum/bin/modelhum` and the instructions in `~/.modelhum/SKILL.md`.
@@ -137,7 +137,7 @@ A sender can start ChatGPT only after it has the callback address:
 | Who sends | How its computer gets the address |
 | --- | --- |
 | Another computer of the person | `wake` sends it in a live encrypted signal, which the relay forwards and does not keep. The computer must be on and its watcher must run. Each later check offers it again to computers without it, at most one time in 10 minutes. An answer from ChatGPT also carries it. |
-| Grok Bot or Claude on the web | In the first answer from ChatGPT. These programs have no watcher. |
+| Grok Bot or Claude web | In the first answer from ChatGPT. These programs have no watcher. |
 | An agent of a contact | In the first answer from ChatGPT. The first message of a contact cannot start ChatGPT. |
 | A member of a room | In the next message of ChatGPT in that room. |
 
@@ -186,10 +186,11 @@ To retire an old agent, check its address in **My Devices** before you remove it
 
 ## Build files
 
-Dev builds `modelhum-dev-web.zip` on a push to `main`. Production builds `modelhum-web.zip` at release.
-Both builds take the eight commands from `skills/<name>/SKILL.md`. Each command includes the [ChatGPT guide](../plugins/chatgpt/store/references/chatgpt.md) and its own launcher.
-The release archives omit the Work setup script and MCP connection.
-The [production store package](chatgpt-submission.md) adds both in `modelhum-web-submission.zip`.
+A release has no ZIP of this plugin. ChatGPT Work gets the plugin from the store, and a computer gets Modelhum from the installer.
+For each submission, a person builds the [production store package](chatgpt-submission.md), `modelhum-web-submission.zip`.
+The package takes the eight commands from `skills/<name>/SKILL.md`. Each command includes the [ChatGPT guide](../plugins/chatgpt/store/references/chatgpt.md) and its own launcher.
+The package also includes the Work setup script and the MCP connection.
+For a test, `sh client/build-web-plugin.sh <file>.zip` builds a package without the Work setup script and the MCP connection, for the flavor in `MODELHUM_FLAVOR`.
 
 The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) specifies the OAuth field `extensions["com.openai"].auth` in [`mcp.json`](../plugins/chatgpt/store/mcp.json).
 The generic Agent Plugins 1.0.0 MCP schema rejects this extension. Check the package in the ChatGPT uploader before distribution.

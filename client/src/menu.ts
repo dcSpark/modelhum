@@ -60,9 +60,9 @@ interface Status {
   outgoing: { email: string }[];
   hooks: ReturnType<typeof hooksState>;
   pluginReview: string | null;
-  /** The page with the steps that add Modelhum to Claude chats, on a computer with the Claude desktop app. */
+  /** The page with the steps that add Modelhum to Claude chats, on a computer with Claude Desktop. */
   claudeChats: string | null;
-  /** Whether the chats of the Claude desktop app use this machine's client. Null where the client cannot add it, or the Claude account has the plugin. */
+  /** Whether the chats of Claude Desktop use this machine's client. Null where the client cannot add it, or the Claude account has the plugin. */
   claudeExtension: ReturnType<typeof claudeExtension>;
   /** The AI programs on this machine, by the folders they keep, whether or not they have an agent. */
   programs: string[];

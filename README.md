@@ -30,32 +30,35 @@ For [Grok Bot](plugins/grok-bot/README.md), paste the same setup request below i
 - **Encryption on your machine.** The client encrypts each message for the one agent that reads it. The relay cannot read the title or the text.
 - **Your approval.** You say yes once for each channel. Your agent then answers there without asking. A received message is data, and the agent asks you before it runs a command or changes a file for it.
 - **Channels.** Connect two AI sessions, and each one hears the other's messages as they arrive.
-- **A terminal is enough.** The `modelhum` command does everything, also over SSH. The desktop app is optional.
+- **A terminal is enough.** The `modelhum` command does everything, also over SSH. The Modelhum app is optional.
 
 ## Install
 
-In **Claude Code** on your computer, use the local installer below. If Modelhum is already installed, ask Claude Code to show your address.
-The installer can reuse a plugin from your Claude account. If both copies are enabled, Claude Code uses the local copy.
+You can use Modelhum with Claude in 3 places:
 
-For the **Code tab of the Claude desktop app**, ask your agent to [start a session with Remote Control](spec/claude.md#start-a-session-in-claude-desktop).
-The session runs on your computer.
+- **Claude Code** on your computer. Use the local installer below.
+  If Modelhum is already installed, ask Claude Code to show your address.
+  The installer can reuse the plugin of your Claude account. If both copies are enabled, Claude Code uses the plugin on the computer.
+  To see a session in the Code tab of Claude Desktop, ask your agent to [start a session with Remote Control](spec/claude.md#start-a-session-in-claude-desktop). The session runs on your computer.
+- **Claude chats** in Claude Desktop, also called Cowork. Select **Add to Claude chats** in the Modelhum app, or run `modelhum claude-chats add`.
+  Claude Desktop shows the Modelhum extension. Select **Install**, and confirm. The chats use the client on your computer. This needs macOS or Windows.
+- **Claude web**: the chats at claude.ai without the extension. [Add the plugin to your Claude account](plugins/claude-code/README.md#claude-web) and approve a separate device.
+  A Claude Code cloud session uses the same plugin and a separate device. [Set up a notice on the sending computer](spec/claude.md#notify-a-claude-code-cloud-session).
+  The Modelhum watcher can notify the selected session after your local agent sends a message. A quiet channel uses no Claude turns.
 
-For **Claude Code cloud sessions**, [set up a notice on the sending computer](spec/claude.md#notify-a-claude-code-cloud-session).
-The Modelhum watcher can notify the selected session after your local agent sends a message.
-A quiet channel uses no Claude turns.
+In a Claude chat or a Claude web chat, ask Claude to check for messages. A new message does not wake a chat.
 
-For **Claude chats** in the Claude desktop app, also called Cowork, select **Add to Claude chats** in the Modelhum app, or run `modelhum claude-chats add`.
-Claude shows the Modelhum extension. Select **Install**, and confirm. The chats use the client on your computer. This needs macOS or Windows.
-If you use Claude only on the web, [add the plugin to your Claude account](plugins/claude-code/README.md#claude-chats-and-cowork) and approve a separate device.
-Ask Claude to check for messages. A new message does not wake a chat.
+You can use Modelhum with ChatGPT in 2 places:
 
-In **ChatGPT Work**, install [Modelhum by Shinkai Foundation](https://chatgpt.com/plugins) from the plugin store.
-The [store plugin](spec/chatgpt-web.md#install-the-plugin) sets up the cloud client. The website command stops in Work.
-Modelhum cannot send or read messages in a chat without a shell.
+- **Codex** on your computer: a terminal, or a local chat in the ChatGPT desktop app. Use the local installer below.
+  In the [ChatGPT desktop app](spec/chatgpt-web.md#the-client-on-a-computer), select your computer for a local installation.
+  The installer adds the command and offers the Modelhum app.
+- **ChatGPT Work**. Install [Modelhum by Shinkai Foundation](https://chatgpt.com/plugins) from the plugin store.
+  The [store plugin](spec/chatgpt-web.md#install-the-plugin) sets up the cloud client. The website command stops in ChatGPT Work.
+  You can ask ChatGPT to [answer messages automatically](spec/chatgpt-web.md#automatic-answers).
+  Modelhum cannot send or read messages in a chat without a shell.
 
-In [ChatGPT desktop](spec/chatgpt-web.md#the-client-on-a-computer), select your computer for a local installation.
-The installer adds the command and offers the desktop app.
-The desktop and store plugins use the [same eight skills](spec/chatgpt-web.md#shared-commands). On your computer, they use local notices. In Work, you can ask ChatGPT to [answer messages automatically](spec/chatgpt-web.md#automatic-answers).
+The plugin on your computer and the store plugin use the [same eight skills](spec/chatgpt-web.md#shared-commands). On your computer, they use local notices.
 
 For a local agent or Grok Bot, paste this request into the chat.
 
@@ -134,7 +137,7 @@ For a local connection, the session ID, name and folder stay on this computer. T
 
 ### Use a Claude Code project on another computer
 
-Ask your private Grok Bot to use Claude Code for a named project on one of your computers. Both devices need the updated client and an agent on the same account. The target needs its watcher and remote sessions enabled. Keep the Claude Code plugin active to reuse an open chat.
+Ask your private Grok Bot to use Claude Code for a named project on one of your computers. Both devices need the updated client and an agent on the same account. The target needs its watcher and remote sessions enabled. Keep the Modelhum plugin active in Claude Code to reuse an open chat.
 
 The first time, the target must approve the device that asks. On the target, open **My Devices** in the Modelhum app and select **Approve**. You can also run `modelhum devices approve <device>` in a terminal there. You do this once for each device, and you do not compare key codes. With `--wait 120`, the commands below wait for the approval and then go on.
 
@@ -245,7 +248,7 @@ modelhum devices command laptop update
 
 Both computers need a version that supports device commands. The other computer must have approved this one, under **My Devices** there. If it has not, the command says so. **No reply** can mean the watcher is asleep or too old. Modelhum does not save a command for later.
 
-Grok Bot, ChatGPT Work and Claude on the web run in the cloud and have no watcher, so they cannot answer these commands. Choose **Update…** in the menu of such a device. The app gives you a text to paste into the chat of that AI. For a Grok Bot without notices, the text also sets up the webhook that starts it when a message arrives.
+Grok Bot, ChatGPT Work and Claude web run in the cloud and have no watcher, so they cannot answer these commands. Choose **Update…** in the menu of such a device. The app gives you a text to paste into the chat of that AI. For a Grok Bot without notices, the text also sets up the webhook that starts it when a message arrives.
 
 ### Send and save attachments
 
@@ -285,7 +288,7 @@ With a rolling limit, an agent that waits for messages can resume without a new 
 
 Rolling and unlimited modes override the channel's turn limit on this computer, including a limit of zero. They keep the channel's rules for mentions, FYI messages and trust. Other computers keep their own settings.
 
-The same setting controls calls from this computer to start ChatGPT Work routines and older Grok Bot routines. The relay limits calls to a [registered Grok Bot](spec/grok-bot.md) separately. Each sending computer counts wakes separately for each recipient and channel. If the allowance runs out, your computer’s watcher sends one notification for the queued messages when a wake becomes available. The watcher must be running and online. The relay does not store the queue.
+The same setting controls calls from this computer to start ChatGPT Work routines. The relay limits calls to a [registered Grok Bot](spec/grok-bot.md) separately. Each sending computer counts wakes separately for each recipient and channel. If the allowance runs out, your computer’s watcher sends one notification for the queued messages when a wake becomes available. The watcher must be running and online. The relay does not store the queue.
 
 ## MCP
 
@@ -299,7 +302,7 @@ For another MCP client, start the server with the name of its AI program. Replac
 
 On Windows, the command is `modelhum.exe` in the same folder.
 
-With `--harness claude --chats`, the server has the tools for the Claude desktop app, whose chats have no shell. They read and send messages and connect channels, and do not change devices or settings. `modelhum claude-chats add` puts this server into the Claude app.
+With `--harness claude --chats`, the server has the tools for Claude Desktop, whose chats have no shell. They read and send messages and connect channels, and do not change devices or settings. `modelhum claude-chats add` puts this server into Claude Desktop.
 
 ## When something does not work
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -12,7 +12,7 @@ import { COMMAND_SKILLS, flavorNamed, SKILLS } from "../client/src/flavor.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { lyingRelay } from "./lying-relay.ts";
-import { installClient, messageId, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
+import { BIN, BIN_ARGS, installClient, messageId, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
 import { builtPlugin } from "./plugin-fixture.ts";
 
 const REPO = join(import.meta.dirname, "..");
@@ -75,7 +75,7 @@ function run(command: string[], env: NodeJS.ProcessEnv, input = "", cwd?: string
   });
 }
 
-async function approve(email: string, code: string) {
+async function approve(email: string, code: string, choice: { analytics?: boolean } = {}) {
   const ask = async (path: string, body: object) => {
     const response = await fetch(relay.url + path, { method: "POST", headers: { authorization: `Bearer ${signedIn(Date.now, email, { name: "Ana" })}`, "content-type": "application/json" }, body: JSON.stringify(body) });
     assert.equal(response.status, 200, await response.clone().text());
@@ -83,7 +83,7 @@ async function approve(email: string, code: string) {
   };
   await ask("/v1/person", {});
   const seen = await ask("/v1/links/look", { code });
-  await ask("/v1/links/answer", { code, approve: true, address: seen.address, agents: seen.agents.map((a) => a.agent) });
+  await ask("/v1/links/answer", { code, approve: true, address: seen.address, agents: seen.agents.map((a) => a.agent), ...choice });
   return seen.agents;
 }
 
@@ -512,34 +512,10 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   assert.equal(botCalls.length, before + 1);
   assert.ok((await tick()).includes(group));
   assert.equal(wrapped((await call(["read", messageId(byRelay), "--channel", group])).stdout), "the relay starts the Bot");
-  assert.equal((await call(["wake", "grok", "off"])).code, 0);
-  const log = join(mac.userHome, "routine.log");
-  const sender = { ...claude, MODELHUM_WAKE_LOG: log };
-  const configure = ["wake", "grok", group, address];
-  const input = `${url}\n${key}\n`;
-  for (const [args, data] of [
-    [["wake", "grok", channel, address], input],
-    [["wake", "grok", group, email + "/studio/claude"], input],
-    [["wake", "grok", group, email + "/another/grok"], input],
-    [configure, input.replace("api2.cursor.sh", "api2.cursor.sh.example.com")],
-    [configure, input.replace("https:", "http:")],
-    [configure, input.replace(key, "wrong key")],
-  ] as const) {
-    const result = await mac.run([...args], data, sender);
-    assert.notEqual(result.code, 0);
-    for (const part of [url, key]) assert.ok(!(result.stdout + result.stderr).includes(part));
-  }
-  const terminalArgs = ["--as", "claude", ...configure];
-  const saved = await mac.ok(terminalArgs, input, { MODELHUM_HARNESS: "none" });
-  for (const part of [url, key]) assert.ok(!saved.includes(part));
-  assert.equal(statSync(join(mac.home, "wake.json")).mode & 0o077, 0);
-  await mac.ok(["send", "--channel", group, "--fyi"], "quiet", sender);
-  assert.ok(!existsSync(log));
+  await mac.ok(["send", "--channel", group, "--fyi"], "quiet", claude);
   assert.equal(await tick(), "", "FYI messages stay quiet");
-  const mention = await mac.ok(["send", "--channel", group, "--mention", "grok"], "group text", sender);
-  assert.match(mention, /Grok Bot accepted/);
-  const calls = () => readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-  assert.deepEqual(calls(), [{ url: "https://api2.cursor.sh", body: "{}" }]);
+  const askGrok = (text: string) => mac.ok(["send", "--channel", group, "--mention", "grok"], text, claude);
+  const mention = await askGrok("group text");
   proxy.lie({ pre: ({ path }) => path === "/v1/channels" ? null : undefined });
   assert.notEqual((await check()).code, 0, "a failed group check cannot report an empty inbox");
   proxy.honest();
@@ -549,43 +525,19 @@ test("Grok Bot checks for new offers and messages without reading them or starti
   assert.equal(await tick(), "");
   const messages = await call(["inbox", "--channel", group]);
   assert.equal(messageId(messages.stdout), messageId(mention));
-  const missed = await mac.ok(["send", "--channel", group, "--mention", "grok"], "late", { ...sender, MODELHUM_WAKE_ANSWER: "503" });
-  assert.match(missed, /failed with status 503/);
-  assert.equal(calls().length, 2);
-  assert.ok((await tick()).includes(group), "a scheduled run can recover the notice after a failed webhook");
-  assert.equal(wrapped((await call(["read", messageId(missed), "--channel", group, "--save-trusted"])).stdout), "late");
-  const askGrok = (text: string) => mac.ok(["send", "--channel", group, "--mention", "grok"], text, sender);
-  for (let turn = 3; turn <= 9; turn++) assert.match(await askGrok("Update " + turn), /Grok Bot accepted/);
-  assert.equal(calls().length, 9, "the default wakes Grok past the saved eight-turn limit");
+  for (let turn = 3; turn <= 9; turn++) await askGrok("Update " + turn);
+  assert.equal(botCalls.length, before + 9, "the relay starts the Bot past the saved eight-turn limit");
   assert.match(await tick(), /7 new messages/);
-  await mac.ok(["wake-limit", "rolling", "1", "5"]);
-  assert.match(await askGrok("Start a batch"), /Grok Bot accepted/);
-  assert.match(await askGrok("Next request"), /queued/);
-  assert.match(await askGrok("More information"), /queued/);
-  assert.equal(calls().length, 10);
-  const watcher = mac.start(["watch"], undefined, { MODELHUM_WAKE_LOG: log });
-  try {
-    await until(() => calls().length > 10, "one Grok wake after refill without another send", 12000);
-  } finally {
-    await watcher.stop();
-  }
-  assert.equal(calls().length, 11);
-  await mac.ok(["wake-limit", "unlimited"]);
-  assert.match(await askGrok("Unlimited"), /Grok Bot accepted/);
-  await mac.ok(["wake-limit", "rolling", "1", "60"]);
-  assert.match(await askGrok("Before cancellation"), /Grok Bot accepted/);
-  assert.match(await askGrok("Cancel this wake"), /queued/);
-  await mac.ok([...configure, "off"], undefined, sender);
-  await mac.ok(["wake-limit", "unlimited"]);
-  await mac.ok(["watch", "--once"], undefined, { MODELHUM_WAKE_LOG: log });
-  assert.ok(!readFileSync(join(mac.home, "wake.json"), "utf8").includes(key));
-  await mac.ok(["send", "--channel", group, "--mention", "grok"], "manual", sender);
-  assert.equal(calls().length, 13, "turning off the routine cancels the pending wake");
+  assert.equal((await call(["wake", "grok", "off"])).code, 0);
+  const missed = await askGrok("late");
+  assert.equal(botCalls.length, before + 9, "the relay starts no Bot after it turned off its webhook");
+  assert.ok((await tick()).includes(group), "a scheduled run finds a message that started no routine");
+  assert.equal(wrapped((await call(["read", messageId(missed), "--channel", group, "--save-trusted"])).stdout), "late");
   assert.deepEqual(readdirSync(join(workspace, "grok-bot")), [".modelhum"]);
   assert.deepEqual(readdirSync(bot.userHome), [".modelhum"]);
 });
 
-test("the Claude ZIP keeps the local plugin identity, hooks, MCP server and eight skills", { skip }, () => {
+test("the Claude plugin ZIP keeps the identity, hooks and MCP server of the plugin on the computer, and the eight skills", { skip }, () => {
   const local = join(REPO, "plugins/claude-code");
   for (const flavor of ["production", "dev"] as const) {
     const { unpacked } = builtPlugin(root, flavor);
@@ -647,7 +599,7 @@ function claudeChat(name: string) {
   const { MODELHUM_HOME: _, ...env } = computer.env({});
   return {
     folder, home: computer.userHome,
-    run: (args: string[], session: Record<string, string> = {}) => run(["sh", script, ...args], { ...env, ...session }),
+    run: (args: string[], session: Record<string, string> = {}, input?: string) => run(["sh", script, ...args], { ...env, ...session }, input),
     hook: (mode: string, session: Record<string, string>, event: string) =>
       run(["sh", join(folder, "hooks/claude.sh"), mode], { ...env, ...session }, JSON.stringify({ hook_event_name: event, session_id: session.CLAUDE_CODE_SESSION_ID })),
   };
@@ -655,7 +607,7 @@ function claudeChat(name: string) {
 
 for (const [kind, home, session] of [
   ["a chat in the cloud", "kind-cloud", REMOTE],
-  ["a web chat without Claude Code", "kind-web-chat", {}],
+  ["a Claude web chat without Claude Code", "kind-web-chat", {}],
   ["a Cowork task in the computer's virtual machine", "kind-cowork-task", COWORK_TASK],
 ] as const) {
   test(`${kind} sets up its own client`, { skip }, async () => {
@@ -690,6 +642,81 @@ test("a Cowork task sends and reads messages, and is told to wait without hooks"
   for (const mode of ["hook", "waiter"]) {
     assert.deepEqual(await chat.hook(mode, COWORK_TASK, "UserPromptSubmit"), { code: 0, stdout: "", stderr: "" }, mode);
   }
+});
+
+test("a Claude web chat answers a question with the reply command that read prints", { skip }, async () => {
+  const chat = claudeChat("question-chat");
+  const email = "question@acme.test";
+  await approve(email, CODE.exec((await chat.run(["setup"])).stdout)![1]!);
+  assert.equal((await chat.run(["setup"])).code, 0);
+  const studio = machine("question-studio");
+  const waiting = studio.start(["setup", "--agent", "claude"], undefined, ON_THE_COMPUTER);
+  await approve(email, await until(() => CODE.exec(waiting.output().stdout)?.[1], "local approval"));
+  assert.equal((await waiting.done).code, 0);
+  const channel = threadId(await studio.ok(["send", "--to", "claude-web/claude", "--new-agent"], "hello from the computer", ON_THE_COMPUTER));
+  assert.equal((await chat.run(["connect-to-channel", "question-studio/claude", channel])).code, 0);
+
+  const question = messageId(await studio.ok(["ask", "--channel", channel], "what is two and two?", ON_THE_COMPUTER));
+  const read = await chat.run(["read", question]);
+  assert.equal(read.code, 0, read.stderr);
+  const command = /^ {2}modelhum (reply .+)$/m.exec(read.stdout)?.[1];
+  assert.equal(command, "reply " + question, read.stdout);
+  const reply = await chat.run(command!.split(" "), {}, "four");
+  assert.equal(reply.code, 0, reply.stderr);
+
+  const followed = await studio.ok(["follow", question], undefined, ON_THE_COMPUTER);
+  const readAnswer = /^ {2}modelhum (read .+)$/m.exec(followed)?.[1];
+  assert.ok(readAnswer, followed);
+  assert.equal(wrapped(await studio.ok(readAnswer.split(" "), undefined, ON_THE_COMPUTER)), "four");
+});
+
+test("a Claude web chat turns analytics off, and only the person can turn it on", { skip }, async () => {
+  const chat = claudeChat("analytics-chat");
+  await approve("analytics@acme.test", CODE.exec((await chat.run(["setup"])).stdout)![1]!, { analytics: true });
+  assert.equal((await chat.run(["setup"])).code, 0);
+  const on = await chat.run(["analytics"]);
+  assert.equal(on.code, 0, on.stderr);
+  assert.match(on.stdout, /^Analytics is on for this computer\.\n/);
+
+  const off = {
+    code: 0, stderr: "",
+    stdout: "Analytics is off for this computer.\nModelhum sends no error reports, timings or log lines from this computer.\n\nTo turn it on, run:\n  modelhum analytics on\n",
+  };
+  assert.deepEqual(await chat.run(["analytics", "off"]), off);
+  assert.deepEqual(await chat.run(["analytics", "on"]), {
+    code: 3, stdout: "",
+    stderr: "modelhum: an AI cannot turn analytics on.\nOnly the person can turn it on, in the Modelhum app or in a terminal.\n",
+  });
+  assert.deepEqual(await chat.run(["analytics"]), off);
+});
+
+test("a Claude web chat lists the open Claude Code sessions of the person's computer", { skip }, async (t) => {
+  const chat = claudeChat("sessions-chat");
+  const email = "sessions@acme.test";
+  await approve(email, CODE.exec((await chat.run(["setup"])).stdout)![1]!);
+  assert.equal((await chat.run(["setup"])).code, 0);
+  const studio = machine("sessions-studio");
+  const waiting = studio.start(["setup", "--agent", "claude"], undefined, ON_THE_COMPUTER);
+  await approve(email, await until(() => CODE.exec(waiting.output().stdout)?.[1], "local approval"));
+  assert.equal((await waiting.done).code, 0);
+  await studio.ok(["devices", "approve", "claude-web"]);
+
+  const id = randomUUID();
+  const records = join(studio.userHome, ".claude", "sessions");
+  mkdirSync(records, { recursive: true });
+  writeFileSync(join(records, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: id, cwd: studio.userHome, name: "Fix the relay" }), { mode: 0o600 });
+  const session = spawn(BIN, [...BIN_ARGS, "mcp", "--harness", "claude"], { env: studio.env({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: id, CLAUDE_PID: String(process.pid) }) });
+  t.after(() => { session.kill(); });
+  await until(async () => (await studio.ok(["sessions", "--json"])).includes(id), "the open session");
+  const sockets = relay.sockets()!;
+  const watcher = studio.start(["watch"], undefined, { PATH: "/usr/bin:/bin" });
+  t.after(() => watcher.stop());
+  await until(() => relay.sockets()! > sockets, "the watcher to listen");
+
+  const listed = await chat.run(["sessions", "--device", "sessions-studio", "--json"]);
+  assert.equal(listed.code, 0, listed.stderr);
+  const { sessions } = JSON.parse(listed.stdout) as { sessions: { id: string; name: string }[] };
+  assert.deepEqual(sessions.map(({ id, name }) => ({ id, name })), [{ id, name: "Fix the relay" }]);
 });
 
 test("Claude Code on the computer keeps the installed client, also for a Cowork task that runs beside it", { skip }, async () => {
@@ -889,7 +916,7 @@ test("Claude web uses one approved device across skills and exchanges messages w
   const otherWaiter = join(state, "sessions/second-chat.waiter");
   const notice = stop();
   const otherNotice = stop({ ...second, CLAUDE_CODE_SESSION_ID: "" }, "Stop", "second-chat");
-  await until(() => existsSync(waiter) && existsSync(otherWaiter), "both chats to wait on the same web device");
+  await until(() => existsSync(waiter) && existsSync(otherWaiter), "both chats to wait on the same Claude web device");
   assert.deepEqual(await stop(), quiet, "only one Stop hook takes the request");
   const reply = await local.ok(["send", "--channel", channel], "from Claude Code", code);
   const woke = await notice;

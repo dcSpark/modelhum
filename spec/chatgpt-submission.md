@@ -1,6 +1,6 @@
-# Submit the ChatGPT plugin
+# Submit the store plugin
 
-How Shinkai Foundation submits the [ChatGPT plugin](chatgpt-web.md) to OpenAI's plugin directory.
+How Shinkai Foundation submits the [store plugin](chatgpt-web.md) for ChatGPT Work to OpenAI's plugin directory.
 [OpenAI's instructions](https://developers.openai.com/plugins/deploy/submission) are the reference.
 
 ## Before you start

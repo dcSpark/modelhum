@@ -100,7 +100,7 @@ const listenerOf = ({ id, heard, requests }: Listener): ChatListener => ({
 });
 
 /**
- * Waits for messages in a Claude chat. The Claude app ends a tool call that takes too long. So the chat
+ * Waits for messages in a Claude chat. Claude Desktop ends a tool call that takes too long. So the chat
  * calls this again and again, or the MCP server runs it with --background as a task that the app follows.
  */
 export async function listen(args: Args, wait: (channel: string | undefined, seconds: number, listener: ChatListener) => Promise<Heard>): Promise<void> {
