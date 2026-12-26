@@ -60,7 +60,7 @@ function endingIn(answer: string): State[] {
 function click(now: "none" | Pin["comparison"]): "none" | Pin["comparison"] | "refused" {
   const agent = { address: "you@acme.test/laptop/claude", keys: { sign: "sign", box: "box" } };
   const pins: Pin[] = now === "none" ? [] : [{ ...agent, email: "you@acme.test", statedAt: "", comparison: now }];
-  return decideApproved(pins, [agent])?.[0]!.comparison ?? "refused";
+  return decideApproved(pins, [agent], true)?.[0]!.comparison ?? "refused";
 }
 
 /** What a device, remembered here as `by`, says that it approved, on keys remembered here as `now`. */

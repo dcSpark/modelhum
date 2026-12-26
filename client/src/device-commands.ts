@@ -5,7 +5,7 @@ import { AGENT_WAKE, APPROVALS, ask, CLAUDE_CHECK, DEVICE_COMMAND, hasOtherKeys,
 import { atTerminal, unapprovedDevice } from "./channels.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 import { currentPins, decided, howToApproveHere, keysAt, keysToUse } from "./keys.ts";
-import { actingAgent, AGENT_NAME, cloudProgram, Exit, EXIT, flag, fullAddress, harness, identities, loadStored, logFailure, markedBy, NOT_SET_UP, only, out, plural, PROGRAMS, readyAsMachine, settle, personDecides, whoAmI, type AgentView, type Args, type Config } from "./lib.ts";
+import { actingAgent, AGENT_NAME, cloudProgram, Exit, EXIT, flag, fullAddress, givenByPerson, harness, identities, loadStored, logFailure, markedBy, NOT_SET_UP, only, out, plural, PROGRAMS, readyAsMachine, settle, personDecides, whoAmI, type AgentView, type Args, type Config } from "./lib.ts";
 import { keyCode } from "./seal.ts";
 import { checkClaude, remoteSessions } from "./start-session.ts";
 import { projectSignal } from "./projects.ts";
@@ -101,7 +101,7 @@ async function approveOne(config: Config, device: string, all: AgentView[], acce
   if (asked.some((agent) => !accepted.includes(agent.keyCode))) throw new NewKeys(asked);
   const { do: outcome } = await decided(config, (pins) => {
     const now = withNewKeys(pins, changed);
-    const approved = "why" in now ? null : decideApproved(now.pins, taken);
+    const approved = "why" in now ? null : decideApproved(now.pins, taken, givenByPerson());
     return approved ? { do: "approved", pins: approved } : { do: "changed" };
   });
   if (outcome !== "approved") throw new Exit(EXIT.refused, `${device} is not approved.\nIts keys changed during the approval.\nRun the command again.`);

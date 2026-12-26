@@ -21,6 +21,7 @@ const isPin = (value: unknown): value is Pin => {
     typeof pin.email === "string" &&
     (pin.address === null || (typeof pin.address === "string" && FULL_ADDRESS.test(pin.address))) &&
     (pin.comparison === "unchecked" || pin.comparison === "matched" || pin.comparison === "mismatched") &&
+    (pin.byPerson === undefined || pin.byPerson === true) &&
     typeof pin.statedAt === "string" &&
     (pin.statedAt === "" || AT.test(pin.statedAt))
   );
@@ -42,7 +43,7 @@ function readPins(): Pin[] {
   }
   if (isFromEarlierVersion(parsed)) return [];
   if (parsed?.v !== PINS_VERSION || !Array.isArray(parsed.pins) || !parsed.pins.every(isPin)) throw unreadable();
-  return parsed.pins.map((pin) => ({ keys: { sign: pin.keys.sign, box: pin.keys.box }, email: pin.email, address: pin.address, comparison: pin.comparison, statedAt: pin.statedAt }));
+  return parsed.pins.map((pin) => ({ keys: { sign: pin.keys.sign, box: pin.keys.box }, email: pin.email, address: pin.address, comparison: pin.comparison, statedAt: pin.statedAt, ...(pin.byPerson ? { byPerson: true } : {}) }));
 }
 
 const unreadable = () =>

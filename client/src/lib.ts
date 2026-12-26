@@ -250,10 +250,13 @@ const MARKS_IN_DETECTION_ORDER = {
 
 export const markedBy = (): string | null => Object.entries(MARKS_IN_DETECTION_ORDER).find(([, variables]) => variables.some((variable) => process.env[variable]))?.[0] ?? null;
 
+/** Whether the person gives this command, in the app or at a terminal, and not an AI for them. */
+export const givenByPerson = (): boolean => !harness() && !markedBy();
+
 /** Whether a decision that only the person may take can come from this command. A program in the cloud has no app and no terminal, so there the person decides through its chat. */
 export function personDecides(): boolean {
   const program = harness();
-  return (!program && !markedBy()) || (cloudProgram(program) && Object.values(loadStored()?.agents ?? {}).some((agent) => agent.for === program));
+  return givenByPerson() || (cloudProgram(program) && Object.values(loadStored()?.agents ?? {}).some((agent) => agent.for === program));
 }
 
 export const unmarked = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "MODELHUM_LAUNCH" && !Object.values(MARKS_IN_DETECTION_ORDER).some((variables) => variables.includes(name))));

@@ -654,7 +654,7 @@ test("P-24: both computers remember both keys before using an approval", async (
   const expected = (address: string, keys: AgentKeys) => [
     { address, email, keys: publicKeysOf(keys), comparison: "matched", statedAt: "" },
   ];
-  const approved = expected(to, laptop.config().agents.main!.keys);
+  const approved = expected(to, laptop.config().agents.main!.keys).map((pin) => ({ ...pin, byPerson: true }));
   assert.deepEqual(atPublication, approved, "save the approved address and both keys before publication");
   assert.deepEqual(pins(desk.home), approved);
   assert.deepEqual(pins(laptop.home), expected(from, desk.config().agents.main!.keys));
