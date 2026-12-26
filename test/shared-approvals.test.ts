@@ -1,0 +1,215 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
+import { keyHash, newAgentKeys, publicKeysOf } from "../client/src/seal.ts";
+import { decideVouched, vouchedBy, type Pin, type Vouched } from "../client/src/trust.ts";
+import { clerk } from "./fake-clerk.ts";
+import { relayAndMachines, until } from "./harness.ts";
+import { signInWith } from "./sign-in.ts";
+
+const skip = process.platform === "win32" ? "Modelhum starts no watcher here in the tests" : process.env.MODELHUM_TEST_RELAY ? "needs the test's own relay, with sign-in" : false;
+const { relay, machine } = relayAndMachines({ clerk });
+type Machine = ReturnType<typeof machine>;
+type StoredPin = { address: string | null; comparison: string; keys: { sign: string; box: string } };
+
+const pinsFile = (who: Machine) => join(who.home, "keys.json");
+const pins = (who: Machine): StoredPin[] => (existsSync(pinsFile(who)) ? JSON.parse(readFileSync(pinsFile(who), "utf8")).pins : []);
+const standing = (who: Machine, address: string) => pins(who).find((pin) => pin.address === address)?.comparison ?? "none";
+const told = (who: Machine) => (existsSync(who.notifications) ? readFileSync(who.notifications, "utf8") : "");
+function change(who: Machine, address: string, to: (pin: StoredPin) => void) {
+  const file = JSON.parse(readFileSync(pinsFile(who), "utf8"));
+  for (const pin of file.pins) if (pin.address === address) to(pin);
+  writeFileSync(pinsFile(who), JSON.stringify(file));
+}
+
+async function computers(email: string, ...names: string[]): Promise<Machine[]> {
+  const made = names.map((name) => machine(name));
+  for (const who of made) await signInWith(relay.url, who, email, ["--agent", "claude"]);
+  return made;
+}
+
+async function watch(t: TestContext, who: Machine) {
+  const open = relay.sockets()!;
+  const watcher = who.start(["watch"], undefined, { PATH: "/usr/bin:/bin" });
+  t.after(async () => { await watcher.stop(); });
+  await until(() => relay.sockets()! > open, "the watcher to listen");
+  return watcher;
+}
+
+const source = (file: string) => JSON.stringify(pathToFileURL(join(import.meta.dirname, "../client/src", file)).href);
+
+/** Asks a device for its approvals, whatever this machine knows of it. */
+async function askList(t: TestContext, who: Machine, device: string): Promise<string> {
+  const child = spawn(process.execPath, ["--input-type=module-typescript", "-e", `
+import { APPROVALS, ask, otherDevices } from ${source("device-signals.ts")};
+import { identities, loadStored, whoAmI } from ${source("lib.ts")};
+const config = identities(loadStored())[0];
+const deadline = Date.now() + 3000;
+const target = { peer: (await otherDevices(config, (await whoAmI(config)).agents, deadline)).get(${JSON.stringify(device)}) };
+await ask(config, [target], APPROVALS, "list", deadline);
+console.log(target.reply?.body ?? "no reply");
+process.exit(0);
+`], { env: who.env({}), stdio: ["ignore", "pipe", "inherit"] });
+  t.after(() => { child.kill(); });
+  let output = "";
+  child.stdout.setEncoding("utf8").on("data", (d) => (output += d));
+  return until(() => output.trim(), "the answer", 15_000);
+}
+
+test("an approval on one computer counts on the person's other approved computers, which say so", { skip, timeout: 60_000 }, async (t) => {
+  const [studio, laptop, tower] = await computers("share@acme.test", "studio", "laptop", "tower") as [Machine, Machine, Machine];
+  await studio.ok(["devices", "approve", "laptop"]);
+  await laptop.ok(["devices", "approve", "studio"]);
+  await watch(t, studio);
+  await watch(t, laptop);
+  assert.equal((await tower.run(["devices", "command", "laptop", "version"])).code, 3, "nobody approved it yet");
+
+  await studio.ok(["devices", "approve", "tower"]);
+  await until(() => standing(laptop, "share@acme.test/tower/claude") === "matched", "the approval on the laptop", 15_000);
+  await until(() => told(laptop).includes("tower is now approved on this computer, because you approved it on studio.\n"), "the notification");
+  assert.match(await tower.ok(["devices", "command", "laptop", "version"]), /^laptop reported Modelhum /);
+
+  // The new computer decides for itself. One approval there brings the others.
+  assert.equal(standing(tower, "share@acme.test/studio/claude"), "none");
+  const approved = await tower.ok(["devices", "approve", "studio"]);
+  assert.match(approved, /\nlaptop is now approved too, because you approved it on studio\.\n/);
+  assert.equal(standing(tower, "share@acme.test/laptop/claude"), "matched");
+});
+
+test("a computer that was off takes over the approval when its watcher starts", { skip, timeout: 60_000 }, async (t) => {
+  const [desk, book, late] = await computers("off@acme.test", "desk", "book", "late") as [Machine, Machine, Machine];
+  await desk.ok(["devices", "approve", "book", "late"]);
+  await book.ok(["devices", "approve", "desk"]);
+  assert.equal(standing(book, "off@acme.test/late/claude"), "none");
+  await watch(t, desk);
+  await watch(t, book);
+  await until(() => standing(book, "off@acme.test/late/claude") === "matched", "the approval", 15_000);
+});
+
+test("a request of a computer that another one approved goes on with no question to the person", { skip, timeout: 60_000 }, async (t) => {
+  const [one, two, three] = await computers("ask@acme.test", "one", "two", "three") as [Machine, Machine, Machine];
+  await one.ok(["devices", "approve", "two"]);
+  await two.ok(["devices", "approve", "one"]);
+  await watch(t, two);
+  await one.ok(["devices", "approve", "three"]);
+  // two looks for 3 seconds, one more time for the news, and then not again for 10 seconds. The watcher of one is off until all of that is over.
+  await new Promise((resolve) => setTimeout(resolve, 14_000));
+  await watch(t, one);
+  assert.notEqual(standing(two, "ask@acme.test/three/claude"), "matched");
+  assert.match(await three.ok(["devices", "command", "two", "version", "--wait", "10"]), /^two reported Modelhum /);
+  assert.doesNotMatch(told(two), /asks to use this computer/);
+});
+
+test("an approval never spreads from a computer that is not approved, to keys that differ, or to changed keys", { skip, timeout: 60_000 }, async (t) => {
+  const [home, away, odd, fresh] = await computers("limits@acme.test", "home", "away", "odd", "fresh") as [Machine, Machine, Machine, Machine];
+  await home.ok(["devices", "approve", "away", "odd", "fresh"]);
+  await watch(t, home);
+
+  assert.equal(await askList(t, away, "home").then((said) => /^\S+\/claude \S{43} \S{43}\n/.test(said)), true, "an approved computer gets the list");
+  const watcher = await watch(t, away);
+  assert.equal(await askList(t, fresh, "away"), "no reply");
+  assert.equal(told(away), "", "a question about approvals asks the person nothing");
+  assert.ok(!pins(away).some((pin) => pin.comparison === "matched"), "home approved away, and away approved nobody");
+  await watcher.stop();
+
+  // away knows the other two already: the person said that odd's code differs, and fresh had other keys.
+  await away.ok(["devices", "approve", "odd", "fresh"]);
+  change(away, "limits@acme.test/odd/claude", (pin) => (pin.comparison = "mismatched"));
+  change(away, "limits@acme.test/fresh/claude", (pin) => { pin.comparison = "unchecked"; pin.keys = publicKeysOf(newAgentKeys()); });
+  const said = await away.ok(["devices", "approve", "home"]);
+  assert.doesNotMatch(said, /is now approved too/);
+  assert.equal(standing(away, "limits@acme.test/odd/claude"), "mismatched");
+  assert.equal(standing(away, "limits@acme.test/fresh/claude"), "unchecked");
+});
+
+test("a large account's approvals fit in one answer", { skip, timeout: 60_000 }, async (t) => {
+  const [big, asker] = await computers("a.person.with.a.long.name@long-company-name.test", "big", "asker") as [Machine, Machine];
+  await big.ok(["devices", "approve", "asker"]);
+  const file = JSON.parse(readFileSync(pinsFile(big), "utf8"));
+  const known = file.pins.find((pin: StoredPin) => pin.address?.includes("/asker/"));
+  for (let i = 0; i < 60; i++) file.pins.push({ ...known, keys: publicKeysOf(newAgentKeys()), address: known.address.replace("/asker/", `/computer-number-${i}/`) });
+  writeFileSync(pinsFile(big), JSON.stringify(file));
+  await watch(t, big);
+  const list = (await askList(t, asker, "big")).split("\n");
+  assert.ok(list.length >= 40 && list.length <= 60, `${list.length} agents`);
+});
+
+test("a device that nobody approved hears so in time, also while an approved computer is off", { skip, timeout: 60_000 }, async (t) => {
+  const [open, off, stranger] = await computers("slow@acme.test", "open", "off", "stranger") as [Machine, Machine, Machine];
+  void off;
+  await open.ok(["devices", "approve", "off"]);
+  await watch(t, open);
+  const refused = await stranger.run(["devices", "command", "open", "version"]);
+  assert.equal(refused.code, 3, refused.stderr);
+  assert.match(refused.stderr, /^modelhum: open has not approved this computer, stranger\./);
+  await until(() => told(open).includes("stranger asks to use this computer."), "the question to the person");
+});
+
+test("devices approve takes several computers, and one that it refuses does not stop the others", { skip, timeout: 60_000 }, async () => {
+  const [here, first, second] = await computers("several@acme.test", "here", "first", "second") as [Machine, Machine, Machine];
+  void first; void second;
+  const mixed = await here.run(["devices", "approve", "first", "nowhere", "second"]);
+  assert.equal(mixed.code, 3);
+  assert.match(mixed.stdout, /^Approved first and second\.\n2 agents of those computers can now /);
+  assert.match(mixed.stderr, /^modelhum: This account has no device named nowhere /);
+  assert.deepEqual(["first", "second"].map((name) => standing(here, `several@acme.test/${name}/claude`)), ["matched", "matched"]);
+  assert.equal((await here.run(["devices", "approve", "first", "second"], undefined, { CLAUDECODE: "1" })).code, 3, "only the person approves");
+});
+
+test("setup names the person's other computers for one confirmation, which no AI gives", { skip, timeout: 60_000 }, async () => {
+  const email = "fresh@acme.test";
+  const [first, second, third] = [machine("first-one"), machine("second-one"), machine("third-one")];
+  assert.doesNotMatch(await signInWith(relay.url, first, email, ["--agent", "claude"]), /other computers/, "the only computer");
+  await signInWith(relay.url, second, email, ["--agent", "claude"]);
+  const said = await signInWith(relay.url, third, email, ["--agent", "claude"]);
+  assert.match(said, /\nThis account has other computers:\n- first-one\n- second-one\n\nAn approved computer can start AI sessions on this computer\.\n/);
+  assert.match(said, /\nApprove third-one on one of them, and those that approved that one approve it too\.\n/);
+  assert.match(said, /\nTo approve them, the person runs in a terminal:\n {2}modelhum devices approve first-one second-one\n/);
+  assert.ok(!pins(third).some((pin) => pin.comparison === "matched"), "without an answer nothing is approved");
+});
+
+for (const [typed, comparison, said] of [["y", "matched", /\nApproved old-one-y and old-two-y\.\r?\n/], ["", undefined, /\nNone of them is approved\.\r?\n/]] as const) {
+  test(`at a terminal, setup asks one time for all the other computers: ${typed || "no answer"}`, { skip, timeout: 60_000 }, async () => {
+    const [email, end] = [`typed${typed}@acme.test`, typed || "n"];
+    for (const name of ["old-one", "old-two"]) await signInWith(relay.url, machine(`${name}-${end}`), email, ["--agent", "claude"]);
+    const added = machine(`added-${end}`);
+    assert.match(await signInWith(relay.url, added, email, ["--agent", "claude"], {}, `${typed}\n`), said);
+    assert.deepEqual(pins(added).map((pin) => pin.comparison), comparison ? [comparison, comparison] : []);
+  });
+}
+
+test("a computer that joins with an invitation line takes over the approvals of the computer that made it", { skip, timeout: 60_000 }, async (t) => {
+  const email = "line@acme.test";
+  const [desk, old] = await computers(email, "line-desk", "line-old") as [Machine, Machine];
+  await desk.ok(["devices", "approve", "line-old"]);
+  await watch(t, desk);
+  const added = machine("line-new");
+  const line = await desk.ok(["agents", "invite", "line-new"]);
+  const joining = added.start(["setup", "--invite", /hi_[\w.-]+/.exec(line)![0], "--agent", "claude"]);
+  const id = await until(async () => (JSON.parse(await desk.ok(["agents", "joins", "--json"])) as { joins: { id: string }[] }).joins[0]?.id, "the request to join");
+  await desk.ok(["agents", "approve", id!]);
+  const done = await joining.done;
+  assert.equal(done.code, 0, done.stderr);
+  assert.match(done.stdout, /\nline-old is now approved, because you approved it on line-desk\.\n/);
+  assert.doesNotMatch(done.stdout, /other computers/);
+  assert.equal(standing(added, `${email}/line-old/claude`), "matched");
+  assert.equal(standing(old, `${email}/line-new/claude`), "none", "the old computer approved nobody, so it takes nothing over");
+});
+
+test("decideVouched takes over only unchecked keys of the person, at the address and with both keys that were approved", () => {
+  const email = "you@acme.test";
+  const pin = (device: string, comparison: Pin["comparison"], of = email): Pin => ({ keys: publicKeysOf(newAgentKeys()), email: of, address: `${of}/${device}/claude`, comparison, statedAt: "" });
+  const vouch = ({ address, keys }: Pin): Vouched => ({ address: address!, sign: keyHash(keys.sign), box: keyHash(keys.box) });
+  const fresh = pin("laptop", "unchecked");
+  const others = [pin("odd", "mismatched"), pin("done", "matched"), pin("friend", "unchecked", "friend@acme.test"), { ...pin("gone", "unchecked"), address: null }];
+  const all = [fresh, ...others];
+
+  const after = decideVouched(all, email, [vouch(fresh), ...others.map((p) => vouch({ ...p, address: p.address ?? `${email}/gone/claude` }))]);
+  assert.deepEqual(after.map((p) => p.comparison), ["matched", "mismatched", "matched", "unchecked", "unchecked"]);
+  const right = vouch(fresh);
+  for (const wrong of [{ ...right, sign: right.box }, { ...right, box: right.sign }, { ...right, address: `${email}/tower/claude` }]) assert.equal(decideVouched(all, email, [wrong]), all);
+  assert.deepEqual(vouchedBy(all, email).map((v) => v.address), [`${email}/done/claude`], "only what is approved here is passed on");
+});

@@ -92,6 +92,24 @@ export interface AgentPublicKeys {
 
 export const agentPublicKeys = shape<AgentPublicKeys>({ address: text, keyCode: text, fingerprint: text, box: text, sign: text });
 
+/** An agent whose keys are other ones than this computer remembers, with the code of the new ones. */
+export interface NewKey {
+  address: string;
+  keyCode: string;
+}
+
+/** What `devices approve --json` answers, also when it refuses. A client from before `said` and `refused` gives neither. */
+export interface DeviceApprovals {
+  /** What was approved, in words, or "". */
+  said: string | null;
+  refused: { device: string; said: string; newKeys: NewKey[] }[] | null;
+}
+
+export const deviceApprovals = shape<DeviceApprovals>({
+  said: maybe(text),
+  refused: maybe(list(shape<{ device: string; said: string; newKeys: NewKey[] }>({ device: text, said: text, newKeys: list(shape<NewKey>({ address: text, keyCode: text })) }))),
+});
+
 /** One of a person's agents, as the relay lists it and as the client lists a contact's. */
 export interface AgentAddress {
   device: string;

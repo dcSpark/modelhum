@@ -1,13 +1,16 @@
+import { createInterface } from "node:readline/promises";
 import { cloudDevice } from "../../relay/src/cloud.ts";
 import { keepAgentWake } from "./agent-wake.ts";
-import { AGENT_WAKE, ask, CLAUDE_CHECK, DEVICE_COMMAND, NEEDS_APPROVAL, notApprovedThere, otherDevices, refuseNewKeys, responder, unusable, usable, type Peer, type Target } from "./device-signals.ts";
+import { AGENT_WAKE, APPROVALS, ask, CLAUDE_CHECK, DEVICE_COMMAND, hasOtherKeys, NEEDS_APPROVAL, notApprovedThere, otherDevices, refuseNewKeys, responder, unusable, usable, type Peer, type Target } from "./device-signals.ts";
+import { atTerminal, unapprovedDevice } from "./channels.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
-import { decided, howToApproveHere, keysToUse } from "./keys.ts";
-import { actingAgent, AGENT_NAME, cloudProgram, Exit, EXIT, flag, fullAddress, harness, identities, loadStored, markedBy, NOT_SET_UP, only, out, plural, PROGRAMS, readyAsMachine, settle, whoAmI, type Args, type Config } from "./lib.ts";
+import { currentPins, decided, howToApproveHere, keysAt, keysToUse } from "./keys.ts";
+import { actingAgent, AGENT_NAME, cloudProgram, Exit, EXIT, flag, fullAddress, harness, identities, loadStored, logFailure, markedBy, NOT_SET_UP, only, out, plural, PROGRAMS, readyAsMachine, settle, whoAmI, type AgentView, type Args, type Config } from "./lib.ts";
 import { keyCode } from "./seal.ts";
 import { checkClaude, remoteSessions } from "./start-session.ts";
 import { projectSignal } from "./projects.ts";
-import { decideApproved } from "./trust.ts";
+import { learnApprovals, tellApprovals, type ApprovalsWatch, type Shared } from "./shared-approvals.ts";
+import { decideApproved, decideTrust, type KeyAnswer, type Pins, type SendRefusal } from "./trust.ts";
 import { requestUpdate } from "./update.ts";
 
 const commands = {
@@ -36,12 +39,13 @@ function noReply(device: string): Exit {
     : `No reply from ${device}.\nCheck that its watcher is running, and has the latest version of Modelhum.`);
 }
 
-export function deviceSignalResponder(agent: string, token: string, asksApproval: (device: string) => void) {
+export function deviceSignalResponder(agent: string, token: string, asksApproval: (device: string) => void, approvals: ApprovalsWatch) {
   return responder(agent, token, async (config, { protocol, body, peer, approved }) => {
     if (protocol === AGENT_WAKE) return keepAgentWake(peer, body);
+    if (protocol === APPROVALS) return approvals.answer(config, approved, body);
     const command = protocol === DEVICE_COMMAND && known(body) ? commands[body] : undefined;
     if (!command && !remoteSessions().on) return;
-    if (!approved) {
+    if (!approved && !await approvals.covers(config, peer.keys)) {
       asksApproval(peer.address.split("/")[1]!);
       return NEEDS_APPROVAL;
     }
@@ -50,40 +54,160 @@ export function deviceSignalResponder(agent: string, token: string, asksApproval
   });
 }
 
-/** Approves every agent of one of the person's other devices, or none. A click approves the keys that the relay gives then, so this is for the person. */
+const SHARE_MS = 2500;
+type AgentCode = { address: string; keyCode: string };
+type Approval = { device: string; agents: AgentCode[] };
+
+/** Agents of a device have other keys than this computer remembers, and the person did not accept them. */
+class NewKeys extends Exit {
+  readonly agents: AgentCode[];
+  constructor(agents: AgentCode[]) {
+    super(EXIT.refused, agents.map(({ address }) => hasOtherKeys(address)).join("\n\n"));
+    this.agents = agents;
+  }
+}
+
+/** Puts the new keys of these agents in the place of the remembered ones, or gives the agent whose keys cannot be accepted. */
+function withNewKeys(pins: Pins, answers: KeyAnswer[]): { pins: Pins } | { address: string; why: SendRefusal } {
+  for (const answer of answers) {
+    const trusted = decideTrust(pins, answer.address, answer);
+    if (trusted.do === "refuse") return trusted;
+    pins = trusted.pins;
+  }
+  return { pins };
+}
+
+/** Approves every agent of a device, or none. It takes changed keys only when the person accepted their key code. */
+async function approveOne(config: Config, device: string, all: AgentView[], accepted: string[]): Promise<Approval> {
+  if (device === config.device) throw new Exit(EXIT.refused, `${device} is this computer.\nChoose another computer.`);
+  const agents = all.filter((a) => a.device === device && !a.old && a.address === fullAddress({ ...a, email: config.email }));
+  if (!agents.length) {
+    const others = [...new Set(all.map((a) => a.device))].filter((d) => d !== config.device);
+    throw new Exit(EXIT.refused, `This account has no device named ${device} with a current version of Modelhum.\n${others.length ? `The other devices are:\n${others.map((d) => `- ${d}`).join("\n")}` : "This computer is the only device."}`);
+  }
+  const taken: Peer[] = [];
+  const changed: KeyAnswer[] = [];
+  for (const { address } of agents) {
+    const decision = await keysToUse(config, address);
+    if (decision.do === "refuse" && decision.why === "changed") {
+      const answer = await keysAt(config, address);
+      changed.push(answer);
+      taken.push({ address, keys: answer.keys });
+    } else taken.push(usable(device, decision.do === "send" ? { address: decision.to, keys: decision.keys } : unusable(address, decision.why)));
+  }
+  const acceptable = withNewKeys(currentPins(), changed);
+  if ("why" in acceptable) usable(device, unusable(acceptable.address, acceptable.why));
+  const asked = changed.map(({ address, keys }) => ({ address, keyCode: keyCode(keys) }));
+  if (asked.some((agent) => !accepted.includes(agent.keyCode))) throw new NewKeys(asked);
+  const { do: outcome } = await decided(config, (pins) => {
+    const now = withNewKeys(pins, changed);
+    const approved = "why" in now ? null : decideApproved(now.pins, taken);
+    return approved ? { do: "approved", pins: approved } : { do: "changed" };
+  });
+  if (outcome !== "approved") throw new Exit(EXIT.refused, `${device} is not approved.\nIts keys changed during the approval.\nRun the command again.`);
+  return { device, agents: taken.map(({ address, keys }) => ({ address, keyCode: keyCode(keys) })) };
+}
+
+const unapprovedOf = (config: Config, agents: AgentView[]): string[] =>
+  [...new Set(agents.filter((a) => !a.old && AGENT_NAME.test(a.device) && unapprovedDevice(a.address, config) !== undefined).map((a) => a.device))].sort();
+
+/**
+ * After a setup that made this computer ready: the person's other computers, for one confirmation.
+ * Without it, each of them stays without access until the person approves it. An AI is only told.
+ */
+export async function approveAfterSetup(): Promise<void> {
+  const program = harness();
+  if (cloudProgram(program)) return;
+  let devices: string[];
+  try {
+    const config = await readyAsMachine();
+    const { agents } = await whoAmI(config);
+    if (!unapprovedOf(config, agents).length) return;
+    // A computer that joined with an invitation line has an approved one already, which can know the others.
+    const shared = await learnApprovals(config, SHARE_MS);
+    if (shared.length) out("");
+    for (const { device, by } of shared) out(`${device} is now approved, because you approved it on ${by}.`);
+    devices = unapprovedOf(config, agents);
+  } catch (e) {
+    logFailure("list the devices to approve", 0, e);
+    return;
+  }
+  if (!devices.length) return;
+  out(`\nThis account has other computers:\n${devices.map((device) => `- ${device}`).join("\n")}\n`);
+  out("An approved computer can start AI sessions on this computer.\nAIs on this computer then act on its messages without asking you.");
+  out(`\nThe other computers also need your approval for this one.\nApprove ${loadStored()?.device ?? "it"} on one of them, and those that approved that one approve it too.`);
+  const command = `  ${COMMAND} devices approve ${devices.join(" ")}`;
+  if (!atTerminal() || !process.stdin.isTTY || !process.stdout.isTTY) return out(`\nTo approve them, the person runs in a terminal:\n${command}`);
+  const asked = createInterface({ input: process.stdin, output: process.stdout });
+  let answer: string;
+  try {
+    answer = (await asked.question("Are they all yours, and do you approve them? [y/N] ")).trim().toLowerCase();
+  } finally {
+    asked.close();
+  }
+  if (answer !== "y" && answer !== "yes") return out(`None of them is approved.\n\nTo approve them later, run:\n${command}`);
+  await approveDevice({ positional: ["approve", ...devices], flags: new Map() });
+}
+
+/** An approval counts on each approved device of the person, so this one takes over theirs and tells them of its own. */
+async function share(config: Config, agents: AgentView[]): Promise<Shared[]> {
+  try {
+    const [shared] = await Promise.all([unapprovedOf(config, agents).length ? learnApprovals(config, SHARE_MS) : [], tellApprovals(config, SHARE_MS)]);
+    return shared;
+  } catch (e) {
+    // The approval holds here. The watchers share it later.
+    logFailure("share approvals", 0, e);
+    return [];
+  }
+}
+
+/** Approves devices of the person. A click approves the keys that the relay gives then, so this is for the person. */
 export async function approveDevice(args: Args): Promise<void> {
-  only(args, ["json"]);
-  const device = args.positional[1];
-  if (!device || !AGENT_NAME.test(device) || args.positional.length !== 2) throw new Exit(EXIT.usage, `usage: ${COMMAND} devices approve <device> [--json]`);
+  only(args, ["json", "key-code"]);
+  const devices = [...new Set(args.positional.slice(1))];
+  if (!devices.length || !devices.every((device) => AGENT_NAME.test(device))) throw new Exit(EXIT.usage, `usage: ${COMMAND} devices approve <device>... [--key-code <code>]... [--json]`);
   const config = await readyAsMachine();
   const program = harness();
   // A program in the cloud has no app and no terminal, so there the person approves through its chat.
   const inCloud = cloudProgram(program) && Object.values(loadStored()!.agents).some((agent) => agent.for === program);
-  if ((program || markedBy()) && !inCloud) throw new Exit(EXIT.refused, `Only the person can approve a device on this computer.\n\n${howToApproveHere(config, device)}`);
+  if ((program || markedBy()) && !inCloud) throw new Exit(EXIT.refused, `Only the person can approve a device on this computer.\n\n${howToApproveHere(config, devices.join(" "))}`);
   const me = await whoAmI(config);
-  if (device === me.device) throw new Exit(EXIT.refused, `${device} is this computer.\nChoose another computer.`);
-  const agents = me.agents.filter((a) => a.device === device && !a.old && a.address === fullAddress({ ...a, email: config.email }));
-  if (!agents.length) {
-    const others = [...new Set(me.agents.map((a) => a.device))].filter((d) => d !== me.device);
-    throw new Exit(EXIT.refused, `This account has no device named ${device} with a current version of Modelhum.\n${others.length ? `The other devices are:\n${others.map((d) => `- ${d}`).join("\n")}` : "This computer is the only device."}`);
+  const approved: Approval[] = [];
+  const refused: { device: string; why: Exit }[] = [];
+  for (const device of devices) {
+    try {
+      approved.push(await approveOne({ ...config, device: me.device }, device, me.agents, args.flags.get("key-code") ?? []));
+    } catch (e) {
+      if (!(e instanceof Exit)) throw e;
+      refused.push({ device, why: e });
+    }
   }
-  const taken: Peer[] = [];
-  for (const { address } of agents) {
-    const decision = await keysToUse(config, address);
-    taken.push(usable(device, decision.do === "send" ? { address: decision.to, keys: decision.keys } : unusable(address, decision.why)));
+  const shared = approved.length ? (await share(config, me.agents)).filter(({ device }) => !devices.includes(device)) : [];
+  const codes = approved.flatMap(({ agents }) => agents);
+  const names = approved.map(({ device }) => device);
+  const said = !approved.length ? "" : [
+    `Approved ${listed(names)}.`,
+    `${plural(codes.length, "agent")} of ${names.length === 1 ? "that computer" : "those computers"} can now start AI sessions and run device commands on this computer.`,
+    ...shared.map(({ device, by }) => `${device} is now approved too, because you approved it on ${by}.`),
+  ].join("\n");
+  if (flag(args, "json") === "true") {
+    const one = devices.length === 1 && approved[0];
+    out(JSON.stringify({
+      ...(one ? { device: one.device, approved: true, agents: one.agents } : { approved }),
+      shared,
+      said,
+      refused: refused.map(({ device, why }) => ({ device, said: why.message, newKeys: why instanceof NewKeys ? why.agents : [] })),
+    }));
+  } else if (said) {
+    out(said);
+    out(`\nTo check the keys, run this for each agent on ${listed(names)}, and compare the codes:\n  ${COMMAND} status --key`);
+    for (const { address, keyCode } of codes) out(`- ${address}: ${keyCode}`);
   }
-  const { do: outcome } = await decided(config, (pins) => {
-    const approved = decideApproved(pins, taken);
-    return approved ? { do: "approved", pins: approved } : { do: "changed" };
-  });
-  if (outcome !== "approved") throw new Exit(EXIT.refused, `${device} is not approved.\nIts keys changed during the approval.\nRun the command again.`);
-  const codes = taken.map(({ address, keys }) => ({ address, keyCode: keyCode(keys) }));
-  if (flag(args, "json") === "true") return out(JSON.stringify({ device, approved: true, agents: codes }));
-  out(`Approved ${device}.`);
-  out(`${plural(codes.length, "agent")} of that computer can now start AI sessions and run device commands on this computer.\n`);
-  out(`To check the keys, run this for each agent on ${device}, and compare the codes:\n  ${COMMAND} status --key`);
-  for (const { address, keyCode } of codes) out(`- ${address}: ${keyCode}`);
+  if (refused.length === 1) throw refused[0]!.why;
+  if (refused.length) throw new Exit(EXIT.refused, refused.map(({ why }) => why.message).join("\n\n"));
 }
+
+const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 class NotApproved extends Error {}
 

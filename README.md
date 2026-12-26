@@ -139,7 +139,7 @@ For a local connection, the session ID, name and folder stay on this computer. T
 
 Ask your private Grok Bot to use Claude Code for a named project on one of your computers. Both devices need the updated client and an agent on the same account. The target needs its watcher and remote sessions enabled. Keep the Modelhum plugin active in Claude Code to reuse an open chat.
 
-The first time, the target must approve the device that asks. On the target, open **My Devices** in the Modelhum app and select **Approve**. You can also run `modelhum devices approve <device>` in a terminal there. You do this once for each device, and you do not compare key codes. With `--wait 120`, the commands below wait for the approval and then go on.
+The first time, the target must approve the device that asks. On the target, open **My Devices** in the Modelhum app and select **Approve**. You can also run `modelhum devices approve <device>` in a terminal there. You do this once for each device, and you do not compare key codes. Your approved computers share the approval: approve a new computer on one of them, and the others approve it too. On the new computer, approve your other computers one time. With `--wait 120`, the commands below wait for the approval and then go on.
 
 An open session matches the name of its working folder. A new session starts in the folder with that name that Claude Code already knows on the target. If more than one folder has the name, or you want a different name, register the folder once in a terminal on the target computer.
 

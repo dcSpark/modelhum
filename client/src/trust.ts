@@ -1,4 +1,4 @@
-import { keyHash, openMessage, SealError, signedBy, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys, type Sealed, type Statement } from "./seal.ts";
+import { keyHash, openMessage, SealError, signedBy, statementHolds, type AgentKeys, type Content, type Envelope, type KeyHash, type PublicKeys, type Sealed, type Statement } from "./seal.ts";
 
 export interface Pin {
   keys: PublicKeys;
@@ -254,6 +254,24 @@ export function decideApproved(pins: Pins, agents: { address: string; keys: Publ
   const approved = agents.map(({ address, keys }) => pins.find((pin) => pin.address === address && sameKeys(pin.keys, keys) && pin.comparison !== "mismatched"));
   if (!approved.length || approved.includes(undefined)) return null;
   return pins.map((pin) => (approved.includes(pin) ? { ...pin, comparison: "matched" } : pin));
+}
+
+/** An agent that a device of the person approved, or has itself, with the hashes of its keys. */
+export interface Vouched {
+  address: string;
+  sign: KeyHash;
+  box: KeyHash;
+}
+
+/** What this computer tells the person's approved devices: its own agents, and those that it approved. */
+export const vouchedBy = (pins: Pins, email: string): Vouched[] =>
+  pins.flatMap((pin) => (pin.email === email && pin.address !== null && pin.comparison === "matched" ? [{ address: pin.address, sign: keyHash(pin.keys.sign), box: keyHash(pin.keys.box) }] : []));
+
+/** One approval counts on each approved device. It never covers other keys than those approved, or keys that the person said differ. The caller checks who vouches. */
+export function decideVouched(pins: Pins, email: string, vouched: readonly Vouched[]): Pins {
+  const covers = (pin: Pin) =>
+    pin.email === email && pin.comparison === "unchecked" && vouched.some((v) => v.address === pin.address && v.sign === keyHash(pin.keys.sign) && v.box === keyHash(pin.keys.box));
+  return pins.some(covers) ? pins.map((pin) => (covers(pin) ? { ...pin, comparison: "matched" } : pin)) : pins;
 }
 
 export function decideCompared(pins: Pins, address: string, matches: boolean, expected?: PublicKeys, renamed?: KeyAnswer): Pins | null {

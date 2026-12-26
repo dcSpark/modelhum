@@ -14,9 +14,10 @@ import { registerClaude } from "./local-sessions.ts";
 import { claudeInbox } from "../../plugins/claude-code/inbox.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { deviceSignalResponder } from "./device-commands.ts";
+import { watchApprovals } from "./shared-approvals.ts";
 import { answerChoice, answerCommand, chooseAnswers } from "./answers.ts";
 import { offerAgentWakeAgain, retryAgentWakes } from "./agent-wake.ts";
-import { endFor, endsOf, heldBy, isOwnAndApproved, launchSession, learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
+import { endFor, endsOf, heldBy, isOwnAndApproved, launchSession, learn, loadEnds, sight, SESSION_ID, unapprovedDevice, type ChannelEnd } from "./channels.ts";
 import { emailOf } from "./trust.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { retryRoomWakes, syncRoomEvents, type ChannelsResponse } from "./room-client.ts";
@@ -357,6 +358,8 @@ async function activeRooms(agent: string, rooms: RoomSnap[]): Promise<TurnRoom[]
 
 const APPROVAL_NOTICE_MS = 10 * 60_000;
 const MOST_APPROVAL_NOTICES = 5;
+/** A computer that slept did not hear that another one approved a device. */
+const APPROVALS_EVERY_MS = 60 * 60_000;
 
 async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<void> {
   await readyAsMachine();
@@ -414,6 +417,11 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
     if (once) notifying.push(told);
   }
 
+  const approvals = watchApprovals(({ device, by }) => {
+    const told = desktopNotify(`${device} is now approved on this computer, because you approved it on ${by}.`, "devices");
+    if (once) notifying.push(told);
+  });
+
   /** A session reads a message of the person's own agent, and connects to its channel, when the person asks it to. */
   function howToConnect(agent: string, waiting: Item[]): string {
     if (waiting.every((i) => isOwnAndApproved(i.from, stored))) return `Ask ${PROGRAMS[stored.agents[agent]?.for ?? agent] ?? agent} to check its messages`;
@@ -424,6 +432,7 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
   async function tell(agent: string, arrived: Item[], freshRequests: number): Promise<void> {
     let fresh = arrived;
     if (mayAskToStart(arrived)) {
+      if (arrived.some((i) => unapprovedDevice(i.from, stored) !== undefined)) await approvals.look();
       const result = await answerStartRequests(agent, arrived, undefined, joinProject);
       for (const device of result.unapproved) asksApproval(device);
       fresh = arrived.filter((i) => !result.requests.has(i.id) && !result.retry.has(i.id));
@@ -446,7 +455,7 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
   const revoked = new Map<string, string>();
 
   async function follow(agent: string, token: string): Promise<void> {
-    const mail = watchInbox(stored.relay, token, deviceSignalResponder(agent, token, asksApproval));
+    const mail = watchInbox(stored.relay, token, deviceSignalResponder(agent, token, asksApproval, approvals));
     let revision: string | undefined;
     const recordRevision = (listing: InboxListing) => {
       revision = listing.revision;
@@ -517,7 +526,12 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
   }
   void followWakes();
   const following = new Map<string, Promise<void>>();
+  let lookedAt = 0;
   for (;;) {
+    if (Date.now() - lookedAt >= APPROVALS_EVERY_MS) {
+      lookedAt = Date.now();
+      void approvals.look();
+    }
     void updateItself("due");
     void sendCloudNotices(desktopNotify).catch((e) => logFailure("wake claude", 0, e));
     await reportRemoteSessionAlerts().catch((e) => logFailure("report session alerts", 0, e));

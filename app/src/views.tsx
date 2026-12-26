@@ -39,6 +39,7 @@ import {
   stepTitle,
   type AgentRow,
   type DeviceGroup,
+  type DeviceNewKeys,
   type DoctorLine,
   type Listed,
   type OnboardingStep,
@@ -83,6 +84,7 @@ export function Root() {
       {!model.accountHidden && state.feedback !== null && <FeedbackSheet form={state.feedback} />}
       {state.loaded && !state.resetting && model.setUpForAnother !== null && <OtherAccountSheet setUpFor={model.setUpForAnother} />}
       {state.problem !== null && state.loaded && <Question title={`${FLAVOR.app} could not do that`} text={state.problem} close={() => model.set({ problem: null })} />}
+      {state.problem === null && state.loaded && !model.accountHidden && state.newKeys[0] && <NewKeysQuestion key={state.newKeys[0].device} asked={state.newKeys[0]} />}
       <Toast title="One more step" text={state.notice} close={() => void model.closeNotice()} />
     </>
   );
@@ -422,6 +424,11 @@ function Devices() {
             </Card>
           </div>
         )}
+        {model.devicesToApprove.length > 1 && (
+          <Card>
+            <ApproveOthers />
+          </Card>
+        )}
         <div className="device-map">
           {devices.map((device) => <DeviceSection key={`${state.status?.email}/${device.name}`} device={device} change={setChange} />)}
           <button type="button" className="add-device-tile" onClick={() => model.set({ addingDevice: true })}>
@@ -546,7 +553,7 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
   const chats = device.thisComputer && state.status?.claudeExtension === "added";
   const approve = () => {
     setApproving(true);
-    void model.approveDevice(device.name).finally(() => setApproving(false));
+    void model.approveDevices([device.name]).finally(() => setApproving(false));
   };
   async function request(command: "version" | "update") {
     setPending(true);
@@ -584,6 +591,8 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
               { title: "Check version", run: pending ? undefined : () => void request("version") },
               { title: "Check for updates now", run: pending ? undefined : () => void request("update") },
             ] : []),
+            // An approved computer that was set up again has new keys, and it still shows as approved.
+            ...(device.approval === "approved" ? [{ title: "Approve again", run: approving ? undefined : approve }] : []),
             { title: "Rename…", run: () => change({ kind: "renameDevice", device: device.name }) },
             ...(!device.thisComputer ? [{ title: "Remove…", danger: true, run: () => change({ kind: "removeDevice", device: device.name }) }] : []),
           ]} />
@@ -1642,10 +1651,61 @@ function StartFresh({ card = false }: { card?: boolean }) {
   );
 }
 
+/** Whether the person accepts the new keys of a computer of theirs. The relay could have put its own keys there, so it shows their codes. */
+function NewKeysQuestion({ asked }: { asked: DeviceNewKeys }) {
+  const { model } = useModel();
+  const { device, agents } = asked;
+  const one = agents.length === 1;
+  const codes = agents.map(({ address, keyCode }) => `${address}\n${keyCode}`).join("\n\n");
+  return (
+    <Question
+      title={`${device} has new keys`}
+      text={
+        `This happens when you set up ${device} again, or when another AI got its name. A relay that wants to read your messages can also do this.\n\n` +
+        `Accept the new keys only if you expect this change. ${device} can then start AI sessions on the computer you are using. AIs on that computer act on its messages without asking you.\n\n` +
+        `To check the keys, run ${COMMAND} status --key for ${one ? "this AI" : "each of these AIs"} on ${device}, and compare the ${one ? "code" : "codes"}:\n\n${codes}`
+      }
+      confirm={{ title: "Accept and approve", run: () => void model.acceptNewKeys(asked) }}
+      close={() => model.closeNewKeys(device)}
+    />
+  );
+}
+
+/** One confirmation for all the computers of the account that this one did not approve. It names each, because the relay could add one. */
+function ApproveOthers() {
+  const { model } = useModel();
+  const [approving, setApproving] = useState(false);
+  const names = model.devicesToApprove;
+  if (names.length === 0) return null;
+  const one = names.length === 1;
+  const approve = () => {
+    setApproving(true);
+    void model.approveDevices(names).finally(() => setApproving(false));
+  };
+  return (
+    <div className="column approve-others" style={{ gap: 10 }}>
+      <span style={{ fontWeight: 600 }}>Approve your other {one ? "computer" : "computers"}</span>
+      <ul className="secondary select">
+        {names.map((name) => <li key={name}>{name}</li>)}
+      </ul>
+      <span className="small secondary">
+        If you approve {one ? "it, it" : "them, they"} can start AI sessions on the computer you are using. AIs on that computer then act on {one ? "its" : "their"} messages without asking you. Approve only computers that are yours.
+      </span>
+      <span className="small secondary">
+        To let this computer use {one ? "it" : "them"}, open My Devices on {one ? "it" : "one of them"} and approve this computer there.
+      </span>
+      <button type="button" className="button start" disabled={approving} onClick={approve}>
+        {approving ? <Spinner /> : one ? `Approve ${names[0]}` : `Approve all ${names.length}`}
+      </button>
+    </div>
+  );
+}
+
 function AddComputer() {
   const { model, state } = useModel();
   return (
     <>
+      <ApproveOthers />
       <button className="button quiet start" type="button" onClick={() => model.set({ addingDevice: true })}>Add a device</button>
       {state.joins.length > 0 && <JoinsCard />}
       {state.approvedElsewhere && <span className="secondary">{state.approvedElsewhere}</span>}

@@ -50,10 +50,15 @@ module startSession {
   pure def decideClick(asker: str, byThePerson: bool, pinned: str): bool =
     byThePerson and Set("line", "signIn").contains(asker) and Set("unchecked", "matched").contains(pinned)
 
+  // An approval counts on each approved device: decideVouched in client/src/trust.ts. `by` is the
+  // device that says it approved the asker, and `sameKeys` is whether it named the keys that are here.
+  pure def decideShared(byPinned: str, pinned: str, sameKeys: bool): bool =
+    byPinned == "matched" and pinned == "unchecked" and sameKeys
+
   type Started = { by: str, heldBy: str, compared: bool, on: bool, fresh: bool, modeAllowed: bool }
-  type Event = { what: str, asker: str, id: int, facts: Facts, outcome: str, byThePerson: bool, theirs: bool }
+  type Event = { what: str, asker: str, id: int, facts: Facts, outcome: str, byThePerson: bool, theirs: bool, by: str, sameKeys: bool }
   pure val NO_FACTS: Facts = { on: false, modesAllowed: false, samePerson: false, otherDevice: false, compared: false, age: 0, wantsMode: false, answered: false, running: 0, startsLastHour: 0 }
-  pure val NOTHING: Event = { what: "", asker: "", id: 0, facts: NO_FACTS, outcome: "", byThePerson: false, theirs: false }
+  pure val NOTHING: Event = { what: "", asker: "", id: 0, facts: NO_FACTS, outcome: "", byThePerson: false, theirs: false, by: "", sameKeys: false }
 
   // "none", "unchecked" (first use), "matched" (approved or compared) or "mismatched", as Pin.comparison in client/src/trust.ts.
   var pin: str -> str
@@ -133,6 +138,19 @@ module startSession {
     }
   }
 
+  // Another device of the person says that the person approved the asker there. A device that somebody
+  // else holds can say it too, and the relay can have given that device other keys than this one.
+  action shares(by: str, asker: str, sameKeys: bool): bool = {
+    val approved = decideShared(pin.get(by), pin.get(asker), sameKeys)
+    all {
+      by != asker,
+      heldBy.get(by) != "nobody",
+      pin' = if (approved) pin.set(asker, "matched") else pin,
+      heldBy' = heldBy, lineLeaked' = lineLeaked, on' = on, modesAllowed' = modesAllowed, keep,
+      last' = { ...NOTHING, what: "shares", asker: asker, outcome: if (approved) "approved" else "refused", by: by, sameKeys: sameKeys },
+    }
+  }
+
   // The person compares the key code of an asker on both machines, and says what they saw.
   action comparesCodes(asker: str): bool = all {
     Set("unchecked", "matched").contains(pin.get(asker)),
@@ -193,7 +211,7 @@ module startSession {
       started' = if (outcome == "start") started.union(Set({ by: asker, heldBy: heldBy.get(asker), compared: facts.compared, on: facts.on, fresh: age <= FRESH, modeAllowed: wantsMode implies modesAllowed })) else started,
       startsOf' = if (outcome == "start") startsOf.setBy(id, n => n + 1) else startsOf,
       pin' = pin, heldBy' = heldBy, lineLeaked' = lineLeaked, on' = on, modesAllowed' = modesAllowed,
-      last' = { what: "asks", asker: asker, id: id, facts: facts, outcome: outcome, byThePerson: false, theirs: false },
+      last' = { what: "asks", asker: asker, id: id, facts: facts, outcome: outcome, byThePerson: false, theirs: false, by: "", sameKeys: false },
     }
   }
 
@@ -211,6 +229,10 @@ module startSession {
       nondet asker = oneOf(ASKERS)
       nondet byThePerson = oneOf(Set(true, false))
       approvesDevice(asker, byThePerson),
+      nondet by = oneOf(Set("line", "signIn"))
+      nondet asker = oneOf(Set("line", "signIn"))
+      nondet sameKeys = oneOf(Set(true, false))
+      shares(by, asker, sameKeys),
       nondet asker = oneOf(ASKERS)
       comparesCodes(asker),
       nondet toOn = oneOf(Set(true, false))
@@ -242,6 +264,8 @@ module startSession {
   val signInAloneGivesNoTrust = last.what == "signsIn" implies pin.get("signIn") != "matched"
   // An AI session cannot do the click.
   val onlyThePersonClicks = (last.what == "approvesDevice" and last.outcome == "approved") implies last.byThePerson
+  // Only a device that is approved here shares an approval, and only for the keys that it approved.
+  val onlyAnApprovedDeviceShares = (last.what == "shares" and last.outcome == "approved") implies (pin.get(last.by) == "matched" and last.sameKeys)
   // A comparison closes what the click leaves open, also when it comes after the click.
   val comparingFindsSomebodyElsesKeys = last.what == "comparesCodes" implies ((pin.get(last.asker) == "matched") iff (heldBy.get(last.asker) == "you"))
   // An AI session approves only a computer that it reached. Somebody else's computer gets in only by the person's own approval.
@@ -259,6 +283,7 @@ module startSession {
     withinTheLimits,
     signInAloneGivesNoTrust,
     onlyThePersonClicks,
+    onlyAnApprovedDeviceShares,
     comparingFindsSomebodyElsesKeys,
     anAiApprovesOnlyAComputerItReached,
     onlyYouStartWithASecretLineAndTrueKeys,
@@ -269,4 +294,6 @@ module startSession {
   // Not a rule since the one-click approval: the click trusts the relay for the keys at that moment.
   // With false keys there, it starts sessions for whoever holds them, also when nobody saw a line.
   val onlyYouStartWhileTheLineIsSecret = not(lineLeaked) implies started.forall(s => s.heldBy == "you")
+  // Not a rule: an approved device that somebody else holds can approve others here.
+  val onlyYourOwnDeviceShares = (last.what == "shares" and last.outcome == "approved") implies heldBy.get(last.by) == "you"
 }
