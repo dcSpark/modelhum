@@ -145,6 +145,44 @@ test("an AI that is added on an approved computer is not approved until the pers
   await until(() => standing(attic, added) === "matched", "the person's approval on the third computer", 15_000);
 });
 
+test("a watcher looks for approvals each time its connection opens, because it heard of none before that", { skip, timeout: 60_000 }, async (t) => {
+  const email = "again@acme.test";
+  const [giver, taker, third] = await computers(email, "giver-two", "taker-two", "third-two") as [Machine, Machine, Machine];
+  void third;
+  const address = `${email}/third-two/claude`;
+  await giver.ok(["devices", "approve", "taker-two", "third-two"]);
+  change(giver, address, (pin) => (pin.comparison = "unchecked"));
+  await taker.ok(["devices", "approve", "giver-two"]);
+  await watch(t, giver, taker);
+  await watch(t, taker, giver);
+  assert.notEqual(standing(taker, address), "matched");
+  // An approval whose news is lost.
+  change(giver, address, (pin) => (pin.comparison = "matched"));
+  relay.dropSockets();
+  await until(() => standing(taker, address) === "matched", "the look after the connection opens again", 20_000);
+});
+
+test("a computer that was approved for only one of its agents still shares the approvals", { skip, timeout: 60_000 }, async (t) => {
+  const email = "partly@acme.test";
+  const [giver, taker, third] = await computers(email, "giver", "taker", "third") as [Machine, Machine, Machine];
+  void third;
+  await taker.ok(["agents", "add", "codex"], undefined, { CLAUDECODE: "1" });
+  await giver.ok(["devices", "approve", "taker", "third"]);
+  // The agent that is first on the taker is not approved, as when the person compared the code of only the other one.
+  const [first] = Object.keys(taker.config().agents);
+  change(giver, `${email}/taker/${first}`, (pin) => (pin.comparison = "unchecked"));
+  assert.deepEqual(["claude", "codex"].map((agent) => standing(giver, `${email}/taker/${agent}`)).sort(), ["matched", "unchecked"]);
+  await watch(t, giver);
+  assert.match(await taker.ok(["devices", "approve", "giver"]), /\nthird is now approved too, because you approved it on giver\.\n/);
+
+  // The news of a later approval also comes from the taker's approved agent.
+  await watch(t, taker, giver);
+  const later = machine("later");
+  await signInWith(relay.url, later, email, ["--agent", "claude"]);
+  await giver.ok(["devices", "approve", "later"]);
+  await until(() => standing(taker, `${email}/later/claude`) === "matched", "the later approval", 15_000);
+});
+
 test("a large account's approvals fit in one answer", { skip, timeout: 60_000 }, async (t) => {
   const [big, asker] = await computers("a.person.with.a.long.name@long-company-name.test", "big", "asker") as [Machine, Machine];
   await big.ok(["devices", "approve", "asker"]);

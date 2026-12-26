@@ -42,6 +42,12 @@ function listFor(config: Config): string {
 
 const approvedPins = (config: Config) => currentPins().filter((pin) => pin.email === config.email && pin.comparison === "matched" && pin.address !== null && deviceOf(pin.address) !== config.device);
 
+/** This computer's agents. Another computer can have approved only some of them, and says nothing to the others, so each of them asks. */
+function ownAgents(): Config[] {
+  const stored = loadStored();
+  return stored?.machine && stored.device ? identities({ ...stored, machine: stored.machine, device: stored.device }) : [];
+}
+
 async function approvedPeers(config: Config, deadline: number): Promise<Peer[]> {
   const addresses = new Set(approvedPins(config).map((pin) => pin.address));
   if (!addresses.size) return [];
@@ -72,22 +78,29 @@ async function takeOver(config: Config, peer: Peer, body: string): Promise<Share
 }
 
 /** Asks the person's approved devices which others they approved. One that has not approved this device says nothing. `heard` runs after each answer. */
-export async function learnApprovals(config: Config, ms: number, heard: () => void = () => {}): Promise<Shared[]> {
+export async function learnApprovals(ms: number, heard: () => void = () => {}): Promise<Shared[]> {
   const deadline = Date.now() + ms;
-  const peers = await approvedPeers(config, deadline);
+  const own = ownAgents();
+  if (!own[0]) return [];
+  const peers = await approvedPeers(own[0], deadline);
+  const waiting = new Set(peers.map(({ address }) => address));
+  const answered = new AbortController();
   const taking: Promise<Shared[]>[] = [];
-  await ask(config, peers.map((peer) => ({ peer })), APPROVALS, LIST, deadline, undefined, ({ peer, reply }) => {
+  await Promise.all(own.map((config) => ask(config, peers.map((peer) => ({ peer })), APPROVALS, LIST, deadline, answered.signal, ({ peer, reply }) => {
+    if (!waiting.delete(peer.address)) return;
     taking.push(takeOver(config, peer, reply!.body).finally(heard));
-  });
+    if (!waiting.size) answered.abort();
+  })));
   const shared = (await Promise.all(taking)).flat();
   return shared.filter((one, i) => shared.findIndex((other) => other.device === one.device) === i);
 }
 
 /** Has the person's approved devices look at what this one approved. One that is off looks when its watcher runs again. */
-export async function tellApprovals(config: Config, ms: number): Promise<void> {
+export async function tellApprovals(ms: number): Promise<void> {
   const deadline = Date.now() + ms;
-  const peers = await approvedPeers(config, deadline);
-  await Promise.all(peers.map((peer) => tell(config, peer, APPROVALS, CHANGED, Math.max(1, deadline - Date.now())).catch(() => {})));
+  const own = ownAgents();
+  const peers = own[0] ? await approvedPeers(own[0], deadline) : [];
+  await Promise.all(own.flatMap((config) => peers.map((peer) => tell(config, peer, APPROVALS, CHANGED, Math.max(1, deadline - Date.now())).catch(() => {}))));
 }
 
 export interface ApprovalsWatch {
@@ -109,11 +122,8 @@ export function watchApprovals(tellPerson: (shared: Shared) => void): ApprovalsW
     do {
       again = false;
       lookedAt = Date.now();
-      const stored = loadStored();
-      const config = stored?.machine && stored.device ? identities({ ...stored, machine: stored.machine, device: stored.device })[0] : undefined;
-      if (!config) return;
       try {
-        for (const shared of await learnApprovals(config, LOOK_MS, () => waiting.forEach((check) => check()))) tellPerson(shared);
+        for (const shared of await learnApprovals(LOOK_MS, () => waiting.forEach((check) => check()))) tellPerson(shared);
       } catch (e) {
         logFailure("look for approvals", 0, e);
       }
