@@ -254,7 +254,7 @@ function assertMatchesModel(real: RealRoom, state: ModelState, where: string): v
     assert.equal(verifyInviteGrant(real.revokedInvite.grant, verified.current), false, `${where}: revoked issuer grant verified`);
   }
 
-  const realFT = roomTrust(state.localFullTrust ? "full" : "normal", verified.current, OWN_EMAIL, []).full;
+  const realFT = roomTrust(state.localFullTrust ? "full" : "normal", verified.current, OWN_EMAIL, [], new Map()).full;
   assert.equal(realFT, modelEffectiveFullTrust(state), `${where}: effective full trust mismatch`);
   if (state.members.includes("ext")) {
     assert.equal(realFT, false, `${where}: full trust must be off while external contact is present`);

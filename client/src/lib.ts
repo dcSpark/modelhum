@@ -52,7 +52,7 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["answer", "export", "release", "save-trusted", "help", "once", "sent", "sessions", "listen", "json", "check", "background", "key", "new", "new-agent", "normal-trust", "same", "differ", "browser", "no-browser", "yes", "pair", "full-trust", "fyi", "all", "here", "desktop", "unless-kept", "local-only", "chats"]);
+const BOOLEAN_FLAGS = new Set(["answer", "export", "release", "save-trusted", "help", "once", "sent", "sessions", "listen", "json", "check", "background", "key", "new", "new-agent", "normal-trust", "same", "differ", "browser", "no-browser", "yes", "pair", "full", "full-trust", "fyi", "all", "here", "desktop", "unless-kept", "local-only", "chats"]);
 export const GLOBAL_FLAGS = { as: "MODELHUM_AGENT", harness: "MODELHUM_HARNESS" } as const;
 
 export function parseArgs(argv: string[]): Args {
@@ -249,6 +249,12 @@ const MARKS_IN_DETECTION_ORDER = {
 } satisfies Record<ProgramThatKnowsItself, string[]>;
 
 export const markedBy = (): string | null => Object.entries(MARKS_IN_DETECTION_ORDER).find(([, variables]) => variables.some((variable) => process.env[variable]))?.[0] ?? null;
+
+/** Whether a decision that only the person may take can come from this command. A program in the cloud has no app and no terminal, so there the person decides through its chat. */
+export function personDecides(): boolean {
+  const program = harness();
+  return (!program && !markedBy()) || (cloudProgram(program) && Object.values(loadStored()?.agents ?? {}).some((agent) => agent.for === program));
+}
 
 export const unmarked = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "MODELHUM_LAUNCH" && !Object.values(MARKS_IN_DETECTION_ORDER).some((variables) => variables.includes(name))));
 

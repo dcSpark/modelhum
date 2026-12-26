@@ -45,8 +45,9 @@ import {
   type RoomEnvelope,
   type RoomPayload,
   type SealedV5,
+  keyCode,
 } from "../client/src/seal.ts";
-import type { Pin } from "../client/src/trust.ts";
+import type { ContactTrust, ContactTrusts, Pin } from "../client/src/trust.ts";
 import {
   HttpError,
   LIMITS,
@@ -881,24 +882,36 @@ test("full trust covers the person's own agents, by default only while each is a
   const full = { full: true, unapproved: [] };
   const normal = { full: false, unapproved: [] };
 
-  assert.deepEqual(roomTrust("full", ownOnly, email, waiting), full);
-  assert.deepEqual(roomTrust("full", ownOnly, "ANA@ACME.TEST", waiting), full);
-  assert.deepEqual(roomTrust("normal", ownOnly, email, approved), normal);
-  assert.deepEqual(roomTrust("full", withBob, email, approved), normal);
-  assert.deepEqual(roomTrust("full", { ...ownOnly, members: [] }, email, approved), normal);
+  assert.deepEqual(roomTrust("full", ownOnly, email, waiting, new Map()), full);
+  assert.deepEqual(roomTrust("full", ownOnly, "ANA@ACME.TEST", waiting, new Map()), full);
+  assert.deepEqual(roomTrust("normal", ownOnly, email, approved, new Map()), normal);
+  assert.deepEqual(roomTrust("full", withBob, email, approved, new Map()), normal);
+  assert.deepEqual(roomTrust("full", { ...ownOnly, members: [] }, email, approved, new Map()), normal);
 
-  assert.deepEqual(roomTrust("account", ownOnly, email, approved), full);
-  assert.deepEqual(roomTrust("account", ownOnly, email, waiting), { full: false, unapproved: ["laptop"] });
-  assert.deepEqual(roomTrust("account", ownOnly, email, [pin(ana, "matched"), pin(anaLaptop, "mismatched")]), { full: false, unapproved: ["laptop"] });
-  assert.deepEqual(roomTrust("account", withBob, email, [...approved, pin(bob, "matched")]), normal);
+  assert.deepEqual(roomTrust("account", ownOnly, email, approved, new Map()), full);
+  assert.deepEqual(roomTrust("account", ownOnly, email, waiting, new Map()), { full: false, unapproved: ["laptop"] });
+  assert.deepEqual(roomTrust("account", ownOnly, email, [pin(ana, "matched"), pin(anaLaptop, "mismatched")], new Map()), { full: false, unapproved: ["laptop"] });
+  assert.deepEqual(roomTrust("account", withBob, email, [...approved, pin(bob, "matched")], new Map()), normal);
 
   const alone = { ...ownOnly, members: [memberOf(ana, "admin")] };
-  assert.deepEqual(roomTrust("account", alone, email, waiting, memberOf(anaLaptop, "member")), { full: false, unapproved: ["laptop"] }, "a member that left still counts for what it wrote");
+  assert.deepEqual(roomTrust("account", alone, email, waiting, new Map(), memberOf(anaLaptop, "member")), { full: false, unapproved: ["laptop"] }, "a member that left still counts for what it wrote");
 
   const named = { contacts: ["bob@acme.test"] };
-  assert.deepEqual(roomTrust(named, withBob, email, approved), full);
-  assert.deepEqual(roomTrust({ contacts: ["eve@acme.test"] }, withBob, email, approved), normal);
-  assert.deepEqual(roomTrust("full", ownOnly, email, approved, memberOf(bob, "member")), normal, "a contact who left can still have old messages here");
+  assert.deepEqual(roomTrust(named, withBob, email, approved, new Map()), full);
+  assert.deepEqual(roomTrust({ contacts: ["eve@acme.test"] }, withBob, email, approved, new Map()), normal);
+  assert.deepEqual(roomTrust("full", ownOnly, email, approved, new Map(), memberOf(bob, "member")), normal, "a contact who left can still have old messages here");
+
+  const bobs = keyCode(publicKeysOf(bob.keys));
+  const trusts = (level: ContactTrust["level"], covered: string[], changed: string[] = []): ContactTrusts =>
+    new Map([["bob@acme.test", { level, covered, changed: changed.map((code) => ({ address: bob.address, keyCode: code, was: "", at: 0, seen: true })) }]]);
+  const paused = { full: false, unapproved: [], newKeys: ["bob@acme.test"] };
+  assert.deepEqual(roomTrust("account", withBob, email, approved, trusts("full", [bobs])), full);
+  assert.deepEqual(roomTrust("normal", withBob, email, approved, trusts("full", [bobs])), normal);
+  assert.deepEqual(roomTrust("account", withBob, email, approved, trusts("full", [])), paused);
+  assert.deepEqual(roomTrust("account", withBob, email, waiting, trusts("full", [bobs])), { full: false, unapproved: ["laptop"] }, "it does not approve the person's own computer");
+  assert.deepEqual(roomTrust("account", withBob, email, approved, trusts("trusted", [bobs])), normal);
+  assert.deepEqual(roomTrust(named, withBob, email, approved, trusts("trusted", [])), full);
+  assert.deepEqual(roomTrust(named, withBob, email, approved, trusts("trusted", [], [bobs])), paused);
 });
 
 test("extractMentions resolves addresses, seats, shorthands, and @all without matching plain emails or unknown tokens", () => {

@@ -96,6 +96,9 @@ interface Seen {
   approval: { code?: string; address?: string; agents?: string[]; thisComputer?: boolean };
   approvedElsewhere: string;
   newKeys: { device: string; agents: { address: string; keyCode: string }[] }[];
+  contactNewKeys: { email: string; keyCode: string; newKeys: { address: string; keyCode: string }[] } | null;
+  contactKeys: { target: string; keyCode: string; devices: { device: string; keyCode: string; agents: { address: string; keyCode: string; state: string }[] }[] } | null;
+  contactTrust: { email: string; level: string; changed: { address: string; keyCode: string }[]; waiting: { address: string; keyCode: string }[] }[];
   watcher: boolean;
   openAtLogin: boolean;
   /** Modelhum is set to open at login, and macOS has it switched off in Login Items. */
@@ -835,6 +838,93 @@ test("accept-new-keys approves a computer that was set up again, and approve-dev
   assert.match(accepted.approvedElsewhere, /^Approved shed\.\n/);
   assert.equal(accepted.devices.find((device) => device.name === "shed")!.approval, "approved");
   assert.deepEqual([pinned().keys, pinned().comparison], [now, "matched"]);
+});
+
+/** Two contacts that are set up, where `other` can get new keys, as after a new setup of its computer. */
+async function contactsHere(name: string, otherName: string) {
+  const [here, other] = [machine(name), machine(otherName)];
+  const [token, otherToken] = [person(`${name}@acme.test`, name), person(`${otherName}@acme.test`, otherName)];
+  await setUp(here, token, "claude", { CLAUDECODE: "1" });
+  await setUp(other, otherToken, "claude", { CLAUDECODE: "1" });
+  await here.ok(["contacts", "add", `${otherName}@acme.test`]);
+  await other.ok(["contacts", "accept", `${name}@acme.test`]);
+  const address = `${otherName}@acme.test/${otherName}/claude`;
+  const keyNow = () => ({ address, keyCode: keyCode(publicKeysOf(other.config().agents.claude!.keys)) });
+  const changeKeys = async () => {
+    const config = other.config();
+    const { keys: _keys, registered: _registered, ...agent } = config.agents.claude!;
+    writeFileSync(join(other.home, "config.json"), JSON.stringify({ ...config, agents: { claude: agent } }));
+    await other.ok(["status"]);
+  };
+  return { here, token, email: `${otherName}@acme.test`, keyNow, changeKeys };
+}
+
+test("a contact's trust: the app gives it, asks about new keys for full trust, and ends it, also when the contact is removed", { skip }, async () => {
+  const { here, token, email, keyNow, changeKeys } = await contactsHere("sol", "tam");
+  assert.deepEqual((await press(here, token, "trust-contact", email)).contactTrust, [{ email, level: "trusted", changed: [], waiting: [] }]);
+  await here.ok(["send", "--to", email], "hello");
+  await changeKeys();
+  await here.ok(["send", "--to", email], "goes on");
+  assert.deepEqual((await press(here, token, "show")).contactTrust[0]!.changed.map(({ address, keyCode }) => ({ address, keyCode })), [keyNow()]);
+  assert.deepEqual((await press(here, token, "trust-contact", email)).contactTrust[0]!.changed, []);
+
+  const asked = await run(here, token, ["--do", "full-trust-contact", email]);
+  assert.equal(asked.code, 3);
+  const question = seenIn(asked.out);
+  assert.deepEqual([question.contactNewKeys?.newKeys, question.problem, question.contactTrust[0]!.level], [[keyNow()], "", "trusted"]);
+  const shown = (await press(here, token, "contact-keys", email)).contactKeys!;
+  assert.equal(shown.keyCode, question.contactNewKeys!.keyCode, "one code for the contact");
+  assert.deepEqual(shown.devices.map(({ device, agents }) => [device, agents]), [["tam", [{ ...keyNow(), state: "changed" }]]]);
+  const approved = await press(here, token, "approve-contact-keys", `${email}/tam`);
+  assert.deepEqual(approved.contactKeys!.devices[0]!.agents, [{ ...keyNow(), state: "known" }], "the approval of the device covers its AI");
+  assert.deepEqual((await press(here, token, "full-trust-contact", email)).contactTrust, [{ email, level: "full", changed: [], waiting: [] }]);
+
+  assert.deepEqual((await press(here, token, "untrust-contact", email)).contactTrust, []);
+  assert.equal((await run(here, token, ["--do", "trust-contact", "nobody@acme.test"])).code, 1);
+  await press(here, token, "trust-contact", email);
+  assert.deepEqual((await press(here, token, "remove-contact", email)).contactTrust, []);
+});
+
+test("Contacts: the menu gives trust after a question, and new keys of a contact with full trust are shown with their codes", { skip: onlyWithPictures }, async () => {
+  const { here, token, email, keyNow, changeKeys } = await contactsHere("uma", "vik");
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const backend = standIn(environment(here, token), { mode: "picture", section: "people", action: ["show"] });
+  const page = await (await browser).open((await served).pageFor(backend), { width: 940, height: 620 });
+  const dialog = `document.querySelector("[role=alertdialog]")`;
+  const click = (where: string, label: string) =>
+    eventually(() => page.run<boolean>(`(() => { const one = [...(${where}?.querySelectorAll("button") ?? [])].find((b) => b.innerText === "${label}"); one?.click(); return one !== undefined; })()`).catch(() => false), label, 60_000);
+  const row = `document.querySelector(".content, main, body")`;
+  const menu = () => eventually(() => page.run<boolean>(`(() => { const more = [...document.querySelectorAll('button[aria-label="More"]')].at(-1); more?.click(); return more !== undefined; })()`).catch(() => false), "the menu", 60_000);
+  const shows = (text: string) => eventually(() => page.run<boolean>(`document.body.innerText.includes(${JSON.stringify(text)})`), text, 60_000);
+  try {
+    await shows(email);
+    await menu();
+    await click(row, "Give full trust…");
+    await shows("This includes commands and file changes.");
+    await click(dialog, "Give full trust");
+    await shows("Full trust");
+    await eventually(() => page.run<boolean>(`!${dialog} && !document.body.innerText.includes("Full trust paused")`), "full trust, and no question");
+
+    await changeKeys();
+    await here.ok(["send", "--to", email], "hello");
+    const later = await (await browser).open((await served).pageFor(standIn(environment(here, token), { mode: "picture", section: "people", action: ["show"] })), { width: 940, height: 620 });
+    const inLater = (js: string, what: string) => eventually(() => later.run<boolean>(js).catch(() => false), what, 60_000);
+    try {
+      await inLater(`document.body.innerText.includes("Full trust paused")`, "the pause");
+      await inLater(`(() => { const one = [...document.querySelectorAll("button")].find((b) => b.innerText === "Review keys"); one?.click(); return one !== undefined; })()`, "Review keys");
+      await inLater(`document.querySelector(".contact-key-tree")?.innerText.includes("${keyNow().keyCode}") === true`, "the codes");
+      assert.deepEqual(await later.run(`[...document.querySelectorAll(".contact-key-tree button")].map((b) => b.innerText)`), ["Approve contact", "Approve device", "Approve AI"]);
+      await later.run(`document.querySelector('button[aria-label="Approve ${email}"]').click()`);
+      await inLater(`document.querySelectorAll(".contact-key-tree button").length === 0 && document.body.innerText.includes("Full trust") && !document.body.innerText.includes("Full trust paused")`, "full trust again");
+      assert.deepEqual(later.problems, []);
+    } finally {
+      await later.close();
+    }
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
 });
 
 test("approve-device approves a computer that needs it, and refuses any other", { skip }, async () => {

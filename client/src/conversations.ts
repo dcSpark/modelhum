@@ -86,6 +86,7 @@ import { join } from "node:path";
 import { connectLine, endsOf, heard, isOwnAndApproved, learn, loadEnds, offerLine, toItself, trustChoice, trustNow, updateEnds, withInstallHint } from "./channels.ts";
 import { attachmentInfo, attachmentNotice, type AttachmentInfo } from "./files.ts";
 import { listInbox } from "./inbox.ts";
+import { contactTrusts } from "./contact-trust.ts";
 import { currentPins, howToApproveHere, MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
 import { api, Exit, EXIT, flag, fullAddress, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, RelayError, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
 import { membersWithLocalNames, fetchAllRoomEvents, fetchVerifiedRoom, listChannelsAndRooms, loadRoomWatermark, recordRoomWatermark, type RoomRef, type VerifiedRoom } from "./room-client.ts";
@@ -850,7 +851,7 @@ function channelsOf(configs: Config[], entries: Entry[], gathered: GatheredRooms
       const role = end.role ?? "opened";
       const address = `${config.email}/${config.device}/${config.agent}`;
       const room = rooms.get(end.channel);
-      const trust = room ? roomTrust(trustChoice(end), room.verified.current, config.email, currentPins()) : end.room ? { full: false, unapproved: [] } : trustNow(end, config);
+      const trust = room ? roomTrust(trustChoice(end), room.verified.current, config.email, currentPins(), contactTrusts()) : end.room ? { full: false, unapproved: [] } : trustNow(end, config);
       const info: ChannelInfo = {
         seat: end.seat,
         id: end.channel,

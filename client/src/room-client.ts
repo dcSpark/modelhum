@@ -28,7 +28,8 @@ import {
 } from "./channels.ts";
 import type { Upload } from "./files.ts";
 import { listInbox } from "./inbox.ts";
-import { currentPins, decided, keysAt, THREAD_ID } from "./keys.ts";
+import { contactTrusts } from "./contact-trust.ts";
+import { currentPins, decided, isTrusted, keysAt, THREAD_ID } from "./keys.ts";
 import {
   api,
   AGENT_NAME,
@@ -768,7 +769,7 @@ async function resolvePeerKeys(config: Config, end: ChannelEnd): Promise<{ addre
     return { address: peer, keys: end.peerKeys };
   }
   const answer = await keysAt(config, peer);
-  const decision = await decided(config, (pins, incumbent) => decideSend(pins, peer, answer, { newAgent: false, incumbent }));
+  const decision = await decided(config, (pins, incumbent) => decideSend(pins, peer, answer, { newAgent: false, trusted: isTrusted(answer.address), incumbent }));
   if (decision.do === "refuse") {
     throw new Exit(
       EXIT.refused,
@@ -1499,8 +1500,8 @@ export async function approveRoomJoin(
     }
 
     const localEnds = endsOf(loadEnds(), roomId, config);
-    const covers = (e: ChannelEnd) => trustCovers(trustChoice(e), req.body.address, config.email);
-    const droppedFullTrust = localEnds.some((e) => roomTrust(trustChoice(e), verified.current, config.email, pins).full && !covers(e));
+    const covers = (e: ChannelEnd) => trustCovers(trustChoice(e), req.body.address, config.email, contactTrusts());
+    const droppedFullTrust = localEnds.some((e) => roomTrust(trustChoice(e), verified.current, config.email, pins, contactTrusts()).full && !covers(e));
 
     const added: RoomMember = {
       address: req.body.address,
@@ -1950,7 +1951,7 @@ export async function syncRoomEvents(
   const viewerAddress = fullAddress(config);
   const myMembers = verified.current.members.filter((m) => m.sign === config.keys.sign.public);
   const viewerSeat = end?.seat ?? (myMembers.length === 1 ? myMembers[0]!.seat : undefined);
-  const effectiveFullTrust = roomTrust(trustChoice(end), verified.current, config.email, currentPins()).full;
+  const effectiveFullTrust = roomTrust(trustChoice(end), verified.current, config.email, currentPins(), contactTrusts()).full;
 
   const initialTurns =
     end?.room !== undefined

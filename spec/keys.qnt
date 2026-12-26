@@ -30,36 +30,38 @@ module keys {
       moved(pins, left)
     else pins
 
-  pure def placed(pins: Set[Pin], asked: str, s: Statement, signed: bool, left: Statement, leftSigned: bool): { outcome: str, pins: Set[Pin] } =
+  pure def freed(pins: Set[Pin], address: str, coming: int): Set[Pin] =
+    pins.map(p => if (p.address == address and p.key != coming) { ...p, address: "" } else p)
+
+  pure def placed(pins: Set[Pin], asked: str, s: Statement, signed: bool, left: Statement, leftSigned: bool, trusts: bool): { outcome: str, pins: Set[Pin] } =
     if (s.address != asked) { outcome: "wrong address", pins: pins }
     else if (not(current(pins, s, signed))) { outcome: "bad statement", pins: pins }
     else if (pinOf(pins, s.key).exists(p => p.comparison == "mismatched")) { outcome: "mismatched", pins: pins }
     else {
-      val free = vacated(pins, asked, s.key, left, leftSigned)
+      val vacant = vacated(pins, asked, s.key, left, leftSigned)
+      val free = if (trusts) freed(vacant, asked, s.key) else vacant
       val there = keyAt(free, asked)
       if (there != 0 and there != s.key) { outcome: "changed", pins: pins }
       else if (pinOf(free, s.key).size() > 0) { outcome: "known", pins: moved(free, s) }
       else { outcome: "first use", pins: free.union(Set({ key: s.key, address: asked, comparison: "unchecked", statedAt: s.at })) }
     }
 
-  pure def decideSend(pins: Set[Pin], asked: str, s: Statement, signed: bool, left: Statement, leftSigned: bool, newAgent: bool): { outcome: str, pins: Set[Pin] } = {
-    val p = placed(pins, asked, s, signed, left, leftSigned)
-    if (p.outcome == "first use" and not(newAgent)) { outcome: "new agent", pins: pins } else p
+  pure def decideSend(pins: Set[Pin], asked: str, s: Statement, signed: bool, left: Statement, leftSigned: bool, newAgent: bool, trusts: bool): { outcome: str, pins: Set[Pin] } = {
+    val p = placed(pins, asked, s, signed, left, leftSigned, trusts)
+    if (p.outcome == "first use" and not(newAgent or trusts)) { outcome: "new agent", pins: pins } else p
   }
 
-  pure def trusted(pins: Set[Pin], asked: str, s: Statement, signed: bool): { outcome: str, pins: Set[Pin] } = {
-    val freed = pins.map(p => if (p.address == asked and p.key != s.key) { ...p, address: "" } else p)
-    placed(freed, asked, s, signed, NO_STATEMENT, false)
-  }
+  pure def trusted(pins: Set[Pin], asked: str, s: Statement, signed: bool): { outcome: str, pins: Set[Pin] } =
+    placed(freed(pins, asked, s.key), asked, s, signed, NO_STATEMENT, false, false)
 
-  pure def decideOpen(pins: Set[Pin], m: Signed, saysId: int, saysThread: int, s: Statement, signed: bool, plainAllowed: bool): { outcome: str, pins: Set[Pin] } =
+  pure def decideOpen(pins: Set[Pin], m: Signed, saysId: int, saysThread: int, s: Statement, signed: bool, plainAllowed: bool, trusts: bool): { outcome: str, pins: Set[Pin] } =
     if (m.key == 0) { outcome: if (plainAllowed and pins.size() == 0) "plain" else "held", pins: pins }
     else if (saysId != m.id or saysThread != m.thread) { outcome: "held", pins: pins }
     else if (pinOf(pins, m.key).exists(p => p.comparison == "mismatched")) { outcome: "held", pins: pins }
     else if (pinOf(pins, m.key).size() > 0) { outcome: "known", pins: pins }
     else if (s.key != m.key) { outcome: "held", pins: pins }
     else {
-      val p = placed(pins, s.address, s, signed, NO_STATEMENT, false)
+      val p = placed(pins, s.address, s, signed, NO_STATEMENT, false, trusts)
       if (p.outcome == "first use") p else { outcome: "held", pins: pins }
     }
 
@@ -85,6 +87,7 @@ module keys {
   var told: str
   var relayLied: bool
   var personTrusted: bool
+  var trustsContact: bool
   var setUpAgainOrRemoved: bool
   var nameReused: bool
   var steps: int
@@ -115,6 +118,7 @@ module keys {
     told' = "",
     relayLied' = false,
     personTrusted' = false,
+    trustsContact' = false,
     setUpAgainOrRemoved' = false,
     nameReused' = false,
     steps' = 0,
@@ -131,7 +135,7 @@ module keys {
       said' = said.union(Set(s)),
       nameReused' = (nameReused or usedBefore),
       setUpAgainOrRemoved' = (setUpAgainOrRemoved or again),
-      written' = written, pins' = pins, last' = NOTHING, told' = "", relayLied' = relayLied, personTrusted' = personTrusted,
+      written' = written, pins' = pins, last' = NOTHING, told' = "", relayLied' = relayLied, personTrusted' = personTrusted, trustsContact' = trustsContact,
     }
   }
 
@@ -157,7 +161,7 @@ module keys {
       address' = address.set(agent, ""),
       setUpAgainOrRemoved' = true,
       generation' = generation, latest' = latest, said' = said, time' = time, written' = written, pins' = pins,
-      last' = NOTHING, told' = "", relayLied' = relayLied, personTrusted' = personTrusted, nameReused' = nameReused,
+      last' = NOTHING, told' = "", relayLied' = relayLied, personTrusted' = personTrusted, trustsContact' = trustsContact, nameReused' = nameReused,
     }
   }
 
@@ -168,7 +172,7 @@ module keys {
       written.size() == 0,
       written' = Set({ id: 1, thread: 1, key: keyNow(agent) }),
       generation' = generation, address' = address, latest' = latest, said' = said, time' = time, pins' = pins,
-      last' = NOTHING, told' = "", relayLied' = relayLied, personTrusted' = personTrusted,
+      last' = NOTHING, told' = "", relayLied' = relayLied, personTrusted' = personTrusted, trustsContact' = trustsContact,
       setUpAgainOrRemoved' = setUpAgainOrRemoved, nameReused' = nameReused,
     }
   }
@@ -178,19 +182,26 @@ module keys {
     setUpAgainOrRemoved' = setUpAgainOrRemoved, nameReused' = nameReused,
   }
 
+  action trustsTheContact = all {
+    not(trustsContact),
+    trustsContact' = true,
+    pins' = pins, last' = NOTHING, told' = "", relayLied' = relayLied, personTrusted' = personTrusted,
+    unchangedWorld,
+  }
+
   action send = {
     nondet asked = ADDRESSES.oneOf()
     nondet s = claims.oneOf()
     nondet left = claims.filter(c => c.key == keyAt(pins, asked)).union(Set(NO_STATEMENT)).oneOf()
     nondet newAgent = Set(true, false).oneOf()
-    val d = decideSend(pins, asked, s, signs(s), left, signs(left), newAgent)
+    val d = decideSend(pins, asked, s, signs(s), left, signs(left), newAgent, trustsContact)
     val goes = d.outcome == "known" or d.outcome == "first use"
     all {
       pins' = d.pins,
       told' = if (goes) "" else d.outcome,
       last' = if (goes) { what: "sent", key: s.key, asked: asked, keyThere: if (leftIt(asked)) 0 else keyAt(pins, asked), anyKeys: pins.size() > 0, genuine: not(pinOf(pins, s.key).exists(p => s.at < p.statedAt)), compared: pinOf(d.pins, s.key).exists(p => p.comparison == "matched") } else NOTHING,
       relayLied' = (relayLied or not(honest(asked, s)) or not(honestLeft(asked, left))),
-      personTrusted' = personTrusted,
+      personTrusted' = personTrusted, trustsContact' = trustsContact,
       unchangedWorld,
     }
   }
@@ -201,7 +212,7 @@ module keys {
     nondet saysThread = IDS.oneOf()
     nondet s = claims.oneOf()
     nondet plainAllowed = Set(true, false).oneOf()
-    val d = decideOpen(pins, m, saysId, saysThread, s, signs(s), plainAllowed)
+    val d = decideOpen(pins, m, saysId, saysThread, s, signs(s), plainAllowed, trustsContact)
     val shows = d.outcome == "known" or d.outcome == "first use"
     all {
       pins' = d.pins,
@@ -212,7 +223,7 @@ module keys {
         else { what: "held", key: m.key, asked: "", keyThere: 0, anyKeys: pinOf(pins, m.key).size() > 0, genuine: written.contains(m) and saysId == m.id and saysThread == m.thread, compared: false },
       relayLied' = (relayLied or not(written.contains(m)) or saysId != m.id or saysThread != m.thread
         or not(AGENTS.exists(a => keyNow(a) == m.key and address.get(a) != "" and s == latest.get(a)))),
-      personTrusted' = personTrusted,
+      personTrusted' = personTrusted, trustsContact' = trustsContact,
       unchangedWorld,
     }
   }
@@ -224,7 +235,7 @@ module keys {
     all {
       d.outcome == "known" or d.outcome == "first use",
       pins' = d.pins,
-      personTrusted' = true,
+      personTrusted' = true, trustsContact' = trustsContact,
       told' = "", last' = NOTHING, relayLied' = (relayLied or not(honest(asked, s))),
       unchangedWorld,
     }
@@ -238,7 +249,7 @@ module keys {
       mine != 0,
       pins' = pins.map(p => if (p.key == mine) { ...p, comparison: if (matches) "matched" else "mismatched" } else p),
       told' = if (matches) "" else "codes differ",
-      last' = NOTHING, relayLied' = relayLied, personTrusted' = personTrusted,
+      last' = NOTHING, relayLied' = relayLied, personTrusted' = personTrusted, trustsContact' = trustsContact,
       unchangedWorld,
     }
   }
@@ -246,7 +257,7 @@ module keys {
   action step = all {
     steps < STEPS,
     steps' = steps + 1,
-    any { renamed, setUpAgain, removed, writes, send, receive, trust, compareCodes },
+    any { renamed, setUpAgain, removed, writes, send, receive, trust, compareCodes, trustsTheContact },
   }
 
   def relayReads: bool = last.what == "sent" and last.key == RELAYS_OWN
@@ -258,7 +269,7 @@ module keys {
   }
 
   val relayCannotCutInLater =
-    relayReads implies (last.keyThere == 0 or last.keyThere == RELAYS_OWN)
+    relayReads implies (trustsContact or last.keyThere == 0 or last.keyThere == RELAYS_OWN)
 
   val sentOnlyToTheAddressAsked = and {
     (last.what == "sent" and last.key != RELAYS_OWN) implies said.exists(s => s.key == last.key and s.address == last.asked),
@@ -282,6 +293,9 @@ module keys {
   val refusedOnlyForAReason =
     (not(relayLied) and not(setUpAgainOrRemoved) and not(nameReused)) implies (told == "" or told == "new agent")
 
+  val aTrustedContactNeedsNoQuestion =
+    trustsContact implies not(Set("changed", "new agent").contains(told))
+
   val rememberedKeysStillOpen =
     (last.what == "held" and last.genuine) implies (not(last.anyKeys) or pinOf(pins, last.key).exists(p => p.comparison == "mismatched"))
 
@@ -294,6 +308,7 @@ module keys {
     comparingFindsARelayInTheMiddle,
     refusedOnlyForAReason,
     rememberedKeysStillOpen,
+    aTrustedContactNeedsNoQuestion,
   }
 
   val relayNeverReadsOrForges = not(relayReads) and not(forged)

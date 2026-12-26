@@ -110,6 +110,47 @@ export const deviceApprovals = shape<DeviceApprovals>({
   refused: maybe(list(shape<{ device: string; said: string; newKeys: NewKey[] }>({ device: text, said: text, newKeys: list(shape<NewKey>({ address: text, keyCode: text })) }))),
 });
 
+/** What `contacts approve` and `contacts trust --full` answer with --json. They refuse while there are keys that the person was not shown, and `keyCode` stands for all of them. */
+export interface ContactApproval {
+  keyCode: string;
+  newKeys: NewKey[];
+}
+
+export const contactApproval = shape<ContactApproval>({ keyCode: text, newKeys: list(shape<NewKey>({ address: text, keyCode: text })) });
+
+export type KeyState = "known" | "new" | "changed" | "refused";
+
+/** What `contacts verify <email> --json` answers: one code for the contact, for each device and for each AI. A code covers everything below it. */
+export interface ContactKeys {
+  target: string;
+  keyCode: string;
+  devices: { device: string; keyCode: string; agents: (NewKey & { state: KeyState })[] }[];
+}
+
+const keyState = required((value): value is KeyState => value === "known" || value === "new" || value === "changed" || value === "refused");
+export const contactKeys = shape<ContactKeys>({
+  target: text,
+  keyCode: text,
+  devices: list(shape<ContactKeys["devices"][number]>({ device: text, keyCode: text, agents: list(shape<NewKey & { state: KeyState }>({ address: text, keyCode: text, state: keyState })) })),
+});
+
+/** A contact that the person trusts on this computer. */
+export interface ContactTrust {
+  email: string;
+  level: "trusted" | "full";
+  /** The agents whose keys changed, until the person puts the notice away. */
+  changed: NewKey[];
+  /** The agents whose keys the person has to approve before full trust goes on. */
+  waiting: NewKey[];
+}
+
+const contactTrust = shape<ContactTrust>({
+  email: text,
+  level: required((value): value is ContactTrust["level"] => value === "trusted" || value === "full"),
+  changed: list(shape<NewKey>({ address: text, keyCode: text })),
+  waiting: list(shape<NewKey>({ address: text, keyCode: text })),
+});
+
 /** One of a person's agents, as the relay lists it and as the client lists a contact's. */
 export interface AgentAddress {
   device: string;
@@ -196,6 +237,8 @@ export interface ClientStatus {
   contacts: Person[];
   incoming: Person[];
   outgoing: Person[];
+  /** Null from a client before `contacts trust <email>`. */
+  contactTrust: ContactTrust[] | null;
   hooks: Hook[];
   wakeLimit?: WakeLimit;
   /** The AI programs on this computer, whether or not they have an agent. Null from a client before 0.5.3. */
@@ -245,6 +288,7 @@ export const clientStatus = shape<ClientStatus>({
   contacts: list(person),
   incoming: list(person),
   outgoing: list(person),
+  contactTrust: maybe(list(contactTrust)),
   wakeLimit: optional(wakeLimit),
   hooks: list(shape<Hook>({ program: text, name: text, present: flag, on: flag })),
   programs: maybe(list(text)),
@@ -462,6 +506,8 @@ export interface AnswerChoices {
   contact: string | null;
   /** Whether the person compared key codes with the sender. */
   compared: boolean;
+  /** Whether the person gives the sender full trust by default. */
+  fullTrust?: boolean;
   programs: { program: string; name: string; can: string; modes: { mode: string; can: string }[] }[];
   /** The open Claude Code sessions that can take the channel. */
   sessions: { id: string; name: string | null; folder: string | null; status?: string; wake: boolean }[];
@@ -473,6 +519,7 @@ export const answerChoices = shape<AnswerChoices>({
   program: maybe(text),
   contact: maybe(text),
   compared: flag,
+  fullTrust: optional(flag),
   programs: list(shape<AnswerChoices["programs"][number]>({ program: text, name: text, can: text, modes: list(shape<{ mode: string; can: string }>({ mode: text, can: text })) })),
   sessions: list(shape<AnswerChoices["sessions"][number]>({ id: text, name: maybe(text), folder: maybe(text), status: optional(text), wake: flag })),
   folders: list(shape<AnswerChoices["folders"][number]>({ name: text, path: text })),

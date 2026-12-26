@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { canonical } from "./join.ts";
 import { AT, isBoxKey, isSignKey, keyHash, MAX_ROOM_MEMBERS, signatureHolds, signWith, signWithSeed, type AgentKeys, type MessageKind } from "./seal.ts";
-import { emailOf, trustWith, type Pins, type TrustChoice, type TrustNow } from "./trust.ts";
+import { emailOf, trustWith, type ContactTrusts, type Pins, type TrustChoice, type TrustNow } from "./trust.ts";
 
 export { canonical };
 
@@ -647,10 +647,10 @@ export function validateEventStreamOrder(params: {
 }
 
 /** The trust of a group channel for an end that made this choice. The writer of a message counts also after it left the channel. */
-export function roomTrust(choice: TrustChoice, membership: MembershipBody, ownEmail: string, pins: Pins, writer?: RoomMember): TrustNow {
+export function roomTrust(choice: TrustChoice, membership: MembershipBody, ownEmail: string, pins: Pins, contacts: ContactTrusts, writer?: RoomMember): TrustNow {
   if (!membership.members.length) return { full: false, unapproved: [] };
   const agents = [...membership.members, ...(writer ? [writer] : [])];
-  return trustWith(choice, ownEmail, agents.map(({ address, sign, box }) => ({ address, keys: { sign, box } })), pins);
+  return trustWith(choice, ownEmail, agents.map(({ address, sign, box }) => ({ address, keys: { sign, box } })), pins, contacts);
 }
 
 export const targetOf = (m: Pick<RoomMember, "address" | "seat">): string =>

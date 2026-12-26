@@ -41,6 +41,7 @@ interface State {
   said: Statement[];
   pins: ModelPin[];
   told: string;
+  trustsContact: boolean;
   last: { what: string };
   "mbt::actionTaken": string;
   "mbt::nondetPicks": Picks;
@@ -96,8 +97,8 @@ function step(pins: Pins, before: State, after: State): Pins {
     case "send": {
       const asked = addressOf(picks.asked);
       const answer = answerFor(picks.s, said) ?? elsewhere();
-      let decided = decideSend(pins, asked, answer, { newAgent: picks.newAgent });
-      if (decided.do === "look up") decided = decideSend(pins, asked, answer, { newAgent: picks.newAgent, incumbent: answerFor(picks.left, said) });
+      let decided = decideSend(pins, asked, answer, { newAgent: picks.newAgent, trusted: before.trustsContact });
+      if (decided.do === "look up") decided = decideSend(pins, asked, answer, { newAgent: picks.newAgent, trusted: before.trustsContact, incumbent: answerFor(picks.left, said) });
       assert.notEqual(decided.do, "look up");
       if (decided.do === "send") {
         assert.equal(after.told, "", "the core sends, and the model refused");
@@ -119,8 +120,8 @@ function step(pins: Pins, before: State, after: State): Pins {
         const envelope: Envelope = { id: MESSAGE[m.id]!, thread: THREAD[m.thread]!, from: addressOf("a"), to: me.address, toBox: keyHash(me.keys.box.public), re: null, at: atOf(0) };
         received = { form: "sealed", sealed: sealMessage({ title: "", body: "text" }, envelope, keys.get(m.key)!, me.keys.box.public, "dev"), envelope, relaySays, fromAnswer: answerFor(picks.s, said) };
       }
-      let decided = decideOpen(pins, me, received, { plainAllowed: picks.plainAllowed });
-      if (decided.do === "look up") decided = decideOpen(pins, me, received, { plainAllowed: picks.plainAllowed, incumbent: null });
+      let decided = decideOpen(pins, me, received, { plainAllowed: picks.plainAllowed, trusted: before.trustsContact });
+      if (decided.do === "look up") decided = decideOpen(pins, me, received, { plainAllowed: picks.plainAllowed, trusted: before.trustsContact, incumbent: null });
       const what = { show: "shown", "show plain": "plain", hold: "held", "look up": "look up" }[decided.do];
       assert.equal(what, after.last.what, `the core's ${decided.do}${decided.do === "hold" ? ` (${decided.why})` : ""} is not what the model did`);
       return decided.do === "show" || decided.do === "show plain" ? decided.pins : pins;
@@ -164,5 +165,5 @@ test("the trust core decides every step of the model's histories as the model do
       assert.deepEqual(modelled(pins), sorted(after.pins), `${where}: the core remembers other keys than the model`);
     }
   }
-  for (const action of ["send", "receive", "trust", "compareCodes", "renamed"]) assert.ok((taken.get(action) ?? 0) > 0, `no history had the step ${action}`);
+  for (const action of ["send", "receive", "trust", "compareCodes", "renamed", "trustsTheContact"]) assert.ok((taken.get(action) ?? 0) > 0, `no history had the step ${action}`);
 });

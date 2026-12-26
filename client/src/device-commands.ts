@@ -5,7 +5,7 @@ import { AGENT_WAKE, APPROVALS, ask, CLAUDE_CHECK, DEVICE_COMMAND, hasOtherKeys,
 import { atTerminal, unapprovedDevice } from "./channels.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 import { currentPins, decided, howToApproveHere, keysAt, keysToUse } from "./keys.ts";
-import { actingAgent, AGENT_NAME, cloudProgram, Exit, EXIT, flag, fullAddress, harness, identities, loadStored, logFailure, markedBy, NOT_SET_UP, only, out, plural, PROGRAMS, readyAsMachine, settle, whoAmI, type AgentView, type Args, type Config } from "./lib.ts";
+import { actingAgent, AGENT_NAME, cloudProgram, Exit, EXIT, flag, fullAddress, harness, identities, loadStored, logFailure, markedBy, NOT_SET_UP, only, out, plural, PROGRAMS, readyAsMachine, settle, personDecides, whoAmI, type AgentView, type Args, type Config } from "./lib.ts";
 import { keyCode } from "./seal.ts";
 import { checkClaude, remoteSessions } from "./start-session.ts";
 import { projectSignal } from "./projects.ts";
@@ -167,10 +167,7 @@ export async function approveDevice(args: Args): Promise<void> {
   const devices = [...new Set(args.positional.slice(1))];
   if (!devices.length || !devices.every((device) => AGENT_NAME.test(device))) throw new Exit(EXIT.usage, `usage: ${COMMAND} devices approve <device>... [--key-code <code>]... [--json]`);
   const config = await readyAsMachine();
-  const program = harness();
-  // A program in the cloud has no app and no terminal, so there the person approves through its chat.
-  const inCloud = cloudProgram(program) && Object.values(loadStored()!.agents).some((agent) => agent.for === program);
-  if ((program || markedBy()) && !inCloud) throw new Exit(EXIT.refused, `Only the person can approve a device on this computer.\n\n${howToApproveHere(config, devices.join(" "))}`);
+  if (!personDecides()) throw new Exit(EXIT.refused, `Only the person can approve a device on this computer.\n\n${howToApproveHere(config, devices.join(" "))}`);
   const me = await whoAmI(config);
   const approved: Approval[] = [];
   const refused: { device: string; why: Exit }[] = [];
