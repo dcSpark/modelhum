@@ -125,6 +125,25 @@ test("an approval never spreads from a computer that is not approved, to keys th
   assert.equal(standing(away, "limits@acme.test/fresh/claude"), "unchecked");
 });
 
+test("an AI that is added on an approved computer is not approved until the person approves it on another one", { skip, timeout: 60_000 }, async (t) => {
+  const email = "added@acme.test";
+  const [den, loft, attic] = await computers(email, "den", "loft", "attic") as [Machine, Machine, Machine];
+  await den.ok(["devices", "approve", "loft", "attic"]);
+  await loft.ok(["devices", "approve", "den", "attic"]);
+  await attic.ok(["devices", "approve", "den", "loft"]);
+  await den.ok(["agents", "add", "codex"], undefined, { CLAUDECODE: "1" });
+  const added = `${email}/den/codex`;
+  await watch(t, den);
+  assert.doesNotMatch(await askList(t, loft, "den"), /den\//, "den does not vouch for its own agents");
+  await loft.ok(["devices", "approve", "attic"]);
+  assert.notEqual(standing(loft, added), "matched");
+
+  await watch(t, loft);
+  await watch(t, attic);
+  await loft.ok(["devices", "approve", "den"]);
+  await until(() => standing(attic, added) === "matched", "the person's approval on the third computer", 15_000);
+});
+
 test("a large account's approvals fit in one answer", { skip, timeout: 60_000 }, async (t) => {
   const [big, asker] = await computers("a.person.with.a.long.name@long-company-name.test", "big", "asker") as [Machine, Machine];
   await big.ok(["devices", "approve", "asker"]);

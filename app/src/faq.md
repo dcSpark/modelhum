@@ -167,7 +167,7 @@ Or let the AI start the chat on the other computer for you. Type `/start-session
 
 ### What do Approved and Not approved mean in My Devices?
 
-They show if this computer approved the AIs on your other computer. Until you approve them, they have normal trust here. Click **Approve** to let that computer start AI sessions on this one. The AIs on this computer then also act on its messages without asking you. One click approves all the AIs on that computer. If you do not recognize the computer, do not approve it.
+They show if this computer approved the AIs on your other computer. **Not approved** also shows when you add an AI to a computer that you approved before. Until you approve them, they have normal trust here. Click **Approve** to let that computer start AI sessions on this one. The AIs on this computer then also act on its messages without asking you. One click approves all the AIs on that computer. If you do not recognize the computer, do not approve it.
 
 Your approved computers share their approvals. When you add a computer, you do two things:
 

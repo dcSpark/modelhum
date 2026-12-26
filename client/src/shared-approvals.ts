@@ -19,19 +19,20 @@ const deviceOf = (address: string) => address.split("/")[1]!;
 /** One agent on each line: its device and name, and the hashes of its two keys. JSON would take more, because the signal quotes it again. */
 const lineOf = ({ address, sign, box }: Vouched, email: string) => `${address.slice(email.length + 1)} ${sign} ${box}`;
 
-function vouchedIn(config: Config, body: string): Vouched[] {
+/** What the device `by` says that the person approved there. It cannot vouch for its own agents, because an AI there can add one. */
+function vouchedIn(config: Config, by: string, body: string): Vouched[] {
   return body.split("\n").flatMap((line) => {
     const [place, sign, box, ...more] = line.split(" ");
     const address = `${config.email}/${place}`;
     if (more.length || !FULL_ADDRESS.test(address) || emailOf(address) !== config.email || !isDigest(sign) || !isDigest(box)) return [];
-    return deviceOf(address) === config.device || !AGENT_NAME.test(deviceOf(address)) ? [] : [{ address, sign, box }];
+    return deviceOf(address) === config.device || deviceOf(address) === by || !AGENT_NAME.test(deviceOf(address)) ? [] : [{ address, sign, box }];
   });
 }
 
 /** As many agents as a signal takes. */
 function listFor(config: Config): string {
   let list = "";
-  for (const vouched of vouchedBy(currentPins(), config.email)) {
+  for (const vouched of vouchedBy(approvedPins(config), config.email)) {
     const longer = list + (list && "\n") + lineOf(vouched, config.email);
     if (Buffer.byteLength(longer) > LIST_BYTES) break;
     list = longer;
@@ -58,7 +59,8 @@ export interface Shared {
 /** Approves here what an approved device of the person says that it approved. */
 async function takeOver(config: Config, peer: Peer, body: string): Promise<Shared[]> {
   const done = new Set(approvedPins(config).map((pin) => pin.address));
-  const waiting = vouchedIn(config, body).filter(({ address }) => !done.has(address));
+  const by = deviceOf(peer.address);
+  const waiting = vouchedIn(config, by, body).filter(({ address }) => !done.has(address));
   if (!waiting.length) return [];
   // The keys come from the relay as at each first use. What the device signed says whether they are the ones that it approved.
   await Promise.all(waiting.map(({ address }) => withRelayDeadline(5000, () => keysToUse(config, address)).catch(() => {})));
@@ -66,9 +68,7 @@ async function takeOver(config: Config, peer: Peer, body: string): Promise<Share
     const now = isApproved(pins, config.email, peer.keys) ? decideVouched(pins, config.email, waiting) : pins;
     return { do: "taken", pins: now, devices: now.filter((pin) => !pins.includes(pin)).map((pin) => deviceOf(pin.address!)) };
   });
-  // An AI that was added on the approved device itself is no other device.
-  const by = deviceOf(peer.address);
-  return [...new Set(devices)].filter((device) => device !== by).map((device) => ({ device, by }));
+  return [...new Set(devices)].map((device) => ({ device, by }));
 }
 
 /** Asks the person's approved devices which others they approved. One that has not approved this device says nothing. `heard` runs after each answer. */

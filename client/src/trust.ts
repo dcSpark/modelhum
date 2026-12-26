@@ -256,14 +256,14 @@ export function decideApproved(pins: Pins, agents: { address: string; keys: Publ
   return pins.map((pin) => (approved.includes(pin) ? { ...pin, comparison: "matched" } : pin));
 }
 
-/** An agent that a device of the person approved, or has itself, with the hashes of its keys. */
+/** An agent that a device of the person approved, with the hashes of its keys. */
 export interface Vouched {
   address: string;
   sign: KeyHash;
   box: KeyHash;
 }
 
-/** What this computer tells the person's approved devices: its own agents, and those that it approved. */
+/** The approved agents among these, as this computer tells the person's approved devices. The caller leaves this computer's own agents out. */
 export const vouchedBy = (pins: Pins, email: string): Vouched[] =>
   pins.flatMap((pin) => (pin.email === email && pin.address !== null && pin.comparison === "matched" ? [{ address: pin.address, sign: keyHash(pin.keys.sign), box: keyHash(pin.keys.box) }] : []));
 
