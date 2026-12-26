@@ -1,5 +1,6 @@
 import { cloudDevice } from "../../relay/src/cloud.ts";
-import { ask, CLAUDE_CHECK, DEVICE_COMMAND, NEEDS_APPROVAL, notApprovedThere, otherDevices, refuseNewKeys, responder, unusable, usable, type Peer, type Target } from "./device-signals.ts";
+import { keepAgentWake } from "./agent-wake.ts";
+import { AGENT_WAKE, ask, CLAUDE_CHECK, DEVICE_COMMAND, NEEDS_APPROVAL, notApprovedThere, otherDevices, refuseNewKeys, responder, unusable, usable, type Peer, type Target } from "./device-signals.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 import { decided, howToApproveHere, keysToUse } from "./keys.ts";
 import { actingAgent, AGENT_NAME, cloudProgram, Exit, EXIT, flag, fullAddress, harness, identities, loadStored, markedBy, NOT_SET_UP, only, out, plural, PROGRAMS, readyAsMachine, settle, whoAmI, type Args, type Config } from "./lib.ts";
@@ -37,6 +38,7 @@ function noReply(device: string): Exit {
 
 export function deviceSignalResponder(agent: string, token: string, asksApproval: (device: string) => void) {
   return responder(agent, token, async (config, { protocol, body, peer, approved }) => {
+    if (protocol === AGENT_WAKE) return keepAgentWake(peer, body);
     const command = protocol === DEVICE_COMMAND && known(body) ? commands[body] : undefined;
     if (!command && !remoteSessions().on) return;
     if (!approved) {

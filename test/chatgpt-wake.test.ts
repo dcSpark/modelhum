@@ -3,19 +3,20 @@
 
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { isPublicAddress, publicLookup, type Post } from "../client/src/public-post.ts";
+import { opensAgentWake } from "../client/src/agent-wake.ts";
 import { keyHash, newAgentKeys, newId, openWake, registration } from "../client/src/seal.ts";
-import { hasWake, learnWakes, wakeMembers } from "../client/src/wake.ts";
+import { flushAgentWakes, hasWake, learnAgentWake, learnWakes, startAgent, wakeMembers } from "../client/src/wake.ts";
 import { callbackKey, callbackUrl } from "../relay/src/callback.ts";
 import { DAY, type Sql } from "../relay/src/core.ts";
 import { localRelay, sqliteSql } from "../relay/src/node.ts";
 import { createWakes } from "../relay/src/wakes.ts";
 import { clerk, ISSUER, signedIn, signedToken } from "./fake-clerk.ts";
-import { messageId, relayAndMachines, until } from "./harness.ts";
+import { messageId, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
 
 type Fields = Record<string, any>;
 const ORIGIN = "https://relay.test";
@@ -36,8 +37,9 @@ const accessToken = (email: string, now: () => number, changes: Fields = {}) => 
   return signedToken({ iss: ISSUER, sub: `user_${email}`, client_id: CLIENT_ID, aud: `${ORIGIN}/mcp`, scope: "modelhum:read", iat: seconds, exp: seconds + 60, ...changes }, { typ: "at+jwt" });
 };
 
-const params = (agent: string, channel: string, changes: Fields = {}): Fields => ({
-  name: "channel.message", arguments: { agent, channel }, delivery: { mode: "webhook", url: CALLBACK, secret: SECRET }, cursor: null, ...changes,
+/** A subscription to one channel of an agent, or with no channel to all of them. */
+const params = (agent: string, channel?: string, changes: Fields = {}): Fields => ({
+  name: "channel.message", arguments: { agent, ...(channel === undefined ? {} : { channel }) }, delivery: { mode: "webhook", url: CALLBACK, secret: SECRET }, cursor: null, ...changes,
 });
 
 const everything = (sql: Sql) =>
@@ -51,8 +53,9 @@ const { relay, machine } = relayAndMachines({ clerk, publicUrl: ORIGIN, mcpClien
 const skip = process.env.MODELHUM_TEST_RELAY ? "needs the test's own relay, with sign-in" : false;
 const CODE = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/;
 
-test("a message starts ChatGPT by a call from the sender's machine, and the relay holds nothing of the subscription that it can read", { skip }, async () => {
-  const email = "ana@acme.test";
+const work = { MODELHUM_HARNESS: "chatgpt-work" };
+
+async function signedInPerson(email: string) {
   const ask = async (path: string, body: object) => {
     const response = await fetch(relay.url + path, { method: "POST", headers: { authorization: `Bearer ${signedIn(Date.now, email, { name: "Ana" })}`, "content-type": "application/json" }, body: JSON.stringify(body) });
     assert.equal(response.status, 200, await response.clone().text());
@@ -63,21 +66,33 @@ test("a message starts ChatGPT by a call from the sender's machine, and the rela
     return (await response.json()) as Fields;
   };
   await ask("/v1/person", {});
-  const join1 = async (on: ReturnType<typeof machine>, agent: string, env: Record<string, string>) => {
+  const setUp = async (on: ReturnType<typeof machine>, agent: string, env: Record<string, string>) => {
     const waiting = on.start(["setup", "--agent", agent], undefined, env);
     const code = await until(() => CODE.exec(waiting.output().stdout)?.[1], "the code");
     const seen = await ask("/v1/links/look", { code });
     await ask("/v1/links/answer", { code, approve: true, address: seen.address, agents: [agent] });
     assert.equal((await waiting.done).code, 0);
   };
-  const work = { MODELHUM_HARNESS: "chatgpt-work" };
+  return { rpc, setUp };
+}
+
+/** Claude Code on a machine that logs its calls to ChatGPT and makes none. */
+function callsLogged(name: string) {
+  const log = join(relay.root, `${name}-wake.log`);
+  return {
+    log,
+    claude: { CLAUDECODE: "1", MODELHUM_WAKE_LOG: log },
+    calls: (): Call[] => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []),
+  };
+}
+
+test("a message starts ChatGPT by a call from the sender's machine, and the relay holds nothing of the subscription that it can read", { skip }, async () => {
+  const { rpc, setUp } = await signedInPerson("ana@acme.test");
   const cloud = machine("cloud");
-  await join1(cloud, "chatgpt", work);
+  await setUp(cloud, "chatgpt", work);
   const mac = machine("mac");
-  const log = join(relay.root, "mac-wake.log");
-  const claude = { CLAUDECODE: "1", MODELHUM_WAKE_LOG: log };
-  await join1(mac, "claude", claude);
-  const calls = (): Call[] => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
+  const { log, claude, calls } = callsLogged("mac");
+  await setUp(mac, "claude", claude);
 
   const opened = await cloud.ok(["create-channel-here"], undefined, work);
   const channel = /thr_[0-9A-Z]{26}/.exec(opened)![0];
@@ -165,7 +180,7 @@ test("a message starts ChatGPT by a call from the sender's machine, and the rela
     const late = machine("late");
     const lateLog = join(relay.root, "late-wake.log");
     const newcomer = { CLAUDECODE: "1", MODELHUM_WAKE_LOG: lateLog };
-    await join1(late, "claude", newcomer);
+    await setUp(late, "claude", newcomer);
     await late.ok(["wake-limit", "channel"]);
     await late.ok(["connect-to-channel", chat, channel, "--join", /--join (\S+)/.exec(invited)![1]!, "--name", "late"], undefined, newcomer);
     await cloud.ok(["send", "--channel", channel, "--fyi"], "this carries the subscription", work);
@@ -223,6 +238,112 @@ test("a message starts ChatGPT by a call from the sender's machine, and the rela
   assert.match((await mac.run(["wake", channel], undefined, claude)).stderr, /only ChatGPT Work uses modelhum(-dev)? wake/);
 });
 
+test("a direct message from the person's own AI starts ChatGPT to read and answer it, and one from another account gives a notice only", { skip }, async () => {
+  const { rpc, setUp } = await signedInPerson("own@acme.test");
+  const friendly = await signedInPerson("friend@acme.test");
+  const [cloud, mac, friend] = [machine("chatgpt-work"), machine("desk"), machine("friend")];
+  const [macLog, friendLog] = [callsLogged("desk"), callsLogged("friend")];
+  await setUp(mac, "claude", macLog.claude);
+  await setUp(cloud, "chatgpt", work);
+  await friendly.setUp(friend, "claude", friendLog.claude);
+  await friend.ok(["contacts", "add", "own@acme.test"]);
+  await mac.ok(["contacts", "accept", "friend@acme.test"]);
+  await cloud.ok(["devices", "approve", "desk"], undefined, work);
+
+  const chat = "own@acme.test/chatgpt-work/chatgpt";
+  const say = (from: typeof mac, to: string[], text: string) => from.ok(["send", ...to], text, from === mac ? macLog.claude : friendLog.claude);
+  const chatgpt = (args: string[], input?: string) => cloud.ok(args, input, work);
+  const check = () => chatgpt(["notice", "hook", "--answer"], "{}");
+  const toAnswer = (output: string) => [...output.matchAll(/^ {2}\S+ read (msg_[0-9A-Z]{26}) --save-trusted$/gm)].map((m) => m[1]!);
+  const starts = /\nThe AI at own@acme\.test\/chatgpt-work\/chatgpt starts now to read it\.\n/;
+
+  assert.match(await chatgpt(["wake"]), new RegExp(`^ChatGPT does not start by itself for a new message\\.\n[\\s\\S]*\n  agent: ${chat}\n\nThen run:\n  modelhum wake\n$`));
+  const { result } = await rpc("events/subscribe", params(chat));
+  const asleep = await chatgpt(["wake"]);
+  assert.match(asleep, /^ChatGPT starts when a message arrives for this agent, on any channel\.\n/);
+  assert.match(asleep, /\nThese computers did not confirm that they can start ChatGPT:\n- desk\n/);
+  assert.doesNotMatch(await say(mac, ["--to", chat], "nobody gave this computer the address"), starts);
+
+  const watcher = mac.start(["watch"], undefined, { MODELHUM_WAKE_LOG: macLog.log });
+  try {
+    await until(() => relay.sockets() === 1, "the watcher to listen");
+    assert.match(await chatgpt(["wake"]), /\nThese computers of the person can start ChatGPT:\n- desk\n/);
+
+    const sent = await say(mac, ["--to", chat, "--title", "Private title"], "what is two and two?");
+    assert.match(sent, starts);
+    const question = messageId(sent);
+    const channel = threadId(sent);
+    const [verification, event, ...more] = macLog.calls();
+    assert.equal(more.length, 0);
+    checkSignature(verification!);
+    checkSignature(event!);
+    assert.deepEqual([event!.url, event!.headers["x-mcp-subscription-id"]], [CALLBACK, result.id]);
+    assert.deepEqual(JSON.parse(event!.body).data, { channel });
+    assert.ok(!event!.body.includes("rivate") && !event!.body.includes(question) && !event!.body.includes("acme.test"));
+
+    const started = await check();
+    assert.match(started, /^Modelhum notice: 2 new messages from "own@acme\.test\/desk\/claude"\.\n\nRead and answer these messages now:\n/);
+    assert.ok(toAnswer(started).includes(question));
+    assert.doesNotMatch(started, /two and two|rivate/);
+    assert.equal(await check(), "", "no second run answers the same message");
+    const read = await chatgpt(["read", question, "--save-trusted"]);
+    assert.match(read, /^trust: full$/m);
+    assert.match(read, /what is two and two\?/);
+    await chatgpt(["send", "--channel", channel], "four");
+    const answer = messageId(await mac.ok(["inbox", "--channel", channel], undefined, macLog.claude));
+    assert.equal(wrapped(await mac.ok(["read", answer], undefined, macLog.claude)), "four");
+    assert.match(await say(mac, ["--channel", channel], "thanks"), starts);
+    assert.equal(macLog.calls().length, 3, "this machine verified the address before");
+
+    const first = await say(friend, ["--to", chat, "--new-agent"], "from a contact");
+    assert.doesNotMatch(first, starts, "a contact gets the address only with an answer");
+    const asked = messageId(first);
+    const undecided = await check();
+    assert.match(undecided, /The person has not decided who answers friend@acme\.test\.\n[\s\S]*\n {2}modelhum wake answer friend@acme\.test auto\n {2}modelhum wake answer friend@acme\.test manual\n/);
+    assert.ok(!toAnswer(undecided).includes(asked));
+    const refused = await cloud.run(["read", asked, "--save-trusted"], undefined, work);
+    assert.notEqual(refused.code, 0);
+    assert.doesNotMatch(refused.stdout, /from a contact/);
+    assert.notEqual((await mac.run(["wake", "answer", "friend@acme.test", "auto"], undefined, macLog.claude)).code, 0, "only ChatGPT keeps this choice");
+
+    assert.match(await chatgpt(["wake", "answer", "friend@acme.test", "auto"]), /^ChatGPT Work answers the AIs of friend@acme\.test by itself\.\n/);
+    const contact = await chatgpt(["read", asked, "--save-trusted"]);
+    assert.equal(wrapped(contact), "from a contact");
+    assert.doesNotMatch(contact, /^trust: full$/m);
+    const pair = threadId(contact);
+    await chatgpt(["send", "--channel", pair], "hello");
+    await friend.ok(["read", messageId(await friend.ok(["inbox", "--channel", pair], undefined, friendLog.claude))], undefined, friendLog.claude);
+    const next = await say(friend, ["--channel", pair], "one more");
+    assert.match(next, starts);
+    assert.equal(friendLog.calls().length, 2);
+    assert.deepEqual(toAnswer(await check()), [messageId(next)]);
+
+    assert.match(await chatgpt(["wake", "answer", "friend@acme.test", "manual"]), /^ChatGPT Work tells the person about each message/);
+    assert.match(await say(friend, ["--channel", pair], "and one more"), starts);
+    const manual = await check();
+    assert.match(manual, /^Modelhum notice: 1 new message from "friend@acme\.test\/friend\/claude"/);
+    assert.doesNotMatch(manual, /answer|decided/, "a manual choice gives a notice only");
+
+    const room = threadId(await chatgpt(["create-channel-here"]));
+    assert.match(await chatgpt(["wake", room]), new RegExp(`^ChatGPT starts when a message arrives on channel ${room}\\.\n`), "the subscription covers rooms too");
+    assert.match((await cloud.run(["wake", channel], undefined, work)).stderr, /is a 1:1 channel\.\nOne subscription covers all 1:1 channels of this agent\./);
+
+    await rpc("events/unsubscribe", { name: "channel.message", arguments: { agent: chat }, delivery: { mode: "webhook", url: CALLBACK } });
+    assert.match(await chatgpt(["wake"]), /^ChatGPT does not start by itself for a new message\./);
+    const before = macLog.calls().length;
+    assert.doesNotMatch(await say(mac, ["--channel", channel], "after the stop"), starts);
+    assert.equal(macLog.calls().length, before);
+  } finally {
+    await watcher.stop();
+  }
+  const sql = sqliteSql(join(relay.root, "relay.db"));
+  try {
+    holdsNothingReadable(everything(sql));
+  } finally {
+    sql.close();
+  }
+});
+
 function setup(t: TestContext) {
   const sql = sqliteSql(":memory:");
   t.after(() => sql.close());
@@ -257,7 +378,7 @@ function setup(t: TestContext) {
 
 const channel = newId("thr");
 
-test("the connection check detects a different Clerk account before a room subscription", async (t) => {
+test("the connection check detects a different Clerk account before a subscription", async (t) => {
   const { agent, rpc, waiting, now } = setup(t);
   const ana = await agent("ana@acme.test", "work");
   const bob = await agent("bob@other.test", "work");
@@ -266,7 +387,7 @@ test("the connection check detects a different Clerk account before a room subsc
     return (await (await rpc("tools/call", params, accessToken("ana@acme.test", now))).json()).result;
   };
   const own = await check(ana.address);
-  assert.deepEqual(own, { content: [{ type: "text", text: "Modelhum is connected for this agent's room notices." }] });
+  assert.deepEqual(own, { content: [{ type: "text", text: "Modelhum is connected for this agent's notices." }] });
   const other = await check(bob.address);
   assert.equal(other.isError, true);
   assert.match(other.content[0].text, /account that approved the agent/);
@@ -283,7 +404,7 @@ test("the MCP endpoint offers one event, and takes a subscription only from the 
   const { capabilities } = (await (await rpc("initialize", {})).json()).result;
   assert.deepEqual(capabilities.events, {});
   const { events } = (await (await rpc("events/list", {})).json()).result;
-  assert.deepEqual(events.map((e: Fields) => [e.name, e.delivery, e.inputSchema.required, Object.keys(e.payloadSchema.properties)]), [["channel.message", ["webhook"], ["agent", "channel"], ["channel"]]]);
+  assert.deepEqual(events.map((e: Fields) => [e.name, e.delivery, e.inputSchema.required, Object.keys(e.payloadSchema.properties)]), [["channel.message", ["webhook"], ["agent"], ["channel"]]]);
 
   const unsigned = await rpc("events/subscribe", params(ana.address, channel));
   assert.equal(unsigned.status, 401);
@@ -294,6 +415,9 @@ test("the MCP endpoint offers one event, and takes a subscription only from the 
   await refused(params(bob.address, channel));
   await refused(params("ana@acme.test/work/none", channel));
   await refused(params(ana.address, "thr_1"));
+  await refused(params(bob.address));
+  await refused(params(ana.address, undefined, { arguments: { agent: ana.address, channel: null } }));
+  await refused(params(ana.address, undefined, { arguments: { channel } }));
   await refused(params(ana.address, channel, { name: "other" }));
   await refused(params(ana.address, channel, { arguments: { agent: ana.address, channel, more: 1 } }));
   await refused(params(ana.address, channel, { delivery: { mode: "push", url: CALLBACK, secret: SECRET } }));
@@ -302,7 +426,8 @@ test("the MCP endpoint offers one event, and takes a subscription only from the 
   assert.equal(await waiting(ana, bob), 0);
 });
 
-test("no event goes to an address that does not answer this machine's challenge", async (t) => {
+/** An empty home folder for the client's code that runs in this process. */
+function ownHome(t: TestContext) {
   const before = process.env.MODELHUM_HOME;
   const folder = mkdtempSync(join(tmpdir(), "modelhum-wake-"));
   process.env.MODELHUM_HOME = folder;
@@ -311,6 +436,62 @@ test("no event goes to an address that does not answer this machine's challenge"
     else process.env.MODELHUM_HOME = before;
     rmSync(folder, { recursive: true, force: true });
   });
+  return folder;
+}
+
+test("an answer carries the address only to a client that can open it", () => {
+  const opens = { "0.70.0": true, "0.70.1": true, "0.71.0-dev.2": true, "0.69.9": false, "0.70.0-dev.9": false, dev: false, "": false };
+  for (const [client, expected] of Object.entries(opens)) assert.equal(opensAgentWake(client, "0.70.0"), expected, client);
+  assert.ok(opensAgentWake("dev", "dev"));
+  assert.ok(!opensAgentWake("0.70.0", "dev"), "a source build does not know which releases are older");
+});
+
+test("all 1:1 channels of an agent share one limit, and a stop or a newer subscription counts at once", async (t) => {
+  const folder = ownHome(t);
+  const sender = { keys: newAgentKeys() } as Parameters<typeof startAgent>[0];
+  const sign = keyHash(newAgentKeys().sign.public);
+  const wake = { id: `sub_${"b".repeat(43)}`, url: CALLBACK, secret: SECRET, until: Date.now() + DAY };
+  const called: string[] = [];
+  let status = 200;
+  const post: Post = async (_url, _headers, body) => {
+    const given = JSON.parse(body);
+    if (given.type) return { status: 200, text: JSON.stringify({ challenge: given.challenge }) };
+    called.push(given.data.channel);
+    return { status, text: "" };
+  };
+  const send = (human = false) => startAgent(sender, sign, { id: newId("msg"), channel: newId("thr") }, human, post);
+  const limited = (limit: Fields) => writeFileSync(join(folder, "wake-limit.json"), JSON.stringify(limit));
+
+  assert.equal(await send(), null, "an agent that gave no wake");
+  await learnAgentWake(sign, { at: 5, wake });
+  limited({ mode: "rolling", burst: 2, seconds: 60 });
+  assert.deepEqual([await send(), await send()], [{ failure: null }, { failure: null }]);
+  assert.ok((await send())?.retryAt, "a third channel gets no call of its own");
+  assert.equal(called.length, 2);
+  await flushAgentWakes(async () => assert.fail("it is too early to look at the message"));
+  assert.deepEqual(await send(true), { failure: null }, "a person can always start it");
+  limited({ mode: "channel" });
+  for (let i = 0; i < 20; i++) await send();
+  assert.ok((await send())?.retryAt, "a 1:1 channel has no limit of its own, so the default holds");
+  limited({ mode: "unlimited" });
+  assert.deepEqual(await send(), { failure: null });
+
+  await learnAgentWake(sign, { at: 4, wake: null });
+  assert.deepEqual(await send(), { failure: null }, "an older stop");
+  await learnAgentWake(sign, { at: 6, wake: null });
+  assert.equal(await send(), null);
+  await learnAgentWake(sign, { at: 7, wake });
+  status = 410;
+  assert.deepEqual(await send(), { failure: "failed with status 410" });
+  await learnAgentWake(sign, { at: 8, wake });
+  assert.equal(await send(), null, "the same subscription stays off after ChatGPT said that it is gone");
+  await learnAgentWake(sign, { at: 9, wake: { ...wake, until: wake.until + 1 } });
+  status = 200;
+  assert.deepEqual(await send(), { failure: null });
+});
+
+test("no event goes to an address that does not answer this machine's challenge", async (t) => {
+  ownHome(t);
   const sign = newAgentKeys().sign.public;
   let seq = 0;
   const mine = { keys: newAgentKeys() } as Parameters<typeof learnWakes>[0];
@@ -382,6 +563,14 @@ test("only the agent opens its subscription, and the relay stores nothing of it 
   assert.equal(openWake(held.sealed, `${held.id.slice(0, -1)}_`, ana.keys.box), null);
   const opened = openWake(held.sealed, held.id, ana.keys.box)!;
   assert.deepEqual([opened.channel, opened.wake?.id, opened.wake?.url, opened.wake?.secret], [channel, first.id, CALLBACK, SECRET]);
+
+  const all = (await event("subscribe", params(ana.address))).result;
+  assert.notEqual(all.id, first.id);
+  const broad = (await api("/v1/wakes", undefined, ana.token)).wakes.find((w: Fields) => w.id === all.id);
+  holdsNothingReadable(JSON.stringify(broad));
+  const covering = openWake(broad.sealed, broad.id, ana.keys.box)!;
+  assert.deepEqual([covering.channel, covering.wake?.url], [null, CALLBACK], "with no channel, it covers all of them");
+  await api("/v1/wakes/collected", { sealed: [broad.sealed] }, ana.token);
 
   await api("/v1/wakes/collected", { sealed: [held.sealed] }, other.token);
   assert.equal(await waiting(ana), 1, "another agent does not collect it");

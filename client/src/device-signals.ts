@@ -8,7 +8,10 @@ import { emailOf, sameKeys, type SendRefusal } from "./trust.ts";
 // Keep the Claude availability check compatible with 0.54.0.
 export const CLAUDE_CHECK = { request: `${COMMAND} check Claude`, reply: `${COMMAND} Claude status`, purpose: "message" } as const;
 export const DEVICE_COMMAND = { request: `${COMMAND} device command`, reply: `${COMMAND} command result`, purpose: "device-command" } as const;
-type Protocol = typeof CLAUDE_CHECK | typeof DEVICE_COMMAND;
+/** A watcher from before this protocol gives no answer to it, and asks its person nothing. */
+export const AGENT_WAKE = { request: `${COMMAND} agent wake`, reply: `${COMMAND} agent wake kept`, purpose: "agent-wake" } as const;
+const PROTOCOLS = [DEVICE_COMMAND, AGENT_WAKE, CLAUDE_CHECK] as const;
+type Protocol = (typeof PROTOCOLS)[number];
 const FRESH_MS = 30_000;
 const MOST_SEEN = 32;
 /** The answer to an own device that this computer has not approved. A client before 0.65 takes it as no answer. */
@@ -41,8 +44,8 @@ function arrived(config: Config, frame: unknown): Arrived | undefined {
 }
 
 function open(config: Config, { envelope, sealed }: Arrived, keys: PublicKeys) {
-  const protocol = signedBy(sealed, envelope, keys.sign, DEVICE_COMMAND.purpose) ? DEVICE_COMMAND : CLAUDE_CHECK;
-  if (protocol === CLAUDE_CHECK && !signedBy(sealed, envelope, keys.sign)) return;
+  const protocol = PROTOCOLS.find(({ purpose }) => signedBy(sealed, envelope, keys.sign, purpose));
+  if (!protocol) return;
   const { content, client } = openMessage(sealed, envelope, keys.sign, config.keys.box, "to", protocol.purpose);
   if (content.title !== (envelope.re ? protocol.reply : protocol.request) || !content.body || content.attachments) return;
   return { protocol, client, body: content.body.trimEnd(), peer: { address: envelope.from, keys } };
@@ -106,6 +109,9 @@ export function responder(agent: string, token: string, handle: (config: Config,
   }
   return (frame: unknown) => void answer(frame).catch(() => {});
 }
+
+/** Sends a signal without waiting for an answer, which this computer cannot hear when its network has no WebSocket. */
+export const tell = (config: Config, peer: Peer, protocol: Protocol, payload: string, timeoutMs: number) => send(config, peer, envelopeTo(config, peer), protocol, payload, timeoutMs);
 
 export interface Unusable {
   address: string;

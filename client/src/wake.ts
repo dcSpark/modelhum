@@ -3,24 +3,34 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { callbackKey, callbackUrl, grokKey, grokUrl } from "../../relay/src/callback.ts";
 import { api, Exit, EXIT, harness, home, identities, loadStored, logFailure, out, settle, RelayError, withLock, writeAtomic, type Config } from "./lib.ts";
-import { admitBatch, type WakeBucket } from "../../relay/src/wake-bucket.ts";
+import { admitBatch, defaultLimit, type WakeBucket } from "../../relay/src/wake-bucket.ts";
 import { wakeLimit, type WakeLimit } from "./wake-limit.ts";
 import { postPublic, type Post } from "./public-post.ts";
-import { keyHash, openWake, type KeyHash, type RoomEnvelope, type RoomPayload, type Wake } from "./seal.ts";
+import { keyHash, openWake, type AgentWake, type KeyHash, type RoomEnvelope, type RoomPayload, type Wake } from "./seal.ts";
 
-/** What an agent of this machine gives to the other members of a channel. null says that it has no wake there now. */
+/** What an agent of this machine gives to those who write to it. A wake of null says that it has none now. */
 interface Mine {
   owner: KeyHash;
-  channel: string;
+  /** null when the wake covers all channels of the agent. */
+  channel: string | null;
   at: number;
   wake: Wake | null;
-  /** Whether a message took it to the other members. */
+  /** Whether a message took it to the other members of its channel. */
   told: boolean;
+  /** Who has a wake for all channels: the ids of rooms, and the sign keys of the person's own computers. */
+  given?: string[];
+  /** When this machine last offered it to the person's own computers. */
+  offeredAt?: number;
 }
 
 interface WakeState {
   bucket?: WakeBucket;
-  pending?: { owner: KeyHash; seq: number };
+  pending?: { owner: KeyHash; seq: number; message?: DirectMessage };
+}
+
+export interface DirectMessage {
+  id: string;
+  channel: string;
 }
 
 /** What another member of a channel gave, with the place in the channel of the message that carried it. */
@@ -32,6 +42,13 @@ interface Peer extends WakeState {
   /** The address that answered this machine's challenge. No event goes to another one. */
   verified?: string;
   /** Whether a call showed that this wake does not work. Each message of the member carries it again, so it stays off until it changes. */
+  gone?: boolean;
+}
+
+/** An agent that gave a wake for all its channels, which starts it for a message on a 1:1 channel. A room has it as a Peer. */
+interface AgentPeer extends WakeState, AgentWake {
+  sign: KeyHash;
+  verified?: string;
   gone?: boolean;
 }
 
@@ -56,6 +73,7 @@ interface ClaudeSession extends LocalTarget, WakeState {
 interface Stored {
   mine: Mine[];
   peers: Peer[];
+  agents?: AgentPeer[];
   grok?: GrokRoutine[];
   claude?: ClaudeSession[];
 }
@@ -77,8 +95,9 @@ const change = <T>(work: (stored: Stored) => T): Promise<T> =>
 
 const same = (a: Wake | null | undefined, b: Wake | null) => JSON.stringify(a) === JSON.stringify(b);
 const ownerOf = (config: Config) => keyHash(config.keys.sign.public);
-const mineIn = (stored: Stored, config: Config, channel: string) => stored.mine.find((m) => m.owner === ownerOf(config) && m.channel === channel);
+const mineIn = (stored: Stored, config: Config, channel: string | null) => stored.mine.find((m) => m.owner === ownerOf(config) && m.channel === channel);
 const peerIn = (stored: Stored, channel: string, sign: KeyHash) => stored.peers.find((p) => p.channel === channel && p.sign === sign);
+const agentIn = (stored: Stored, sign: KeyHash) => stored.agents?.find((a) => a.sign === sign);
 const grokIn = (stored: Stored, owner: KeyHash, channel: string, sign: KeyHash) =>
   stored.grok?.find((g) => g.owner === owner && g.channel === channel && g.sign === sign);
 
@@ -135,7 +154,36 @@ export async function takeClaudeNotices(): Promise<ClaudeSession[]> {
   }));
 }
 
-export const myWake = (config: Config, channel: string): Pick<Mine, "wake" | "told"> | undefined => mineIn(load(), config, channel);
+const live = (wake: Wake | null | undefined): wake is Wake => !!wake && wake.until > Date.now();
+
+/** The wake of this agent in a room: the one for that room, or else the one for all channels of the agent. */
+function mineFor(stored: Stored, config: Config, channel: string): Mine | undefined {
+  const [room, all] = [mineIn(stored, config, channel), mineIn(stored, config, null)];
+  return !live(room?.wake) && live(all?.wake) ? all : (room ?? all);
+}
+const toldIn = (mine: Mine, channel: string) => (mine.channel === null ? mine.given!.includes(channel) : mine.told);
+
+export function myWake(config: Config, channel: string): (Pick<Mine, "wake" | "told"> & { allChannels: boolean }) | undefined {
+  const mine = mineFor(load(), config, channel);
+  return mine && { wake: mine.wake, told: toldIn(mine, channel), allChannels: mine.channel === null };
+}
+
+export type OfferedWake = AgentWake & Required<Pick<Mine, "given" | "offeredAt">>;
+
+/** The wake of this agent for all its channels, and who has it. */
+export function myAgentWake(config: Config): OfferedWake | undefined {
+  const mine = mineIn(load(), config, null);
+  return mine && { at: mine.at, wake: mine.wake, given: mine.given ?? [], offeredAt: mine.offeredAt ?? 0 };
+}
+
+export async function gaveAgentWake(config: Config, at: number, to: string[]): Promise<void> {
+  await change((stored) => {
+    const mine = mineIn(stored, config, null);
+    if (mine?.at !== at) return;
+    mine.given = [...new Set([...mine.given!, ...to])];
+    mine.offeredAt = Date.now();
+  });
+}
 
 /** Takes what ChatGPT asked of the relay for this agent, which the relay holds encrypted until now (rule P-26). */
 export async function collectWakes(config: Config): Promise<void> {
@@ -154,18 +202,34 @@ export async function collectWakes(config: Config): Promise<void> {
       const known = mineIn(stored, config, channel);
       if (wake === null && known?.wake?.id !== id) continue;
       if (known && known.at > at) continue;
-      stored.mine = [...stored.mine.filter((m) => m !== known), { owner: ownerOf(config), channel, at, wake, told: false }];
+      stored.mine = [...stored.mine.filter((m) => m !== known), { owner: ownerOf(config), channel, at, wake, told: false, ...(channel === null ? { given: [] } : {}) }];
     }
   });
   await api(config.relay, "POST", "/v1/wakes/collected", { token: config.token, body: { sealed: held.map(({ sealed }) => sealed) } });
 }
 
 export async function toldWake(config: Config, channel: string, wake: Wake | null): Promise<void> {
-  const untold = (m: Mine | undefined) => m !== undefined && !m.told && same(m.wake, wake);
-  if (!untold(mineIn(load(), config, channel))) return;
+  const untold = (stored: Stored) => {
+    const mine = mineFor(stored, config, channel);
+    return mine && !toldIn(mine, channel) && same(mine.wake, wake) ? mine : undefined;
+  };
+  if (!untold(load())) return;
   await change((stored) => {
-    const mine = mineIn(stored, config, channel);
-    if (untold(mine)) mine!.told = true;
+    const mine = untold(stored);
+    if (mine?.channel === null) mine.given!.push(channel);
+    else if (mine) mine.told = true;
+  });
+}
+
+/** Keeps the wake that another agent gave for all its channels. The one that the relay got last decides. */
+export async function learnAgentWake(sign: KeyHash, { at, wake }: AgentWake): Promise<void> {
+  const isNews = (stored: Stored) => at > (agentIn(stored, sign)?.at ?? 0);
+  if (!isNews(load())) return;
+  await change((stored) => {
+    if (!isNews(stored)) return;
+    const known = agentIn(stored, sign);
+    const next = known && same(known.wake, wake) ? { ...known, at } : { ...known, sign, at, wake, gone: undefined };
+    stored.agents = [...(stored.agents ?? []).filter((a) => a !== known), next];
   });
 }
 
@@ -196,6 +260,8 @@ const loggedPost: Post = async (url, headers, body) => {
   appendFileSync(process.env.MODELHUM_WAKE_LOG!, `${JSON.stringify(entry)}\n`);
   return { status: Number(process.env.MODELHUM_WAKE_ANSWER ?? 200), text: JSON.stringify({ challenge: JSON.parse(body).challenge }) };
 };
+
+const poster = (): Post => (process.env.MODELHUM_WAKE_LOG ? loggedPost : postPublic);
 
 /** One call, signed as Standard Webhooks and tried again with the same id when the failure can pass. */
 async function call(url: URL, key: Uint8Array, wake: Wake, id: string, body: string, until: number, post: Post): Promise<{ status: number; text: string }> {
@@ -231,7 +297,7 @@ const failed = (status: number) => (status === 0 ? "got no answer" : `failed wit
  * proves with a challenge that it takes such calls, so a member cannot give the address of somebody
  * else: https://developers.openai.com/plugins/build/mcp-events
  */
-async function start({ channel, wake, verified }: Peer & { wake: Wake }, post: Post): Promise<{ failure: string | null; verified: boolean; gone: boolean }> {
+async function start({ channel, wake, verified }: { channel: string; wake: Wake; verified?: string }, post: Post): Promise<{ failure: string | null; verified: boolean; gone: boolean }> {
   const url = callbackUrl(wake.url);
   const key = callbackKey(wake.secret);
   if (!url || !key) return { failure: "has no valid address", verified: false, gone: true };
@@ -248,7 +314,16 @@ async function start({ channel, wake, verified }: Peer & { wake: Wake }, post: P
   return { failure: accepted(status) ? null : failed(status), verified: true, gone: status === GONE };
 }
 
-const works = (peer: Peer | undefined): peer is Peer & { wake: Wake } => !!peer?.wake && !peer.gone && peer.wake.until > Date.now();
+const works = <T extends Peer | AgentPeer>(peer: T | undefined): peer is T & { wake: Wake } => !peer?.gone && live(peer?.wake);
+
+/** Keeps what a call showed, unless another process learned a newer subscription, with the same address, while the call ran. */
+function settleCall(peer: Peer | AgentPeer | undefined, wake: Wake, gone: boolean): void {
+  if (!peer || !same(peer.wake, wake)) return;
+  if (gone) {
+    peer.gone = true;
+    delete peer.pending;
+  } else peer.verified = wake.url;
+}
 
 function targetIn(stored: Stored, owner: KeyHash, channel: string, sign: KeyHash) {
   const routine = grokIn(stored, owner, channel, sign) ?? claudeIn(stored, owner, channel, sign);
@@ -263,29 +338,36 @@ export function hasWake(config: Config, channel: string, sign: string, singleAdd
 }
 
 const provider = (target: ClaudeSession | GrokRoutine | Peer) => "session" in target ? "claude" : "owner" in target ? "grok" : "chatgpt";
-type WakeRequest = { seq: number; human: boolean; limit: WakeLimit; retry?: ReturnType<typeof provider> };
+type Call = { seq: number; human: boolean; limit: WakeLimit; message?: DirectMessage };
+type WakeRequest = Call & { retry?: ReturnType<typeof provider> };
 type WakeResult = { sign: string; failure: string | null; grok?: boolean; retryAt?: number };
 
-function reserve(owner: KeyHash, channel: string, hash: KeyHash, request: WakeRequest) {
+/** Takes one call from the limit. null when an earlier call covers this one, or the time of the next call when it has to wait. */
+function admit(current: WakeState, owner: KeyHash, { seq, human, limit, message }: Call, retry: boolean): { retryAt?: number } | null {
+  if (retry && (current.pending?.seq !== seq || current.pending.owner !== owner)) return null;
+  if (limit.mode === "rolling") {
+    if (!human && seq <= (current.bucket?.through ?? 0)) return null;
+    const last = Math.max(seq, current.pending?.seq ?? 0);
+    const { bucket, retryAt } = admitBatch(limit, current.bucket, last, human ? last : 0, Date.now());
+    current.bucket = bucket;
+    if (retryAt !== undefined) {
+      if (!current.pending || seq >= current.pending.seq) current.pending = { owner, seq, message };
+      return { retryAt };
+    }
+  } else {
+    delete current.bucket;
+  }
+  delete current.pending;
+  return {};
+}
+
+function reserve(owner: KeyHash, channel: string, hash: KeyHash, { retry, ...request }: WakeRequest) {
   return change((stored) => {
     const current = targetIn(stored, owner, channel, hash);
-    if (!current) return null;
-    const { seq, human, limit, retry } = request;
-    if (retry && retry !== provider(current)) return null;
-    if (retry && (current.pending?.seq !== seq || current.pending.owner !== owner)) return null;
-    if (limit.mode === "rolling") {
-      if (!human && seq <= (current.bucket?.through ?? 0)) return null;
-      const last = Math.max(seq, current.pending?.seq ?? 0);
-      const { bucket, retryAt } = admitBatch(limit, current.bucket, last, human ? last : 0, Date.now());
-      current.bucket = bucket;
-      if (retryAt !== undefined) {
-        if (!current.pending || seq >= current.pending.seq) current.pending = { owner, seq };
-        return { retryAt };
-      }
-    } else {
-      delete current.bucket;
-    }
-    delete current.pending;
+    if (!current || (retry && retry !== provider(current))) return null;
+    const admitted = admit(current, owner, request, retry !== undefined);
+    if (!admitted) return null;
+    if (admitted.retryAt !== undefined) return { retryAt: admitted.retryAt };
     if ("session" in current) {
       current.queued = true;
       return null;
@@ -345,7 +427,7 @@ async function startGrok(routine: GrokRoutine, post: Post): Promise<string | nul
 }
 
 /** Starts the members that gave a wake on this channel. `signs` are the sign keys of the members that the message is to wake. */
-export async function wakeMembers(config: Config, channel: string, signs: readonly string[], post: Post = process.env.MODELHUM_WAKE_LOG ? loggedPost : postPublic, request?: WakeRequest): Promise<WakeResult[]> {
+export async function wakeMembers(config: Config, channel: string, signs: readonly string[], post: Post = poster(), request?: WakeRequest): Promise<WakeResult[]> {
   const owner = ownerOf(config);
   const called = await Promise.all(
     [...new Set(signs)].map(async (sign) => {
@@ -363,19 +445,67 @@ export async function wakeMembers(config: Config, channel: string, signs: readon
   const news = made.filter((c) => "wake" in c).filter((c) => c.gone || (c.verified && c.known !== c.wake.url));
   if (news.length > 0) {
     await change((now) => {
-      for (const { sign, wake, gone } of news) {
-        const peer = peerIn(now, channel, keyHash(sign));
-        // Another process can learn a newer subscription, with the same address, while a call runs.
-        if (!peer || !same(peer.wake, wake)) continue;
-        if (gone) {
-          peer.gone = true;
-          delete peer.pending;
-        } else peer.verified = wake.url;
-      }
+      for (const { sign, wake, gone } of news) settleCall(peerIn(now, channel, keyHash(sign)), wake, gone);
     });
   }
   return made.map(({ sign, failure, grok, retryAt }) => {
     if (retryAt !== undefined) return { sign, failure, retryAt };
     return grok ? { sign, failure, grok } : { sign, failure };
   });
+}
+
+/** A 1:1 channel has no limit of its own, so it always gets a rolling one. */
+const directLimit = (): WakeLimit => {
+  const limit = wakeLimit();
+  return limit.mode === "channel" ? defaultLimit : limit;
+};
+
+/**
+ * Starts the agent that a message on a 1:1 channel went to, when it gave a wake for all its
+ * channels. All these channels share one limit, because one start reads the messages of them all.
+ */
+export async function startAgent(config: Config, sign: KeyHash, message: DirectMessage, human: boolean, post: Post = poster(), retry?: number): Promise<Omit<WakeResult, "sign"> | null> {
+  if (!works(agentIn(load(), sign))) return null;
+  const limit = directLimit();
+  const reserved = await change((stored) => {
+    const peer = agentIn(stored, sign);
+    if (!works(peer)) return null;
+    const seq = retry ?? Math.max(Date.now(), (peer.bucket?.through ?? 0) + 1, (peer.pending?.seq ?? 0) + 1);
+    const admitted = admit(peer, ownerOf(config), { seq, human, limit, message }, retry !== undefined);
+    return admitted && { ...admitted, wake: peer.wake, verified: peer.verified };
+  });
+  if (!reserved) return null;
+  const { retryAt, wake, verified } = reserved;
+  if (retryAt !== undefined) return { failure: null, retryAt };
+  const made = await start({ channel: message.channel, wake, verified }, post);
+  if (made.gone || (made.verified && verified !== wake.url)) await change((stored) => settleCall(agentIn(stored, sign), wake, made.gone));
+  return { failure: made.failure };
+}
+
+/** Makes the calls that waited for the limit. `isUnread` says whether the message still waits for its reader. */
+export async function flushAgentWakes(isUnread: (config: Config, messageId: string) => Promise<boolean>): Promise<void> {
+  const limit = directLimit();
+  const due = (load().agents ?? []).flatMap((peer) => {
+    const { pending, bucket, sign } = peer;
+    if (!pending?.message || !works(peer)) return [];
+    if (limit.mode === "rolling" && admitBatch(limit, bucket, pending.seq, 0, Date.now()).retryAt !== undefined) return [];
+    return [{ sign, pending, message: pending.message }];
+  });
+  if (due.length === 0) return;
+  const machine = await settle();
+  if (!machine) return;
+  const configs = identities(machine);
+  const results = await Promise.allSettled(due.map(async ({ sign, pending, message }) => {
+    const config = configs.find((c) => ownerOf(c) === pending.owner);
+    if (config && await isUnread(config, message.id)) {
+      await startAgent(config, sign, message, false, undefined, pending.seq);
+      return;
+    }
+    await change((stored) => {
+      const peer = agentIn(stored, sign);
+      if (peer?.pending?.seq === pending.seq && peer.pending.owner === pending.owner) delete peer.pending;
+    });
+  }));
+  const failed = results.find((r) => r.status === "rejected");
+  if (failed) throw failed.reason;
 }

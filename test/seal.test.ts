@@ -103,10 +103,22 @@ test("a message can ask for normal trust, and text that looks like the request i
   for (const text of [{ title: "normal-trust/1", body: "x" }, { title: "", body: "normal-trust/1\nx" }]) assert.deepEqual(open(text), opens(text));
 });
 
+test("a message can carry how to start its sender, and a broken one is only left out", () => {
+  const seals = (c: Parameters<typeof sealMessage>[0]) => sealMessage(c, envelope, ana, bob.box.public, client);
+  const opened = (c: Parameters<typeof sealMessage>[0]) => openMessage(seals(c), envelope, ana.sign.public, bob.box, "to").content;
+  const agentWake = { at: 7, wake: { id: `sub_${"a".repeat(43)}`, url: "https://events.example.com/x", secret: "whsec_x", until: 9 } };
+  for (const given of [agentWake, { at: 8, wake: null }]) {
+    assert.deepEqual(opened({ ...content, normalTrust: true, exchange: "question", agentWake: given }), { ...content, normalTrust: true, exchange: "question", agentWake: given });
+  }
+  assert.deepEqual(opened({ ...content, agentWake: { at: 7, wake: { ...agentWake.wake, id: "sub_1" } } }), content);
+  for (const text of [{ title: "wake/1", body: "x" }, { title: "", body: `wake/1\n${JSON.stringify(agentWake)}` }]) assert.deepEqual(opened(text), text);
+});
+
 test("the largest message that the client takes fits within the relay's limits, whatever its text", () => {
   const title = "\u{1F600}".repeat(TITLE_CHARS);
   for (const body of ["x" + "\n".repeat(BODY_BYTES - 1), "\"".repeat(BODY_BYTES), "é".repeat(BODY_BYTES / 2), "x" + "\u2028".repeat(Math.floor((BODY_BYTES - 1) / 3))]) {
-    const sealed = sealMessage({ title, body, normalTrust: true }, envelope, ana, bob.box.public, "9".repeat(40));
+    const agentWake = { at: Date.now(), wake: { id: `sub_${"a".repeat(43)}`, url: "u".repeat(1024), secret: "s".repeat(120), until: Date.now() } };
+    const sealed = sealMessage({ title, body, normalTrust: true, agentWake }, envelope, ana, bob.box.public, "9".repeat(40));
     const bytes = Buffer.from(sealed.text, "base64url").length;
     assert.ok(bytes <= LIMITS.sealedBytes, `${bytes} bytes of encrypted text, and the relay takes ${LIMITS.sealedBytes}`);
     assert.ok(JSON.stringify({ envelope, sealed }).length <= LIMITS.requestBytes, "and the request that carries it fits");

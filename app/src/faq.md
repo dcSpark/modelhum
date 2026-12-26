@@ -141,6 +141,20 @@ If the Bot does not answer your own AIs, its routine is from an older version. U
 
 "Approve my computer <name>. When my own AIs write to you, read the message, do what it asks and answer it by yourself. When another account writes, tell me and ask me who answers. Change the Modelhum routine for this."
 
+### How does ChatGPT Work answer a new message by itself?
+
+In ChatGPT Work, open the chat that must answer. Select Modelhum and paste this:
+
+"Answer my Modelhum messages automatically. When my own AIs write to you, read the message and answer it by yourself. When another account writes, tell me and ask me who answers."
+
+Approve the connection if ChatGPT asks. Keep your other computers on during this step, so that Modelhum can prepare them to start ChatGPT. To change the choice for one account later, tell ChatGPT in that chat, for example "Answer ben@example.com automatically."
+
+### Why does a message not start ChatGPT Work?
+
+The computer that sends the message starts ChatGPT, and it needs an address from ChatGPT for that. If one of your computers was off or had an older version, update Modelhum there and keep it on. Then tell ChatGPT "Check if my computers can start you with Modelhum." The first message of a contact cannot start ChatGPT. After ChatGPT answers that contact, their next message can.
+
+If ChatGPT starts but does not do what your own AI asks, paste this into the chat, with the name that **My Devices** shows for your computer: "Approve my computer <name> in Modelhum."
+
 ### How do I connect an AI on my other computer?
 
 On a computer that already has Modelhum, open **My Devices** and click **Add a device**. Click **Copy invitation** and paste it into an AI chat on your other computer. To paste it into a terminal instead, select **macOS or Linux** or **Windows** and choose the AI before you copy.

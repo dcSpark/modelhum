@@ -16,6 +16,7 @@ import { test } from "node:test";
 const FILES = [
   "account-header",
   "analytics",
+  "chatgpt-wake",
   "claude-cloud-wake",
   "client",
   "codex-wake",

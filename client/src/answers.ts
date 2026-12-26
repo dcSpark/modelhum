@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { harness, home, withLock, writeAtomic } from "./lib.ts";
 import { emailOf } from "./trust.ts";
 
-/** How a Grok Bot answers the messages of one account: by itself, or only when the person asks. The person decides for each email. Only the Bot's computer keeps the choice. */
+/** How a Grok Bot or ChatGPT Work answers the messages of one account: by itself, or only when the person asks. The person decides for each email. Only the computer of that program keeps the choice. */
 export type AnswerChoice = "auto" | "manual";
 
 export const isAnswerChoice = (value: unknown): value is AnswerChoice => value === "auto" || value === "manual";
@@ -23,8 +23,13 @@ function load(): Map<string, AnswerChoice> {
 
 export const answerChoice = (address: string): AnswerChoice | undefined => load().get(keyOf(address));
 
-/** Whether this is a Grok Bot whose person lets it answer this account by itself. */
-export const answersAlone = (address: string): boolean => harness() === "grok-bot" && answerChoice(address) === "auto";
+/** The command that keeps a choice, in each program that can start for a message and answer it with nobody there. */
+const ANSWER_COMMANDS: Record<string, string> = { "grok-bot": "wake grok answer", "chatgpt-work": "wake answer" };
+
+export const answerCommand = (): string | undefined => ANSWER_COMMANDS[harness() ?? ""];
+
+/** Whether this is such a program, and its person lets it answer this account by itself. */
+export const answersAlone = (address: string): boolean => answerCommand() !== undefined && answerChoice(address) === "auto";
 
 /** Keeps a choice, or forgets it with null. `unlessChosen` leaves an earlier choice as it is. */
 export function chooseAnswers(address: string, choice: AnswerChoice | null, unlessChosen = false): Promise<void> {
