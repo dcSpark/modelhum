@@ -20,6 +20,7 @@ import { endFor, endsOf, heldBy, isOwnAndApproved, launchSession, learn, loadEnd
 import { emailOf } from "./trust.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { retryRoomWakes, syncRoomEvents, type ChannelsResponse } from "./room-client.ts";
+import { removeGrokWebhooksOfOlderClient } from "./wake.ts";
 import { sendCloudNotices } from "../../plugins/claude-code/cloud.ts";
 import { watcherAtLogin } from "./startup.ts";
 import { updateItself, updateNews } from "./update.ts";
@@ -364,6 +365,7 @@ const MOST_APPROVAL_NOTICES = 5;
 
 async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<void> {
   await readyAsMachine();
+  await removeGrokWebhooksOfOlderClient().catch((e) => logFailure("remove Grok webhooks", 0, e));
   const stored = loadStored()!;
   const previous = readWatch();
   const running = previous !== null && alive(previous.pid) && Date.now() - previous.heartbeat < STALE_MS;

@@ -95,6 +95,13 @@ const agentIn = (stored: Stored, sign: KeyHash) => stored.agents?.find((a) => a.
 const claudeIn = (stored: Stored, owner: KeyHash, channel: string, sign: KeyHash) =>
   stored.claude?.find((c) => c.owner === owner && c.channel === channel && c.sign === sign);
 
+export async function removeGrokWebhooksOfOlderClient(): Promise<void> {
+  if (!("grok" in load())) return;
+  await change((stored: Stored & { grok?: unknown }) => {
+    delete stored.grok;
+  });
+}
+
 export async function setClaudeSession(config: Config, channel: string, address: string, input: { sign: string; session: string } | null): Promise<void> {
   const owner = ownerOf(config);
   await change((stored) => {
