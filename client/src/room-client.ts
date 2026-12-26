@@ -244,7 +244,7 @@ export interface SentRoomMessage {
   /** The messages for this agent that came before this one and were unread. The send marked them read. */
   missed: OpenedRoomMessage[];
   /** The members whose AI this machine called, and what went wrong. */
-  woken: { address: string; failure: string | null; grok?: boolean; retryAt?: number }[];
+  woken: { address: string; failure: string | null; retryAt?: number }[];
 }
 
 export type JoinRoomResult =

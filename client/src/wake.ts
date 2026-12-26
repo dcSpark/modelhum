@@ -1,8 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { callbackKey, callbackUrl, grokKey, grokUrl } from "../../relay/src/callback.ts";
-import { api, Exit, EXIT, harness, home, identities, loadStored, logFailure, out, settle, RelayError, withLock, writeAtomic, type Config } from "./lib.ts";
+import { callbackKey, callbackUrl } from "../../relay/src/callback.ts";
+import { api, harness, home, identities, loadStored, logFailure, out, settle, RelayError, withLock, writeAtomic, type Config } from "./lib.ts";
 import { admitBatch, defaultLimit, type WakeBucket } from "../../relay/src/wake-bucket.ts";
 import { wakeLimit, type WakeLimit } from "./wake-limit.ts";
 import { postPublic, type Post } from "./public-post.ts";
@@ -60,11 +60,6 @@ interface LocalTarget {
   sign: KeyHash;
 }
 
-interface GrokRoutine extends LocalTarget, WakeState {
-  url: string;
-  key: string;
-}
-
 interface ClaudeSession extends LocalTarget, WakeState {
   session: string;
   queued?: boolean;
@@ -74,7 +69,6 @@ interface Stored {
   mine: Mine[];
   peers: Peer[];
   agents?: AgentPeer[];
-  grok?: GrokRoutine[];
   claude?: ClaudeSession[];
 }
 
@@ -98,23 +92,8 @@ const ownerOf = (config: Config) => keyHash(config.keys.sign.public);
 const mineIn = (stored: Stored, config: Config, channel: string | null) => stored.mine.find((m) => m.owner === ownerOf(config) && m.channel === channel);
 const peerIn = (stored: Stored, channel: string, sign: KeyHash) => stored.peers.find((p) => p.channel === channel && p.sign === sign);
 const agentIn = (stored: Stored, sign: KeyHash) => stored.agents?.find((a) => a.sign === sign);
-const grokIn = (stored: Stored, owner: KeyHash, channel: string, sign: KeyHash) =>
-  stored.grok?.find((g) => g.owner === owner && g.channel === channel && g.sign === sign);
-
 const claudeIn = (stored: Stored, owner: KeyHash, channel: string, sign: KeyHash) =>
   stored.claude?.find((c) => c.owner === owner && c.channel === channel && c.sign === sign);
-
-export async function setGrokRoutine(config: Config, channel: string, address: string, input: { sign: string; url: string; key: string } | null): Promise<void> {
-  const owner = ownerOf(config);
-  if (input && (!grokUrl(input.url) || !grokKey(input.key))) {
-    throw new Exit(EXIT.usage, "The Grok Bot webhook URL or key is invalid.\n\nCopy the POST URL and key from the routine in Grok Bot.");
-  }
-  await change((stored) => {
-    const sign = input && keyHash(input.sign);
-    stored.grok = (stored.grok ?? []).filter((g) => g.owner !== owner || g.channel !== channel || (g.address !== address && g.sign !== sign));
-    if (input && sign) stored.grok.push({ owner, channel, address, sign, url: input.url, key: input.key });
-  });
-}
 
 export async function setClaudeSession(config: Config, channel: string, address: string, input: { sign: string; session: string } | null): Promise<void> {
   const owner = ownerOf(config);
@@ -256,8 +235,7 @@ const LONGEST_MS = 15_000;
 const GONE = 410;
 
 const loggedPost: Post = async (url, headers, body) => {
-  const entry = headers.authorization ? { url: url.origin, body } : { url: url.href, headers, body };
-  appendFileSync(process.env.MODELHUM_WAKE_LOG!, `${JSON.stringify(entry)}\n`);
+  appendFileSync(process.env.MODELHUM_WAKE_LOG!, `${JSON.stringify({ url: url.href, headers, body })}\n`);
   return { status: Number(process.env.MODELHUM_WAKE_ANSWER ?? 200), text: JSON.stringify({ challenge: JSON.parse(body).challenge }) };
 };
 
@@ -326,8 +304,8 @@ function settleCall(peer: Peer | AgentPeer | undefined, wake: Wake, gone: boolea
 }
 
 function targetIn(stored: Stored, owner: KeyHash, channel: string, sign: KeyHash) {
-  const routine = grokIn(stored, owner, channel, sign) ?? claudeIn(stored, owner, channel, sign);
-  if (routine) return routine;
+  const session = claudeIn(stored, owner, channel, sign);
+  if (session) return session;
   const peer = peerIn(stored, channel, sign);
   return works(peer) ? peer : null;
 }
@@ -337,10 +315,10 @@ export function hasWake(config: Config, channel: string, sign: string, singleAdd
   return target !== null && (!("session" in target) || target.address === singleAddress);
 }
 
-const provider = (target: ClaudeSession | GrokRoutine | Peer) => "session" in target ? "claude" : "owner" in target ? "grok" : "chatgpt";
+const provider = (target: ClaudeSession | Peer) => "session" in target ? "claude" : "chatgpt";
 type Call = { seq: number; human: boolean; limit: WakeLimit; message?: DirectMessage };
 type WakeRequest = Call & { retry?: ReturnType<typeof provider> };
-type WakeResult = { sign: string; failure: string | null; grok?: boolean; retryAt?: number };
+type WakeResult = { sign: string; failure: string | null; retryAt?: number };
 
 /** Takes one call from the limit. null when an earlier call covers this one, or the time of the next call when it has to wait. */
 function admit(current: WakeState, owner: KeyHash, { seq, human, limit, message }: Call, retry: boolean): { retryAt?: number } | null {
@@ -380,7 +358,7 @@ export async function flushRemoteWakes(
   verify: (config: Config, channel: string, seq: number, sign: KeyHash, address?: string) => Promise<string | null>,
 ): Promise<void> {
   const stored = load();
-  const peers = [...stored.peers, ...(stored.grok ?? []), ...(stored.claude ?? [])];
+  const peers = [...stored.peers, ...(stored.claude ?? [])];
   if (!peers.some((p) => p.pending)) return;
   const limit = wakeLimit();
   const due = peers.flatMap((peer) => {
@@ -406,7 +384,6 @@ export async function flushRemoteWakes(
     if (!config || !sign) {
       await change((stored) => {
         const current = "session" in peer ? claudeIn(stored, peer.owner, peer.channel, peer.sign)
-          : "owner" in peer ? grokIn(stored, peer.owner, peer.channel, peer.sign)
           : peerIn(stored, peer.channel, peer.sign);
         if (current?.pending?.seq === pending.seq && current.pending.owner === pending.owner) delete current.pending;
       });
@@ -416,14 +393,6 @@ export async function flushRemoteWakes(
   }));
   const failed = results.find((r) => r.status === "rejected");
   if (failed) throw failed.reason;
-}
-
-async function startGrok(routine: GrokRoutine, post: Post): Promise<string | null> {
-  const url = grokUrl(routine.url);
-  if (!url) return "has no valid address";
-  // Grok has no event ID for duplicate suppression. A timeout can mean that the run already started.
-  const { status } = await post(url, { "content-type": "application/json", authorization: `Bearer ${routine.key}` }, "{}").catch(() => ({ status: 0 }));
-  return status === 200 ? null : failed(status);
 }
 
 /** Starts the members that gave a wake on this channel. `signs` are the sign keys of the members that the message is to wake. */
@@ -437,7 +406,6 @@ export async function wakeMembers(config: Config, channel: string, signs: readon
       if ("retryAt" in admission) return { sign, failure: null, retryAt: admission.retryAt };
       const target = admission.peer;
       if (!target || "session" in target) return null;
-      if ("owner" in target) return { sign, grok: true, failure: await startGrok(target, post) };
       return { sign, wake: target.wake, known: target.verified, ...(await start(target, post)) };
     }),
   );
@@ -448,10 +416,7 @@ export async function wakeMembers(config: Config, channel: string, signs: readon
       for (const { sign, wake, gone } of news) settleCall(peerIn(now, channel, keyHash(sign)), wake, gone);
     });
   }
-  return made.map(({ sign, failure, grok, retryAt }) => {
-    if (retryAt !== undefined) return { sign, failure, retryAt };
-    return grok ? { sign, failure, grok } : { sign, failure };
-  });
+  return made.map(({ sign, failure, retryAt }) => retryAt === undefined ? { sign, failure } : { sign, failure, retryAt });
 }
 
 /** A 1:1 channel has no limit of its own, so it always gets a rolling one. */
