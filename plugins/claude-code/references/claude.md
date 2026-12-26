@@ -50,6 +50,7 @@ If a chat or a Cowork task has the `inbox`, `read` and `send` tools of the Model
 
 Skip the local setup, notices, updates and device invitations in the shared instructions.
 Use Claude Code on your computer to change agents, device names or defaults.
+The script has no `ask` and no `follow`. Send a question with `send`. Answer one with the `reply` command that `read` prints.
 Use a private chat. For each `modelhum` command, use `sh "<skill folder>/scripts/modelhum.sh"` instead of `modelhum`.
 Use the full path to the file in this skill. For example, check the address first.
 

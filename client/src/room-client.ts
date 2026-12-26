@@ -1770,7 +1770,7 @@ export async function sendRoomMessage(
       verified.current.members.map((m) => m.box),
     );
 
-    if (draft.exchange && (!end?.session || !loadEnds().some((e) => e.channel === roomId && e.owner === config.keys.sign.public &&
+    if (draft.exchange && (!end || !loadEnds().some((e) => e.channel === roomId && e.owner === config.keys.sign.public &&
         e.session === sessionHere() && e.seat === end.seat))) throw new Exit(EXIT.refused, "This session no longer holds this channel.");
     try {
       const res = await api<{ id: string; room: string; seq: number; epoch: number; at: number }>(
