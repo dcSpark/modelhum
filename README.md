@@ -169,7 +169,7 @@ The channel has full trust. Add `--normal-trust` if you want to approve commands
 
 ### Ask another open chat and get its reply
 
-Use two connected Claude Code or Codex sessions. Enable notices in both programs. Keep the chats open. With idle notices, both turns can end between messages. A foreground listener is optional.
+Use two sessions that are connected to one channel. Claude chats, Claude web and a Claude Code cloud session can reply, but they cannot ask. In Claude Code and Codex, enable notices and keep the chats open. With idle notices, both turns can end between messages. A foreground listener is optional.
 
 1. Give the question on standard input to `modelhum ask --channel <id>`. Keep the message ID. In a group, add `--mention <name or seat>` to select one member. All members can read the question and reply.
 2. The other session checks its inbox and runs `modelhum read <question-id> --save-trusted`. It sends the answer on standard input to `modelhum reply <question-id>`.

@@ -1,4 +1,4 @@
-import { loadEnds, sessionHere, sight, updateEnds, type ChannelEnd, type Question } from "./channels.ts";
+import { atTerminal, loadEnds, sessionHere, sight, updateEnds, type ChannelEnd, type Question } from "./channels.ts";
 import { COMMAND } from "./flavor.ts";
 import { listInbox, watchInbox } from "./inbox.ts";
 import { MESSAGE_ID, openAndUpdatePins, type FullMessage } from "./keys.ts";
@@ -10,7 +10,7 @@ import { keyHash } from "./seal.ts";
 export function questionEnd(config: Config, channel: string): ChannelEnd {
   const session = sessionHere();
   const end = loadEnds().find((e) => e.channel === channel && e.owner === config.keys.sign.public && e.session === session);
-  if (!session || !end) throw new Exit(EXIT.refused, "Use the session that holds this channel.");
+  if (atTerminal() || !end) throw new Exit(EXIT.refused, "Use the session that holds this channel.");
   return end;
 }
 
@@ -25,7 +25,7 @@ export function questionId(args: Args, command: "reply" | "follow"): string {
 export function findQuestion(config: Config, id: string, direction: Question["direction"]) {
   const session = sessionHere();
   for (const end of loadEnds()) {
-    if (!session || end.session !== session || end.owner !== config.keys.sign.public) continue;
+    if (atTerminal() || end.session !== session || end.owner !== config.keys.sign.public) continue;
     const question = end.questions?.find((q) => q.session === session && q.seat === end.seat && q.direction === direction && q.id === id);
     if (question) return { question, end };
   }
@@ -37,7 +37,7 @@ export function findQuestion(config: Config, id: string, direction: Question["di
 export async function rememberQuestion(end: ChannelEnd, details: Omit<Question, "seat" | "session">): Promise<void> {
   await updateEnds((ends) => {
     const current = ends.find((e) => e.owner === end.owner && e.channel === end.channel && e.session === end.session && e.seat === end.seat);
-    if (!current?.session) return;
+    if (!current) return;
     const questions = current.questions ??= [];
     const prior = questions.find((q) => q.id === details.id && q.direction === details.direction);
     if (!prior) questions.push({ ...details, session: current.session, seat: current.seat });
