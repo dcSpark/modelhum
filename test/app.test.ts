@@ -818,7 +818,7 @@ test("accept-new-keys approves a computer that was set up again, and approve-dev
   const address = "remy@acme.test/shed/claude";
   assert.equal((await press(desk, token, "approve-device", "shed")).newKeys.length, 0);
   const file = join(desk.home, "keys.json");
-  const stored = JSON.parse(readFileSync(file, "utf8")) as { pins: { address: string; comparison: string; keys: object }[] };
+  const stored = JSON.parse(readFileSync(file, "utf8")) as { pins: { address: string; comparison: string; keys: object; byPerson?: true }[] };
   const pin = stored.pins.find((one) => one.address === address)!;
   const now = pin.keys;
   Object.assign(pin, { keys: publicKeysOf(newAgentKeys()), comparison: "unchecked" });
@@ -837,7 +837,11 @@ test("accept-new-keys approves a computer that was set up again, and approve-dev
   assert.deepEqual([accepted.newKeys, accepted.problem], [[], ""]);
   assert.match(accepted.approvedElsewhere, /^Approved shed\.\n/);
   assert.equal(accepted.devices.find((device) => device.name === "shed")!.approval, "approved");
-  assert.deepEqual([pinned().keys, pinned().comparison], [now, "matched"]);
+  assert.deepEqual([pinned().keys, pinned().comparison, pinned().byPerson], [now, "matched", undefined], "nobody clicks in a run with --do, so other computers do not get this approval");
+
+  const clicked = await runOnce(new AppModel(standIn(environment(desk, token), { mode: "picture", section: "devices", action: ["show"] })), "accept-new-keys", ["shed"]);
+  assert.equal(clicked.code, 0, clicked.err);
+  assert.equal(pinned().byPerson, true, "a click in the window is the person's approval");
 });
 
 /** Two contacts that are set up, where `other` can get new keys, as after a new setup of its computer. */
@@ -1177,7 +1181,7 @@ for (const signedIn of [true, false]) {
     const other = person(email, "New Owner");
     const service = fakeClerk({ [email]: "New Owner" });
     await setUp(local, owner, "claude", { CLAUDECODE: "1" });
-    const backend = standIn(environment(local, ""), { mode: "window", section: "devices", action: null }, { clerk: service, builtInRelay: relay.url });
+    const backend = standIn(environment(local, ""), { mode: "picture", section: "devices", action: ["show"] }, { clerk: service, builtInRelay: relay.url });
     const client = backend.client;
     const resets: string[][] = [];
     backend.client = async (args, options) => {

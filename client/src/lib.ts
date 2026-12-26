@@ -250,8 +250,8 @@ const MARKS_IN_DETECTION_ORDER = {
 
 export const markedBy = (): string | null => Object.entries(MARKS_IN_DETECTION_ORDER).find(([, variables]) => variables.some((variable) => process.env[variable]))?.[0] ?? null;
 
-/** Whether the person gives this command, in the app or at a terminal, and not an AI for them. */
-export const givenByPerson = (): boolean => !harness() && !markedBy();
+/** Whether the person gives this command, in the app or at a terminal, and not an AI for them. In a run of the app with --do, which sets MODELHUM_ONE_ACTION, nobody clicks. */
+export const givenByPerson = (): boolean => !harness() && !markedBy() && !process.env.MODELHUM_ONE_ACTION;
 
 /** Whether a decision that only the person may take can come from this command. A program in the cloud has no app and no terminal, so there the person decides through its chat. */
 export function personDecides(): boolean {
