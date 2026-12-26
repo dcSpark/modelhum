@@ -1091,7 +1091,7 @@ for (const signedIn of [true, false]) {
     const other = person(email, "New Owner");
     const service = fakeClerk({ [email]: "New Owner" });
     await setUp(local, owner, "claude", { CLAUDECODE: "1" });
-    const backend = standIn(environment(local, ""), { mode: "picture", section: "devices", action: ["show"] }, { clerk: service, builtInRelay: relay.url });
+    const backend = standIn(environment(local, ""), { mode: "window", section: "devices", action: null }, { clerk: service, builtInRelay: relay.url });
     const client = backend.client;
     const resets: string[][] = [];
     backend.client = async (args, options) => {
