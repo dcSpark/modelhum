@@ -1466,6 +1466,9 @@ export async function notices(args: Args): Promise<void> {
   if (program === "chatgpt-work") {
     return out(`ChatGPT Work does not use local hooks.\n\nAsk ChatGPT to turn on automatic answers with the ${FLAVOR.app} store plugin.`);
   }
+  if (program === "grok-bot") {
+    return out(`Grok Bot does not use local hooks.\nIts webhook routine tells it about new messages.\n\nTo check the routine, run:\n  ${COMMAND} wake grok status`);
+  }
   if (asked === undefined && program !== null && !targets().some((t) => t.harness === program)) {
     return out(`${PROGRAMS[program] ?? program} has no hooks, so nothing changed.\nIt hears about messages only when it runs ${COMMAND} inbox --wait.`);
   }
