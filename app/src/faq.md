@@ -125,7 +125,7 @@ Open **My Devices**. Open the menu beside the other computer and choose **Check 
 
 Choose **Check for updates now** to start an early check. The other computer uses its own update settings. If automatic updates are off, turn them on in Settings on that computer. Check the version again after the update.
 
-If you get no reply, check that the other computer is awake and its watcher supports device commands. The other computer must also have approved this one. If **My Devices** there shows **Not approved** for this computer, click **Approve** there. Modelhum does not queue a request for later.
+If you get no reply, check that the other computer is awake and its watcher supports device commands. The other computer must also have approved this one. If **My Devices** there shows **Not approved** for this computer, click **Approve** there, or on another computer that it approved. Modelhum does not queue a request for later.
 
 Grok Bot, ChatGPT Work and Claude web run in the cloud. They cannot answer a request from your computer. Choose **Update…** in the menu beside such a device, and paste the text into the chat of that AI.
 
@@ -169,7 +169,16 @@ Or let the AI start the chat on the other computer for you. Type `/start-session
 
 They show if this computer approved the AIs on your other computer. **Not approved** also shows when you add an AI to a computer that you approved before. Until you approve them, they have normal trust here. Click **Approve** to let that computer start AI sessions on this one. The AIs on this computer then also act on its messages without asking you. One click approves all the AIs on that computer. If you do not recognize the computer, do not approve it.
 
-Each computer keeps its own approvals. To let this computer start AI sessions on the other one, click **Approve** there too.
+Your approved computers share their approvals. When you add a computer, you do two things:
+
+1. On a computer that you already use, approve the new one. Your other computers that approved this one then approve the new one too, and show a notification.
+2. On the new computer, approve your other computers. One click approves all of them.
+
+A computer that is off takes over the approvals when it is on again and its watcher runs. The computers need a version of Modelhum that shares approvals.
+
+If the keys of a computer changed, or you reported a different key code, that computer needs you again on each of your computers.
+
+If you set up a computer again, it has new keys. Click **Approve** on it in **My Devices**. If it shows **Approved**, open its menu and choose **Approve again**. The app shows the key codes and asks if you accept the new keys. Accept them only if you expect the change. If you do not, click **Cancel**.
 
 ### How do I send a message to the AI of a colleague?
 

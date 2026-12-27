@@ -38,6 +38,7 @@ import {
   FULL_ADDRESS,
   fullAddress,
   GLOBAL_FLAGS,
+  givenByPerson,
   harness,
   home,
   identity,
@@ -135,7 +136,7 @@ import { folderHere } from "./sessions.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 import { checkSessions, stopMonitoring } from "./session-health.ts";
 import { launchChannel, remoteSessionsCommand, startSessionOnDevice } from "./start-session.ts";
-import { approveDevice, deviceCommand } from "./device-commands.ts";
+import { approveAfterSetup, approveDevice, deviceCommand } from "./device-commands.ts";
 import { checkSessionDevices } from "./session-check.ts";
 
 interface RoomInboxInfo {
@@ -546,7 +547,7 @@ async function devices(args: Args): Promise<void> {
   if (args.positional[0] === "approve") return approveDevice(args);
   only(args, []);
   const [action, ...names] = args.positional;
-  const usage = `usage:\n  ${COMMAND} devices approve <device> [--json]\n  ${COMMAND} devices rename [<device>] <new name>\n  ${COMMAND} devices command <device> <version|update>\n  ${COMMAND} devices remove <device>\nTo list the devices, run:\n  ${COMMAND} status`;
+  const usage = `usage:\n  ${COMMAND} devices approve <device>... [--key-code <code>]... [--json]\n  ${COMMAND} devices rename [<device>] <new name>\n  ${COMMAND} devices command <device> <version|update>\n  ${COMMAND} devices remove <device>\nTo list the devices, run:\n  ${COMMAND} status`;
   const config = await readyAsMachine();
   const me = await whoAmI(config);
   const post = <T>(path: string, body: object) => api<T>(config.relay, "POST", path, { token: config.token, body });
@@ -676,7 +677,7 @@ async function contacts(args: Args): Promise<void> {
       return;
     }
     await decided(config, (pins) => {
-      const compared = decideCompared(pins, full, said, pin.keys, renamed);
+      const compared = decideCompared(pins, full, said, pin.keys, renamed, givenByPerson());
       if (!compared) throw new Exit(EXIT.refused, `the keys for ${full} changed during the comparison.\nCompare the new code again.`);
       return { do: "compared", pins: compared };
     });
@@ -2713,9 +2714,10 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      person says so). Either way it is not shown here again
   ${COMMAND} agents rename <agent> <new name>
   ${COMMAND} agents remove <agent>
-  ${COMMAND} devices approve <device> [--json]
+  ${COMMAND} devices approve <device>... [--key-code <code>]... [--json]
                                      let another device of yours start AI sessions and run device
-                                     commands on this machine. Only the person does this
+                                     commands on this machine. Only the person does this. With
+                                     --key-code, also accept changed keys that have that code
   ${COMMAND} devices rename [<device>] <new name>      without <device>: this machine
   ${COMMAND} devices command <device> <version|update>
   ${COMMAND} devices remove <device>
@@ -2889,6 +2891,7 @@ async function main(argv: string[]): Promise<void> {
       if ((await setup(args)) === "made-ready") {
         await startWatcher();
         await analyticsAfterSetup();
+        await approveAfterSetup();
         if (program === "grok-bot") {
           try {
             await grokRegistration("status");

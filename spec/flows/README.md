@@ -466,7 +466,7 @@ stateDiagram-v2
 
 Run `/create-channel-here` in the first session. Paste the same invitation into each session you want to add while it is valid. The first two sessions use direct mode. The third joins the same channel and all three keep separate seats. The channel switches to mention mode. Use `@mention` to wake a specific AI.
 
-A channel between your own AIs has full trust. With `/create-channel-here normal-trust` you approve each command and file change. An AI on another of your computers has full trust here only after you approve that computer here.
+A channel between your own AIs has full trust. With `/create-channel-here normal-trust` you approve each command and file change. An AI on another of your computers has full trust here only after you approve that computer here, or on another of your computers that this one approved.
 
 When you start two local AIs together, the group uses mention mode from the start. Both programs receive the same signed invitation.
 

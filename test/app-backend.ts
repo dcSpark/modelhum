@@ -429,6 +429,7 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
       environment.MODELHUM_HARNESS = "none";
       environment.NODE_NO_WARNINGS = "1";
       environment.MODELHUM_SENTRY_DSN ??= "off";
+      if (how.mode === "do") environment.MODELHUM_ONE_ACTION = "1";
       if (options.onlyFiles) environment.MODELHUM_SERVICE_DRY_RUN = "1";
       return new Promise<Output>((resolve) => {
         const child = spawn(command[0]!, [...command.slice(1), ...args], { env: environment as NodeJS.ProcessEnv, stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });

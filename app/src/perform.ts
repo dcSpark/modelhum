@@ -41,7 +41,8 @@
 //                                                 with the names typed in its fields
 //   cancel-codes                                  cancels every invite code that waits to be used
 //   approve-join | decline-join <join-id>         answers a computer that asks to join, as its card in Devices does
-//   approve-device <device>                       approves another computer of the person, as Approve in Devices does
+//   approve-device <device>...                    approves other computers of the person, as Approve in Devices does
+//   accept-new-keys <device>                      approves another computer again, and accepts its new keys when the app asks
 //   sign-in                                       opens the sign-in screen
 //   sign-out                                      signs the person out, also of a token given from outside
 //   set-relay default|<url>                       switches between the default relay and a self-hosted relay URL
@@ -225,10 +226,19 @@ export async function perform(model: AppModel, action: string, values: string[])
       await model.answerJoin(join, action === "approve-join");
       break;
     }
-    case "approve-device":
-      if (!model.devices.some((device) => device.name === value(0) && device.approval === "notApproved")) return unknown(`no computer named ${value(0)} needs approval`);
-      await model.approveDevice(value(0));
+    case "approve-device": {
+      const other = values.length === 0 ? "" : values.find((name) => !model.devicesToApprove.includes(name));
+      if (other !== undefined) return unknown(`no computer named ${other} needs approval`);
+      await model.approveDevices(values);
       break;
+    }
+    case "accept-new-keys": {
+      if (!model.devices.some((device) => device.name === value(0) && device.approval !== null)) return unknown(`no other computer named ${value(0)}`);
+      await model.approveDevices([value(0)]);
+      const asked = model.state.newKeys[0];
+      if (asked) await model.acceptNewKeys(asked);
+      break;
+    }
     case "cancel-codes":
       await model.loadWaitingCodes();
       for (const code of model.state.waitingCodes) await model.cancelCode(code.id);
@@ -255,7 +265,7 @@ export async function perform(model: AppModel, action: string, values: string[])
     default:
       return unknown(`unknown action ${action}`);
   }
-  return { code: model.state.problem === null ? 0 : 3, err: "" };
+  return { code: model.state.problem === null && model.state.newKeys.length === 0 ? 0 : 3, err: "" };
 }
 
 /** What a message shows. One that is held has its reason and no text. */
@@ -294,6 +304,8 @@ export function seen(model: AppModel): Record<string, unknown> {
     asking: status?.asking?.code ?? "",
     approval: state.approval ? { code: state.approval.code, address: state.approval.request.address, agents: state.approval.request.agents.map((a) => a.agent), thisComputer: state.approval.thisComputer } : {},
     approvedElsewhere: state.approvedElsewhere ?? "",
+    // The computers whose new keys the app asks about, with the codes on show.
+    newKeys: state.newKeys,
     unconnected: model.unconnectedHere,
     watcher: status?.watcher.service ?? false,
     openAtLogin: status?.menu.atLogin ?? false,

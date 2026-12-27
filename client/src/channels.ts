@@ -337,7 +337,7 @@ const ownTrust = (address: string, { email }: Pick<Config, "email">, keys?: Publ
 export const isOwnAndApproved = (address: string, config: Pick<Config, "email">, keys?: PublicKeys): boolean => ownTrust(address, config, keys).full;
 
 /** The device of this address when it is the person's own and this computer has not approved it, and else none. */
-export const unapprovedDevice = (address: string, config: Config): string | undefined => ownTrust(address, config).unapproved[0];
+export const unapprovedDevice = (address: string, config: Pick<Config, "email">): string | undefined => ownTrust(address, config).unapproved[0];
 
 /** Gives a session the end that waits for one, or returns false when another session has it. */
 export function takeWaitingEnd(config: Config, message: { id: string; thread: string; at: number }, peer: { address: string; keys: PublicKeys }, taker: { session: string | null; folder?: string }, trust: EndTrust): Promise<boolean> {

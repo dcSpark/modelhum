@@ -250,6 +250,9 @@ const MARKS_IN_DETECTION_ORDER = {
 
 export const markedBy = (): string | null => Object.entries(MARKS_IN_DETECTION_ORDER).find(([, variables]) => variables.some((variable) => process.env[variable]))?.[0] ?? null;
 
+/** Whether the person gives this command, in the app or at a terminal, and not an AI for them. In a run of the app with --do, which sets MODELHUM_ONE_ACTION, nobody clicks. */
+export const givenByPerson = (): boolean => !harness() && !markedBy() && !process.env.MODELHUM_ONE_ACTION;
+
 export const unmarked = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "MODELHUM_LAUNCH" && !Object.values(MARKS_IN_DETECTION_ORDER).some((variables) => variables.includes(name))));
 
 export function actingAgent(stored: Stored): string | null {

@@ -119,9 +119,9 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
   const root = mkdtempSync(join(tmpdir(), "modelhum-test-"));
   const sql = sqliteSql(join(root, "relay.db"));
   const { server, relay: local } = serve({ sql, ...options }, files);
-  const openSockets = new Set<Duplex>();
-  server.on("upgrade", (_req, socket: Duplex) => {
-    openSockets.add(socket);
+  const openSockets = new Map<Duplex, string | undefined>();
+  server.on("upgrade", (req, socket: Duplex) => {
+    openSockets.set(socket, req.headers.authorization);
     socket.on("close", () => openSockets.delete(socket));
   });
   const external = process.env.MODELHUM_TEST_RELAY !== undefined;
@@ -129,9 +129,11 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     url: "",
     root,
     longPolls: (): number | null => (external ? null : local.waiting()),
-    sockets: (): number | null => (external ? null : openSockets.size),
+    /** The open connections, or only those of the agent with this token. */
+    sockets: (token?: string): number | null =>
+      external ? null : [...openSockets.values()].filter((authorization) => token === undefined || authorization === `Bearer ${token}`).length,
     dropSockets: () => {
-      for (const socket of openSockets) socket.destroy();
+      for (const socket of openSockets.keys()) socket.destroy();
     },
   };
   const running = new Set<Running>();

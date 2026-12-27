@@ -328,7 +328,7 @@ const KEY_INFO = Buffer.from("modelhum message key v2");
 
 const envelopeBytes = (e: Envelope) => Buffer.from(`modelhum message v4\n${e.id}\n${e.thread}\n${e.from}\n${e.to}\n${e.toBox}\n${e.re ?? ""}\n${e.at}\n`);
 
-const SIGNAL_CONTEXT = { "device-command": "modelhum device command v1\n", "agent-wake": "modelhum agent wake v1\n" } as const;
+const SIGNAL_CONTEXT = { "device-command": "modelhum device command v1\n", "agent-wake": "modelhum agent wake v1\n", approvals: "modelhum approvals v1\n" } as const;
 type Purpose = "message" | keyof typeof SIGNAL_CONTEXT;
 
 const signedBytes = (e: Envelope, s: Omit<Sealed, "signature">, purpose: Purpose) => Buffer.concat([

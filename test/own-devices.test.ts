@@ -6,8 +6,9 @@ import { basename, delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { keyHash, newAgentKeys, publicKeysOf } from "../client/src/seal.ts";
-import { clerk, signedIn } from "./fake-clerk.ts";
+import { clerk } from "./fake-clerk.ts";
 import { BIN, BIN_ARGS, joinWith, messageId, relayAndMachines, sleep, threadId, until, wrapped } from "./harness.ts";
+import { signInWith } from "./sign-in.ts";
 
 const skip = process.platform === "win32" ? "Modelhum starts no session on Windows yet" : process.env.MODELHUM_TEST_RELAY ? "needs the test's own relay, with sign-in" : false;
 const { relay, machine } = relayAndMachines({ clerk });
@@ -31,22 +32,7 @@ function mark(who: Machine, address: string, comparison: string) {
   writeFileSync(file, JSON.stringify(stored));
 }
 
-/** Sets a machine up with the sign-in in a browser, which pins no keys on any machine. */
-async function signIn(who: Machine, email: string, args: string[] = [], extra: Env = {}) {
-  const asking = who.start(["setup", ...args], undefined, extra);
-  const code = await until(() => /enter this code:\n {2}([A-Z]{4}-[A-Z]{4})\n/.exec(asking.output().stdout)?.[1] ?? (asking.ended() && assert.fail(asking.output().stderr)), "the code");
-  const person = signedIn(Date.now, email, { name: "Person" });
-  const post = async (path: string, body: object) => {
-    const response = await fetch(relay.url + path, { method: "POST", headers: { authorization: `Bearer ${person}`, "content-type": "application/json" }, body: JSON.stringify(body) });
-    assert.equal(response.status, 200, `${path}: ${await response.clone().text()}`);
-    return await response.json() as { address: string; agents: { agent: string }[] };
-  };
-  await post("/v1/person", {});
-  const seen = await post("/v1/links/look", { code });
-  await post("/v1/links/answer", { code, approve: true, address: seen.address, agents: seen.agents.map((a) => a.agent) });
-  const done = await asking.done;
-  assert.equal(done.code, 0, done.stderr);
-}
+const signIn = (who: Machine, email: string, args: string[] = [], extra: Env = {}) => signInWith(relay.url, who, email, args, extra);
 
 async function watch(t: TestContext, who: Machine, env: Env = { PATH: SYSTEM_PATH }) {
   const open = relay.sockets()!;
@@ -427,6 +413,20 @@ test("devices approve: all agents of an own device or none, and never a contact,
   assert.equal(changed.code, 3);
   assert.match(changed.stderr, /The relay now gives other keys for rules@acme\.test\/rules-book\/codex than this computer remembers\.\n[\s\S]*\n {2}modelhum contacts trust rules@acme\.test\/rules-book\/codex\n/);
   assert.equal((await mac.run(asking("rules-book"), undefined, codex("s"))).code === 0, false);
+
+  const address = "rules@acme.test/rules-book/codex";
+  const code = JSON.parse(await book.ok(["status", "--key", "--json"], undefined, codex("s"))).keyCode as string;
+  const asked = await mac.run(["devices", "approve", "rules-book", "--json"]);
+  assert.equal(asked.code, 3);
+  const { said, refused } = JSON.parse(asked.stdout);
+  assert.equal(said, "");
+  assert.deepEqual(refused.map((one: { device: string; newKeys: unknown }) => [one.device, one.newKeys]), [["rules-book", [{ address, keyCode: code }]]], "the code that the other computer shows");
+  const before = readFileSync(file, "utf8");
+  assert.equal((await mac.run(["devices", "approve", "rules-book", "--key-code", code.replace(/^..../, "0000")])).code, 3, "keys with another code");
+  assert.equal((await mac.run(["devices", "approve", "rules-book", "--key-code", code], undefined, claude("s"))).code, 3, "only the person accepts");
+  assert.equal(readFileSync(file, "utf8"), before, "nothing was accepted");
+  await mac.ok(["devices", "approve", "rules-book", "--key-code", code]);
+  assert.deepEqual(Object.fromEntries(Object.entries(standing(mac)).filter(([at]) => at in both)), both);
 });
 
 test("the Bot approves a computer for the person, and an unapproved computer connects nothing to it", { skip, timeout: 60_000 }, async () => {

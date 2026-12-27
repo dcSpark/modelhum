@@ -4,8 +4,9 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { keyHash } from "../client/src/seal.ts";
 import { decideStart } from "../client/src/start-session.ts";
-import { decideApproved, type Pin } from "../client/src/trust.ts";
+import { decideApproved, decideVouched, isApproved, type Pin } from "../client/src/trust.ts";
 import { readItfStates } from "./itf.ts";
 
 const QUINT = (process.env.QUINT ?? "quint").split(" ");
@@ -29,7 +30,7 @@ interface ModelFacts {
 }
 interface State {
   pin: Record<string, "none" | Pin["comparison"]>;
-  last: { what: string; asker: string; id: number; facts: ModelFacts; outcome: string; byThePerson: boolean };
+  last: { what: string; asker: string; id: number; facts: ModelFacts; outcome: string; byThePerson: boolean; by: string; sameKeys: boolean };
 }
 
 function histories(): State[][] {
@@ -59,7 +60,18 @@ function endingIn(answer: string): State[] {
 function click(now: "none" | Pin["comparison"]): "none" | Pin["comparison"] | "refused" {
   const agent = { address: "you@acme.test/laptop/claude", keys: { sign: "sign", box: "box" } };
   const pins: Pin[] = now === "none" ? [] : [{ ...agent, email: "you@acme.test", statedAt: "", comparison: now }];
-  return decideApproved(pins, [agent])?.[0]!.comparison ?? "refused";
+  return decideApproved(pins, [agent], true)?.[0]!.comparison ?? "refused";
+}
+
+/** What a device, remembered here as `by`, says that it approved, on keys remembered here as `now`. */
+function shared(by: "none" | Pin["comparison"], now: "none" | Pin["comparison"], sameKeys: boolean): "none" | Pin["comparison"] {
+  const email = "you@acme.test";
+  const pin = (device: string, comparison: typeof by): Pin[] => (comparison === "none" ? [] : [{ keys: { sign: `${device} sign`, box: `${device} box` }, email, address: `${email}/${device}/claude`, statedAt: "", comparison }]);
+  const pins = [...pin("voucher", by), ...pin("laptop", now)];
+  const said = sameKeys ? "laptop" : "other";
+  const after = isApproved(pins, email, { sign: "voucher sign", box: "voucher box" })
+    ? decideVouched(pins, email, [{ address: `${email}/laptop/claude`, sign: keyHash(`${said} sign`), box: keyHash(`${said} box`) }]) : pins;
+  return after.find((p) => p.address === `${email}/laptop/claude`)?.comparison ?? "none";
 }
 
 test("A-23: the watcher decides each request of the model's histories as the model does (spec/start-session.qnt)", { skip }, () => {
@@ -70,11 +82,16 @@ test("A-23: the watcher decides each request of the model's histories as the mod
   const seen = new Map<string, number>();
   for (const [h, states] of all.entries()) {
     for (const [i, state] of states.entries()) {
-      const { what, facts, outcome, asker, byThePerson } = state.last;
+      const { what, facts, outcome, asker, byThePerson, by, sameKeys } = state.last;
       if (what === "approvesDevice" && byThePerson && ["line", "signIn"].includes(asker)) {
         const before = states[i - 1]!.pin[asker]!;
         assert.equal(click(before), outcome === "approved" ? state.pin[asker] : "refused", `history ${h}, step ${i}, seed ${SEED}: the click on ${asker}, which was ${before}`);
         seen.set(`click ${before}`, (seen.get(`click ${before}`) ?? 0) + 1);
+      }
+      if (what === "shares") {
+        const before = states[i - 1]!.pin;
+        assert.equal(shared(before[by]!, before[asker]!, sameKeys), state.pin[asker], `history ${h}, step ${i}, seed ${SEED}: ${by}, which was ${before[by]}, shares its approval of ${asker}, which was ${before[asker]}`);
+        seen.set(`shared ${outcome}`, (seen.get(`shared ${outcome}`) ?? 0) + 1);
       }
       if (what !== "asks") continue;
       const { age, ...rest } = facts;
@@ -85,6 +102,6 @@ test("A-23: the watcher decides each request of the model's histories as the mod
     }
   }
   if (HISTORIES >= 5000) {
-    for (const outcome of ["start", "ignore", "not compared", "old", "mode", "answered", "too many running", "too many starts", "click none", "click unchecked", "click matched", "click mismatched"]) assert.ok((seen.get(outcome) ?? 0) > 0, `no history had the answer ${outcome} (seed ${SEED})`);
+    for (const outcome of ["start", "ignore", "not compared", "old", "mode", "answered", "too many running", "too many starts", "click none", "click unchecked", "click matched", "click mismatched", "shared approved", "shared refused"]) assert.ok((seen.get(outcome) ?? 0) > 0, `no history had the answer ${outcome} (seed ${SEED})`);
   }
 });

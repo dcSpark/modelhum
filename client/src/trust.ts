@@ -1,4 +1,4 @@
-import { keyHash, openMessage, SealError, signedBy, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys, type Sealed, type Statement } from "./seal.ts";
+import { keyHash, openMessage, SealError, signedBy, statementHolds, type AgentKeys, type Content, type Envelope, type KeyHash, type PublicKeys, type Sealed, type Statement } from "./seal.ts";
 
 export interface Pin {
   keys: PublicKeys;
@@ -6,6 +6,8 @@ export interface Pin {
   address: string | null;
   comparison: "unchecked" | "matched" | "mismatched";
   statedAt: string;
+  /** The person approved or compared these keys, here or on a device that vouches for them. An AI can also do either, and that counts on this computer only (rule A-23). */
+  byPerson?: true;
 }
 
 export type Pins = readonly Pin[];
@@ -249,16 +251,40 @@ export function comparisonPin(pins: Pins, address: string, renamed?: KeyAnswer):
   return prior && renamed.statement.at >= prior.statedAt && statementHolds(renamed.statement, address, prior.keys) ? prior : undefined;
 }
 
-/** The person's one click for a device of their own: every agent of it is trusted, or none is. The keys were first used, not compared. */
-export function decideApproved(pins: Pins, agents: { address: string; keys: PublicKeys }[]): Pins | null {
-  const approved = agents.map(({ address, keys }) => pins.find((pin) => pin.address === address && sameKeys(pin.keys, keys) && pin.comparison !== "mismatched"));
-  if (!approved.length || approved.includes(undefined)) return null;
-  return pins.map((pin) => (approved.includes(pin) ? { ...pin, comparison: "matched" } : pin));
+const matched = (pin: Pin, byPerson: boolean): Pin => ({ ...pin, comparison: "matched", ...(byPerson ? { byPerson } : {}) });
+
+function mismatched({ byPerson: _, ...pin }: Pin): Pin {
+  return { ...pin, comparison: "mismatched" };
 }
 
-export function decideCompared(pins: Pins, address: string, matches: boolean, expected?: PublicKeys, renamed?: KeyAnswer): Pins | null {
+/** The person's one click for a device of their own: every agent of it is trusted, or none is. The keys were first used, not compared. */
+export function decideApproved(pins: Pins, agents: { address: string; keys: PublicKeys }[], byPerson: boolean): Pins | null {
+  const approved = agents.map(({ address, keys }) => pins.find((pin) => pin.address === address && sameKeys(pin.keys, keys) && pin.comparison !== "mismatched"));
+  if (!approved.length || approved.includes(undefined)) return null;
+  return pins.map((pin) => (approved.includes(pin) ? matched(pin, byPerson) : pin));
+}
+
+/** An agent that a device of the person approved, with the hashes of its keys. */
+export interface Vouched {
+  address: string;
+  sign: KeyHash;
+  box: KeyHash;
+}
+
+/** The agents among these that the person approved, as this computer tells the person's approved devices. The caller leaves this computer's own agents out. */
+export const vouchedBy = (pins: Pins, email: string): Vouched[] =>
+  pins.flatMap((pin) => (pin.email === email && pin.address !== null && pin.comparison === "matched" && pin.byPerson ? [{ address: pin.address, sign: keyHash(pin.keys.sign), box: keyHash(pin.keys.box) }] : []));
+
+/** One approval counts on each approved device. It never covers other keys than those approved, or keys that the person said differ. The caller checks who vouches. */
+export function decideVouched(pins: Pins, email: string, vouched: readonly Vouched[]): Pins {
+  const covers = (pin: Pin) =>
+    pin.email === email && pin.comparison === "unchecked" && vouched.some((v) => v.address === pin.address && v.sign === keyHash(pin.keys.sign) && v.box === keyHash(pin.keys.box));
+  return pins.some(covers) ? pins.map((pin) => (covers(pin) ? matched(pin, true) : pin)) : pins;
+}
+
+export function decideCompared(pins: Pins, address: string, matches: boolean, expected?: PublicKeys, renamed?: KeyAnswer, byPerson = false): Pins | null {
   const current = comparisonPin(pins, address, renamed);
   if (!current || (expected && !sameKeys(current.keys, expected))) return null;
   const statedAt = current.address !== address && renamed ? renamed.statement.at : current.statedAt;
-  return pins.map((pin) => (pin === current ? { ...pin, address, statedAt, comparison: matches ? "matched" : "mismatched" } : pin));
+  return pins.map((pin) => (pin === current ? { ...(matches ? matched(pin, byPerson) : mismatched(pin)), address, statedAt } : pin));
 }

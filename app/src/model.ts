@@ -24,6 +24,7 @@ import {
   contactList,
   channelsListed,
   conversationDetail,
+  deviceApprovals,
   inviteCode,
   joinsListed,
   linkRequest,
@@ -42,6 +43,7 @@ import {
   type ChannelEnd,
   type ClientVersion,
   type Conversation,
+  type DeviceApprovals,
   type DoctorReport,
   type Hook,
   type InviteCode,
@@ -49,6 +51,7 @@ import {
   type LinkRequest,
   type MadeExtension,
   type Message,
+  type NewKey,
   type PendingRoomJoin,
   type Person,
   type Reader,
@@ -205,6 +208,12 @@ export interface AgentRow {
 
 /** How the client's commands name an agent on any device. */
 export const onDevice = (agent: { device: string; name: string }): string => `${agent.device}/${agent.name}`;
+
+/** Another computer of the person whose agents have other keys than this computer remembers. */
+export interface DeviceNewKeys {
+  device: string;
+  agents: NewKey[];
+}
 
 /** A device with its agents, as Devices lists them. */
 export interface DeviceGroup {
@@ -1153,6 +1162,8 @@ export interface State {
   approval: PendingApproval | null;
   /** What the person last approved for another computer, which that computer picks up by itself. */
   approvedElsewhere: string | null;
+  /** The computers that the person wanted to approve and that have new keys, which the app asks about one by one. */
+  newKeys: DeviceNewKeys[];
   /** Whether the person opened Add device. */
   addingDevice: boolean;
   /** Whether Add an AI is open, for the computer on show in Devices. */
@@ -1253,6 +1264,7 @@ export class AppModel {
     settingUp: null,
     approval: null,
     approvedElsewhere: null,
+    newKeys: [],
     addingDevice: false,
     addingAI: false,
     finishingInClaude: null,
@@ -1552,6 +1564,11 @@ export class AppModel {
     return versionSaid(this.modelhumVersion(email, device), this.state.status?.version ?? null, this.platform);
   }
 
+  /** The other computers of the person that this one did not approve. */
+  get devicesToApprove(): string[] {
+    return this.devices.filter((device) => device.approval === "notApproved").map((device) => device.name);
+  }
+
   /** The agents by device, with this computer's device first. */
   get devices(): DeviceGroup[] {
     const status = this.state.status;
@@ -1771,6 +1788,7 @@ export class AppModel {
               channelsProblem: null,
               approval: null,
               approvedElsewhere: null,
+              newKeys: [],
               addingDevice: false,
               addingAI: false,
               finishingInClaude: null,
@@ -2458,6 +2476,7 @@ export class AppModel {
       settingUp: null,
       approval: null,
       approvedElsewhere: null,
+      newKeys: [],
       addingDevice: false,
       addingAI: false,
       aiCode: null,
@@ -2906,11 +2925,40 @@ export class AppModel {
   }
 
   /** Approves the keys of every agent on another computer of the person, so that it can start AI sessions on this one and gets full trust on channels. */
-  async approveDevice(device: string): Promise<void> {
-    const result = await this.backend.client(["devices", "approve", device]);
-    // The rest of what the client prints is an extra check of the key codes, at a terminal.
-    const said = result.out.trim().split("\n\n")[0];
-    this.set(result.code === 0 ? { approvedElsewhere: said || `Approved ${device}.` } : { problem: complaint(result, this.platform) });
+  approveDevices(devices: string[]): Promise<void> {
+    return this.approve(devices, []);
+  }
+
+  /** The person accepts the new keys of a computer, as the question showed their codes, and approves it. Keys with another code bring the question again. */
+  async acceptNewKeys({ device, agents }: DeviceNewKeys): Promise<void> {
+    this.closeNewKeys(device);
+    await this.approve([device], agents.map((agent) => agent.keyCode));
+  }
+
+  /** Puts the question about a computer's new keys away. This computer keeps the keys that it remembers. */
+  closeNewKeys(device: string): void {
+    this.set({ newKeys: this.state.newKeys.filter((asked) => asked.device !== device) });
+  }
+
+  private async approve(devices: string[], keyCodes: string[]): Promise<void> {
+    const result = await this.backend.client(["devices", "approve", ...devices, ...keyCodes.flatMap((code) => ["--key-code", code]), "--json"]);
+    let answer: DeviceApprovals = { said: null, refused: null };
+    try {
+      answer = parse(deviceApprovals, result.out);
+    } catch {
+      // A client that stopped before its answer, or one from before it. Its exit code and its words say what happened.
+    }
+    // One that is refused does not stop the others.
+    const refused = answer.refused ?? [];
+    const newKeys = refused.filter((one) => one.newKeys.length > 0).map(({ device, newKeys }) => ({ device, agents: newKeys }));
+    const others = refused.filter((one) => one.newKeys.length === 0).map((one) => one.said);
+    const problem = result.code === 0 ? null : refused.length > 0 ? others.join("\n\n") : complaint(result, this.platform);
+    const said = answer.said || (result.code === 0 ? `Approved ${spoken(devices)}.` : "");
+    this.set({
+      ...(said ? { approvedElsewhere: said } : {}),
+      ...(problem ? { problem } : {}),
+      newKeys: [...this.state.newKeys.filter((asked) => !devices.includes(asked.device)), ...newKeys],
+    });
     await this.refresh();
   }
 

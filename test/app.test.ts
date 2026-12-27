@@ -95,6 +95,7 @@ interface Seen {
   asking: string;
   approval: { code?: string; address?: string; agents?: string[]; thisComputer?: boolean };
   approvedElsewhere: string;
+  newKeys: { device: string; agents: { address: string; keyCode: string }[] }[];
   watcher: boolean;
   openAtLogin: boolean;
   /** Modelhum is set to open at login, and macOS has it switched off in Login Items. */
@@ -689,14 +690,13 @@ test("My Devices shows whether each other computer of the person is approved, an
 
     await page.run(`${approve}.click()`);
     await eventually(async () => asks.approvals.length === 2, "the second approval");
-    answer({ code: 0, out: `Approved ${other}.\n2 agents of that computer can now start AI sessions.\n\nTo check the keys, compare the codes:\n- codex: ABCD\n`, err: "" });
+    answer({ code: 0, out: JSON.stringify({ device: other, approved: true, agents: [], shared: [], said: `Approved ${other}.\n2 agents of that computer can now start AI sessions.`, refused: [] }), err: "" });
     await eventually(() => page.run<boolean>(`${approve} === null`), "no more to approve");
     assert.equal(await heading(page, other), "2 AIs · Approved");
     assert.match(await page.run<string>(`${card(other)}.querySelector(".device-approval").title`), /^It can start AI sessions on the computer you are using.+ without asking you\.$/);
     assert.ok((await text(page)).includes(`Approved ${other}. 2 agents of that computer can now start AI sessions.`));
-    assert.doesNotMatch(await text(page), /To check the keys/);
     assert.doesNotMatch(await text(page), effect);
-    assert.deepEqual(asks.approvals, [["devices", "approve", other], ["devices", "approve", other]]);
+    assert.deepEqual(asks.approvals, [["devices", "approve", other, "--json"], ["devices", "approve", other, "--json"]]);
     assert.deepEqual(page.problems, []);
   } finally {
     await page.close();
@@ -726,12 +726,127 @@ test("My Devices shows whether each other computer of the person is approved, an
   }
 });
 
+test("one confirmation approves all other computers of the person, on the setup screen and in My Devices", { skip: onlyWithPictures }, async () => {
+  const lena = machine("lenas-macbook");
+  const token = person("lena.park@acme.test", "Lena Park");
+  await setUp(lena, token, "claude", { CLAUDECODE: "1" });
+  for (const device of ["studio", "tower"]) assert.equal((await asPerson(token, "/v1/agents", { device, agent: "claude" })).status, 201);
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const card = `document.querySelector(".approve-others")`;
+  const button = `${card}?.querySelector("button")`;
+  const differs = "The person reported a different key code for lena.park@acme.test/tower/claude.";
+  let answer = { code: 3, out: JSON.stringify({ approved: [], shared: [], said: "Approved studio.\n1 agent of that computer can now start AI sessions.", refused: [{ device: "tower", said: differs, newKeys: [] }] }), err: `modelhum: ${differs}\n` };
+  const asks = withApprovals(environment(lena, token), () => false, async () => answer);
+  const page = await (await browser).open((await served).pageFor(asks.backend), { width: 940, height: 620 });
+  try {
+    await eventually(() => page.run<boolean>(`!!${card}`).catch(() => false), "the confirmation", 60_000);
+    assert.deepEqual(await page.run(`[...${card}.querySelectorAll("li")].map((li) => li.innerText)`), ["studio", "tower"]);
+    assert.match(await page.run<string>(`${card}.innerText`), /they can start AI sessions on the computer you are using\. .+ Approve only computers that are yours\./);
+    assert.equal(await page.run(`${button}.innerText`), "Approve all 2");
+    await page.run(`${button}.click()`);
+    await eventually(() => page.run<boolean>(`document.querySelector("[role=alertdialog]")?.innerText.includes("a different key code") === true`), "the reason for the one that is refused");
+    assert.ok((await page.run<string>("document.body.innerText")).includes("Approved studio."), "and the one that is approved");
+    await page.run(`document.querySelector("[role=alertdialog] button").click()`);
+    answer = { code: 0, out: JSON.stringify({ approved: [], shared: [], said: "Approved studio and tower.", refused: [] }), err: "" };
+    await eventually(() => page.run<boolean>(`!!${button} && !${button}.disabled`), "the button, to try again");
+    await page.run(`${button}.click()`);
+    await eventually(() => page.run<boolean>(`!${card}`), "nothing more to approve");
+    assert.deepEqual(asks.approvals, [["devices", "approve", "studio", "tower", "--json"], ["devices", "approve", "studio", "tower", "--json"]]);
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
+});
+
+test("a computer with new keys: the app shows their codes, and approves it with exactly those when the person accepts them", { skip: onlyWithPictures }, async () => {
+  const ines = machine("ines-macbook");
+  const token = person("ines.mora@acme.test", "Ines Mora");
+  await setUp(ines, token, "claude", { CLAUDECODE: "1" });
+  assert.equal((await asPerson(token, "/v1/agents", { device: "tower", agent: "claude" })).status, 201);
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const code = "1111 2222 3333 4444 5555 6666 7777 8888 9999 0000";
+  const later = code.replace("1111", "1234");
+  const address = "ines.mora@acme.test/tower/claude";
+  const changed = (keyCode: string) => {
+    const said = `The relay now gives other keys for ${address} than this computer remembers.\nrun:\n  modelhum contacts trust ${address}`;
+    return { code: 3, out: JSON.stringify({ approved: [], shared: [], said: "", refused: [{ device: "tower", said, newKeys: [{ address, keyCode }] }] }), err: `modelhum: ${said}\n` };
+  };
+  let answer = changed(code);
+  const asks = withApprovals(environment(ines, token), () => false, async () => answer);
+  const page = await (await browser).open((await served).pageFor(asks.backend), { width: 940, height: 620 });
+  const dialog = `document.querySelector("[role=alertdialog]")`;
+  const press = (label: string) => page.run(`[...${dialog}.querySelectorAll("button")].find((b) => b.innerText === "${label}").click()`);
+  const approve = `document.querySelector('button[aria-label="Approve tower"]')`;
+  const shows = (keyCode: string) => eventually(() => page.run<boolean>(`${dialog}?.innerText.includes("${keyCode}") === true`), "the question with the code");
+  try {
+    await eventually(() => page.run<boolean>(`!!${approve}`).catch(() => false), "Approve", 60_000);
+    await page.run(`${approve}.click()`);
+    await shows(code);
+    assert.equal(await page.run(`${dialog}.querySelector("h2").innerText`), "tower has new keys");
+    assert.doesNotMatch(await page.run<string>(`${dialog}.innerText`), /contacts trust/);
+    await press("Cancel");
+    await eventually(() => page.run<boolean>(`!${dialog} && !${approve}.disabled`), "no question, and Approve again");
+    assert.equal(asks.approvals.length, 1, "Cancel accepts nothing");
+
+    await page.run(`${approve}.click()`);
+    await shows(code);
+    answer = changed(later);
+    await press("Accept and approve");
+    await shows(later);
+    answer = { code: 0, out: JSON.stringify({ device: "tower", approved: true, agents: [], shared: [], said: "Approved tower.", refused: [] }), err: "" };
+    await press("Accept and approve");
+    await eventually(() => page.run<boolean>(`!${dialog} && ${approve} === null`), "the approval");
+    const plain = ["devices", "approve", "tower", "--json"];
+    const accepting = (keyCode: string) => ["devices", "approve", "tower", "--key-code", keyCode, "--json"];
+    assert.deepEqual(asks.approvals, [plain, plain, accepting(code), accepting(later)]);
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
+});
+
+test("accept-new-keys approves a computer that was set up again, and approve-device alone keeps the old keys", { skip }, async () => {
+  const [desk, shed] = [machine("desk"), machine("shed")];
+  const token = person("remy@acme.test", "Remy Roy");
+  await setUp(desk, token, "claude", { CLAUDECODE: "1" });
+  await setUp(shed, token, "claude", { CLAUDECODE: "1" });
+  const address = "remy@acme.test/shed/claude";
+  assert.equal((await press(desk, token, "approve-device", "shed")).newKeys.length, 0);
+  const file = join(desk.home, "keys.json");
+  const stored = JSON.parse(readFileSync(file, "utf8")) as { pins: { address: string; comparison: string; keys: object; byPerson?: true }[] };
+  const pin = stored.pins.find((one) => one.address === address)!;
+  const now = pin.keys;
+  Object.assign(pin, { keys: publicKeysOf(newAgentKeys()), comparison: "unchecked" });
+  writeFileSync(file, JSON.stringify(stored));
+  const pinned = () => (JSON.parse(readFileSync(file, "utf8")) as typeof stored).pins.find((one) => one.address === address)!;
+
+  const asks = await runOnce(new AppModel(standIn(environment(desk, token), { mode: "picture", section: "devices", action: ["show"] })), "approve-device", ["shed"]);
+  assert.equal(asks.code, 3);
+  const { newKeys, problem } = seenIn(asks.out);
+  assert.deepEqual(newKeys.map((one) => [one.device, one.agents.map((agent) => agent.address)]), [["shed", [address]]]);
+  assert.match(newKeys[0]!.agents[0]!.keyCode, /^\d{4}( \d{4}){9}$/);
+  assert.equal(problem, "", "a question, and no error");
+  assert.deepEqual(pinned(), pin, "nothing is accepted before the answer");
+
+  const accepted = await press(desk, token, "accept-new-keys", "shed");
+  assert.deepEqual([accepted.newKeys, accepted.problem], [[], ""]);
+  assert.match(accepted.approvedElsewhere, /^Approved shed\.\n/);
+  assert.equal(accepted.devices.find((device) => device.name === "shed")!.approval, "approved");
+  assert.deepEqual([pinned().keys, pinned().comparison, pinned().byPerson], [now, "matched", undefined], "nobody clicks in a run with --do, so other computers do not get this approval");
+
+  const clicked = await runOnce(new AppModel(standIn(environment(desk, token), { mode: "picture", section: "devices", action: ["show"] })), "accept-new-keys", ["shed"]);
+  assert.equal(clicked.code, 0, clicked.err);
+  assert.equal(pinned().byPerson, true, "a click in the window is the person's approval");
+});
+
 test("approve-device approves a computer that needs it, and refuses any other", { skip }, async () => {
   const noor = machine("noor");
   const token = person("noor@acme.test", "Noor Aziz");
   await setUp(noor, token, "claude", { CLAUDECODE: "1" });
   assert.equal((await asPerson(token, "/v1/agents", { device: "laptop", agent: "claude" })).status, 201);
-  const { backend, approvals } = withApprovals(environment(noor, token), () => false, async () => ({ code: 0, out: "Approved laptop.\n", err: "" }));
+  const { backend, approvals } = withApprovals(environment(noor, token), () => false, async () => ({ code: 0, out: JSON.stringify({ device: "laptop", approved: true, agents: [], shared: [] }), err: "" }));
   const act = async (...action: string[]) => runOnce(new AppModel(backend), action[0]!, action.slice(1));
   const states = (out: string) => seenIn(out).devices.map((device) => [device.name, device.approval]);
 
@@ -742,7 +857,7 @@ test("approve-device approves a computer that needs it, and refuses any other", 
   assert.equal(approved.code, 0, approved.err);
   assert.deepEqual(states(approved.out), [["noor", null], ["laptop", "approved"]]);
   assert.equal(seenIn(approved.out).approvedElsewhere, "Approved laptop.");
-  assert.deepEqual(approvals, [["devices", "approve", "laptop"]]);
+  assert.deepEqual(approvals, [["devices", "approve", "laptop", "--json"]]);
   assert.equal((await act("approve-device", "laptop")).code, 1);
 });
 

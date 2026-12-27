@@ -21,7 +21,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { approvable, approvedAgent, checkApproval, type ApprovalCheck, type ApprovalStatement, fingerprint, inviteId, listedAgents, pinsOf, inviterKeys, openJoin, sealJoin, requestOf, SECRET_BYTES, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type JoinRoute, type KnownAgent, type Line, type WaitingJoin } from "./join.ts";
 import { updatePinsLocked } from "./keys.ts";
-import { AGENT_NAME, api, enrollLocked, Exit, EXIT, fullAddress, home, identities, loadStored, locked, newMachineId, nextAfterSetup, out, RelayError, throughOutages, Unreachable, who, writeAtomic, type Config, type Machine } from "./lib.ts";
+import { AGENT_NAME, api, enrollLocked, Exit, EXIT, fullAddress, givenByPerson, home, identities, loadStored, locked, newMachineId, nextAfterSetup, out, RelayError, throughOutages, Unreachable, who, writeAtomic, type Config, type Machine } from "./lib.ts";
 import { atOf, isBoxKey, isSignKey, isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type PublicKeys, type AgentKeys } from "./seal.ts";
 import { sameKeys } from "./trust.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
@@ -281,7 +281,7 @@ export async function approveJoin(machine: Machine, asking: Config, id: string, 
       throw new Exit(EXIT.refused, `This invitation is no longer available.\n\n${INVITE_HELP}`);
     }
     // The other computer can receive the approval even if this computer never receives a reply.
-    updatePinsLocked((pins) => pinsOf(pins, machine.email, [peer]));
+    updatePinsLocked((pins) => pinsOf(pins, machine.email, [peer], givenByPerson()));
     current[join.invite] = { ...invite, secret: undefined, approval, expires: listed.expires };
   });
   return sendApproval(machine, join.invite, approval);

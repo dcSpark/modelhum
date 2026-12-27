@@ -26,8 +26,8 @@ test("the app can find a verified agent, and never infers a reply from registrat
   writeFileSync(pins, JSON.stringify(record));
   const watcher = book.start(["watch"]);
   try {
-    await until(() => relay.sockets() === 1, "the watcher to listen");
-    const refused = await desk.run([...ask, "--as", "codex"]);
+    await until(async () => (await desk.run(ask)).code === 0, "the watcher to answer", 20_000);
+    const refused = await desk.run([...command, "version", "--as", "codex"]);
     assert.equal(refused.code, 3);
     assert.match(refused.stderr, /^modelhum: laptop has not approved this computer, studio\.\n[\s\S]*\n {2}modelhum devices approve studio\n/);
     assert.match(await desk.ok(ask), /laptop reported Modelhum/);
