@@ -1,10 +1,10 @@
 import { createInterface } from "node:readline/promises";
 import { cloudDevice } from "../../relay/src/cloud.ts";
 import { keepAgentWake } from "./agent-wake.ts";
-import { AGENT_WAKE, APPROVALS, ask, CLAUDE_CHECK, DEVICE_COMMAND, hasOtherKeys, NEEDS_APPROVAL, notApprovedThere, otherDevices, refuseNewKeys, responder, unusable, usable, type Peer, type Target } from "./device-signals.ts";
+import { AGENT_WAKE, APPROVALS, ask, ChangedKeys, CLAUDE_CHECK, DEVICE_COMMAND, hasOtherKeys, NEEDS_APPROVAL, notApprovedThere, otherDevices, refuseNewKeys, responder, unusable, usable, type Peer, type Target } from "./device-signals.ts";
 import { atTerminal, unapprovedDevice } from "./channels.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
-import { currentPins, decided, howToApproveHere, keysAt, keysToUse } from "./keys.ts";
+import { currentPins, decided, howToApproveHere, keysAt, keysToUse, newKeysOf, type NewKey } from "./keys.ts";
 import { actingAgent, AGENT_NAME, cloudProgram, Exit, EXIT, flag, fullAddress, givenByPerson, harness, identities, loadStored, logFailure, markedBy, NOT_SET_UP, only, out, plural, PROGRAMS, readyAsMachine, settle, personDecides, whoAmI, type AgentView, type Args, type Config } from "./lib.ts";
 import { keyCode } from "./seal.ts";
 import { checkClaude, remoteSessions } from "./start-session.ts";
@@ -55,13 +55,12 @@ export function deviceSignalResponder(agent: string, token: string, asksApproval
 }
 
 const SHARE_MS = 2500;
-type AgentCode = { address: string; keyCode: string };
-type Approval = { device: string; agents: AgentCode[] };
+type Approval = { device: string; agents: NewKey[] };
 
 /** Agents of a device have other keys than this computer remembers, and the person did not accept them. */
 class NewKeys extends Exit {
-  readonly agents: AgentCode[];
-  constructor(agents: AgentCode[]) {
+  readonly agents: NewKey[];
+  constructor(agents: NewKey[]) {
     super(EXIT.refused, agents.map(({ address }) => hasOtherKeys(address)).join("\n\n"));
     this.agents = agents;
   }
@@ -77,10 +76,13 @@ function withNewKeys(pins: Pins, answers: KeyAnswer[]): { pins: Pins } | { addre
   return { pins };
 }
 
+const agentsOf = (device: string, email: string, all: AgentView[]): AgentView[] =>
+  all.filter((a) => a.device === device && !a.old && a.address === fullAddress({ ...a, email }));
+
 /** Approves every agent of a device, or none. It takes changed keys only when the person accepted their key code. */
 async function approveOne(config: Config, device: string, all: AgentView[], accepted: string[]): Promise<Approval> {
   if (device === config.device) throw new Exit(EXIT.refused, `${device} is this computer.\nChoose another computer.`);
-  const agents = all.filter((a) => a.device === device && !a.old && a.address === fullAddress({ ...a, email: config.email }));
+  const agents = agentsOf(device, config.email, all);
   if (!agents.length) {
     const others = [...new Set(all.map((a) => a.device))].filter((d) => d !== config.device);
     throw new Exit(EXIT.refused, `This account has no device named ${device} with a current version of Modelhum.\n${others.length ? `The other devices are:\n${others.map((d) => `- ${d}`).join("\n")}` : "This computer is the only device."}`);
@@ -252,8 +254,26 @@ export async function deviceCommand(args: Args): Promise<void> {
   const first = senders[0];
   if (!first) throw new Exit(EXIT.refused, NOT_SET_UP);
   const me = await whoAmI(first);
+  const json = flag(args, "json") === "true";
+  let result: Awaited<ReturnType<typeof commandTo>>;
+  try {
+    result = await commandTo(device, name, senders, first, me.agents, wait);
+  } catch (e) {
+    if (json && e instanceof ChangedKeys) {
+      // Without the codes, the words of the refusal still say what to do.
+      const newKeys = await newKeysOf(first, agentsOf(device, first.email, me.agents).map(({ address }) => address)).catch(() => []);
+      if (newKeys.length) out(JSON.stringify({ device, command: name, newKeys }));
+    }
+    throw e;
+  }
+  const { status, version, message } = result;
+  const said = [`${device} reported Modelhum ${version}.`, message].filter(Boolean).join("\n");
+  out(json ? JSON.stringify({ device, command: name, status, version, said }) : said);
+}
+
+async function commandTo(device: string, name: Command, senders: Config[], first: Config, agents: AgentView[], wait: number) {
   const deadline = Date.now() + wait * 1000;
-  const peer = usable(device, (await otherDevices(first, me.agents.filter((agent) => agent.device === device), deadline)).get(device));
+  const peer = usable(device, (await otherDevices(first, agents.filter((agent) => agent.device === device), deadline)).get(device));
   let sender = first;
   let result: Awaited<ReturnType<typeof invoke>>;
   try {
@@ -275,7 +295,5 @@ export async function deviceCommand(args: Args): Promise<void> {
     await refuseNewKeys(first, device, peer);
     throw noReply(device);
   }
-  const { status, version, message } = result;
-  if (flag(args, "json") === "true") return out(JSON.stringify({ device, command: name, status, version }));
-  out([`${device} reported Modelhum ${version}.`, message].filter(Boolean).join("\n"));
+  return result;
 }

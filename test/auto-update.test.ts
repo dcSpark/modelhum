@@ -149,7 +149,7 @@ test("a verified computer can request one early update only when the receiver op
   const ask = async (name: string) => JSON.parse(await desk.ok([...command, name, "--json"]));
   try {
     await until(() => old.relay.sockets() === 1, "the watcher to listen");
-    assert.deepEqual(await ask("version"), { device: "book", command: "version", version: "0.7.0", status: "ok" });
+    assert.deepEqual(await ask("version"), { device: "book", command: "version", version: "0.7.0", status: "ok", said: "book reported Modelhum 0.7.0." });
     assert.equal((await ask("update")).status, "disabled");
     assert.equal(looks(book), 0);
     await book.ok(["update", "--auto", "on"], undefined, on);

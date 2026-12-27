@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { api, cloudProgram, Exit, EXIT, FULL_ADDRESS, fullAddress, harness, home, loadStored, locked, PROGRAMS, RelayError, writeAtomic, type Config, type MessageInfo, type Stored } from "./lib.ts";
-import { AT, isDigest, isPublicKeys, isSealed, isStatement, MESSAGE_ID, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
+import { AT, isDigest, isPublicKeys, isSealed, isStatement, keyCode, MESSAGE_ID, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
 import { decideOpen, decideSend, emailOf, sameKeys, type KeyAnswer, type KeyChange, type OpenDecision, type Pin, type Pins, type Received, type RelaySays, type SendDecision } from "./trust.ts";
 import { contactTrust, noteKeyChangeLocked } from "./contact-trust.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
@@ -203,16 +203,40 @@ export async function standingOf(asker: Asker, address: string): Promise<Standin
   return "not signed";
 }
 
-function howToApproveContact(address: string): string {
+/** An agent whose keys are other ones than this computer remembers, with the code of the new ones. */
+export type NewKey = { address: string; keyCode: string };
+
+/** The agents among these with other keys than this computer remembers. It saves nothing. */
+export async function newKeysOf(asker: Asker, addresses: string[]): Promise<NewKey[]> {
+  const found = await Promise.all(addresses.map(async (address) => {
+    const { decision, answer } = await keysNow(asker, address, false);
+    return decision.do === "refuse" && decision.why === "changed" ? [{ address, keyCode: keyCode(answer.keys) }] : [];
+  }));
+  return found.flat();
+}
+
+/** The end of a sentence about new keys of another computer of the person. A program in the cloud has no app. */
+export function acceptDeviceKeys(device: string, addresses: string[]): string {
+  const commands = addresses.map((address) => `  ${COMMAND} contacts trust ${address}`).join("\n");
+  if (cloudProgram(harness())) return `run:\n${commands}`;
+  return `they do one of these:\n- In the ${FLAVOR.app} app, open My Devices. Select Approve on ${device}, or Approve again in its menu.\n- At a terminal, run:\n${commands}`;
+}
+
+function howToAccept(address: string): string {
   const email = emailOf(address);
-  if (email.toLowerCase() === loadStored()?.email.toLowerCase()) return "";
-  return `\n\nTo approve all the new keys of ${email} at one time, the person does one of these:\n- In the ${FLAVOR.app} app, open Contacts and select Review keys.\n- At a terminal, run:\n  ${COMMAND} contacts approve ${email}`;
+  const device = address.split("/")[1]!;
+  const own = loadStored();
+  const mine = email.toLowerCase() === own?.email.toLowerCase();
+  if (mine && device !== own.device) return `Only if the person expects this change, ${acceptDeviceKeys(device, [address])}`;
+  const accept = `Only if the person says that the change is expected, run:\n  ${COMMAND} contacts trust ${address}`;
+  if (mine) return accept;
+  return `${accept}\n\nTo approve all the new keys of ${email} at one time, the person does one of these:\n- In the ${FLAVOR.app} app, open Contacts and select Review keys.\n- At a terminal, run:\n  ${COMMAND} contacts approve ${email}`;
 }
 
 export const howToTrust = (address: string) =>
   "This happens when the agent's machine was set up again, or when another agent got its name.\n" +
   "A relay that wants to read the messages can also do this.\n\n" +
-  `Only if the person says that the change is expected, run:\n  ${COMMAND} contacts trust ${address}${howToApproveContact(address)}`;
+  howToAccept(address);
 
 export const howToApprove = (device: string, there: string) =>
   `To approve ${device}, the person does one of these on ${there}:\n` +

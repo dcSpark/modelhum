@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { keyCode, newAgentKeys, publicKeysOf } from "../client/src/seal.ts";
 import { joinWith, relayAndMachines, until } from "./harness.ts";
 
 const { machine, relay } = relayAndMachines();
@@ -42,6 +43,31 @@ test("the app can find a verified agent, and never infers a reply from registrat
   } finally {
     await watcher.stop();
   }
+});
+
+test("a computer with new keys: the client names the app first, and gives the app the codes of the new keys", { skip: !!process.env.MODELHUM_TEST_RELAY }, async () => {
+  const desk = machine("ola");
+  const den = machine("ola-den");
+  await desk.ok(["setup", "--agent", "codex", "--email", "ola@acme.test"]);
+  await joinWith(desk, den, { device: "ola-den", setup: ["--agent", "claude"] });
+  const address = "ola@acme.test/ola-den/claude";
+  const file = join(desk.home, "keys.json");
+  const stored = JSON.parse(readFileSync(file, "utf8"));
+  for (const pin of stored.pins) if (pin.address === address) pin.keys = publicKeysOf(newAgentKeys());
+  writeFileSync(file, JSON.stringify(stored));
+  const before = readFileSync(file, "utf8");
+
+  for (const name of ["version", "update"]) {
+    const refused = await desk.run(["devices", "command", "ola-den", name, "--wait", "1", "--json"]);
+    assert.equal(refused.code, 3, refused.stderr);
+    assert.deepEqual(JSON.parse(refused.stdout), { device: "ola-den", command: name, newKeys: [{ address, keyCode: keyCode(publicKeysOf(den.config().agents.claude!.keys)) }] });
+    assert.ok(refused.stderr.includes(`they do one of these:\n- In the Modelhum app, open My Devices. Select Approve on ola-den, or Approve again in its menu.\n- At a terminal, run:\n  modelhum contacts trust ${address}\n`), refused.stderr);
+  }
+  const text = await desk.run(["devices", "command", "ola-den", "version", "--wait", "1"]);
+  assert.deepEqual([text.code, text.stdout], [3, ""]);
+  const sent = await desk.run(["send", "--to", address], "hello");
+  assert.match(sent.stdout, /In the Modelhum app, open My Devices\./, "a refused send names the app too");
+  assert.equal(readFileSync(file, "utf8"), before, "nothing is accepted");
 });
 
 test("a device in the cloud has no watcher, so the client says how to update it", { skip: !!process.env.MODELHUM_TEST_RELAY }, async () => {

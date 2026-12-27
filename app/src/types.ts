@@ -110,6 +110,20 @@ export const deviceApprovals = shape<DeviceApprovals>({
   refused: maybe(list(shape<{ device: string; said: string; newKeys: NewKey[] }>({ device: text, said: text, newKeys: list(shape<NewKey>({ address: text, keyCode: text })) }))),
 });
 
+/** What `devices command --json` answers. It refuses a computer with new keys, and gives their codes. */
+export interface DeviceReply {
+  said: string | null;
+  newKeys: NewKey[] | null;
+}
+
+export const deviceReply = shape<DeviceReply>({ said: maybe(text), newKeys: maybe(list(shape<NewKey>({ address: text, keyCode: text }))) });
+
+/** Another computer of the person whose agents have other keys than this computer remembers. */
+export interface DeviceNewKeys {
+  device: string;
+  agents: NewKey[];
+}
+
 /** What `contacts approve` and `contacts trust --full` answer with --json. They refuse while there are keys that the person was not shown, and `keyCode` stands for all of them. */
 export interface ContactApproval {
   keyCode: string;
@@ -560,6 +574,8 @@ export interface DoctorCheck {
   found: string;
   problems: string[];
   notes: string[];
+  /** The computers that the first problems are about, in the same order. */
+  newKeys: DeviceNewKeys[] | null;
 }
 
 /** What `modelhum doctor --json` prints, as client/src/doctor.ts has it. */
@@ -568,7 +584,13 @@ export interface DoctorReport {
   checks: DoctorCheck[];
 }
 
-export const doctorReport = shape<DoctorReport>({ problems: count, checks: list(shape<DoctorCheck>({ part: text, found: text, problems: list(text), notes: list(text) })) });
+export const doctorReport = shape<DoctorReport>({ problems: count, checks: list(shape<DoctorCheck>({
+  part: text,
+  found: text,
+  problems: list(text),
+  notes: list(text),
+  newKeys: maybe(list(shape<DeviceNewKeys>({ device: text, agents: list(shape<NewKey>({ address: text, keyCode: text })) }))),
+})) });
 
 // ---- what the relay says --------------------------------------------------------------------
 

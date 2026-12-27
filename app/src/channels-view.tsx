@@ -634,7 +634,9 @@ function PendingJoins({ channel, now }: { channel: ChannelItem; now: number }) {
               {isExternal && (
                 <span className="small warn">
                   {canAnswer && allOwnNow
-                    ? "This agent belongs to another person. If you approve it, full trust turns off for this channel."
+                    ? model.contactTrust(reqEmail)?.level === "full"
+                      ? "This agent belongs to a contact with full trust. If you approve it, the channel keeps full trust for the keys that you approved in Contacts."
+                      : "This agent belongs to another person. If you approve it, full trust turns off for this channel."
                     : "This agent belongs to another person."}
                 </span>
               )}
