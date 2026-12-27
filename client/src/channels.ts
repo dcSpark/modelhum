@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isWakeBucket, type WakeBucket } from "../../relay/src/wake-bucket.ts";
+import { contactTrusts, fullTrustContacts, howToConfirm } from "./contact-trust.ts";
 import { currentPins, howToApproveHere, MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { idTime, isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./seal.ts";
 import { AGENT_NAME, cloudProgram, Exit, EXIT, flag, FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
@@ -331,7 +332,7 @@ function personIsHere(): boolean {
   return harness() !== null && (launched === null || launched === CLAUDE_CHATS || cloudProgram(harness()));
 }
 
-const ownTrust = (address: string, { email }: Pick<Config, "email">, keys?: PublicKeys): TrustNow => trustWith("account", email, [{ address, keys }], currentPins());
+const ownTrust = (address: string, { email }: Pick<Config, "email">, keys?: PublicKeys): TrustNow => trustWith("account", email, [{ address, keys }], currentPins(), new Map());
 
 /** Whether this is an agent of the same person, on this computer or on a device that the person approved here. */
 export const isOwnAndApproved = (address: string, config: Pick<Config, "email">, keys?: PublicKeys): boolean => ownTrust(address, config, keys).full;
@@ -371,7 +372,7 @@ export const endTrust = (choice: TrustChoice): EndTrust => {
 
 /** The trust that an end can keep on a channel with these agents. A contact that the choice does not name leaves normal trust. */
 export const endTrustAmong = (choice: TrustChoice, members: { address: string }[], config: Config): EndTrust =>
-  endTrust(members.every((m) => trustCovers(choice, m.address, config.email)) ? choice : "normal");
+  endTrust(members.every((m) => trustCovers(choice, m.address, config.email, contactTrusts())) ? choice : "normal");
 
 /** Refuses full trust that does not cover each other agent on a channel, and says what the person has to agree to. */
 export function requireCovered(asked: AskedTrust | undefined, members: string[], config: Config, channel: string, line: (trust?: TrustChoice) => string): void {
@@ -381,7 +382,8 @@ export function requireCovered(asked: AskedTrust | undefined, members: string[],
   const contacts = [...new Set(agents.map((address) => emailOf(address).toLowerCase()))];
   const stranger = named.find((email) => !contacts.includes(email));
   if (stranger !== undefined) throw new Exit(EXIT.refused, `${stranger} has no agent on the channel ${channel}.\nNothing changed.`);
-  if (contacts.every((email) => named.includes(email))) return;
+  const trusts = contactTrusts();
+  if (contacts.every((email) => named.includes(email) || trusts.get(email)?.level === "full")) return;
   const compared = currentPins().filter((pin) => pin.comparison === "matched").map((pin) => pin.address?.toLowerCase());
   const unchecked = agents.filter((address) => !compared.includes(address.toLowerCase()));
   throw new Exit(
@@ -392,8 +394,8 @@ export function requireCovered(asked: AskedTrust | undefined, members: string[],
   );
 }
 
-/** The trust of an end that a session connects to `other`, which the person can choose. */
-export const trustToward = (other: string, config: Config, asked: AskedTrust | undefined): EndTrust => endTrust(asked ?? (samePerson(other, config) ? "account" : "normal"));
+/** The trust of a new end, which the person can choose. Without a choice it follows what the person approved: their own devices, and contacts with full trust. */
+export const newEndTrust = (asked: AskedTrust | undefined): EndTrust => endTrust(asked ?? "account");
 
 /** The trust of an end that moves to another session. An end with normal trust keeps it until the person asks for full trust. */
 export const movedTrust = (end: EndTrust, asked: AskedTrust | undefined): EndTrust =>
@@ -403,15 +405,16 @@ export const movedTrust = (end: EndTrust, asked: AskedTrust | undefined): EndTru
 export function trustNow(end: ChannelEnd, config: Config, writer?: { address: string; keys: PublicKeys }): TrustNow {
   const choice = trustChoice(end);
   if (end.peer === null) return { full: choice === "full" || typeof choice === "object", unapproved: [] };
-  return trustWith(choice, config.email, [{ address: end.peer, keys: end.peerKeys }, ...(writer ? [writer] : [])], currentPins());
+  return trustWith(choice, config.email, [{ address: end.peer, keys: end.peerKeys }, ...(writer ? [writer] : [])], currentPins(), contactTrusts());
 }
 
 export const fullTrust = (end: ChannelEnd, config: Config): boolean => trustNow(end, config).full;
 
 /** Says which trust an end has, and what the person can do when only an approval is missing. */
 export function trustText(end: EndTrust, now: TrustNow, config: Config, alone = false): string {
-  if (alone && trustChoice(end) === "account") return "This end has full trust with your own agents on this computer and on approved devices.";
+  if (alone && trustChoice(end) === "account") return `This end has full trust with your own agents on this computer and on approved devices${fullTrustContacts().map((email) => `, and with ${email}`).join("")}.`;
   if (now.full) return "This end has full trust.";
+  if (now.newKeys) return `This end has normal trust, because the person did not approve the keys of ${now.newKeys.join(" and ")}.\n\n${howToConfirm(now.newKeys)}`;
   const devices = now.unapproved.filter((device) => device !== config.device);
   if (!devices.length) return "This end has normal trust.";
   return `This end has normal trust, because this computer has not approved ${devices.join(" and ")}.\nThe approval gives it full trust, with no new connection.\n\n${devices.map((device) => howToApproveHere(config, device)).join("\n")}`;
@@ -435,7 +438,7 @@ const trustOption = (choice: TrustChoice) =>
 /** What a line says about trust. With a contact that the person did not name it says nothing, because that channel has normal trust. */
 export const lineTrust = (end: ChannelEnd, config: Config): TrustChoice => {
   const choice = trustChoice(end);
-  return end.peer === null || samePerson(end.peer, config) || (typeof choice === "object" && trustCovers(choice, end.peer, config.email)) ? choice : "account";
+  return end.peer === null || samePerson(end.peer, config) || (typeof choice === "object" && trustCovers(choice, end.peer, config.email, contactTrusts())) ? choice : "account";
 };
 
 export const connectLine = (address: string, channel: string, opts: { end?: string; join?: string; trust?: TrustChoice } = {}): string =>
@@ -494,6 +497,13 @@ export async function learn(config: Config, messages: Heard[]): Promise<void> {
   if (apply(loadEnds())) await updateEnds(apply);
 }
 
+/** Whether a trusted contact's agent at the other end now has these keys in place of those that the end knows. */
+function replacesKeys(end: ChannelEnd, address: string, keys: PublicKeys): boolean {
+  if (end.peer !== address || !end.peerKeys || sameKeys(end.peerKeys, keys) || !contactTrusts().has(emailOf(address).toLowerCase())) return false;
+  const pin = currentPins().find((one) => one.address === address);
+  return pin !== undefined && sameKeys(pin.keys, keys);
+}
+
 export async function noteSent(config: Config, session: string | null, message: { id: string; thread: string; to: string; peerKeys: PublicKeys; closing?: boolean }): Promise<void> {
   if (endsOf(loadEnds(), message.thread, config).length === 0) return;
   const at = Date.now();
@@ -512,7 +522,7 @@ export async function noteSent(config: Config, session: string | null, message: 
       }
     }
     for (const end of endsOf(ends, message.thread, config)) {
-      if (!end.peerKeys || sameKeys(end.peerKeys, message.peerKeys)) {
+      if (!end.peerKeys || sameKeys(end.peerKeys, message.peerKeys) || replacesKeys(end, message.to, message.peerKeys)) {
         end.peer = message.to;
         end.peerKeys = message.peerKeys;
       }

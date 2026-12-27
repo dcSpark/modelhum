@@ -332,7 +332,7 @@ function AnswerForm({ channel, to, choices, answered }: { channel: ChannelItem; 
   const [who, setWho] = useState(() => (choices.programs.length ? NEW_SESSION : choices.sessions[0]!.id));
   const [picked, setPicked] = useState(() => usualProgram(choices));
   const [folder, setFolder] = useState(HOME);
-  const [fullTrust, setFullTrust] = useState(false);
+  const [fullTrust, setFullTrust] = useState(choices.fullTrust === true);
   const [wanted, setWanted] = useState(AUTOMATIC);
   const [busy, setBusy] = useState(false);
   const session = choices.sessions.find((s) => s.id === who);

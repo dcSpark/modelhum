@@ -72,6 +72,17 @@ test("the person starts a session that answers a contact, with normal trust unle
   }
 });
 
+test("full trust by default covers only the AIs whose keys the person approved", { skip, concurrency: true }, async (t) => {
+  const { from, to, channel, contact } = await firstMessage("default");
+  const { env } = program(t, "claude");
+  await to.ok(["contacts", "trust", contact, "--full"]);
+  const byDefault = async (id: string) => (JSON.parse(await to.ok(["channel", "answer", id, "--json"], undefined, env)) as { fullTrust: boolean }).fullTrust;
+  assert.equal(await byDefault(channel), true);
+  await from.ok(["agents", "add"], undefined, { CODEX_THREAD_ID: "new" });
+  const added = threadId(await from.ok(["send", "--to", "default@acme.test"], "from a new AI", { CODEX_THREAD_ID: "new" }));
+  assert.equal(await byDefault(added), false);
+});
+
 test("another program answers a message that was sent to Claude, as the agent that got it", { skip, concurrency: true }, async (t) => {
   const { from, to, channel, message } = await firstMessage("other");
   const run = program(t, "codex", `id="\${MODELHUM_LAUNCH#codex:}"`);

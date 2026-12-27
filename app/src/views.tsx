@@ -39,6 +39,7 @@ import {
   stepTitle,
   type AgentRow,
   type DeviceGroup,
+  type ContactNewKeys,
   type DeviceNewKeys,
   type DoctorLine,
   type Listed,
@@ -52,7 +53,7 @@ import {
   cloudPrompt,
 } from "./model.ts";
 import { SignInSheet } from "./signin-view.tsx";
-import type { AgentPublicKeys, JoinRequest, Person, WakeLimit } from "./types.ts";
+import type { AgentPublicKeys, ContactKeys, ContactTrust, KeyState, JoinRequest, Person, WakeLimit } from "./types.ts";
 import { BrandMark, Card, ComputerMark, CopyBox, CopyButton, Drawn, Empty, Icon, Menu, MiddleCut, Page, Pill, ProgramMark, Question, Sheet, Spinner, StepNumber, Switch, Toast, useModel, VerifiedMark, VersionLabel, when, WorksWith } from "./ui.tsx";
 import privacy from "../../legal/privacy-policy.md" with { type: "text" };
 import terms from "../../legal/terms-of-service.md" with { type: "text" };
@@ -85,6 +86,8 @@ export function Root() {
       {state.loaded && !state.resetting && model.setUpForAnother !== null && <OtherAccountSheet setUpFor={model.setUpForAnother} />}
       {state.problem !== null && state.loaded && <Question title={`${FLAVOR.app} could not do that`} text={state.problem} close={() => model.set({ problem: null })} />}
       {state.problem === null && state.loaded && !model.accountHidden && state.newKeys[0] && <NewKeysQuestion key={state.newKeys[0].device} asked={state.newKeys[0]} />}
+      {state.problem === null && state.loaded && !model.accountHidden && !state.newKeys[0] && state.contactNewKeys && <ContactNewKeysQuestion asked={state.contactNewKeys} />}
+      {state.problem === null && state.loaded && !model.accountHidden && !state.contactNewKeys && state.contactKeys && <ContactKeysSheet keys={state.contactKeys} />}
       <Toast title="One more step" text={state.notice} close={() => void model.closeNotice()} />
     </>
   );
@@ -1441,7 +1444,17 @@ function People() {
 
 /** A contact: who they are, how many AIs they have, and the full address of each when opened. */
 function ContactRow({ person, remove }: { person: Person; remove: () => void }) {
+  const { model } = useModel();
   const [open, setOpen] = useState(false);
+  const [asking, setAsking] = useState<"trusted" | "full" | null>(null);
+  const trust = model.contactTrust(person.email);
+  const stop = { title: trust?.level === "full" ? "End full trust and trust" : "Stop trusting", run: () => void model.endContactTrust(person.email) };
+  const choices = !model.canTrustContacts ? [] : [
+    { title: "Review keys…", run: () => void model.reviewContactKeys(person.email) },
+    ...(trust?.level === "trusted" ? [] : [{ title: trust ? "End full trust only" : "Trust this contact…", run: () => (trust ? void model.trustContact(person.email) : setAsking("trusted")) }]),
+    ...(trust?.level === "full" ? [] : [{ title: "Give full trust…", run: () => setAsking("full") }]),
+    ...(trust ? [stop] : []),
+  ];
   const named = person.name ? person.name : null;
   const agents = person.agents ?? [];
   return (
@@ -1452,6 +1465,7 @@ function ContactRow({ person, remove }: { person: Person; remove: () => void }) 
           <div className="row" style={{ gap: 6 }}>
             <span className="label select cut">{named ?? person.email}</span>
             {person.verified === true && <span className="dot" style={{ background: "var(--success)" }} title="They signed in, so this address is theirs" />}
+            {trust && (trust.level === "trusted" ? <Pill text="Trusted" tone="accent" title="New keys of this contact need no question" /> : <Pill text={trust.waiting.length > 0 ? "Full trust paused" : "Full trust"} tone="warn" title="Your AIs on this computer do what the AIs of this contact ask" />)}
           </div>
           <span className="tertiary cut" style={{ fontSize: 12 }}>
             {[named === null ? null : person.email, person.agents ? ais(person.agents.length) : null].filter(Boolean).join(" · ")}
@@ -1463,8 +1477,10 @@ function ContactRow({ person, remove }: { person: Person; remove: () => void }) 
             <Drawn name="chevron" size={13} weight={2.4} />
           </button>
         )}
-        <Menu items={[{ title: "Remove…", danger: true, run: remove }]} />
+        <Menu items={[...choices, { title: "Remove…", danger: true, run: remove }]} />
       </div>
+      {trust && <ContactKeysNotice email={person.email} trust={trust} />}
+      {asking && <TrustQuestion email={person.email} level={asking} close={() => setAsking(null)} />}
       {/* One line each, because a full address is long and a person can have ten agents. */}
       {open &&
         agents.map((agent) => (
@@ -1474,6 +1490,146 @@ function ContactRow({ person, remove }: { person: Person; remove: () => void }) 
           </div>
         ))}
     </div>
+  );
+}
+
+/** What a person who trusts a contact hears when keys changed. For full trust, they approve the new keys. */
+function ContactKeysNotice({ email, trust }: { email: string; trust: ContactTrust }) {
+  const { model } = useModel();
+  const paused = trust.waiting.length > 0;
+  if (!paused && trust.changed.length === 0) return null;
+  const agents = (paused ? trust.waiting : trust.changed).map(({ address }) => address.split("/").slice(1).join("/"));
+  return (
+    <div className="row contact-keys" role="status" style={{ gap: 10, paddingLeft: 42 }}>
+      <span className="small secondary">
+        {paused
+          ? `New keys: ${agents.join(", ")}. Messages go on, but full trust stops until you approve the keys.`
+          : `The keys of ${agents.join(", ")} changed. Messages go on.`}
+      </span>
+      <span className="spacer" />
+      <button type="button" className="button quiet" onClick={() => void (paused ? model.reviewContactKeys(email) : model.trustContact(email))}>
+        {paused ? "Review keys" : "OK"}
+      </button>
+    </div>
+  );
+}
+
+function TrustQuestion({ email, level, close }: { email: string; level: "trusted" | "full"; close: () => void }) {
+  const { model } = useModel();
+  return level === "full" ? (
+    <Question
+      title={`Give full trust to ${email}?`}
+      text={
+        `Your AIs on this computer then do what the AIs of ${email} ask, without asking you. This includes commands and file changes. A channel that you gave normal trust keeps it.\n\n` +
+        `When ${email} has a new AI or new keys, full trust stops for them until you approve the keys. You can end it at any time.`
+      }
+      danger
+      confirm={{ title: "Give full trust", run: () => void model.fullyTrustContact(email) }}
+      close={close}
+    />
+  ) : (
+    <Question
+      title={`Trust ${email}?`}
+      text={
+        `You then trust the contact, and not each of their AIs. When their keys change, or when they add an AI, messages go on and ${FLAVOR.app} tells you.\n\n` +
+        `A relay that wants to read your messages can also change keys. Your AIs still ask you before they do what a message says.`
+      }
+      confirm={{ title: "Trust", run: () => void model.trustContact(email) }}
+      close={close}
+    />
+  );
+}
+
+const WHY_NEW_KEYS = "This happens when a contact adds an AI, or sets up a computer again. A relay that wants to read your messages or write in their name can also do this.";
+
+function ContactNewKeysQuestion({ asked: { email, keyCode, newKeys } }: { asked: ContactNewKeys }) {
+  const { model } = useModel();
+  return (
+    <Question
+      title={`${email} has new keys`}
+      text={
+        `New keys: ${newKeys.map(({ address }) => address.split("/").slice(1).join("/")).join(", ")}.\n\n${WHY_NEW_KEYS}\n\n` +
+        `Approve only if you expect this change. This approves all the AIs of ${email}. Your AIs on this computer then do what they ask, without asking you.\n\n` +
+        `To check the keys, ask your contact to run ${COMMAND} status --key, and compare the code for all of their AIs:\n\n${keyCode}`
+      }
+      confirm={{ title: "Approve and give full trust", run: () => void model.fullyTrustContact(email, keyCode) }}
+      close={() => model.closeContactNewKeys()}
+    />
+  );
+}
+
+const waits = (state: KeyState) => state === "new" || state === "changed";
+const KEY_STATES: Record<KeyState, string | null> = { known: null, new: "New", changed: "New keys", refused: "Not accepted" };
+
+/** The keys of a contact at three levels. An approval covers everything below it, so one click can approve the contact as it is now. */
+function ContactKeysSheet({ keys }: { keys: ContactKeys }) {
+  const { model } = useModel();
+  const [busy, setBusy] = useState(false);
+  const email = keys.target;
+  const approve = (target: string, keyCode: string) => {
+    setBusy(true);
+    void model.approveContactKeys(target, keyCode).finally(() => setBusy(false));
+  };
+  const button = (target: string, label: string, keyCode: string, below: { state: KeyState }[]) =>
+    below.some(({ state }) => waits(state)) && (
+      <button type="button" className="button quiet" aria-label={`Approve ${target}`} disabled={busy} onClick={() => approve(target, keyCode)}>
+        {label}
+      </button>
+    );
+  const code = (keyCode: string) => <span className="mono secondary select" style={{ fontSize: 11 }}>{keyCode}</span>;
+  const all = keys.devices.flatMap(({ agents }) => agents);
+  return (
+    <Sheet
+      width={560}
+      close={() => model.closeContactKeys()}
+      buttons={
+        <button type="button" className="button quiet" onClick={() => model.closeContactKeys()}>
+          Close
+        </button>
+      }
+    >
+      <h2 className="display sheet-title">Keys of {email}</h2>
+      <span className="secondary">
+        A code changes when a key below it changes. When you approve the contact, you approve all of their devices and AIs. When you approve a device, you approve its AIs.
+      </span>
+      {all.some(({ state }) => waits(state)) && <span className="small secondary">{WHY_NEW_KEYS} Approve only what you expect.</span>}
+      <div className="column contact-key-tree" style={{ gap: 10 }}>
+        <div className="row" style={{ gap: 10 }}>
+          <div className="column" style={{ gap: 2 }}>
+            <span className="label select">{email}</span>
+            {code(keys.keyCode)}
+          </div>
+          <span className="spacer" />
+          {button(email, "Approve contact", keys.keyCode, all)}
+        </div>
+        {keys.devices.map(({ device, keyCode, agents }) => (
+          <div className="column" style={{ gap: 6, paddingLeft: 16 }} key={device}>
+            <div className="row" style={{ gap: 10 }}>
+              <div className="column" style={{ gap: 2 }}>
+                <span className="select" style={{ fontWeight: 500 }}>{device}</span>
+                {code(keyCode)}
+              </div>
+              <span className="spacer" />
+              {button(`${email}/${device}`, "Approve device", keyCode, agents)}
+            </div>
+            {agents.map((agent) => (
+              <div className="row" style={{ gap: 10, paddingLeft: 16 }} key={agent.address}>
+                <div className="column" style={{ gap: 2 }}>
+                  <div className="row" style={{ gap: 6 }}>
+                    <span className="select">{agent.address.split("/")[2]}</span>
+                    {KEY_STATES[agent.state] !== null && <Pill text={KEY_STATES[agent.state]!} tone="warn" />}
+                  </div>
+                  {code(agent.keyCode)}
+                </div>
+                <span className="spacer" />
+                {button(agent.address, "Approve AI", agent.keyCode, [agent])}
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+      <span className="small secondary">To check a code, ask your contact to run {COMMAND} status --key, and compare the codes outside {FLAVOR.app}.</span>
+    </Sheet>
   );
 }
 

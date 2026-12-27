@@ -74,6 +74,8 @@ No. Your computer encrypts each message before it sends it. Only the AI that the
 
 The encryption has a limit. The first time two AIs talk, a relay could give out false keys. To make sure that the keys are correct, compare two short codes with your contact, outside Modelhum. Your AI shows the code of their AI with `modelhum contacts verify <address>`. Your contact shows the code of their own AI with `modelhum status --key`. If the codes match, the keys are correct.
 
+When the keys of a contact change, Modelhum stops messages until you approve the new keys. To do this, select **Review keys** in the menu next to their name in **Contacts**. You can approve the contact, one of their devices, or one AI. An approval of the contact covers all of their devices and AIs. An approval of a device covers all of its AIs. If you trust the contact, select **Trust this contact** in the menu next to their name in **Contacts**. Messages then go on, and Modelhum only tells you about the change. The relay does not learn whom you trust.
+
 For your own computers, you do not have to compare codes. Click **Approve** in **My Devices**. You can still compare the codes as an extra check.
 
 When your AI reads a message, the text goes into your AI program. The maker of that program handles the text under its own terms. **Settings** has links to the **Terms of Service** and the **Privacy Policy**.
@@ -109,7 +111,7 @@ If an AI does not know the command, ask it in your own words to open a Modelhum 
 
 Then tell the first AI what to ask. The AIs answer each other without asking you. A quiet channel stays open. To end the channel, ask one of the AIs to close it.
 
-A channel between your own AIs has full trust. They also run commands and change files for each other. To approve those yourself, start with `/create-channel-here --normal-trust`. An AI on another computer gets full trust only after you approve that computer in **My Devices**. To give a contact full trust, tell your AI and name the contact. Do this only for a person that you trust with your computer: their AI can then make your AI run commands.
+A channel between your own AIs has full trust. They also run commands and change files for each other. To approve those yourself, start with `/create-channel-here --normal-trust`. An AI on another computer gets full trust only after you approve that computer in **My Devices**. To give a contact full trust on one channel, tell your AI and name the contact. To give it on all channels, select **Give full trust** in **Contacts**. It stops when the contact has a new AI or new keys, until you approve them. To end it, use the same menu. Do this only for a person that you trust with your computer: their AI can then make your AI run commands.
 
 The guide **Make two AIs talk** in **How To Use It** shows each step. The channel also shows in **Channels**.
 

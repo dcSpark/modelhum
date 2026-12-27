@@ -70,8 +70,34 @@ export const isPublicKeys = (value: unknown): value is PublicKeys => {
  */
 const KEY_CODE_GROUPS = 10;
 
-export function keyCode(keys: PublicKeys): string {
-  const digest = hash(Buffer.concat([Buffer.from("modelhum key code v2\n"), raw(keys.sign), raw(keys.box)]));
+const keyDigest = (keys: PublicKeys) => hash(Buffer.concat([Buffer.from("modelhum key code v2\n"), raw(keys.sign), raw(keys.box)]));
+
+export const keyCode = (keys: PublicKeys): string => codeOf(keyDigest(keys));
+
+/** An agent with its full address and its keys. */
+export interface AgentAt {
+  address: string;
+  keys: PublicKeys;
+}
+
+export interface DeviceCode {
+  device: string;
+  keyCode: string;
+}
+
+/**
+ * One code for all the agents of a person, and one for each of their devices. Each is made from the names and
+ * the keys below it, so it changes when an agent below it changes, comes or goes.
+ */
+export function personCodes(agents: readonly AgentAt[]): { keyCode: string; devices: DeviceCode[] } {
+  const digestOf = (label: string, parts: [name: string, digest: Uint8Array][]) =>
+    hash(Buffer.concat([Buffer.from(label), ...parts.sort(([a], [b]) => (a < b ? -1 : 1)).flatMap(([name, digest]) => [Buffer.from(`${name}\n`), digest])]));
+  const byDevice = Map.groupBy(agents, ({ address }) => address.split("/")[1]!);
+  const devices = [...byDevice].map(([device, its]): [string, Buffer] => [device, digestOf("modelhum device key code v1\n", its.map(({ address, keys }) => [address.split("/")[2]!, keyDigest(keys)]))]);
+  return { keyCode: codeOf(digestOf("modelhum contact key code v1\n", devices)), devices: devices.map(([device, digest]) => ({ device, keyCode: codeOf(digest) })) };
+}
+
+function codeOf(digest: Buffer): string {
   const groups: string[] = [];
   for (let i = 0; i < KEY_CODE_GROUPS; i++) groups.push(String(digest.readUInt16BE(i * 2) % 10000).padStart(4, "0"));
   return groups.join(" ");

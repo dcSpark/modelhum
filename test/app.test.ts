@@ -96,6 +96,9 @@ interface Seen {
   approval: { code?: string; address?: string; agents?: string[]; thisComputer?: boolean };
   approvedElsewhere: string;
   newKeys: { device: string; agents: { address: string; keyCode: string }[] }[];
+  contactNewKeys: { email: string; keyCode: string; newKeys: { address: string; keyCode: string }[] } | null;
+  contactKeys: { target: string; keyCode: string; devices: { device: string; keyCode: string; agents: { address: string; keyCode: string; state: string }[] }[] } | null;
+  contactTrust: { email: string; level: string; changed: { address: string; keyCode: string }[]; waiting: { address: string; keyCode: string }[] }[];
   watcher: boolean;
   openAtLogin: boolean;
   /** Modelhum is set to open at login, and macOS has it switched off in Login Items. */
@@ -252,6 +255,13 @@ async function press(who: Machine, token: string, action: string, ...values: str
   const seen = seenIn(result.out);
   assert.equal(seen.clientProblem, "", `${action} ${values.join(" ")}: the app could not use the client`);
   return seen;
+}
+
+/** Presses a button as the person does in the window. The client refuses an approval, and trust in a contact, from a run with --do. */
+async function click(who: Machine, token: string, action: string, ...values: string[]): Promise<Seen> {
+  const result = await runOnce(new AppModel(standIn(environment(who, token), { mode: "picture", section: null, action: ["show"] })), action, values);
+  assert.equal(result.code, 0, `${action} ${values.join(" ")}: ${result.err}${result.out}`);
+  return seenIn(result.out);
 }
 
 const asPerson = (token: string, path: string, body: object) =>
@@ -428,7 +438,11 @@ test("devices: the person sets this computer up in the app, and approves another
   const told = readFileSync(hal.notifications, "utf8").split("\n").filter((line) => line.startsWith("vm wants to join"));
   assert.deepEqual(told, ["vm wants to join as scout (Grok). Approve it in Modelhum."]);
   // Approving gives it its agent, and its setup finishes.
-  const joinApproved = await step(hal, token(), "devices-8-join-approved", "approve-join", waitingJoin.joins[0]!.id);
+  const joinId = waitingJoin.joins[0]!.id;
+  const unattended = await run(hal, token(), ["--do", "approve-join", joinId]);
+  assert.equal(unattended.code, 3);
+  assert.match(seenIn(unattended.out).problem, /Only the person can approve a computer that asks to join/);
+  const joinApproved = SHOTS ? await step(hal, token(), "devices-8-join-approved", "approve-join", joinId) : await click(hal, token(), "approve-join", joinId);
   assert.deepEqual(joinApproved.joins, []);
   assert.match(joinApproved.approvedElsewhere, /^Approved hal@acme\.test\/vm\/scout\. /);
   const joined = await joining.done;
@@ -813,7 +827,7 @@ test("accept-new-keys approves a computer that was set up again, and approve-dev
   await setUp(desk, token, "claude", { CLAUDECODE: "1" });
   await setUp(shed, token, "claude", { CLAUDECODE: "1" });
   const address = "remy@acme.test/shed/claude";
-  assert.equal((await press(desk, token, "approve-device", "shed")).newKeys.length, 0);
+  assert.equal((await click(desk, token, "approve-device", "shed")).newKeys.length, 0);
   const file = join(desk.home, "keys.json");
   const stored = JSON.parse(readFileSync(file, "utf8")) as { pins: { address: string; comparison: string; keys: object; byPerson?: true }[] };
   const pin = stored.pins.find((one) => one.address === address)!;
@@ -830,15 +844,114 @@ test("accept-new-keys approves a computer that was set up again, and approve-dev
   assert.equal(problem, "", "a question, and no error");
   assert.deepEqual(pinned(), pin, "nothing is accepted before the answer");
 
-  const accepted = await press(desk, token, "accept-new-keys", "shed");
+  const unattended = await run(desk, token, ["--do", "accept-new-keys", "shed"]);
+  assert.equal(unattended.code, 3);
+  assert.match(seenIn(unattended.out).problem, /Only the person can approve a device/);
+  assert.deepEqual(pinned(), pin, "nobody clicks in a run with --do");
+
+  const accepted = await click(desk, token, "accept-new-keys", "shed");
   assert.deepEqual([accepted.newKeys, accepted.problem], [[], ""]);
   assert.match(accepted.approvedElsewhere, /^Approved shed\.\n/);
   assert.equal(accepted.devices.find((device) => device.name === "shed")!.approval, "approved");
-  assert.deepEqual([pinned().keys, pinned().comparison, pinned().byPerson], [now, "matched", undefined], "nobody clicks in a run with --do, so other computers do not get this approval");
+  assert.deepEqual([pinned().keys, pinned().comparison, pinned().byPerson], [now, "matched", true]);
+});
 
-  const clicked = await runOnce(new AppModel(standIn(environment(desk, token), { mode: "picture", section: "devices", action: ["show"] })), "accept-new-keys", ["shed"]);
-  assert.equal(clicked.code, 0, clicked.err);
-  assert.equal(pinned().byPerson, true, "a click in the window is the person's approval");
+/** Two contacts that are set up, where `other` can get new keys, as after a new setup of its computer. */
+async function contactsHere(name: string, otherName: string) {
+  const [here, other] = [machine(name), machine(otherName)];
+  const [token, otherToken] = [person(`${name}@acme.test`, name), person(`${otherName}@acme.test`, otherName)];
+  await setUp(here, token, "claude", { CLAUDECODE: "1" });
+  await setUp(other, otherToken, "claude", { CLAUDECODE: "1" });
+  await here.ok(["contacts", "add", `${otherName}@acme.test`]);
+  await other.ok(["contacts", "accept", `${name}@acme.test`]);
+  const address = `${otherName}@acme.test/${otherName}/claude`;
+  const keyNow = () => ({ address, keyCode: keyCode(publicKeysOf(other.config().agents.claude!.keys)) });
+  const changeKeys = async () => {
+    const config = other.config();
+    const { keys: _keys, registered: _registered, ...agent } = config.agents.claude!;
+    writeFileSync(join(other.home, "config.json"), JSON.stringify({ ...config, agents: { claude: agent } }));
+    await other.ok(["status"]);
+  };
+  return { here, token, email: `${otherName}@acme.test`, keyNow, changeKeys };
+}
+
+test("a contact's trust: the app gives it, asks about new keys for full trust, and ends it, also when the contact is removed", { skip }, async () => {
+  const { here, token, email, keyNow, changeKeys } = await contactsHere("sol", "tam");
+  assert.deepEqual((await click(here, token, "trust-contact", email)).contactTrust, [{ email, level: "trusted", changed: [], waiting: [] }]);
+  await here.ok(["send", "--to", email], "hello");
+  await changeKeys();
+  await here.ok(["send", "--to", email], "goes on");
+  assert.deepEqual((await press(here, token, "show")).contactTrust[0]!.changed.map(({ address, keyCode }) => ({ address, keyCode })), [keyNow()]);
+  assert.deepEqual((await click(here, token, "trust-contact", email)).contactTrust[0]!.changed, []);
+
+  const asked = await runOnce(new AppModel(standIn(environment(here, token), { mode: "picture", section: null, action: ["show"] })), "full-trust-contact", [email]);
+  assert.equal(asked.code, 3);
+  const question = seenIn(asked.out);
+  assert.deepEqual([question.contactNewKeys?.newKeys, question.problem, question.contactTrust[0]!.level], [[keyNow()], "", "trusted"]);
+  const shown = (await press(here, token, "contact-keys", email)).contactKeys!;
+  assert.equal(shown.keyCode, question.contactNewKeys!.keyCode, "one code for the contact");
+  assert.deepEqual(shown.devices.map(({ device, agents }) => [device, agents]), [["tam", [{ ...keyNow(), state: "changed" }]]]);
+  const approved = await click(here, token, "approve-contact-keys", `${email}/tam`);
+  assert.deepEqual(approved.contactKeys!.devices[0]!.agents, [{ ...keyNow(), state: "known" }], "the approval of the device covers its AI");
+  assert.deepEqual((await click(here, token, "full-trust-contact", email)).contactTrust, [{ email, level: "full", changed: [], waiting: [] }]);
+
+  assert.deepEqual((await press(here, token, "untrust-contact", email)).contactTrust, []);
+  assert.equal((await run(here, token, ["--do", "trust-contact", "nobody@acme.test"])).code, 1);
+  await click(here, token, "trust-contact", email);
+  assert.deepEqual((await press(here, token, "remove-contact", email)).contactTrust, []);
+});
+
+test("a run with --do gives a contact no trust and approves none of their keys, because nobody clicks", { skip }, async () => {
+  const { here, token, email } = await contactsHere("wim", "yara");
+  for (const action of ["trust-contact", "full-trust-contact", "approve-contact-keys"]) {
+    const refused = await run(here, token, ["--do", action, email]);
+    assert.equal(refused.code, 3, action);
+    assert.match(seenIn(refused.out).problem, /Only the person can/, action);
+  }
+  assert.equal(existsSync(join(here.home, "contact-trust.json")), false);
+  assert.equal(existsSync(join(here.home, "keys.json")), false);
+});
+
+test("Contacts: the menu gives trust after a question, and new keys of a contact with full trust are shown with their codes", { skip: onlyWithPictures }, async () => {
+  const { here, token, email, keyNow, changeKeys } = await contactsHere("uma", "vik");
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const backend = standIn(environment(here, token), { mode: "picture", section: "people", action: ["show"] });
+  const page = await (await browser).open((await served).pageFor(backend), { width: 940, height: 620 });
+  const dialog = `document.querySelector("[role=alertdialog]")`;
+  const click = (where: string, label: string) =>
+    eventually(() => page.run<boolean>(`(() => { const one = [...(${where}?.querySelectorAll("button") ?? [])].find((b) => b.innerText === "${label}"); one?.click(); return one !== undefined; })()`).catch(() => false), label, 60_000);
+  const row = `document.querySelector(".content, main, body")`;
+  const menu = () => eventually(() => page.run<boolean>(`(() => { const more = [...document.querySelectorAll('button[aria-label="More"]')].at(-1); more?.click(); return more !== undefined; })()`).catch(() => false), "the menu", 60_000);
+  const shows = (text: string) => eventually(() => page.run<boolean>(`document.body.innerText.includes(${JSON.stringify(text)})`), text, 60_000);
+  try {
+    await shows(email);
+    await menu();
+    await click(row, "Give full trust…");
+    await shows("This includes commands and file changes.");
+    await click(dialog, "Give full trust");
+    await shows("Full trust");
+    await eventually(() => page.run<boolean>(`!${dialog} && !document.body.innerText.includes("Full trust paused")`), "full trust, and no question");
+
+    await changeKeys();
+    await here.ok(["send", "--to", email], "hello");
+    const later = await (await browser).open((await served).pageFor(standIn(environment(here, token), { mode: "picture", section: "people", action: ["show"] })), { width: 940, height: 620 });
+    const inLater = (js: string, what: string) => eventually(() => later.run<boolean>(js).catch(() => false), what, 60_000);
+    try {
+      await inLater(`document.body.innerText.includes("Full trust paused")`, "the pause");
+      await inLater(`(() => { const one = [...document.querySelectorAll("button")].find((b) => b.innerText === "Review keys"); one?.click(); return one !== undefined; })()`, "Review keys");
+      await inLater(`document.querySelector(".contact-key-tree")?.innerText.includes("${keyNow().keyCode}") === true`, "the codes");
+      assert.deepEqual(await later.run(`[...document.querySelectorAll(".contact-key-tree button")].map((b) => b.innerText)`), ["Approve contact", "Approve device", "Approve AI"]);
+      await later.run(`document.querySelector('button[aria-label="Approve ${email}"]').click()`);
+      await inLater(`document.querySelectorAll(".contact-key-tree button").length === 0 && document.body.innerText.includes("Full trust") && !document.body.innerText.includes("Full trust paused")`, "full trust again");
+      assert.deepEqual(later.problems, []);
+    } finally {
+      await later.close();
+    }
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
 });
 
 test("approve-device approves a computer that needs it, and refuses any other", { skip }, async () => {

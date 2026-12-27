@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fitDeviceName } from "../client/src/lib.ts";
 import { canonical, fingerprint, parseToken, proofOf, sealJoin, signApproval, tokenOf } from "../client/src/join.ts";
-import { isPublicKeys, keyCode, newAgentKeys, publicKeysOf, registration, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
+import { isPublicKeys, keyCode, newAgentKeys, personCodes, publicKeysOf, registration, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import { decideSend } from "../client/src/trust.ts";
 import type { Mailboxes } from "../relay/src/core.ts";
 import { sqliteSql } from "../relay/src/node.ts";
@@ -330,14 +330,15 @@ test("P-7: a machine remembers the first keys it gets for an agent, when it send
 
 test("P-10: contacts verify and status --key print the same code for an agent's keys", async () => {
   const own = await gus.ok(["status", "--key"]);
-  assert.match(own, new RegExp(`^The key code of ${GUS} is ${CODE.source}\\.\n\nTo see the code that a contact's machine has for this agent, run this there:\n  modelhum contacts verify ${GUS}\nIf the two codes are the same, the relay gave out the right keys\\.\n$`));
+  assert.match(own, new RegExp(`^The key code of ${GUS} is ${CODE.source}\\.\n\nTo see the code that a contact's machine has for this agent, run this there:\n  modelhum contacts verify ${GUS}\nIf the two codes are the same, the relay gave out the right keys\\.\n\nThe key code of gus, with all of its AIs, is ${CODE.source}\\.\n[\\s\\S]*\n\nThe key code of gus@acme\\.test, with all of your AIs, is ${CODE.source}\\.\n`));
   const code = CODE.exec(own)![0];
   const keys = publicKeysOf(gus.config().agents.main!.keys);
   assert.equal(code, keyCode(keys));
   const publicInfo = JSON.parse(await gus.ok(["--as", "main", "status", "--key", "--json"]));
-  assert.deepEqual(publicInfo, { address: GUS, keyCode: code, fingerprint: fingerprint(keys), ...keys });
-  for (const address of [GUS, "gus@acme.test"]) {
-    assert.match(await fay.ok(["contacts", "verify", address]), new RegExp(`^The key code that this machine has for ${GUS} is ${code}\\.\n\nTo check it, run this on that agent's machine:\n  modelhum status --key\n[\\s\\S]*\n  modelhum contacts verify ${GUS} --same\n  modelhum contacts verify ${GUS} --differ\n$`));
+  const { keyCode: account, devices } = personCodes([{ address: GUS, keys }]);
+  assert.deepEqual(publicInfo, { address: GUS, keyCode: code, fingerprint: fingerprint(keys), ...keys, deviceKeyCode: devices[0]!.keyCode, accountKeyCode: account });
+  {
+    assert.match(await fay.ok(["contacts", "verify", GUS]), new RegExp(`^The key code that this machine has for ${GUS} is ${code}\\.\n\nTo check it, run this on that agent's machine:\n  modelhum status --key\n[\\s\\S]*\n  modelhum contacts verify ${GUS} --same\n  modelhum contacts verify ${GUS} --differ\n$`));
   }
   assert.notEqual(CODE.exec(await fay.ok(["status", "--key"]))![0], code);
 
@@ -392,7 +393,7 @@ test("P-8: when an agent's keys change, nothing is sent to it and nothing from i
   for (const more of [[], ["--new-agent"]]) {
     const refused = await fay.run(["send", "--to", "gus@acme.test", ...more], "CANARY-AFTER");
     assert.equal(refused.code, 3);
-    assert.match(refused.stdout, new RegExp(`^Not sent\\. The relay now gives other keys for ${GUS} than this machine remembers\\.\n\n[\\s\\S]*\n\nOnly if the person says that the change is expected, run:\n  modelhum contacts trust ${GUS}\n$`));
+    assert.match(refused.stdout, new RegExp(`^Not sent\\. The relay now gives other keys for ${GUS} than this machine remembers\\.\n\n[\\s\\S]*\n\nOnly if the person says that the change is expected, run:\n  modelhum contacts trust ${GUS}\n\nTo approve all the new keys of gus@acme\\.test at one time, [\\s\\S]*\n  modelhum contacts approve gus@acme\\.test\n$`));
   }
   assert.equal((await gus.ok(["inbox"])).match(/msg_/g)?.length, 1, "nothing reached him: only the forged message is unread");
 
@@ -403,7 +404,7 @@ test("P-8: when an agent's keys change, nothing is sent to it and nothing from i
   assert.doesNotMatch(held.stdout + held.stderr, /CANARY/);
   assert.match(await fay.ok(["inbox"]), new RegExp(id));
 
-  const trusted = await fay.ok(["contacts", "trust", "gus@acme.test"]);
+  const trusted = await fay.ok(["contacts", "trust", GUS]);
   assert.match(trusted, new RegExp(`^This machine now uses the keys that the relay gives for ${GUS}\\.\nTheir key code is ${keyCode(publicKeysOf(gus.config().agents.main!.keys))}\\.\n\nTo check it, run this on that agent's machine, and compare the codes:\n  modelhum status --key\n$`));
   assert.equal(wrapped(await fay.ok(["read", id])), "CANARY-FROM-NEW-KEYS");
   await fay.ok(["send", "--to", "gus@acme.test"], "and back");

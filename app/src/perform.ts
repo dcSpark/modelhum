@@ -1,6 +1,7 @@
 // `Modelhum --do <action> [<value>...]` does what a button in the window does, through the same
 // code the button runs, and prints what the app then knows as JSON. This is how the buttons are
-// checked without a person at the window.
+// checked without a person at the window. The client refuses an approval, and trust in a contact,
+// from such a run, because an AI can start one. The tests press those buttons in the window's mode.
 //
 //   show
 //   accept | decline | connect | remove-contact <email>
@@ -239,6 +240,28 @@ export async function perform(model: AppModel, action: string, values: string[])
       if (asked) await model.acceptNewKeys(asked);
       break;
     }
+    // As a contact's menu in Contacts.
+    case "trust-contact":
+    case "full-trust-contact":
+    case "untrust-contact": {
+      if (!model.state.people.contacts.some((person) => person.email === value(0))) return unknown(`no contact ${value(0)}`);
+      if (!model.canTrustContacts) return unknown("this computer cannot keep trust in contacts");
+      if (action === "trust-contact") await model.trustContact(value(0));
+      else if (action === "untrust-contact") await model.endContactTrust(value(0));
+      else await model.fullyTrustContact(value(0));
+      break;
+    }
+    // Review keys, and with approve-contact-keys its button for a contact, a device or an AI.
+    case "contact-keys":
+    case "approve-contact-keys": {
+      await model.reviewContactKeys(value(0).split("/")[0]!);
+      const keys = model.state.contactKeys;
+      if (!keys || action === "contact-keys") break;
+      const one = [{ address: keys.target, keyCode: keys.keyCode }, ...keys.devices.flatMap(({ device, keyCode, agents }) => [{ address: `${keys.target}/${device}`, keyCode }, ...agents])].find(({ address }) => address === value(0));
+      if (!one) return unknown(`no keys for ${value(0)}`);
+      await model.approveContactKeys(one.address, one.keyCode);
+      break;
+    }
     case "cancel-codes":
       await model.loadWaitingCodes();
       for (const code of model.state.waitingCodes) await model.cancelCode(code.id);
@@ -265,7 +288,7 @@ export async function perform(model: AppModel, action: string, values: string[])
     default:
       return unknown(`unknown action ${action}`);
   }
-  return { code: model.state.problem === null && model.state.newKeys.length === 0 ? 0 : 3, err: "" };
+  return { code: model.state.problem === null && model.state.newKeys.length === 0 && model.state.contactNewKeys === null ? 0 : 3, err: "" };
 }
 
 /** What a message shows. One that is held has its reason and no text. */
@@ -306,6 +329,9 @@ export function seen(model: AppModel): Record<string, unknown> {
     approvedElsewhere: state.approvedElsewhere ?? "",
     // The computers whose new keys the app asks about, with the codes on show.
     newKeys: state.newKeys,
+    contactNewKeys: state.contactNewKeys,
+    contactKeys: state.contactKeys,
+    contactTrust: status?.contactTrust ?? [],
     unconnected: model.unconnectedHere,
     watcher: status?.watcher.service ?? false,
     openAtLogin: status?.menu.atLogin ?? false,

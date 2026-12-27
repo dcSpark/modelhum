@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { claudeRegistration } from "../../plugins/claude-code/inbox.ts";
 import { askedTrust, launchSession, loadEnds, sessionHere, trustChoice, updateEnds } from "./channels.ts";
 import { COMMAND } from "./flavor.ts";
+import { contactTrusts } from "./contact-trust.ts";
 import { currentPins, THREAD_ID } from "./keys.ts";
 import { actingAgent, agentForProgram, alive, Exit, EXIT, flag, fullAddress, harness, home, identity, isSettled, loadStored, only, out, PROGRAMS, ready, withProcessLock, withRelayDeadline, type Args, type Config } from "./lib.ts";
 import { fetchVerifiedRoom, inviteToRoom, joinRoomWithSeed, openRoomHere } from "./room-client.ts";
@@ -239,7 +240,7 @@ async function confirmed(channel: string, source: string, target: Registration, 
   const { current } = await fetchVerifiedRoom(codex, channel);
   const member = (config: Config) => current.members.some((m) => m.sign === config.keys.sign.public && m.address === fullAddress(config));
   if (current.closesAt != null || current.policy.mode !== "direct" || current.members.length !== 2 || !member(codex) || !member(claude)) return false;
-  const ends = loadEnds().filter((end) => end.channel === channel && end.room && roomTrust(trustChoice(end), current, codex.email, currentPins()).full === full);
+  const ends = loadEnds().filter((end) => end.channel === channel && end.room && roomTrust(trustChoice(end), current, codex.email, currentPins(), contactTrusts()).full === full);
   return ends.some((end) => end.owner === codex.keys.sign.public && end.session === source && end.role === "opened") &&
     ends.some((end) => end.owner === claude.keys.sign.public && end.session === target.id && end.role === "joined");
 }

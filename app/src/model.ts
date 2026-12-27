@@ -24,6 +24,8 @@ import {
   contactList,
   channelsListed,
   conversationDetail,
+  contactApproval,
+  contactKeys,
   deviceApprovals,
   inviteCode,
   joinsListed,
@@ -40,6 +42,9 @@ import {
   type AgentAddress,
   type ClientStatus,
   type ContactList,
+  type ContactApproval,
+  type ContactKeys,
+  type ContactTrust,
   type ChannelEnd,
   type ClientVersion,
   type Conversation,
@@ -213,6 +218,11 @@ export const onDevice = (agent: { device: string; name: string }): string => `${
 export interface DeviceNewKeys {
   device: string;
   agents: NewKey[];
+}
+
+/** A contact that the person wants to give full trust, with keys that they did not approve. */
+export interface ContactNewKeys extends ContactApproval {
+  email: string;
 }
 
 /** A device with its agents, as Devices lists them. */
@@ -1164,6 +1174,10 @@ export interface State {
   approvedElsewhere: string | null;
   /** The computers that the person wanted to approve and that have new keys, which the app asks about one by one. */
   newKeys: DeviceNewKeys[];
+  /** The keys of the contact on show in Review keys. */
+  contactKeys: ContactKeys | null;
+  /** The contact whose new keys the app asks about. */
+  contactNewKeys: ContactNewKeys | null;
   /** Whether the person opened Add device. */
   addingDevice: boolean;
   /** Whether Add an AI is open, for the computer on show in Devices. */
@@ -1265,6 +1279,8 @@ export class AppModel {
     approval: null,
     approvedElsewhere: null,
     newKeys: [],
+    contactKeys: null,
+    contactNewKeys: null,
     addingDevice: false,
     addingAI: false,
     finishingInClaude: null,
@@ -1789,6 +1805,8 @@ export class AppModel {
               approval: null,
               approvedElsewhere: null,
               newKeys: [],
+              contactKeys: null,
+              contactNewKeys: null,
               addingDevice: false,
               addingAI: false,
               finishingInClaude: null,
@@ -2477,6 +2495,8 @@ export class AppModel {
       approval: null,
       approvedElsewhere: null,
       newKeys: [],
+      contactKeys: null,
+      contactNewKeys: null,
       addingDevice: false,
       addingAI: false,
       aiCode: null,
@@ -2584,8 +2604,71 @@ export class AppModel {
     return this.change("/v1/contacts", { email }, ["contacts", "add", email]);
   }
 
-  remove(email: string): Promise<void> {
-    return this.change("/v1/contacts/remove", { email }, ["contacts", "remove", email]);
+  async remove(email: string): Promise<void> {
+    const trusted = this.contactTrust(email) !== null;
+    await this.change("/v1/contacts/remove", { email }, ["contacts", "remove", email]);
+    // The relay does not know of the trust, which this computer keeps.
+    if (trusted && this.state.signedIn && !this.state.people.contacts.some((person) => person.email === email)) await this.endContactTrust(email);
+  }
+
+  /** Whether this computer can keep trust in contacts: it is set up for the account on show, with a client that knows of it. */
+  get canTrustContacts(): boolean {
+    const { status, email } = this.state;
+    return status !== null && status.setUp && status.contactTrust !== null && status.email === email;
+  }
+
+  contactTrust(email: string): ContactTrust | null {
+    return (this.canTrustContacts && this.state.status?.contactTrust?.find((trust) => trust.email === email.toLowerCase())) || null;
+  }
+
+  /** The person trusts a contact with all of their AIs. It also puts the notice about changed keys away. */
+  trustContact(email: string): Promise<void> {
+    return this.runClient(["contacts", "trust", email]);
+  }
+
+  /** Full trust by default. Keys that the person did not approve bring a question with one code for the contact, and only what that code covers is accepted. */
+  async fullyTrustContact(email: string, keyCode?: string): Promise<void> {
+    this.set({ contactNewKeys: null });
+    const asked = await this.approval(["contacts", "trust", email, "--full"], keyCode);
+    if (asked) this.set({ contactNewKeys: { email, ...asked } });
+    await this.refresh();
+  }
+
+  /** Shows the keys of a contact, of each device and of each AI. */
+  async reviewContactKeys(email: string): Promise<void> {
+    const keys = await this.json(contactKeys, ["contacts", "verify", email, "--json"]);
+    this.set(keys.ok ? { contactKeys: keys.value } : { contactKeys: null, problem: problemText(keys.why, this.platform) });
+  }
+
+  closeContactKeys(): void {
+    this.set({ contactKeys: null });
+  }
+
+  /** The person approves a contact, one of its devices or one AI, with everything below it, as the code on show says. */
+  async approveContactKeys(target: string, keyCode: string): Promise<void> {
+    if (await this.approval(["contacts", "approve", target], keyCode)) this.set({ problem: "The keys changed again. Nothing was approved. Check the new codes." });
+    await this.refresh();
+    await this.reviewContactKeys(target.split("/")[0]!);
+  }
+
+  /** Runs a command that approves keys. Returns the keys that the person was not shown, if there are any. */
+  private async approval(command: string[], keyCode: string | undefined): Promise<ContactApproval | null> {
+    const result = await this.backend.client([...command, ...(keyCode === undefined ? [] : ["--key-code", keyCode]), "--json"]);
+    if (result.code === 0) return null;
+    try {
+      return parse(contactApproval, result.out);
+    } catch {
+      this.set({ problem: complaint(result, this.platform) });
+      return null;
+    }
+  }
+
+  endContactTrust(email: string): Promise<void> {
+    return this.runClient(["contacts", "untrust", email]);
+  }
+
+  closeContactNewKeys(): void {
+    this.set({ contactNewKeys: null });
   }
 
   // ---- agents ----
