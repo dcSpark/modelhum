@@ -13,4 +13,6 @@ Use Contacts and Keys. With no action, run `modelhum contacts` and show the cont
 
 To let another device of the person use this computer, follow Keys: the person approves that device. Do not compare codes for it unless the person asks. Never run `modelhum devices approve` on the person's computer.
 
+To trust a contact or give them full trust, follow Keys and Full trust: the person does it in the app or at a terminal. When the person asks you to end that trust, run `modelhum contacts untrust <email>`.
+
 For setup, devices, agents, connection checks, notices, updates, removal, or analytics, use the matching section instead. Do not change contacts as a side effect.

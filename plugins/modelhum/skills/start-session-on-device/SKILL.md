@@ -28,7 +28,7 @@ Use this procedure when the person names a project and wants an existing session
 
 ## Approval
 
-A device starts sessions for this computer only after the person approved this computer there, one time. Nobody compares codes for this.
+A device starts sessions for this computer only after the person approved this computer there, or on another computer that the device approved, one time. Nobody compares codes for this.
 
 1. Tell the person what to do on the other computer, with the names that the command printed. In the Modelhum app, they open My Devices and select Approve. At a terminal, they run the command that Modelhum printed.
 2. Then run the same `sessions` command, or `start-session-on-device` with `--project` or `--session`, again with `--wait 120`, and give it a time limit of 3 minutes. It waits for the approval and then goes on. For a start without `--project` or `--session`, wait until the person says that they approved it, and run the command again.
