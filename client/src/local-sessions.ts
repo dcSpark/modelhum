@@ -11,8 +11,9 @@ import { actingAgent, agentForProgram, alive, Exit, EXIT, flag, fullAddress, har
 import { fetchVerifiedRoom, inviteToRoom, joinRoomWithSeed, openRoomHere } from "./room-client.ts";
 import { roomTrust } from "./rooms.ts";
 import { invitePublicOf, newId } from "./seal.ts";
-import { codexNames, type CodexSetup } from "./codex-threads.ts";
-import { sessionName } from "./sessions.ts";
+import { codexHere, codexNames, codexThreads, type CodexSetup } from "./codex-threads.ts";
+import { codexNoticesOn, tellByWatcher } from "./notices.ts";
+import { cleanName, sessionName } from "./sessions.ts";
 
 export const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const JOIN_MS = 30_000;
@@ -70,6 +71,28 @@ export async function registeredCodex() {
   const names = new Map((await Promise.all([...byProfile.values()].map(async (some) =>
     [...await codexNames(some[0]!.codex!, some.map(({ id }) => id))]))).flat());
   return { config: target.config, sessions: sessions.map((s) => ({ ...s, name: names.get(s.id) ?? s.name })) };
+}
+
+/** Codex sessions that no hook of Modelhum registered: all of them, or the one with this ID. `incomplete` says that Codex can have more. */
+export async function unregisteredCodex(registered: string[], id?: string) {
+  const codex = codexNoticesOn() ? await codexHere() : undefined;
+  if (!codex) return { sessions: [], incomplete: false };
+  const { threads, incomplete } = await codexThreads(codex, id);
+  const sessions = threads.filter((thread) => UUID.test(thread.id) && !registered.includes(thread.id))
+    .map((thread) => ({ ...thread, registration: "codex", persistent: false, wake: false, maybeClosed: true as const }));
+  return { sessions, incomplete };
+}
+
+/** The sessions that a person means by a name: those with exactly that name, or else those whose name contains it. An open session comes before one that can be closed. */
+export async function titled<T extends { name?: string | null }>(open: T[], title: string, others: () => Promise<T[]>): Promise<T[]> {
+  const plain = (name: unknown) => cleanName(name)?.toLowerCase() ?? "";
+  const wanted = plain(title).replace(/…$/, "");
+  if (!wanted) return [];
+  const exact = (all: T[]) => all.filter((s) => plain(s.name) === wanted);
+  const partly = (all: T[]) => all.filter((s) => plain(s.name).includes(wanted));
+  if (exact(open).length) return exact(open);
+  const more = await others();
+  return [exact(more), partly(open), partly(more)].find((some) => some.length) ?? [];
 }
 
 interface Registration {
@@ -264,19 +287,41 @@ async function registrations(program: Listed, binding: string) {
 }
 
 export async function listLocalSessions(args: Args) {
-  only(args, ["json"]);
-  if (args.positional.length) throw new Exit(EXIT.usage, `usage: ${COMMAND} sessions [--json]`);
+  only(args, ["json", "session"]);
+  const wanted = flag(args, "session");
+  if (args.positional.length) throw new Exit(EXIT.usage, `usage: ${COMMAND} sessions [--session <name or ID>] [--json]`);
   const claude = agentOf("claude");
   const [ofClaude, ofCodex] = await Promise.all([claude ? registrations("claude", claude.binding) : [], registeredCodex()]);
-  const list = ([["claude", ofClaude], ["codex", ofCodex?.sessions ?? []]] as const).flatMap(([harness, sessions]) =>
-    sessions.map(({ id, name, folder, status, persistent, wake }) => ({ id, harness, program: PROGRAMS[harness]!, name, folder, status, persistent, wake })));
+  type Shown = Pick<Registration, "id" | "folder" | "status" | "persistent" | "wake"> & { name?: string | null; maybeClosed?: true };
+  const shown = (harness: Listed, sessions: Shown[]) =>
+    sessions.map(({ id, name, folder, status, persistent, wake, maybeClosed }) => ({ id, harness, program: PROGRAMS[harness]!, name, folder, status, persistent, wake, maybeClosed }));
+  const open = [...shown("claude", ofClaude), ...shown("codex", ofCodex?.sessions ?? [])];
+  const search = { incomplete: false };
+  const others = async (id?: string) => {
+    if (!ofCodex) return [];
+    const found = await unregisteredCodex(open.map((s) => s.id), id);
+    search.incomplete = found.incomplete;
+    return shown("codex", found.sessions);
+  };
+  let list = open;
+  if (wanted !== undefined && UUID.test(wanted)) {
+    list = open.filter((s) => s.id === wanted);
+    if (!list.length) list = await others(wanted);
+  } else if (wanted !== undefined) list = await titled(open, wanted, others);
+  if (search.incomplete) process.stderr.write(`${SEARCH_INCOMPLETE}\n\n`);
   if (flag(args, "json") === "true") return out(JSON.stringify(list));
-  if (!list.length) return out(`No open Claude Code or Codex session is available.\nCheck that the program has the ${FLAVOR.app} plugin on this computer.\n${WHEN_CODEX_SHOWS}`);
-  out("These AI sessions are open on this computer.");
-  for (const item of list) out(`- ${item.id}  ${JSON.stringify(item.name || item.folder || item.program)}  ${item.program}  ${item.wake ? "Wake available." : "No idle wake hook."}`);
+  if (!list.length && wanted !== undefined) return out(`No Claude Code or Codex session on this computer has this name or ID.${search.incomplete ? "" : "\nCheck the name in Claude Code or Codex."}`);
+  if (!list.length) return out(`No open Claude Code or Codex session is available.\nCheck that the program has the ${FLAVOR.app} plugin on this computer.\n${HOW_TO_FIND_CODEX}`);
+  const unsure = list.some((item) => item.maybeClosed);
+  out(unsure ? "These AI sessions on this computer match." : "These AI sessions are open on this computer.");
+  for (const item of list) out(`- ${item.id}  ${JSON.stringify(item.name || item.folder || item.program)}  ${item.program}  ${item.maybeClosed ? "Can be closed." : item.wake ? "Wake available." : "No idle wake hook."}`);
+  if (unsure) out(MAYBE_CLOSED);
 }
 
 export const WHEN_CODEX_SHOWS = "An open Codex session shows here after its next turn ends.";
+export const HOW_TO_FIND_CODEX = `${WHEN_CODEX_SHOWS}\nTo find one before that, add --session with its name.`;
+export const SEARCH_INCOMPLETE = "Codex did not give its full list of sessions, so a match can be missing.\nTry again, or use the ID of the session.";
+export const MAYBE_CLOSED = "Modelhum cannot see if this Codex session is open.\nIf it is closed, it gets the messages when the person opens it in Codex.";
 
 function unavailable(program: Listed) {
   return new Exit(EXIT.refused, `Could not confirm a connection to that ${PROGRAMS[program]} session.\nCheck the session ID and try again:\n  ${COMMAND} sessions`);
@@ -319,11 +364,14 @@ export async function connectSession(args: Args) {
   const name = PROGRAMS[program];
   await withProcessLock(`join-local-${source}-${id}.lock`, async () => {
     const matches = (await registrations(program, pair.binding)).filter((entry) => entry.id === id);
-    const target = matches[0];
-    if (matches.length !== 1 || !target) throw unavailable(program);
+    const [thread] = matches.length || program !== "codex" ? [] : (await unregisteredCodex([], id)).sessions;
+    const target: Registration & { path?: string } | undefined = matches[0] ??
+      (thread && { id, pid: process.pid, registration: randomUUID(), binding: pair.binding, persistent: false, wake: false, folder: thread.folder });
+    if (matches.length > 1 || !target) throw unavailable(program);
     const report = (channel: string) => {
       out(`Connected to ${name} session ${id} on channel ${channel}.\nTrust is ${full ? "full" : "normal"}.`);
-      if (!target.wake) out(`The idle wake hook is not active.\n${name} can check the channel on its next turn.`);
+      if (thread) out(MAYBE_CLOSED);
+      else if (!target.wake) out(`The idle wake hook is not active.\n${name} can check the channel on its next turn.`);
     };
     const ends = loadEnds();
     for (const end of ends) {
@@ -342,8 +390,10 @@ export async function connectSession(args: Args) {
         end.localTarget = id;
         end.localInvite = { target: id, registration, invitePub, expiresAt };
       });
-      const reply = await request(target.path, { channel, seed, registration, source });
-      if (reply !== "true" || !await confirmed(program, channel, source, target, from, to, full)) throw unavailable(program);
+      const offer = { channel, seed, registration, source };
+      if (thread) await tellByWatcher(id);
+      const joined = target.path ? await request(target.path, offer) === "true" : await accept(program, offer, target, () => true);
+      if (!joined || !await confirmed(program, channel, source, target, from, to, full)) throw unavailable(program);
       report(channel);
     } finally {
       await updateEnds((all) => {

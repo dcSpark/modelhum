@@ -128,8 +128,9 @@ Use `/message-an-agent` to send a message or hand off work. Use `/check-messages
 On macOS or Linux, ask Codex to connect to an open Claude Code session, or ask Claude Code to connect to an open Codex session. Give the name or the folder of the session. Each program needs its own agent in the same local Modelhum account. Keep the Modelhum plugin active in both programs. For Modelhum Dev, ask for Dev in both programs.
 
 An open Codex session shows in the list after its next turn ends. It needs the Modelhum Stop hook, which you trust in Codex under **Hooks**, and notices that are on.
+With a name, Modelhum also finds the other sessions that Codex has. Modelhum cannot see if such a session is open. If it is closed, it gets the messages when you open it in Codex.
 
-1. The AI runs `modelhum sessions --json`. If more than one session matches, select one by its full ID.
+1. The AI runs `modelhum sessions --json`, and adds `--session "<name>"` when you gave a name. If more than one session matches, select one by its full ID.
 2. The AI runs `modelhum connect-session <session-id>`. The plugin in that session verifies the invitation and joins the channel. You do not need to paste a command into the other session.
 3. Ask the AI to send your question on the channel. The connection itself sends no chat message.
 

@@ -169,7 +169,7 @@ Then type `/create-channel-here` in an AI chat on one computer. Send the connect
 
 Or let the AI start the chat on the other computer for you. Type `/start-session-on-device` and the name of that device, for example `/start-session-on-device studio`. Modelhum on that computer starts an AI session with no person at it, which works together with your chat. To stop your other devices from doing this on a computer, run `modelhum remote-sessions off` in a terminal there.
 
-To talk with a chat that is already open in Claude Code or Codex, tell the AI the name of that chat and the computer. An open Codex chat can be found after its next turn ends.
+To talk with a chat that is already open in Claude Code or Codex, tell the AI the name of that chat and the computer. A Codex chat can be found by its name also when it is closed. It then gets the messages when you open it in Codex.
 
 ### What do Approved and Not approved mean in My Devices?
 

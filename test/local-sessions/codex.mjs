@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { until } from "../harness.ts";
@@ -24,7 +24,7 @@ async function controlSocket(t, socket) {
   return ws;
 }
 
-export async function codexServer(t, start, env, base, completed) {
+export async function codexServer(t, start, env, base, completed, { trusted = true } = {}) {
   const config = join(env.CODEX_HOME, "config.toml");
   writeFileSync(config, [
     'model = "gpt-5.4"',
@@ -37,8 +37,10 @@ export async function codexServer(t, start, env, base, completed) {
     'enabled = false',
     '',
   ].join("\n"));
+  const socket = join(env.CODEX_HOME, "app-server-control", "app-server-control.sock");
+  rmSync(socket, { force: true });
   start("codex", ["app-server", "--listen", "unix://"], env);
-  const ws = await controlSocket(t, join(env.CODEX_HOME, "app-server-control", "app-server-control.sock"));
+  const ws = await controlSocket(t, socket);
   const pending = new Map();
   let next = 0;
   ws.onmessage = ({ data }) => {
@@ -66,7 +68,7 @@ export async function codexServer(t, start, env, base, completed) {
   for (const hook of hooks) {
     assert.equal(hook.source, "user");
     assert.ok(hook.command.includes(" notice "));
-    appendFileSync(config, "[hooks.state." + JSON.stringify(hook.key) + "]\ntrusted_hash = " + JSON.stringify(hook.currentHash) + "\n");
+    if (trusted) appendFileSync(config, "[hooks.state." + JSON.stringify(hook.key) + "]\ntrusted_hash = " + JSON.stringify(hook.currentHash) + "\n");
   }
   return Object.assign(async function startThread() {
     const { thread } = await call("thread/start", { cwd: env.HOME, approvalPolicy: "never", sandbox: "danger-full-access" });

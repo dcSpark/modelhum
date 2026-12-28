@@ -189,7 +189,7 @@ test("a session with no folder of its own is found and connected by its name, fr
   assert.deepEqual(await names("--session", "release"), ["Modelhum release"]);
   assert.deepEqual(await names("--session", "modelhum", "--project", "example"), ["Modelhum release"]);
   assert.deepEqual(await names("--session", chat.id), ["Modelhum Codex channel"]);
-  assert.match(await bot.ok([...all, "--session", "nothing"], undefined, botEnv), /^No open session has this name or ID\.\nAn open Codex session shows here after its next turn ends\.\n$/);
+  assert.match(await bot.ok([...all, "--session", "nothing"], undefined, botEnv), /^No session has this name or ID\.\nAn open Codex session shows here after its next turn ends\.\n$/);
 
   const connect = (session: string, ...rest: string[]) => bot.run(["start-session-on-device", "mini", "--session", session, "--wait", "10", ...rest], undefined, botEnv);
   const several = await connect("modelhum");
@@ -199,7 +199,7 @@ test("a session with no folder of its own is found and connected by its name, fr
   for (const [session, project] of [["nothing", []], [randomUUID(), []], ["codex channel", ["--project", "example"]]] as const) {
     const missing = await connect(session, ...project);
     assert.equal(missing.code, 3);
-    assert.match(missing.stderr, /^modelhum: No open Claude Code or Codex session on mini has this name or ID\.\n/);
+    assert.match(missing.stderr, /^modelhum: No Claude Code or Codex session on mini has this name or ID\.\n/);
   }
   assert.equal((await connect("modelhum codex channel", "--new")).code, 1);
 
