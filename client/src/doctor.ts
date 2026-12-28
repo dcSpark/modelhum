@@ -232,10 +232,10 @@ async function checkOtherDevices(): Promise<Found> {
   const devices = [...new Set(others.map((agent) => agent.device))].map((device) => {
     const here = stood.filter(({ agent }) => agent.device === device);
     const [, words] = DEVICE_KEYS.find(([kind]) => here.some((one) => one.standing === kind))!;
-    return { device, found: words(device), changed: here.filter((one) => one.standing === "changed").map(({ agent }) => agent.address) };
+    return { device, found: words(device), agents: here.filter(({ agent }) => !agent.old).map(({ agent }) => agent.address), changed: here.filter((one) => one.standing === "changed").map(({ agent }) => agent.address) };
   });
   const withNewKeys = devices.filter(({ changed }) => changed.length > 0);
-  const newKeys = await Promise.all(withNewKeys.map(async ({ device, changed }) => ({ device, agents: await newKeysOf(who, changed) })));
+  const newKeys = (await Promise.all(withNewKeys.map(async ({ device, agents }) => ({ device, agents: await newKeysOf(who, agents) })))).filter(({ agents }) => agents.length > 0);
   const affected = (kind: Standing) => [...new Set(stood.filter(({ standing }) => standing === kind).map(({ agent }) => agent.device))];
   return {
     found: devices.map(({ found }) => found).join(", "),

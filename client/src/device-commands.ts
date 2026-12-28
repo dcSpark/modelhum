@@ -4,13 +4,14 @@ import { keepAgentWake } from "./agent-wake.ts";
 import { AGENT_WAKE, APPROVALS, ask, ChangedKeys, CLAUDE_CHECK, DEVICE_COMMAND, hasOtherKeys, NEEDS_APPROVAL, notApprovedThere, otherDevices, refuseNewKeys, responder, unusable, usable, type Peer, type Target } from "./device-signals.ts";
 import { atTerminal, unapprovedDevice } from "./channels.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
+import { deviceAnswer, UPDATE_ANSWERS } from "./device-answers.ts";
 import { currentPins, decided, howToApproveHere, keysAt, keysToUse, newKeysOf, type NewKey } from "./keys.ts";
 import { actingAgent, AGENT_NAME, cloudProgram, Exit, EXIT, flag, fullAddress, givenByPerson, harness, identities, loadStored, logFailure, markedBy, NOT_SET_UP, only, out, plural, PROGRAMS, readyAsMachine, settle, personDecides, whoAmI, type AgentView, type Args, type Config } from "./lib.ts";
 import { keyCode } from "./seal.ts";
 import { checkClaude, remoteSessions } from "./start-session.ts";
 import { projectSignal } from "./projects.ts";
 import { learnApprovals, tellApprovals, type ApprovalsWatch, type Shared } from "./shared-approvals.ts";
-import { decideApproved, decideTrust, type KeyAnswer, type Pins, type SendRefusal } from "./trust.ts";
+import { decideApproved, decideTrust, personApproved, type KeyAnswer, type Pins, type SendRefusal } from "./trust.ts";
 import { requestUpdate } from "./update.ts";
 
 const commands = {
@@ -20,13 +21,7 @@ const commands = {
   },
   update: {
     run: () => requestUpdate("requested"),
-    answers: {
-      started: "The update check started.\nCheck the version again in a minute.",
-      running: "An update check is in progress.",
-      recent: "The last update check started less than a minute ago.",
-      disabled: "Automatic updates are off on that computer.",
-      failed: "The update check could not start.",
-    },
+    answers: UPDATE_ANSWERS,
   },
 };
 type Command = keyof typeof commands;
@@ -57,11 +52,16 @@ export function deviceSignalResponder(agent: string, token: string, asksApproval
 const SHARE_MS = 2500;
 type Approval = { device: string; agents: NewKey[] };
 
-/** Agents of a device have other keys than this computer remembers, and the person did not accept them. */
+/** The approval of a device would cover keys that the person did not accept. */
 class NewKeys extends Exit {
+  /** Each agent whose code the approval needs. */
   readonly agents: NewKey[];
-  constructor(agents: NewKey[]) {
-    super(EXIT.refused, agents.map(({ address }) => hasOtherKeys(address)).join("\n\n"));
+  constructor(device: string, agents: NewKey[], changed: KeyAnswer[], accepted: string[]) {
+    const others = accepted.length ? agents.filter(({ address, keyCode }) => !accepted.includes(keyCode) && !changed.some((one) => one.address === address)) : [];
+    super(EXIT.refused, [
+      ...changed.map(({ address }) => hasOtherKeys(address)),
+      ...others.map(({ address, keyCode }) => `The approval of ${device} also covers ${address}, and you did not accept its keys.\n\nTo accept them too, add this to the command:\n  --key-code "${keyCode}"`),
+    ].join("\n\n"));
     this.agents = agents;
   }
 }
@@ -79,7 +79,7 @@ function withNewKeys(pins: Pins, answers: KeyAnswer[]): { pins: Pins } | { addre
 const agentsOf = (device: string, email: string, all: AgentView[]): AgentView[] =>
   all.filter((a) => a.device === device && !a.old && a.address === fullAddress({ ...a, email }));
 
-/** Approves every agent of a device, or none. It takes changed keys only when the person accepted their key code. */
+/** Approves every agent of a device, or none. With changed keys or accepted codes, it covers only keys that the person approved before or whose code they accepted. */
 async function approveOne(config: Config, device: string, all: AgentView[], accepted: string[]): Promise<Approval> {
   if (device === config.device) throw new Exit(EXIT.refused, `${device} is this computer.\nChoose another computer.`);
   const agents = agentsOf(device, config.email, all);
@@ -99,8 +99,13 @@ async function approveOne(config: Config, device: string, all: AgentView[], acce
   }
   const acceptable = withNewKeys(currentPins(), changed);
   if ("why" in acceptable) usable(device, unusable(acceptable.address, acceptable.why));
-  const asked = changed.map(({ address, keys }) => ({ address, keyCode: keyCode(keys) }));
-  if (asked.some((agent) => !accepted.includes(agent.keyCode))) throw new NewKeys(asked);
+  if (changed.length || accepted.length) {
+    const pins = currentPins();
+    const asked = taken
+      .filter(({ address, keys }) => changed.some((one) => one.address === address) || !personApproved(pins, address, keys))
+      .map(({ address, keys }) => ({ address, keyCode: keyCode(keys) }));
+    if (asked.some((agent) => !accepted.includes(agent.keyCode))) throw new NewKeys(device, asked, changed, accepted);
+  }
   const { do: outcome } = await decided(config, (pins) => {
     const now = withNewKeys(pins, changed);
     const approved = "why" in now ? null : decideApproved(now.pins, taken, givenByPerson());
@@ -215,9 +220,8 @@ async function invoke(config: Config, peer: Peer, command: Command, deadline: nu
   await ask(config, [target], DEVICE_COMMAND, command, deadline, stop);
   const answer = target.reply;
   if (answer?.body === NEEDS_APPROVAL) throw new NotApproved();
-  const answers: Record<string, string> = commands[command].answers;
-  if (!answer || !Object.hasOwn(answers, answer.body)) return;
-  return { config, version: answer.client, status: answer.body, message: answers[answer.body]! };
+  if (!answer || !Object.hasOwn(commands[command].answers, answer.body)) return;
+  return { config, version: answer.client, status: answer.body };
 }
 
 // Approval is per agent. Probe for an approved return address before sending a change once.
@@ -266,9 +270,8 @@ export async function deviceCommand(args: Args): Promise<void> {
     }
     throw e;
   }
-  const { status, version, message } = result;
-  const said = [`${device} reported Modelhum ${version}.`, message].filter(Boolean).join("\n");
-  out(json ? JSON.stringify({ device, command: name, status, version, said }) : said);
+  const { status, version } = result;
+  out(json ? JSON.stringify({ device, command: name, status, version }) : deviceAnswer(device, version, status));
 }
 
 async function commandTo(device: string, name: Command, senders: Config[], first: Config, agents: AgentView[], wait: number) {

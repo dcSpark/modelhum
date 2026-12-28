@@ -1816,8 +1816,8 @@ function NewKeysQuestion({ asked }: { asked: DeviceNewKeys }) {
     <Question
       title={`${device} has new keys`}
       text={
-        `This happens when you set up ${device} again, or when another AI got its name. A relay that wants to read your messages can also do this.\n\n` +
-        `Accept the new keys only if you expect this change. ${device} can then start AI sessions on the computer you are using. AIs on that computer act on its messages without asking you.\n\n` +
+        `This happens when you set up ${device} again, when another AI got its name, or when an AI was added there. A relay that wants to read your messages can also do this.\n\n` +
+        `Accept the new keys only if you expect this change. ${device} can then start AI sessions on the computer you are using. AIs on that computer act on its messages without asking you. This approves only the keys below, and keys that you approved before.\n\n` +
         `To check the keys, run ${COMMAND} status --key for ${one ? "this AI" : "each of these AIs"} on ${device}, and compare the ${one ? "code" : "codes"}:\n\n${codes}`
       }
       confirm={{ title: "Accept and approve", run: () => void model.acceptNewKeys(asked) }}

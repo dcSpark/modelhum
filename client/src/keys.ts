@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { api, cloudProgram, Exit, EXIT, FULL_ADDRESS, fullAddress, harness, home, loadStored, locked, PROGRAMS, RelayError, writeAtomic, type Config, type MessageInfo, type Stored } from "./lib.ts";
 import { AT, isDigest, isPublicKeys, isSealed, isStatement, keyCode, MESSAGE_ID, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
-import { decideOpen, decideSend, emailOf, sameKeys, type KeyAnswer, type KeyChange, type OpenDecision, type Pin, type Pins, type Received, type RelaySays, type SendDecision } from "./trust.ts";
+import { decideOpen, decideSend, emailOf, sameKeys, personApproved, type KeyAnswer, type KeyChange, type OpenDecision, type Pin, type Pins, type Received, type RelaySays, type SendDecision } from "./trust.ts";
 import { contactTrust, noteKeyChangeLocked } from "./contact-trust.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
@@ -203,16 +203,22 @@ export async function standingOf(asker: Asker, address: string): Promise<Standin
   return "not signed";
 }
 
-/** An agent whose keys are other ones than this computer remembers, with the code of the new ones. */
+/** An agent with keys that the person did not approve, and their code. */
 export type NewKey = { address: string; keyCode: string };
 
-/** The agents among these with other keys than this computer remembers. It saves nothing. */
+/**
+ * What the person has to accept before they approve a device whose keys changed: each of its agents
+ * with keys that they did not approve, and not only the changed ones, because the approval covers
+ * them all. Without changed keys there is nothing to accept. It saves nothing.
+ */
 export async function newKeysOf(asker: Asker, addresses: string[]): Promise<NewKey[]> {
-  const found = await Promise.all(addresses.map(async (address) => {
-    const { decision, answer } = await keysNow(asker, address, false);
-    return decision.do === "refuse" && decision.why === "changed" ? [{ address, keyCode: keyCode(answer.keys) }] : [];
-  }));
-  return found.flat();
+  const found = await Promise.all(addresses.map(async (address) => ({ address, ...(await keysNow(asker, address, false)) })));
+  const changed = found.filter(({ decision }) => decision.do === "look up" || (decision.do === "refuse" && decision.why === "changed"));
+  if (!changed.length) return [];
+  const pins = currentPins();
+  return found
+    .filter((one) => changed.includes(one) || (one.decision.do === "send" ? !personApproved(pins, one.address, one.answer.keys) : one.decision.do === "refuse" && one.decision.why === "first use"))
+    .map(({ address, answer }) => ({ address, keyCode: keyCode(answer.keys) }));
 }
 
 /** The end of a sentence about new keys of another computer of the person. A program in the cloud has no app. */

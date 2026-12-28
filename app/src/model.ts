@@ -10,6 +10,7 @@
 // Nothing here draws, and nothing here knows the program around the window: that is Backend. So
 // the tests run this file as it is, in Node, with a stand-in for that program.
 
+import { deviceAnswer } from "../../client/src/device-answers.ts";
 import { displayName } from "../../client/src/display-name.ts";
 import { isNewerBuild } from "../../client/src/version.ts";
 import { CODEX_HOOK_REVIEW } from "../../client/src/codex-hook-review.ts";
@@ -3001,7 +3002,7 @@ export class AppModel {
   /** Null when the computer has new keys. The window then asks about them. */
   async deviceCommand(device: string, command: "version" | "update"): Promise<{ ok: boolean; text: string } | null> {
     const result = await this.backend.client(["devices", "command", device, command, "--json"]);
-    let answer: DeviceReply = { said: null, newKeys: null };
+    let answer: DeviceReply = { version: null, status: null, newKeys: null };
     try {
       answer = parse(deviceReply, result.out);
     } catch {
@@ -3012,7 +3013,7 @@ export class AppModel {
       return null;
     }
     if (result.code !== 0) return { ok: false, text: complaint(result, this.platform) };
-    return { ok: true, text: answer.said ?? `${device} answered.` };
+    return { ok: true, text: answer.version === null ? `${device} answered.` : deviceAnswer(device, answer.version, answer.status ?? "") };
   }
 
   askAboutNewKeys(asked: DeviceNewKeys): void {

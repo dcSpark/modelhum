@@ -63,6 +63,9 @@ test("a computer with new keys: the client names the app first, and gives the ap
     assert.deepEqual(JSON.parse(refused.stdout), { device: "ola-den", command: name, newKeys: [{ address, keyCode: keyCode(publicKeysOf(den.config().agents.claude!.keys)) }] });
     assert.ok(refused.stderr.includes(`they do one of these:\n- In the Modelhum app, open My Devices. Select Approve on ola-den, or Approve again in its menu.\n- At a terminal, run:\n  modelhum contacts trust ${address}\n`), refused.stderr);
   }
+  await den.ok(["agents", "add", "late"]);
+  const both = await desk.run(["devices", "command", "ola-den", "version", "--wait", "1", "--json"]);
+  assert.deepEqual((JSON.parse(both.stdout).newKeys as { address: string }[]).map((one) => one.address).sort(), [address, "ola@acme.test/ola-den/late"], "also an agent that this computer never saw, because the approval covers it");
   const text = await desk.run(["devices", "command", "ola-den", "version", "--wait", "1"]);
   assert.deepEqual([text.code, text.stdout], [3, ""]);
   const sent = await desk.run(["send", "--to", address], "hello");

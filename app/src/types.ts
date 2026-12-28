@@ -110,15 +110,16 @@ export const deviceApprovals = shape<DeviceApprovals>({
   refused: maybe(list(shape<{ device: string; said: string; newKeys: NewKey[] }>({ device: text, said: text, newKeys: list(shape<NewKey>({ address: text, keyCode: text })) }))),
 });
 
-/** What `devices command --json` answers. It refuses a computer with new keys, and gives their codes. */
+/** What `devices command --json` answers. It refuses a computer with new keys, and gives the codes to accept. */
 export interface DeviceReply {
-  said: string | null;
+  version: string | null;
+  status: string | null;
   newKeys: NewKey[] | null;
 }
 
-export const deviceReply = shape<DeviceReply>({ said: maybe(text), newKeys: maybe(list(shape<NewKey>({ address: text, keyCode: text }))) });
+export const deviceReply = shape<DeviceReply>({ version: maybe(text), status: maybe(text), newKeys: maybe(list(shape<NewKey>({ address: text, keyCode: text }))) });
 
-/** Another computer of the person whose agents have other keys than this computer remembers. */
+/** Another computer of the person with new keys, and its agents with keys that the person did not approve. */
 export interface DeviceNewKeys {
   device: string;
   agents: NewKey[];

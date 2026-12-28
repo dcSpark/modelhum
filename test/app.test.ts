@@ -853,6 +853,17 @@ test("Check version and Doctor ask about the new keys of a computer, and Doctor 
   assert.deepEqual([found()!.newKeys, found()!.problems], [null, []]);
 });
 
+test("the app shows what a computer answered to Check version and to an update, also with a client from before it", async () => {
+  const backend = standIn(environment(machine("rupert"), person("rupert@acme.test", "Rupert")), { mode: "picture", section: "devices", action: ["show"] });
+  const answers = async (command: "version" | "update", status: string) => {
+    backend.client = async () => ({ code: 0, out: JSON.stringify({ device: "shed", command, status, version: "0.69.0" }), err: "", launched: true });
+    return new AppModel(backend).deviceCommand("shed", command);
+  };
+  assert.deepEqual(await answers("version", "ok"), { ok: true, text: "shed reported Modelhum 0.69.0." });
+  assert.deepEqual(await answers("update", "disabled"), { ok: true, text: "shed reported Modelhum 0.69.0.\nAutomatic updates are off on that computer." });
+  assert.deepEqual(await answers("update", "a later status"), { ok: true, text: "shed reported Modelhum 0.69.0." });
+});
+
 test("Check version in My Devices and Review keys in Doctor open the question about a computer's new keys", { skip: onlyWithPictures, timeout: 180_000 }, async () => {
   const [desk, shed] = [machine("rhea"), machine("rhea-shed")];
   const token = person("rhea@acme.test", "Rhea");
