@@ -9,7 +9,7 @@ If this computer has both Modelhum and Modelhum Dev, use Modelhum Dev only when 
 
 Read the [shared instructions](../modelhum/shared.md) before you start.
 
-If the person asks Codex to connect to an existing local Claude Code session, follow **Open Claude Code sessions** in the shared instructions. Use the resulting channel. Skip the manual connection steps below.
+If the person asks to connect Codex to an open local Claude Code session, or Claude Code to an open local Codex session, follow **Open sessions on this computer** in the shared instructions. Use the resulting channel. Skip the manual connection steps below.
 
 Use Sending and Questions and replies. For a new message, identify the recipient and use `modelhum send --to <address>`. On a channel that this session holds, use `modelhum ask` for a question. To answer one, use the `modelhum reply` command from `modelhum read`. If the person gave no recipient or task, ask for the missing information.
 

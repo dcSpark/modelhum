@@ -11,7 +11,7 @@ If this computer has both Modelhum and Modelhum Dev, use Modelhum Dev only when 
 
 Read the [shared instructions](../modelhum/shared.md) before you start.
 
-If the person asks Codex to connect to an existing local Claude Code session, follow **Open Claude Code sessions** in the shared instructions. Use the resulting channel. Skip the manual connection steps below.
+If the person asks to connect Codex to an open local Claude Code session, or Claude Code to an open local Codex session, follow **Open sessions on this computer** in the shared instructions. Use the resulting channel. Skip the manual connection steps below.
 
 1. Run `modelhum create-channel-here`.
    - Use `--name <name>` for this session only if the person gives it a name. Leave the invitation unchanged. Each session chooses a name from its current task when it joins, unless the person supplies one.
