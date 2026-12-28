@@ -10,7 +10,8 @@ import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { cachedVersions, codexHome, codexPluginOn } from "../../plugins/chatgpt/desktop/profile.ts";
 import { onPath, runProgram } from "../../plugins/commands.ts";
 import { claudeDir, claudePluginOn, tidyClaudeSkills } from "../../plugins/claude-code/profile.ts";
-import { registerClaude } from "./local-sessions.ts";
+import { registerClaude, registerCodex } from "./local-sessions.ts";
+import { codexProcess } from "./codex-threads.ts";
 import { claudeInbox } from "../../plugins/claude-code/inbox.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { deviceSignalResponder } from "./device-commands.ts";
@@ -114,6 +115,8 @@ const activeFile = () => join(home(), "active-session");
 const sessionsDir = () => join(home(), "sessions");
 const sessionFile = (id: string) => join(sessionsDir(), `${id}.json`);
 const CODEX_WAITER_SUFFIX = ".codex-waiter";
+/** Holds the process of the Stop hook that registers an open Codex session. It stays during the next turn, when no waiter does. */
+const CODEX_OPEN_SUFFIX = ".codex-open";
 const waiterFile = (id: string) => join(sessionsDir(), id + (harness() === "codex" ? CODEX_WAITER_SUFFIX : ".waiter"));
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -768,6 +771,7 @@ interface HookInput {
   session_id?: unknown;
   hook_event_name?: unknown;
   turn_id?: unknown;
+  cwd?: unknown;
   tool_input?: { command?: unknown };
 }
 
@@ -1012,6 +1016,7 @@ function activeMail(session: string, config: Config, id: string, state: SessionS
 }
 
 async function codexStop(session: string, input: HookInput): Promise<void> {
+  const openFile = join(sessionsDir(), session + CODEX_OPEN_SUFFIX);
   const program = onPath("codex") ?? process.env.CODEX_APP_RUNTIME_CLI_PATH;
   const config = program && isAbsolute(program) ? await loadConfig(AbortSignal.timeout(HOOK_CONFIG_TIMEOUT_MS)) : localConfig();
   if (!config) return;
@@ -1020,11 +1025,21 @@ async function codexStop(session: string, input: HookInput): Promise<void> {
       if (!sameTurn(state.codexTurn, config, turnId(input))) return false;
       state.codexTurn.active = false;
     }
-    if (!program || !isAbsolute(program) || !connectedChannels(loadEnds(), config, session).size) return false;
+    if (!program || !isAbsolute(program)) return false;
     writeAtomic(waiterFile(session), String(process.pid));
+    writeAtomic(openFile, String(process.pid));
     return true;
   });
-  if (claimed && program) await hookWaiter(config, session, { codex: program });
+  if (!claimed || !program) return;
+  const parent = process.ppid;
+  const codex = codexProcess();
+  const deadline = Date.now() + CODEX_WAIT_SECONDS * 1000;
+  // Codex ends this process with the session, except when Codex itself was killed.
+  const open = () => readText(openFile) === String(process.pid) && process.ppid === parent && (codex === undefined || alive(codex)) && Date.now() < deadline;
+  const folder = typeof input.cwd === "string" && isAbsolute(input.cwd) ? input.cwd : undefined;
+  using _registration = registerCodex(session, { command: program, home: resolve(codexHome()), path: process.env.PATH }, folder, open, () => loadSession(session).codexTurn?.active === true);
+  await hookWaiter(config, session, { codex: program, open });
+  while (open()) await sleep(WAITER_POLL_MS);
 }
 
 async function codexTool(session: string, input: HookInput): Promise<void> {
@@ -1058,9 +1073,9 @@ function stillHeld(config: Config, session: string, before: ChannelEnd[], items:
  * (https://github.com/anthropics/claude-code/issues/102635). From the first prompt on, the waiters
  * of the later events keep the session open for a wake.
  */
-async function hookWaiter(config: Config, session: string, target?: { codex: string } | { channel: string }): Promise<void> {
+async function hookWaiter(config: Config, session: string, target?: { codex: string; open: () => boolean } | { channel: string }): Promise<void> {
   const channel = target && "channel" in target ? target.channel : undefined;
-  const codex = target && "codex" in target ? target.codex : undefined;
+  const { codex, open } = target && "codex" in target ? target : {};
   if (!codex) {
     mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
     writeAtomic(waiterFile(session), String(process.pid));
@@ -1068,7 +1083,7 @@ async function hookWaiter(config: Config, session: string, target?: { codex: str
   const inbox = harness() === "claude" && process.env.MODELHUM_CLAUDE_INBOX === "1" ? claudeInbox(session) : undefined;
   const holdsWait = () => readText(waiterFile(session)) === String(process.pid);
   using registration = target ? undefined : registerClaude(session, holdsWait);
-  const current = () => holdsWait() && (inbox?.current() ?? registration?.current() ?? true);
+  const current = () => holdsWait() && (open?.() ?? inbox?.current() ?? registration?.current() ?? true);
   const seconds = codex ? CODEX_WAIT_SECONDS : inbox || registration ? INBOX_WAIT_SECONDS : WAITER_SECONDS;
   const deadline = Date.now() + seconds * 1000;
   let freshSince = 0;
@@ -1077,6 +1092,7 @@ async function hookWaiter(config: Config, session: string, target?: { codex: str
     if (!current() || Date.now() >= deadline) return;
     const ends = loadEnds();
     const connected = target ? connectedChannels(ends, config, session) : undefined;
+    if (codex && connected?.size === 0) continue;
     if (connected?.size === 0 || (channel && !connected?.has(channel))) return;
     const alerts = target ? [] : (await checkSessions(config, session)).alerts;
     if (alerts.length) {
@@ -1519,7 +1535,7 @@ export async function notices(args: Args): Promise<void> {
       writeHookFile(target.file, doc, withoutOurs(hookMapOf(doc)), existed);
       if (target.harness === "codex" && existsSync(sessionsDir())) {
         for (const name of readdirSync(sessionsDir())) {
-          if (name.endsWith(CODEX_WAITER_SUFFIX)) rmSync(join(sessionsDir(), name), { force: true });
+          if (name.endsWith(CODEX_WAITER_SUFFIX) || name.endsWith(CODEX_OPEN_SUFFIX)) rmSync(join(sessionsDir(), name), { force: true });
         }
       }
       out(`${target.name}: notices are off.\nRemoved the ${FLAVOR.app} hooks from ${target.file}.`);

@@ -39,7 +39,7 @@ test("project discovery and connection use the verified Claude agent after a ren
   await until(() => relay.sockets() === 2, "the watcher on both agents");
   await until(async () => (await mini.ok(["sessions", "--json"])).includes(session.id), "the renamed Claude session");
   const found = JSON.parse(await bot.ok(query, undefined, botEnv));
-  assert.deepEqual(found.sessions, [{ id: session.id, persistent: true, wake: false, name: "private title" }]);
+  assert.deepEqual(found.sessions, [{ id: session.id, persistent: true, wake: false, name: "private title", harness: "claude" }]);
   const connected = await bot.ok([...route, "--session", session.id], undefined, botEnv);
   const question = messageId(await bot.ok(["ask", "--channel", threadId(connected)], "Ready?", botEnv));
   assert.match(await mini.ok(["read", question, "--save-trusted"], undefined, session.claude), /Ready[?]/);
@@ -77,7 +77,7 @@ test("Grok Bot routes to one registered Claude session on a different device wit
   const first = plugin(t, mini, process.pid, folder);
   await until(async () => (await list()).sessions.length === 1, "Claude on a device with no other agent");
   const found = await list();
-  assert.deepEqual(found.sessions, [{ id: first.id, persistent: true, wake: false, name: "private title" }]);
+  assert.deepEqual(found.sessions, [{ id: first.id, persistent: true, wake: false, name: "private title", harness: "claude" }]);
   assert.ok(!JSON.stringify(found).includes(folder), "the folder stays on the other computer");
   assert.doesNotMatch(await mini.ok(["inbox"]), /msg_/);
   const normal = await bot.ok([...route, "--normal-trust"], undefined, botEnv);
@@ -93,7 +93,7 @@ test("Grok Bot routes to one registered Claude session on a different device wit
   await until(async () => (await list()).sessions.length === 2, "both live sessions");
   const ambiguous = await bot.run(route, undefined, botEnv);
   assert.notEqual(ambiguous.code, 0);
-  for (const { id } of [first, second]) assert.ok(ambiguous.stderr.includes(`- "private title"  No idle wake hook.\n  ID: ${id}`), ambiguous.stderr);
+  for (const { id } of [first, second]) assert.ok(ambiguous.stderr.includes(`- "private title"  Claude Code  No idle wake hook.\n  ID: ${id}`), ambiguous.stderr);
   assert.notEqual((await bot.run([...route, "--session", randomUUID(), "--full-trust"], undefined, botEnv)).code, 0);
   const full = await bot.ok([...route, "--session", second.id], undefined, botEnv);
   assert.match(full, /Trust is full/);
@@ -184,22 +184,22 @@ test("a session with no folder of its own is found and connected by its name, fr
   const open = await list();
   assert.equal(open.canStart, false, "without a project no new session can start");
   assert.doesNotMatch(JSON.stringify(open), /scratch-/, "the folder stays on the other computer");
-  assert.match(await bot.ok(all, undefined, botEnv), /^These Claude Code sessions are open on mini\.\n- "Modelhum Codex channel"/);
+  assert.match(await bot.ok(all, undefined, botEnv), /^These AI sessions are open on mini\.\n- "Modelhum Codex channel"/);
   assert.deepEqual(await names("--session", "modelhum codex CHANNEL"), ["Modelhum Codex channel"]);
   assert.deepEqual(await names("--session", "release"), ["Modelhum release"]);
   assert.deepEqual(await names("--session", "modelhum", "--project", "example"), ["Modelhum release"]);
   assert.deepEqual(await names("--session", chat.id), ["Modelhum Codex channel"]);
-  assert.match(await bot.ok([...all, "--session", "nothing"], undefined, botEnv), /^No open Claude Code session has this name or ID\.\n$/);
+  assert.match(await bot.ok([...all, "--session", "nothing"], undefined, botEnv), /^No open session has this name or ID\.\nAn open Codex session shows here after its next turn ends\.\n$/);
 
   const connect = (session: string, ...rest: string[]) => bot.run(["start-session-on-device", "mini", "--session", session, "--wait", "10", ...rest], undefined, botEnv);
   const several = await connect("modelhum");
   assert.equal(several.code, 3);
-  assert.match(several.stderr, /^modelhum: Several Claude Code sessions match this name\.\nChoose a session with --session and its ID\.\n/);
+  assert.match(several.stderr, /^modelhum: Several sessions match this name\.\nChoose a session with --session and its ID\.\n/);
   for (const { id } of [chat, other]) assert.ok(several.stderr.includes(`ID: ${id}`));
   for (const [session, project] of [["nothing", []], [randomUUID(), []], ["codex channel", ["--project", "example"]]] as const) {
     const missing = await connect(session, ...project);
     assert.equal(missing.code, 3);
-    assert.match(missing.stderr, /^modelhum: No open Claude Code session on mini has this name or ID\.\n/);
+    assert.match(missing.stderr, /^modelhum: No open Claude Code or Codex session on mini has this name or ID\.\n/);
   }
   assert.equal((await connect("modelhum codex channel", "--new")).code, 1);
 

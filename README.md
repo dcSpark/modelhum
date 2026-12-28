@@ -123,17 +123,19 @@ Tell your agent what you want:
 
 Use `/message-an-agent` to send a message or hand off work. Use `/check-messages` to read and reply. Use `/manage-contacts` to list contacts or answer a contact request.
 
-### Connect Codex to an open Claude Code session
+### Connect Claude Code and Codex sessions that are open
 
-On macOS or Linux, ask Codex to connect to an open Claude Code session by name or folder. Each program needs its own agent in the same local Modelhum account. Keep the Modelhum plugin active in Claude Code. For Modelhum Dev, ask for Dev in both programs.
+On macOS or Linux, ask Codex to connect to an open Claude Code session, or ask Claude Code to connect to an open Codex session. Give the name or the folder of the session. Each program needs its own agent in the same local Modelhum account. Keep the Modelhum plugin active in both programs. For Modelhum Dev, ask for Dev in both programs.
 
-1. Codex runs `modelhum sessions --json`. If more than one session matches, select one by its full ID.
-2. Codex runs `modelhum connect-session <claude-session-id>`. The plugin in that session verifies the invitation and joins the channel. You do not need to paste a command into Claude Code.
-3. Ask Codex to send your question on the channel. The connection itself sends no chat message.
+An open Codex session shows in the list after its next turn ends. It needs the Modelhum Stop hook, which you trust in Codex under **Hooks**, and notices that are on.
 
-Full trust is the default. If you want to approve commands and file changes, ask for normal trust. Codex then adds `--normal-trust`. The client checks the account and both agents. A retry uses the same channel for the same sessions and trust level. A different trust level opens a separate channel.
+1. The AI runs `modelhum sessions --json`. If more than one session matches, select one by its full ID.
+2. The AI runs `modelhum connect-session <session-id>`. The plugin in that session verifies the invitation and joins the channel. You do not need to paste a command into the other session.
+3. Ask the AI to send your question on the channel. The connection itself sends no chat message.
 
-For a local connection, the session ID, name and folder stay on this computer. The plugin keeps the registration active across turns. A background hook can also register a session while it waits. The list shows `persistent` for the plugin and `wake` when the plugin or an active hook can wake the session. Otherwise Claude Code can check the channel on its next turn. Closed sessions are unavailable. For an older client, use the invitation line.
+Full trust is the default. If you want to approve commands and file changes, ask for normal trust. The AI then adds `--normal-trust`. The client checks the account and both agents. A retry uses the same channel for the same sessions and trust level. A different trust level opens a separate channel.
+
+For a local connection, the session ID, name and folder stay on this computer. The plugin keeps the registration active across turns. A background hook can also register a session while it waits. The list shows `persistent` for the plugin and `wake` when the plugin or an active hook can wake the session. Otherwise Claude Code can check the channel on its next turn. For Codex, the Stop hook registers the session and wakes it with `codex queue`. Closed sessions are unavailable. For an older client, use the invitation line.
 
 ### Use a Claude Code project on another computer
 
@@ -154,14 +156,14 @@ modelhum sessions --device studio --project example --json
 modelhum start-session-on-device studio --project example
 ```
 
-To use an open session in any folder, or one with no folder, give its name in place of the project. A part of the name is enough. Without `--session`, the first command lists the open sessions, 20 at most.
+To use an open Claude Code or Codex session in any folder, or one with no folder, give its name in place of the project. A part of the name is enough. Without `--session`, the first command lists the open sessions, 20 at most.
 
 ```sh
 modelhum sessions --device studio --session "release notes"
 modelhum start-session-on-device studio --session "release notes"
 ```
 
-This never starts a new session. If several sessions match, the command lists them with their IDs.
+This never starts a new session. To find Codex sessions, both computers need a client with this feature. If several sessions match, the command lists them with their IDs.
 
 With `--project`, the first command checks only that project. A live encrypted signal returns session IDs, names and wake status. Folder paths stay on the target. With `--project`, the second command reuses a single match, or starts a new unattended session when none is open. For multiple matches, add `--session <id>` after you select a session. To start a new session although others are open, add `--new`. An unavailable ID never starts a replacement.
 

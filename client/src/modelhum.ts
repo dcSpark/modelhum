@@ -2781,18 +2781,19 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      is an agent of your own. On a group channel, --mention names
                                      who to wake, --fyi sends without waking anyone, and --next
                                      names the next stage in pipeline mode.
-  ${COMMAND} sessions [--json]      List available Claude Code sessions on this computer.
+  ${COMMAND} sessions [--json]      List the open Claude Code and Codex sessions on this computer.
   ${COMMAND} projects [add <name> <full path> | remove <name>]
   ${COMMAND} sessions --device <device> [--project <name>] [--session <name or ID>] [--wait <1-120>] [--json]
-                                     the open Claude Code sessions there, by name, also those with no
+                                     the open Claude Code and Codex sessions there, by name, also those with no
                                      folder. --project lists those in one project. With --wait
                                      it also waits for the person to approve this device there
   ${COMMAND} start-session-on-device <device> --project <name> [--session <name or ID> | --new] [--normal-trust] [--wait <seconds>]
                                      use one of those sessions, or start another one with --new
   ${COMMAND} start-session-on-device <device> --session <name or ID> [--normal-trust] [--wait <seconds>]
                                      use an open session in any folder, or in none
-  ${COMMAND} connect-session <claude-session-id> [--full-trust | --normal-trust]
-                                     Connect this Codex session to one of them.
+  ${COMMAND} connect-session <session-id> [--full-trust | --normal-trust]
+                                     Connect this Codex session to an open Claude Code session, or
+                                     this Claude Code session to an open Codex session.
   ${COMMAND} create-channel-here [--name <local-name>] [--full-trust | --normal-trust] [--pair] [--mode mention|coordinator|pipeline] [--max-turns <n>]
                                      open a channel and print a reusable invitation.
                                      Between your own agents, on this machine and on devices that

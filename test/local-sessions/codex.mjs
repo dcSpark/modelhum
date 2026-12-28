@@ -68,11 +68,11 @@ export async function codexServer(t, start, env, base, completed) {
     assert.ok(hook.command.includes(" notice "));
     appendFileSync(config, "[hooks.state." + JSON.stringify(hook.key) + "]\ntrusted_hash = " + JSON.stringify(hook.currentHash) + "\n");
   }
-  return async function startThread() {
+  return Object.assign(async function startThread() {
     const { thread } = await call("thread/start", { cwd: env.HOME, approvalPolicy: "never", sandbox: "danger-full-access" });
     return {
       id: thread.id,
       prompt: (text) => call("turn/start", { threadId: thread.id, input: [{ type: "text", text }] }),
     };
-  };
+  }, { call });
 }
