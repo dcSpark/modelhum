@@ -211,12 +211,12 @@ test("session names are shown as data, and a new session starts although others 
   assert.equal(found.canStart, true, "the folder of the open sessions can also take a new one");
   assert.ok(!JSON.stringify(found).includes(folder));
   const text = await book.ok(asking("desk"), undefined, here);
-  assert.ok(text.includes(`- "Fix the relay retries"  No idle wake hook.\n  ID: ${one.id}\n`), text);
-  assert.ok(text.includes(`- A session without a name  No idle wake hook.\n  ID: ${two.id}\n`), text);
+  assert.ok(text.includes(`- "Fix the relay retries"  Claude Code  No idle wake hook.\n  ID: ${one.id}\n`), text);
+  assert.ok(text.includes(`- A session without a name  Claude Code  No idle wake hook.\n  ID: ${two.id}\n`), text);
 
   const several = await book.run(starting("desk"), undefined, here);
   assert.equal(several.code, 3);
-  assert.match(several.stderr, /^modelhum: Several Claude Code sessions match this project\.\nChoose a session with --session, or start another one with --new\.\n/);
+  assert.match(several.stderr, /^modelhum: Several sessions match this project\.\nChoose a session with --session, or start another one with --new\.\n/);
   assert.ok(several.stderr.includes('- "Fix the relay retries"') && several.stderr.includes("- A session without a name"));
   const both = await book.run(starting("desk", "--new", "--session", one.id), undefined, here);
   assert.equal(both.code, 1);

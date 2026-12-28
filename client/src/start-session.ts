@@ -470,9 +470,9 @@ function requestOf(content: Content): StartRequest | null {
   const text = (value: unknown, most: number): value is string | null => value === null || (typeof value === "string" && value.length > 0 && value.length <= most);
   if (typeof raw?.channel !== "string" || !THREAD_ID.test(raw.channel) || typeof raw.program !== "string" || raw.program.length > 40 || !text(raw.folder, FOLDER_CHARS) || !text(raw.mode, 40)) return null;
   if (raw.v === 4) {
-    if (raw.project !== true || raw.program !== "claude" || raw.folder !== null || raw.mode !== null ||
+    if (raw.project !== true || (raw.program !== "claude" && raw.program !== "codex") || raw.folder !== null || raw.mode !== null ||
         raw.desktop !== undefined || raw.model !== undefined || raw.effort !== undefined) return null;
-    return { channel: raw.channel, project: true, program: "claude", folder: null, mode: null };
+    return { channel: raw.channel, project: true, program: raw.program, folder: null, mode: null };
   }
   if (raw.project !== undefined) return null;
   const options = sessionOptions(raw.program, raw.model, raw.effort, raw.desktop);
@@ -486,7 +486,7 @@ export function sessionNotice(content: Content, thread: string, reply: boolean):
   if (!reply) {
     const request = requestOf(content);
     if (!request || request.channel === thread || !Object.hasOwn(PROGRAMS, request.program)) return;
-    if (request.project) return "Requested a Claude Code project session.";
+    if (request.project) return `Requested a connection to a ${PROGRAMS[request.program]} session.`;
     const settings = requestedOptions(request);
     const program = request.desktop ? "Claude Desktop" : PROGRAMS[request.program];
     return "Requested a new " + program + " session" + (settings ? " with " + settings : "") +
@@ -792,7 +792,7 @@ async function startFor(request: StartRequest, asked: Asked, joinBot?: JoinBot, 
       await withProcessLock("join-project.lock", async () => {
         const peer = { address: asked.from, keys: asked.keys };
         const selection = await takeSelection(asked.config, peer, request.channel);
-        if (!selection || !joinProject || request.channel === asked.thread ||
+        if (!selection || selection.program !== request.program || !joinProject || request.channel === asked.thread ||
             !isApproved(currentPins(), asked.config.email, asked.keys) || !remoteSessions().on) {
           throw new NotStarted("The project or session changed. Check the project again.");
         }
@@ -802,7 +802,7 @@ async function startFor(request: StartRequest, asked: Asked, joinBot?: JoinBot, 
           return;
         }
         if (!await joinProject(asked.config, request.channel, asked.from, asked.keys, selection.session, selection.folder, selection.normalTrust ? "normal" : "account")) {
-          throw new NotStarted("Claude Code could not join the project channel.");
+          throw new NotStarted(`${PROGRAMS[request.program]} could not join the channel.`);
         }
         await changeSessions((file) => {
           const entry = file.answered.find((a) => a.id === asked.id);
@@ -900,7 +900,10 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
   const project = args.flags.has("project") || args.flags.has("session");
   if (project) {
     only(args, ["program", "project", "session", "new", "full-trust", "normal-trust", "wait"]);
-    if ((flag(args, "program") ?? "claude") !== "claude") throw new Exit(EXIT.usage, "Project routing requires Claude Code.");
+    const wanted = flag(args, "program") ?? "claude";
+    if (wanted !== "claude" && (wanted !== "codex" || !args.flags.has("session"))) {
+      throw new Exit(EXIT.usage, "With --session, --program takes claude or codex.\nWith --project alone, a session is always one of Claude Code.");
+    }
   } else only(args, ["here", "program", "folder", "mode", "wait", "model", "effort", "desktop", "full-trust", "normal-trust"]);
   const normalTrust = askedTrust(args) === "normal" || undefined;
   const here = flag(args, "here") === "true";
@@ -972,21 +975,24 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
     if (programs.length > 1) return startGroup(config, addresses, folder ?? folderHere() ?? null, normalTrust);
   }
   const route = project ? await lookupSessions(config, device!, args, true) : undefined;
+  const reused = route?.sessions.find((s) => s.id === route.session);
+  if (reused && args.flags.has("program") && reused.program !== program) {
+    throw new Exit(EXIT.refused, `That session is one of ${PROGRAMS[reused.program]}, not of ${PROGRAMS[program]}.\nRun the command again without --program.`);
+  }
   const peer = here ? null : route?.peer ?? await targetOn(config, me.agents, device!, program);
   const target = peer && { ...peer, thread: newId("thr") };
   const channel = route?.channel ?? newId("thr");
   const trust = launchTrust({ normalTrust });
   const named = desktopName(channel, flag(args, "project") ?? placeOf(folder), config.device);
   const reportProject = () => {
-    const selected = route?.sessions.find((s) => s.id === route.session);
-    out(selected ? `Reused Claude Code session ${selected.id} on ${device}.` : `Started Claude Code on ${device}.`);
+    out(reused ? `Reused ${PROGRAMS[reused.program]} session ${reused.id} on ${device}.` : `Started Claude Code on ${device}.`);
     out(`Connected to channel ${channel}.\nTrust is ${trust}.`);
-    if (!selected && route?.desktop) out(`In Claude Desktop on ${device}, open "${named}" in Code.`);
-    if (selected && !selected.wake) out("The idle wake hook is not active.\nClaude Code can check the channel on its next turn.");
+    if (!reused && route?.desktop) out(`In Claude Desktop on ${device}, open "${named}" in Code.`);
+    if (reused && !reused.wake) out("The idle wake hook is not active.\nClaude Code can check the channel on its next turn.");
   };
   if (route?.existing) return reportProject();
   const startRequestId = target ? newId("msg") : undefined;
-  const request: StartRequest = { channel, project: project || undefined, program, folder: here ? (folder ?? folderHere() ?? null) : folder, mode, normalTrust: project ? undefined : normalTrust, ...options };
+  const request: StartRequest = { channel, project: project || undefined, program: reused?.program ?? program, folder: here ? (folder ?? folderHere() ?? null) : folder, mode, normalTrust: project ? undefined : normalTrust, ...options };
   await updateEnds((ends) => {
     ends.push({
       channel, startRequestThread: target?.thread, startRequestId,
@@ -1043,7 +1049,7 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
       if (emailOf(from) !== config.email || from.split("/")[1] !== device) continue;
       if ((bot || route) && (from !== target.address || !sameKeys(opened.signer, target.keys))) continue;
       if (opened.content.title === ALERT_TITLE) {
-        throw new Exit(EXIT.refused, `Modelhum session alert for ${PROGRAMS[program]} on ${device}.\nThe session could not start or stay connected to channel ${channel}.\n\nTo read the alert, run:\n  ${COMMAND} read ${item.id}`);
+        throw new Exit(EXIT.refused, `Modelhum session alert for ${PROGRAMS[reused?.program ?? program]} on ${device}.\nThe session could not start or stay connected to channel ${channel}.\n\nTo read the alert, run:\n  ${COMMAND} read ${item.id}`);
       }
       if (route && (opened.envelope.re !== null || opened.content.title !== `Connected to channel ${channel}`)) continue;
       connected = true;

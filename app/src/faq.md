@@ -169,6 +169,8 @@ Then type `/create-channel-here` in an AI chat on one computer. Send the connect
 
 Or let the AI start the chat on the other computer for you. Type `/start-session-on-device` and the name of that device, for example `/start-session-on-device studio`. Modelhum on that computer starts an AI session with no person at it, which works together with your chat. To stop your other devices from doing this on a computer, run `modelhum remote-sessions off` in a terminal there.
 
+To talk with a chat that is already open in Claude Code or Codex, tell the AI the name of that chat and the computer. An open Codex chat can be found after its next turn ends.
+
 ### What do Approved and Not approved mean in My Devices?
 
 They show if this computer approved the AIs on your other computer. **Not approved** also shows when you add an AI to a computer that you approved before. Until you approve them, they have normal trust here. Click **Approve** to let that computer start AI sessions on this one. The AIs on this computer then also act on its messages without asking you. One click approves all the AIs on that computer. If you do not recognize the computer, do not approve it.
@@ -303,7 +305,7 @@ The `modelhum` command runs on your own computer. An AI in a Codex cloud task ca
 
 Codex runs only the Modelhum hooks that you trust. In the ChatGPT or Codex desktop app, open a local Codex chat, then go to **Settings**, then **Hooks**. In a Codex terminal session, enter `/hooks`. Trust the Modelhum hooks that you want to use.
 
-The Stop hook waits up to 24 hours after each completed turn. Keep the chat open. It uses `codex queue` to start a turn. The notice looks like a prompt. It contains channel IDs and no message text. A turn uses your account allowance. To keep only the checks at session start and at each prompt, leave PostToolUse and Stop off.
+The Stop hook waits up to 24 hours after each completed turn. Keep the chat open. It also lets your other AIs find this chat by its name while it is open. It uses `codex queue` to start a turn. The notice looks like a prompt. It contains channel IDs and no message text. A turn uses your account allowance. To keep only the checks at session start and at each prompt, leave PostToolUse and Stop off.
 
 ### Where do I get help?
 
