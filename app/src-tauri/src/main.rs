@@ -414,6 +414,19 @@ fn open_notice_settings() {
     }
 }
 
+/// A shell that waits until a process has ended, at most 10 seconds, and then runs a program.
+///
+/// It has a process group of its own, because launchd ends the group of an app that it opened at
+/// login together with the app: see AbandonProcessGroup in launchd.plist(5).
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn once_ended(process: u32, program: &str) -> std::process::Command {
+    use std::os::unix::process::CommandExt;
+    const WAIT: &str = r#"left=100; while [ $left -gt 0 ] && kill -0 "$0" 2>/dev/null; do sleep 0.1; left=$((left - 1)); done; exec "$@""#;
+    let mut starting = client::program("/bin/sh");
+    starting.args(["-c", WAIT]).arg(process.to_string()).arg(program).process_group(0);
+    starting
+}
+
 /// After an update: starts the app that was installed, and ends this one. The app that runs is
 /// the old one until it is opened again.
 #[tauri::command]
@@ -421,12 +434,12 @@ fn reopen(app: AppHandle) {
     let installed = place::installed_app();
     // This app steps aside first, so that the new one is not taken for a second start of it.
     tauri_plugin_single_instance::destroy(&app);
-    let started = if cfg!(target_os = "macos") {
-        // -n, because macOS would otherwise only bring this old one to the front.
-        client::program("/usr/bin/open").arg("-n").arg(installed).spawn()
-    } else {
-        client::program(&(if installed.exists() { installed } else { place::this_program() }).to_string_lossy()).spawn()
-    };
+    // The Dock of macOS 27 can keep an icon for each of two copies that run at the same time, so
+    // the new one waits for the end of this one. -n opens it also when this one does not end.
+    #[cfg(target_os = "macos")]
+    let started = once_ended(std::process::id(), "/usr/bin/open").arg("-n").arg(installed).spawn();
+    #[cfg(not(target_os = "macos"))]
+    let started = client::program(&(if installed.exists() { installed } else { place::this_program() }).to_string_lossy()).spawn();
     if let Err(problem) = started {
         logs::write(&format!("could not open the app again after the update: {problem}"));
         telemetry::warn("could not open the app again after the update");
@@ -599,6 +612,18 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::section_of;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_new_app_opens_only_after_the_old_one_has_ended() {
+        let mut old = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let mut new = super::once_ended(old.id(), "/bin/sh").args(["-c", "exit 7"]).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(new.try_wait().unwrap().is_none(), "the old one still runs");
+        old.kill().unwrap();
+        old.wait().unwrap();
+        assert_eq!(new.wait().unwrap().code(), Some(7));
+    }
 
     #[test]
     fn a_click_opens_the_section_or_the_channel_that_its_address_names() {
