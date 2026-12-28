@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { codexHome } from "../../plugins/chatgpt/desktop/profile.ts";
-import { findPluginCommand } from "../../plugins/commands.ts";
+import { findPluginCommand, programCommand } from "../../plugins/commands.ts";
 import { cleanName } from "./sessions.ts";
 
 const ANSWER_MS = 4000;
@@ -24,9 +24,12 @@ type Call = (method: string, params: object) => Promise<any>;
  */
 function askCodex<T>({ command, home, path }: CodexSetup, otherwise: () => T, work: (call: Call) => Promise<T>): Promise<T> {
   return new Promise((resolve) => {
-    const server = spawn(command, ["app-server"], { cwd: homedir(), env: { ...process.env, CODEX_HOME: home, PATH: path }, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+    const { file, args, windowsVerbatimArguments } = programCommand(command, ["app-server"]);
+    const server = spawn(file, args, { cwd: homedir(), env: { ...process.env, CODEX_HOME: home, PATH: path }, stdio: ["pipe", "pipe", "ignore"], windowsHide: true, windowsVerbatimArguments });
     const end = (result: T) => {
       clearTimeout(timer);
+      // On Windows, kill can end only the cmd.exe around Codex. Codex itself ends with its input.
+      server.stdin.end();
       server.kill();
       resolve(result);
     };
@@ -77,20 +80,20 @@ export function codexNames(setup: CodexSetup, ids: string[]): Promise<Map<string
 
 export interface CodexThread { id: string; name: string | null; folder: string }
 
-/** The sessions that a person has in Codex, open or not, newest first: the one with this ID, or all of them. */
-export function codexThreads(setup: CodexSetup, id?: string): Promise<CodexThread[]> {
-  const found: CodexThread[] = [];
-  return askCodex(setup, () => found, async (call) => {
+/** The sessions that a person has in Codex, open or not, newest first: the one with this ID, or all of them. `incomplete` says that Codex can have more. */
+export function codexThreads(setup: CodexSetup, id?: string): Promise<{ threads: CodexThread[]; incomplete: boolean }> {
+  const threads: CodexThread[] = [];
+  return askCodex(setup, () => ({ threads, incomplete: true }), async (call) => {
     let cursor: string | undefined;
     for (let page = 0; page < MOST_PAGES; page++) {
       const result = await call("thread/list", { includedThreadIds: id === undefined ? undefined : [id], cursor, limit: MOST_IN_PAGE, modelProviders: [], sourceKinds: PERSONAL, useStateDbOnly: true });
       for (const thread of listOf(result)) {
-        if (typeof thread?.id === "string" && typeof thread.cwd === "string" && (id === undefined || thread.id === id)) found.push({ id: thread.id, name: cleanName(thread.name), folder: thread.cwd });
+        if (typeof thread?.id === "string" && typeof thread.cwd === "string" && (id === undefined || thread.id === id)) threads.push({ id: thread.id, name: cleanName(thread.name), folder: thread.cwd });
       }
-      if (typeof result?.nextCursor !== "string") break;
+      if (typeof result?.nextCursor !== "string") return { threads, incomplete: false };
       cursor = result.nextCursor;
     }
-    return found;
+    return { threads, incomplete: true };
   });
 }
 

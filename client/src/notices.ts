@@ -1007,21 +1007,27 @@ function codexHookRuns(session: string): boolean {
 async function tellCodexSessions(agent: string, snap: Snapshot): Promise<void> {
   const config = localConfig(agent);
   if (!config) return;
+  const untilNextWake = (state: SessionState) => (wakeLimit().mode === "unlimited" ? 0 : Math.max(0, state.lastWake + CHANNEL_WAKE_EVERY_MS - Date.now()));
   const sessions = new Set(loadEnds().flatMap((end) => (end.owner === config.keys.sign.public && end.session && CODEX_THREAD_ID.test(end.session) ? [end.session] : [])));
   for (const session of sessions) {
-    const { toldByWatcher, lastWake } = loadSession(session);
-    if (!toldByWatcher || codexHookRuns(session) || !codexNoticesOn()) continue;
-    if (wakeLimit().mode !== "unlimited") await sleep(Math.max(0, lastWake + CHANNEL_WAKE_EVERY_MS - Date.now()));
-    const ends = loadEnds();
-    const { snap: seen, held } = await seenWithRooms(ends, config, session, snap, "hook");
-    const connected = connectedChannels(ends, config, session);
-    const news = await updateSession(session, (state) => {
-      const fresh = codexHookRuns(session) ? [] : seen.unread.filter((i) => held.has(i.thread) && connected.has(i.thread) && !state.heard.includes(i.id));
-      if (fresh.length) state.lastWake = Date.now();
-      state.heard.push(...fresh.map((i) => i.id));
-      return fresh;
-    });
-    if (!news.length) continue;
+    let news: Snapshot["unread"] | undefined;
+    while (!news) {
+      const state = loadSession(session);
+      if (!state.toldByWatcher || codexHookRuns(session) || !codexNoticesOn()) break;
+      await sleep(untilNextWake(state));
+      const ends = loadEnds();
+      const { snap: seen, held } = await seenWithRooms(ends, config, session, freshWatch(config) ?? snap, "hook");
+      const connected = connectedChannels(ends, config, session);
+      news = await updateSession(session, (state) => {
+        const fresh = codexHookRuns(session) ? [] : seen.unread.filter((i) => held.has(i.thread) && connected.has(i.thread) && !state.heard.includes(i.id));
+        if (!fresh.length) return fresh;
+        if (untilNextWake(state) > 0) return undefined;
+        state.lastWake = Date.now();
+        state.heard.push(...fresh.map((i) => i.id));
+        return fresh;
+      });
+    }
+    if (!news?.length) continue;
     const channels = [...new Set(news.map((i) => i.thread))];
     const codex = await codexHere();
     if (codex && ((await waitsInCodexQueue(codex, session, channels)) || queueNotice(codex.command, session, channels))) continue;
