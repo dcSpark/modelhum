@@ -238,6 +238,10 @@ export function decideTrust(pins: Pins, asked: string, answer: KeyAnswer): Trust
 /** Whether these are keys of one of the person's own agents that they approved or compared here. The agents of this computer are among them. */
 export const isApproved = (pins: Pins, email: string, keys: PublicKeys) => pins.some((pin) => pin.email === email && pin.comparison === "matched" && sameKeys(pin.keys, keys));
 
+/** Whether the person themselves approved these keys at this address, here. */
+export const personApproved = (pins: Pins, address: string, keys: PublicKeys): boolean =>
+  pins.some((pin) => pin.address === address && pin.comparison === "matched" && pin.byPerson === true && sameKeys(pin.keys, keys));
+
 /** The trust that a channel end follows. "account" is the default: full trust while each agent on the channel is the person's own and approved here. */
 export type TrustChoice = "full" | "account" | "normal" | FullTrustWith;
 

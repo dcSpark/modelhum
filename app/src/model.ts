@@ -10,6 +10,7 @@
 // Nothing here draws, and nothing here knows the program around the window: that is Backend. So
 // the tests run this file as it is, in Node, with a stand-in for that program.
 
+import { deviceAnswer } from "../../client/src/device-answers.ts";
 import { displayName } from "../../client/src/display-name.ts";
 import { isNewerBuild } from "../../client/src/version.ts";
 import { CODEX_HOOK_REVIEW } from "../../client/src/codex-hook-review.ts";
@@ -27,6 +28,7 @@ import {
   contactApproval,
   contactKeys,
   deviceApprovals,
+  deviceReply,
   inviteCode,
   joinsListed,
   linkRequest,
@@ -49,6 +51,8 @@ import {
   type ClientVersion,
   type Conversation,
   type DeviceApprovals,
+  type DeviceNewKeys,
+  type DeviceReply,
   type DoctorReport,
   type Hook,
   type InviteCode,
@@ -213,12 +217,6 @@ export interface AgentRow {
 
 /** How the client's commands name an agent on any device. */
 export const onDevice = (agent: { device: string; name: string }): string => `${agent.device}/${agent.name}`;
-
-/** Another computer of the person whose agents have other keys than this computer remembers. */
-export interface DeviceNewKeys {
-  device: string;
-  agents: NewKey[];
-}
 
 /** A contact that the person wants to give full trust, with keys that they did not approve. */
 export interface ContactNewKeys extends ContactApproval {
@@ -3001,10 +2999,25 @@ export class AppModel {
     return this.json(agentPublicKeys, ["--as", agent, "status", "--key", "--json"]);
   }
 
-  async deviceCommand(device: string, command: "version" | "update"): Promise<{ ok: boolean; text: string }> {
-    const result = await this.backend.client(["devices", "command", device, command]);
+  /** Null when the computer has new keys. The window then asks about them. */
+  async deviceCommand(device: string, command: "version" | "update"): Promise<{ ok: boolean; text: string } | null> {
+    const result = await this.backend.client(["devices", "command", device, command, "--json"]);
+    let answer: DeviceReply = { version: null, status: null, newKeys: null };
+    try {
+      answer = parse(deviceReply, result.out);
+    } catch {
+      // A refusal for another reason prints no answer, and its words say why.
+    }
+    if (answer.newKeys?.length) {
+      this.askAboutNewKeys({ device, agents: answer.newKeys });
+      return null;
+    }
     if (result.code !== 0) return { ok: false, text: complaint(result, this.platform) };
-    return { ok: true, text: result.out.trim() };
+    return { ok: true, text: answer.version === null ? `${device} answered.` : deviceAnswer(device, answer.version, answer.status ?? "") };
+  }
+
+  askAboutNewKeys(asked: DeviceNewKeys): void {
+    this.set({ newKeys: [...this.state.newKeys.filter(({ device }) => device !== asked.device), asked] });
   }
 
   /** Approves the keys of every agent on another computer of the person, so that it can start AI sessions on this one and gets full trust on channels. */
@@ -3016,6 +3029,7 @@ export class AppModel {
   async acceptNewKeys({ device, agents }: DeviceNewKeys): Promise<void> {
     this.closeNewKeys(device);
     await this.approve([device], agents.map((agent) => agent.keyCode));
+    if (this.state.doctor.kind === "done") await this.checkThisComputer();
   }
 
   /** Puts the question about a computer's new keys away. This computer keeps the keys that it remembers. */

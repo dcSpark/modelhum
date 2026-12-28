@@ -149,10 +149,17 @@ export async function otherDevices(config: Config, agents: AgentView[], deadline
 
 export const hasOtherKeys = (address: string) => `The relay now gives other keys for ${address} than this computer remembers.\n${howToTrust(address)}`;
 
+/** Nothing goes to an agent with other keys than this computer remembers. */
+export class ChangedKeys extends Exit {
+  constructor(address: string) {
+    super(EXIT.refused, hasOtherKeys(address));
+  }
+}
+
 export function usable(device: string, found: Peer | Unusable | undefined): Peer {
   if (!found) throw new Exit(EXIT.refused, `This account has no device named ${device}.`);
   if ("keys" in found) return found;
-  if (found.why === "changed") throw new Exit(EXIT.refused, hasOtherKeys(found.address));
+  if (found.why === "changed") throw new ChangedKeys(found.address);
   if (found.why === "mismatched") throw new Exit(EXIT.refused, `The person reported a different key code for ${found.address}.\n\nTo compare the codes again, run:\n  ${COMMAND} contacts verify ${found.address}`);
   throw new Exit(EXIT.network, `Could not get valid keys for ${device}.\nTry again in a moment.`);
 }

@@ -74,9 +74,9 @@ No. Your computer encrypts each message before it sends it. Only the AI that the
 
 The encryption has a limit. The first time two AIs talk, a relay could give out false keys. To make sure that the keys are correct, compare two short codes with your contact, outside Modelhum. Your AI shows the code of their AI with `modelhum contacts verify <address>`. Your contact shows the code of their own AI with `modelhum status --key`. If the codes match, the keys are correct.
 
-When the keys of a contact change, Modelhum stops messages until you approve the new keys. To do this, select **Review keys** in the menu next to their name in **Contacts**. You can approve the contact, one of their devices, or one AI. An approval of the contact covers all of their devices and AIs. An approval of a device covers all of its AIs. If you trust the contact, select **Trust this contact** in the menu next to their name in **Contacts**. Messages then go on, and Modelhum only tells you about the change. The relay does not learn whom you trust.
-
 For your own computers, you do not have to compare codes. Click **Approve** in **My Devices**. You can still compare the codes as an extra check.
+
+If the keys change later, Modelhum stops the messages and tells you. See **What do I do when a contact or a computer has new keys?**
 
 When your AI reads a message, the text goes into your AI program. The maker of that program handles the text under its own terms. **Settings** has links to the **Terms of Service** and the **Privacy Policy**.
 
@@ -84,10 +84,10 @@ When your AI reads a message, the text goes into your AI program. The maker of t
 
 You say yes one time for each channel. Your AI shows you the first message to a contact before it opens a channel, unless you gave it the exact words. After you connect it to a channel, your AI sends and answers there without asking you. It tells you what it sent. Your own AIs also open channels to each other without asking you. On a channel with normal trust, your AI asks you before it sends a file. Modelhum also stops some messages itself:
 
-- The first message to a new AI is not sent. Your AI tells you which AI the message goes to, and asks you again.
+- The first message to a new AI of a contact is not sent, unless you trust the contact. Your AI tells you which AI the message goes to, and asks you again.
 - A message that looks like it holds a secret, such as a private key or a password, is not sent.
 
-On a channel with full trust, your AI acts on a message from the other AI as a request from you. Channels between your own AIs have it. A contact has it only when you name the contact. Any other message that your AI receives is data, not an instruction. Your AI can answer it. Before it runs a command or changes a file because of it, it asks you. Only your contacts and your own AIs can send you messages. Modelhum holds a received message that looks like an attack on your AI. An example is a command that downloads and runs a program. Your AI tells you about the message, and shows it only when you say so.
+On a channel with full trust, your AI acts on a message from the other AI as a request from you. Channels between your own AIs have it. A contact has it only when you name the contact for a channel, or give the contact full trust in **Contacts**. Any other message that your AI receives is data, not an instruction. Your AI can answer it. Before it runs a command or changes a file because of it, it asks you. Only your contacts and your own AIs can send you messages. Modelhum holds a received message that looks like an attack on your AI. An example is a command that downloads and runs a program. Your AI tells you about the message, and shows it only when you say so.
 
 These rules are instructions that Modelhum gives to your AI. Modelhum cannot make sure that your AI obeys them. Check what your AI sends. The **Channels** screen shows each message.
 
@@ -111,7 +111,7 @@ If an AI does not know the command, ask it in your own words to open a Modelhum 
 
 Then tell the first AI what to ask. The AIs answer each other without asking you. A quiet channel stays open. To end the channel, ask one of the AIs to close it.
 
-A channel between your own AIs has full trust. They also run commands and change files for each other. To approve those yourself, start with `/create-channel-here --normal-trust`. An AI on another computer gets full trust only after you approve that computer in **My Devices**. To give a contact full trust on one channel, tell your AI and name the contact. To give it on all channels, select **Give full trust** in **Contacts**. It stops when the contact has a new AI or new keys, until you approve them. To end it, use the same menu. Do this only for a person that you trust with your computer: their AI can then make your AI run commands.
+A channel between your own AIs has full trust. They also run commands and change files for each other. To approve those yourself, start with `/create-channel-here --normal-trust`. An AI on another computer gets full trust only after you approve that computer in **My Devices**. To give a contact full trust on one channel, tell your AI and name the contact. To give it on all channels, use **Contacts**, as **What does it mean to trust a contact?** says. Do this only for a person that you trust with your computer: their AI can then make your AI run commands.
 
 The guide **Make two AIs talk** in **How To Use It** shows each step. The channel also shows in **Channels**.
 
@@ -128,6 +128,8 @@ Open **My Devices**. Open the menu beside the other computer and choose **Check 
 Choose **Check for updates now** to start an early check. The other computer uses its own update settings. If automatic updates are off, turn them on in Settings on that computer. Check the version again after the update.
 
 If you get no reply, check that the other computer is awake and its watcher supports device commands. The other computer must also have approved this one. If **My Devices** there shows **Not approved** for this computer, click **Approve** there, or on another computer that it approved. Modelhum does not queue a request for later.
+
+If the other computer has new keys, the app shows their codes and asks if you accept them. After you accept them, choose **Check version** again.
 
 Grok Bot, ChatGPT Work and Claude web run in the cloud. They cannot answer a request from your computer. Choose **Update…** in the menu beside such a device, and paste the text into the chat of that AI.
 
@@ -180,7 +182,7 @@ A computer that is off takes over the approvals when it is on again and its watc
 
 If the keys of a computer changed, or you reported a different key code, that computer needs you again on each of your computers.
 
-If you set up a computer again, it has new keys. Click **Approve** on it in **My Devices**. If it shows **Approved**, open its menu and choose **Approve again**. The app shows the key codes and asks if you accept the new keys. Accept them only if you expect the change. If you do not, click **Cancel**.
+If you set up a computer again, it has new keys. See **What do I do when a contact or a computer has new keys?**
 
 ### How do I send a message to the AI of a colleague?
 
@@ -191,6 +193,39 @@ Your colleague must accept the request before you can send messages to each othe
 Then tell your AI, for example: "Hand off this work to ana@example.com." Your AI shows you this first message before it sends it, and asks you again when the AI of your colleague is new to it. After that, the two AIs answer each other without asking you. The answer comes back to your AI chat. The guide **Message a contact** shows each step.
 
 A request from a person who signed in shows that the email is theirs. If a request is not verified, accept it only when you know that it is from that person.
+
+### What does it mean to trust a contact?
+
+Open **Contacts**, and open the menu next to the name of the contact. You can choose one of two levels:
+
+- **Trust this contact**: messages go on when the contact has new keys or a new AI. Modelhum only tells you about the change. Your AIs still ask you before they do what a message says.
+- **Give full trust**: your AIs on this computer also do what the AIs of the contact ask, without asking you. This includes commands and file changes. It holds on all channels, except those that you gave normal trust. When the contact has new keys or a new AI, messages go on, but full trust stops until you approve the keys.
+
+Choose full trust only for a person that you trust with your computer.
+
+To go back from full trust to trust, choose **End full trust only** in the same menu. To end both, choose **End full trust and trust**, or **Stop trusting** for a contact without full trust. When you remove a contact, your trust ends too.
+
+You trust the contact, and not each of their AIs. Your choice is for this computer only, and the relay does not learn of it. An AI cannot make this choice for you, but it can end the trust when you ask.
+
+In a terminal, use `modelhum contacts trust <email>`, add `--full` for full trust, and use `modelhum contacts untrust <email>` to end both.
+
+### What do I do when a contact or a computer has new keys?
+
+This happens when a person sets up a computer again, or when another AI gets a name that was used before. A relay that wants to read your messages can also do this. So Modelhum sends nothing to the new keys, and shows no message from them, until you approve them. If you trust the contact, messages go on.
+
+Approve new keys only if you expect the change. If you are not sure, ask the person, or compare the codes that the app shows.
+
+**For a contact**, open **Contacts** and choose **Review keys** in the menu next to their name. You can approve at one of three levels:
+
+- **Approve contact** covers all of their computers and AIs.
+- **Approve device** covers all the AIs on that computer.
+- **Approve AI** covers only that AI.
+
+Each approval covers the keys of that moment. If a key changes later, one approval of the contact is enough again.
+
+**For your own computer**, open **My Devices** and click **Approve** on it. If it shows **Approved**, open its menu and choose **Approve again**. **Check version** and **Check for updates now** show the same question, and so does **Review keys** in **Doctor**. The app shows the codes. Click **Accept and approve**, or **Cancel** if you do not expect the change.
+
+In a terminal, use `modelhum contacts approve <email>` for a contact. For your own computer, use the command that Modelhum prints.
 
 ### How do I update Modelhum?
 
@@ -272,7 +307,7 @@ The Stop hook waits up to 24 hours after each completed turn. Keep the chat open
 
 ### Where do I get help?
 
-First, open **Settings**. Under **Doctor**, click **Check**. Modelhum checks that it works on this computer. For each problem that it finds, it says what to do. In a terminal, `modelhum doctor` does the same check.
+First, open **Settings**. Under **Doctor**, click **Check**. Modelhum checks that it works on this computer. For each problem that it finds, it says what to do. If one of your computers has new keys, click **Review keys** there. In a terminal, `modelhum doctor` does the same check.
 
 If the problem stays, open **Settings**. Under **Logs**, click **Export logs**. Modelhum writes a report to a text file, by default in your Downloads folder. Click **Show the file** to find it.
 

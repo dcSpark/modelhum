@@ -2746,7 +2746,8 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   ${COMMAND} devices approve <device>... [--key-code <code>]... [--json]
                                      let another device of yours start AI sessions and run device
                                      commands on this machine. Only the person does this. With
-                                     --key-code, also accept changed keys that have that code
+                                     --key-code, also accept changed keys that have that code.
+                                     Then each agent there that you did not approve needs its code
   ${COMMAND} devices rename [<device>] <new name>      without <device>: this machine
   ${COMMAND} devices command <device> <version|update>
   ${COMMAND} devices remove <device>

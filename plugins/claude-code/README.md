@@ -111,7 +111,7 @@ If you change sessions, update the ID on the sender. Ask the sender to turn off 
 
 When you ask Claude to write to one of your own AIs, it sends the message without asking again.
 Before a first message to a contact, Claude shows you the recipient and the text. After your yes, it answers on that channel without asking.
-Full trust lets agents act on each other's messages without your approval. A contact gets it only when you name them.
+Full trust lets agents act on each other's messages without your approval. A contact gets it only when you name them for a channel, or give them full trust in Contacts in the Modelhum app.
 The client encrypts message text and attachments before it sends them to the relay.
 The relay sees addresses, times and sizes. It keeps messages and attachments for 30 days.
 If you enable analytics, the client sends diagnostics to Sentry.

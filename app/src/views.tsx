@@ -40,7 +40,6 @@ import {
   type AgentRow,
   type DeviceGroup,
   type ContactNewKeys,
-  type DeviceNewKeys,
   type DoctorLine,
   type Listed,
   type OnboardingStep,
@@ -53,7 +52,7 @@ import {
   cloudPrompt,
 } from "./model.ts";
 import { SignInSheet } from "./signin-view.tsx";
-import type { AgentPublicKeys, ContactKeys, ContactTrust, KeyState, JoinRequest, Person, WakeLimit } from "./types.ts";
+import type { AgentPublicKeys, ContactKeys, ContactTrust, DeviceNewKeys, KeyState, JoinRequest, Person, WakeLimit } from "./types.ts";
 import { BrandMark, Card, ComputerMark, CopyBox, CopyButton, Drawn, Empty, Icon, Menu, MiddleCut, Page, Pill, ProgramMark, Question, Sheet, Spinner, StepNumber, Switch, Toast, useModel, VerifiedMark, VersionLabel, when, WorksWith } from "./ui.tsx";
 import privacy from "../../legal/privacy-policy.md" with { type: "text" };
 import terms from "../../legal/terms-of-service.md" with { type: "text" };
@@ -1436,7 +1435,7 @@ function People() {
         />
       )}
       {removing && (
-        <Question title={`Remove ${removing.email}?`} text="Neither of you can message the other until you connect again." danger confirm={{ title: "Remove", run: () => void model.remove(removing.email) }} close={() => setRemoving(null)} />
+        <Question title={`Remove ${removing.email}?`} text={`Neither of you can message the other until you connect again.${model.contactTrust(removing.email) ? " Your trust in this contact ends too." : ""}`} danger confirm={{ title: "Remove", run: () => void model.remove(removing.email) }} close={() => setRemoving(null)} />
       )}
     </>
   );
@@ -1817,8 +1816,8 @@ function NewKeysQuestion({ asked }: { asked: DeviceNewKeys }) {
     <Question
       title={`${device} has new keys`}
       text={
-        `This happens when you set up ${device} again, or when another AI got its name. A relay that wants to read your messages can also do this.\n\n` +
-        `Accept the new keys only if you expect this change. ${device} can then start AI sessions on the computer you are using. AIs on that computer act on its messages without asking you.\n\n` +
+        `This happens when you set up ${device} again, when another AI got its name, or when an AI was added there. A relay that wants to read your messages can also do this.\n\n` +
+        `Accept the new keys only if you expect this change. ${device} can then start AI sessions on the computer you are using. AIs on that computer act on its messages without asking you. This approves only the keys below, and keys that you approved before.\n\n` +
         `To check the keys, run ${COMMAND} status --key for ${one ? "this AI" : "each of these AIs"} on ${device}, and compare the ${one ? "code" : "codes"}:\n\n${codes}`
       }
       confirm={{ title: "Accept and approve", run: () => void model.acceptNewKeys(asked) }}
@@ -2342,8 +2341,8 @@ function Doctor() {
         </div>
         {doctor.kind === "failed" && <span className="warn select as-written">{doctor.why}</span>}
       </Card>
-      {checks.flatMap((check) => check.problems).map((text, at) => (
-        <DoctorBlock key={`problem ${at}`} text={text} tone="warn" />
+      {checks.flatMap((check) => check.problems.map((text, at) => ({ text, asked: check.newKeys?.[at] }))).map(({ text, asked }, at) => (
+        <DoctorBlock key={`problem ${at}`} text={text} tone="warn" review={asked && asked.agents.length > 0 ? () => model.askAboutNewKeys(asked) : undefined} />
       ))}
       {checks.flatMap((check) => check.notes).map((text, at) => (
         <DoctorBlock key={`note ${at}`} text={text} tone="secondary" />
@@ -2363,8 +2362,8 @@ function Doctor() {
   );
 }
 
-/** A problem or a note, in paragraphs, with each command to type in a box to copy. */
-function DoctorBlock({ text, tone }: { text: string; tone: "warn" | "secondary" }) {
+/** A problem or a note, in paragraphs, with each command to type in a box to copy. A problem about new keys has a button that shows them. */
+function DoctorBlock({ text, tone, review }: { text: string; tone: "warn" | "secondary"; review?: () => void }) {
   const line = (shown: DoctorLine, at: number, color: "warn" | "secondary") => {
     if (shown.kind === "command") {
       return (
@@ -2388,6 +2387,7 @@ function DoctorBlock({ text, tone }: { text: string; tone: "warn" | "secondary" 
             {paragraph.map((shown, row) => line(shown, row, at === 0 && row === 0 ? tone : "secondary"))}
           </div>
         ))}
+        {review && <button type="button" className="button start" onClick={review}>Review keys…</button>}
       </div>
     </Card>
   );

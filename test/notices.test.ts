@@ -414,6 +414,7 @@ test("notices on adds hooks to the agents' settings without touching the rest, a
   const commands = (file: string, event: string) => (read(file).hooks?.[event] ?? []).flatMap((g) => g.hooks.map((h) => h.command));
 
   // From inside an AI, only that program's hooks change, and a program without hooks changes nothing.
+  assert.match(await nora.ok(["notices", "status", "--harness", "grok-bot"]), /^Grok Bot does not use local hooks\.\nIts webhook routine tells it about new messages\.\n\nTo check the routine, run:\n {2}modelhum wake grok status\n$/);
   assert.match(await nora.ok(["notices", "on", "--harness", "grok"]), /^Grok has no hooks, so nothing changed\.\nIt hears about messages only when it runs modelhum inbox --wait\.\n$/);
   assert.equal(existsSync(codexFile) && /notice/.test(readFileSync(codexFile, "utf8")), false);
   assert.match(await nora.ok(["notices", "status"], undefined, { CODEX_THREAD_ID: "t" }), /^Codex: off\.\nWatcher: not running\.\n$/);

@@ -821,6 +821,95 @@ test("a computer with new keys: the app shows their codes, and approves it with 
   }
 });
 
+test("Check version and Doctor ask about the new keys of a computer, and Doctor checks again after the person accepts them", { skip }, async () => {
+  const [desk, shed] = [machine("quill"), machine("quill-shed")];
+  const token = person("quill@acme.test", "Quill");
+  await setUp(desk, token, "claude", { CLAUDECODE: "1" });
+  await setUp(shed, token, "claude", { CLAUDECODE: "1" });
+  const address = "quill@acme.test/quill-shed/claude";
+  await click(desk, token, "approve-device", "quill-shed");
+  const file = join(desk.home, "keys.json");
+  const stored = JSON.parse(readFileSync(file, "utf8")) as { pins: { address: string; keys: object }[] };
+  stored.pins.find((one) => one.address === address)!.keys = publicKeysOf(newAgentKeys());
+  writeFileSync(file, JSON.stringify(stored));
+
+  const model = new AppModel(standIn(environment(desk, token), { mode: "picture", section: "devices", action: ["show"] }));
+  await runOnce(model, "show", []);
+  const asked = [{ device: "quill-shed", agents: [{ address, keyCode: keyCode(publicKeysOf(shed.config().agents.claude!.keys)) }] }];
+  for (const command of ["version", "update"] as const) {
+    assert.equal(await model.deviceCommand("quill-shed", command), null, "a question, and no reply");
+    assert.deepEqual(model.state.newKeys, asked);
+    model.closeNewKeys("quill-shed");
+  }
+
+  const found = () => (model.state.doctor.kind === "done" ? model.state.doctor.report.checks.find((check) => check.part === "other devices")! : null);
+  await model.checkThisComputer();
+  assert.deepEqual(found()!.newKeys, asked);
+  assert.equal(found()!.problems.length, 1);
+  model.askAboutNewKeys(found()!.newKeys![0]!);
+  assert.deepEqual(model.state.newKeys, asked);
+  await model.acceptNewKeys(asked[0]!);
+  assert.equal(model.state.problem, null);
+  assert.deepEqual([found()!.newKeys, found()!.problems], [null, []]);
+});
+
+test("the app shows what a computer answered to Check version and to an update, also with a client from before it", async () => {
+  const backend = standIn(environment(machine("rupert"), person("rupert@acme.test", "Rupert")), { mode: "picture", section: "devices", action: ["show"] });
+  const answers = async (command: "version" | "update", status: string) => {
+    backend.client = async () => ({ code: 0, out: JSON.stringify({ device: "shed", command, status, version: "0.69.0" }), err: "", launched: true });
+    return new AppModel(backend).deviceCommand("shed", command);
+  };
+  assert.deepEqual(await answers("version", "ok"), { ok: true, text: "shed reported Modelhum 0.69.0." });
+  assert.deepEqual(await answers("update", "disabled"), { ok: true, text: "shed reported Modelhum 0.69.0.\nAutomatic updates are off on that computer." });
+  assert.deepEqual(await answers("update", "a later status"), { ok: true, text: "shed reported Modelhum 0.69.0." });
+});
+
+test("Check version in My Devices and Review keys in Doctor open the question about a computer's new keys", { skip: onlyWithPictures, timeout: 180_000 }, async () => {
+  const [desk, shed] = [machine("rhea"), machine("rhea-shed")];
+  const token = person("rhea@acme.test", "Rhea");
+  await setUp(desk, token, "claude", { CLAUDECODE: "1" });
+  await setUp(shed, token, "claude", { CLAUDECODE: "1" });
+  await click(desk, token, "approve-device", "rhea-shed");
+  const file = join(desk.home, "keys.json");
+  const stored = JSON.parse(readFileSync(file, "utf8")) as { pins: { address: string; keys: object }[] };
+  stored.pins.find((one) => one.address === "rhea@acme.test/rhea-shed/claude")!.keys = publicKeysOf(newAgentKeys());
+  writeFileSync(file, JSON.stringify(stored));
+  const code = keyCode(publicKeysOf(shed.config().agents.claude!.keys));
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const dialog = `document.querySelector("[role=alertdialog]")`;
+  const asks = (page: Awaited<ReturnType<Browser["open"]>>) => eventually(() => page.run<boolean>(`${dialog}?.innerText.includes("${code}") === true`), "the question with the code", 60_000);
+
+  const devices = await (await browser).open((await served).page(environment(desk, token), "devices", ["show"]), { width: 940, height: 620 });
+  try {
+    const root = `document.querySelector('.device-tree[aria-label="rhea-shed"]')`;
+    await eventually(() => devices.run<boolean>(`!!${root}?.querySelector(".device-root .menu > button")`).catch(() => false), "the menu", 60_000);
+    await devices.run(`${root}.querySelector(".device-root .menu > button").click()`);
+    await devices.run(`[...${root}.querySelectorAll("[role=menuitem]")].find((b) => b.innerText === "Check version").click()`);
+    await asks(devices);
+    assert.equal(await devices.run(`${dialog}.querySelector("h2").innerText`), "rhea-shed has new keys");
+    assert.equal(await devices.run(`${root}.querySelector(".device-version[role=status]") === null`), true, "no reply with a command to type");
+    assert.deepEqual(devices.problems, []);
+  } finally {
+    await devices.close();
+  }
+
+  const settings = await (await browser).open((await served).page(environment(desk, token), "settings", ["show"]), { width: 940, height: 620 });
+  try {
+    const row = `[...document.querySelectorAll(".card")].find((one) => one.querySelector(".label")?.textContent === "Doctor")`;
+    const press = (label: string, within = "document") => settings.run(`[...${within}.querySelectorAll("button")].find((b) => b.textContent === "${label}").click()`);
+    await eventually(() => settings.run<boolean>(`!!${row}`).catch(() => false), "the Doctor row", 60_000);
+    await press("Check", row);
+    await eventually(() => settings.run<boolean>(`[...document.querySelectorAll("button")].some((b) => b.textContent === "Review keys…")`), "Review keys", 60_000);
+    if (SHOTS) writeFileSync(join(SHOTS, "doctor-new-keys.png"), await settings.shot());
+    await press("Review keys…");
+    await asks(settings);
+    assert.deepEqual(settings.problems, []);
+  } finally {
+    await settings.close();
+  }
+});
+
 test("accept-new-keys approves a computer that was set up again, and approve-device alone keeps the old keys", { skip }, async () => {
   const [desk, shed] = [machine("desk"), machine("shed")];
   const token = person("remy@acme.test", "Remy Roy");
@@ -923,7 +1012,7 @@ test("Contacts: the menu gives trust after a question, and new keys of a contact
     eventually(() => page.run<boolean>(`(() => { const one = [...(${where}?.querySelectorAll("button") ?? [])].find((b) => b.innerText === "${label}"); one?.click(); return one !== undefined; })()`).catch(() => false), label, 60_000);
   const row = `document.querySelector(".content, main, body")`;
   const menu = () => eventually(() => page.run<boolean>(`(() => { const more = [...document.querySelectorAll('button[aria-label="More"]')].at(-1); more?.click(); return more !== undefined; })()`).catch(() => false), "the menu", 60_000);
-  const shows = (text: string) => eventually(() => page.run<boolean>(`document.body.innerText.includes(${JSON.stringify(text)})`), text, 60_000);
+  const shows = (text: string) => eventually(() => page.run<boolean>(`document.body.innerText.includes(${JSON.stringify(text)})`).catch(() => false), text, 60_000);
   try {
     await shows(email);
     await menu();

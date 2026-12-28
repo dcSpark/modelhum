@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { api, cloudProgram, Exit, EXIT, FULL_ADDRESS, fullAddress, harness, home, loadStored, locked, PROGRAMS, RelayError, writeAtomic, type Config, type MessageInfo, type Stored } from "./lib.ts";
-import { AT, isDigest, isPublicKeys, isSealed, isStatement, MESSAGE_ID, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
-import { decideOpen, decideSend, emailOf, sameKeys, type KeyAnswer, type KeyChange, type OpenDecision, type Pin, type Pins, type Received, type RelaySays, type SendDecision } from "./trust.ts";
+import { AT, isDigest, isPublicKeys, isSealed, isStatement, keyCode, MESSAGE_ID, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
+import { decideOpen, decideSend, emailOf, sameKeys, personApproved, type KeyAnswer, type KeyChange, type OpenDecision, type Pin, type Pins, type Received, type RelaySays, type SendDecision } from "./trust.ts";
 import { contactTrust, noteKeyChangeLocked } from "./contact-trust.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
@@ -203,16 +203,46 @@ export async function standingOf(asker: Asker, address: string): Promise<Standin
   return "not signed";
 }
 
-function howToApproveContact(address: string): string {
+/** An agent with keys that the person did not approve, and their code. */
+export type NewKey = { address: string; keyCode: string };
+
+/**
+ * What the person has to accept before they approve a device whose keys changed: each of its agents
+ * with keys that they did not approve, and not only the changed ones, because the approval covers
+ * them all. Without changed keys there is nothing to accept. It saves nothing.
+ */
+export async function newKeysOf(asker: Asker, addresses: string[]): Promise<NewKey[]> {
+  const found = await Promise.all(addresses.map(async (address) => ({ address, ...(await keysNow(asker, address, false)) })));
+  const changed = found.filter(({ decision }) => decision.do === "look up" || (decision.do === "refuse" && decision.why === "changed"));
+  if (!changed.length) return [];
+  const pins = currentPins();
+  return found
+    .filter((one) => changed.includes(one) || (one.decision.do === "send" ? !personApproved(pins, one.address, one.answer.keys) : one.decision.do === "refuse" && one.decision.why === "first use"))
+    .map(({ address, answer }) => ({ address, keyCode: keyCode(answer.keys) }));
+}
+
+/** The end of a sentence about new keys of another computer of the person. A program in the cloud has no app. */
+export function acceptDeviceKeys(device: string, addresses: string[]): string {
+  const commands = addresses.map((address) => `  ${COMMAND} contacts trust ${address}`).join("\n");
+  if (cloudProgram(harness())) return `run:\n${commands}`;
+  return `they do one of these:\n- In the ${FLAVOR.app} app, open My Devices. Select Approve on ${device}, or Approve again in its menu.\n- At a terminal, run:\n${commands}`;
+}
+
+function howToAccept(address: string): string {
   const email = emailOf(address);
-  if (email.toLowerCase() === loadStored()?.email.toLowerCase()) return "";
-  return `\n\nTo approve all the new keys of ${email} at one time, the person does one of these:\n- In the ${FLAVOR.app} app, open Contacts and select Review keys.\n- At a terminal, run:\n  ${COMMAND} contacts approve ${email}`;
+  const device = address.split("/")[1]!;
+  const own = loadStored();
+  const mine = email.toLowerCase() === own?.email.toLowerCase();
+  if (mine && device !== own.device) return `Only if the person expects this change, ${acceptDeviceKeys(device, [address])}`;
+  const accept = `Only if the person says that the change is expected, run:\n  ${COMMAND} contacts trust ${address}`;
+  if (mine) return accept;
+  return `${accept}\n\nTo approve all the new keys of ${email} at one time, the person does one of these:\n- In the ${FLAVOR.app} app, open Contacts and select Review keys.\n- At a terminal, run:\n  ${COMMAND} contacts approve ${email}`;
 }
 
 export const howToTrust = (address: string) =>
   "This happens when the agent's machine was set up again, or when another agent got its name.\n" +
   "A relay that wants to read the messages can also do this.\n\n" +
-  `Only if the person says that the change is expected, run:\n  ${COMMAND} contacts trust ${address}${howToApproveContact(address)}`;
+  howToAccept(address);
 
 export const howToApprove = (device: string, there: string) =>
   `To approve ${device}, the person does one of these on ${there}:\n` +

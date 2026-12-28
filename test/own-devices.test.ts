@@ -415,17 +415,30 @@ test("devices approve: all agents of an own device or none, and never a contact,
   assert.equal((await mac.run(asking("rules-book"), undefined, codex("s"))).code === 0, false);
 
   const address = "rules@acme.test/rules-book/codex";
+  const other = "rules@acme.test/rules-book/claude";
+  const otherCode = JSON.parse(await book.ok(["status", "--key", "--json"], undefined, claude("s"))).keyCode as string;
   const code = JSON.parse(await book.ok(["status", "--key", "--json"], undefined, codex("s"))).keyCode as string;
   const asked = await mac.run(["devices", "approve", "rules-book", "--json"]);
   assert.equal(asked.code, 3);
   const { said, refused } = JSON.parse(asked.stdout);
   assert.equal(said, "");
-  assert.deepEqual(refused.map((one: { device: string; newKeys: unknown }) => [one.device, one.newKeys]), [["rules-book", [{ address, keyCode: code }]]], "the code that the other computer shows");
+  assert.deepEqual(refused.map((one: { device: string; newKeys: unknown }) => [one.device, one.newKeys]), [["rules-book", [{ address: other, keyCode: otherCode }, { address, keyCode: code }]]], "the codes that the other computer shows, also of the agent that the approval covers and the person did not approve");
   const before = readFileSync(file, "utf8");
   assert.equal((await mac.run(["devices", "approve", "rules-book", "--key-code", code.replace(/^..../, "0000")])).code, 3, "keys with another code");
   assert.equal((await mac.run(["devices", "approve", "rules-book", "--key-code", code], undefined, claude("s"))).code, 3, "only the person accepts");
   assert.equal(readFileSync(file, "utf8"), before, "nothing was accepted");
-  await mac.ok(["devices", "approve", "rules-book", "--key-code", code]);
+  const codexOnly = await mac.run(["devices", "approve", "rules-book", "--key-code", code]);
+  assert.equal(codexOnly.code, 3, "an agent that the person was not shown");
+  assert.ok(codexOnly.stderr.includes(`The approval of rules-book also covers ${other}, and you did not accept its keys.\n\nTo accept them too, add this to the command:\n  --key-code "${otherCode}"\n`), codexOnly.stderr);
+
+  const shown = ["devices", "approve", "rules-book", "--key-code", code, "--key-code", otherCode];
+  await book.ok(["agents", "add", "late"]);
+  const late = await mac.run([...shown, "--json"]);
+  assert.equal(late.code, 3, "an agent that came after the question");
+  const again = JSON.parse(late.stdout).refused[0].newKeys as { address: string; keyCode: string }[];
+  assert.deepEqual(again.map((one) => one.address).sort(), [other, address, "rules@acme.test/rules-book/late"]);
+  assert.equal(Object.values(standing(mac)).includes("matched"), false, "all agents or none");
+  await mac.ok(["devices", "approve", "rules-book", ...again.flatMap((one) => ["--key-code", one.keyCode])]);
   assert.deepEqual(Object.fromEntries(Object.entries(standing(mac)).filter(([at]) => at in both)), both);
 });
 
