@@ -43,7 +43,15 @@ For a local marketplace, extract `dist/modelhum-plugin.tar.gz` and add the extra
 The [desktop](.agents/plugins/marketplace.json) and [Claude Code](.claude-plugin/marketplace.json) Git catalogs use the complete plugins from the branch `desktop-plugins`.
 The source tag does not contain the generated skills in the plugin folders.
 Each production release [puts its plugins on that branch](.github/scripts/publish-plugins.sh), so the catalogs do not change. Do not delete the branch.
-Claude Code takes the new plugins with its next update. Codex updates a catalog only when main has a new commit, so it takes them after the next merge to main.
+Claude Code takes the new plugins with its next update.
+Codex updates a catalog only when the branch that it was added from has a new commit. So for Codex, add the catalog from the branch `desktop-plugins`, which gets a commit with each release that changes the plugins:
+
+```bash
+codex plugin marketplace add dcSpark/modelhum@desktop-plugins
+codex plugin add modelhum@modelhum
+```
+
+A person who added the catalog from main gets the new plugins with `modelhum update`, or after the next merge to main. To change to the branch, they first run `codex plugin marketplace remove modelhum`.
 The installers always use the two plugins in the archive for their own release.
 
 Keep the desktop plugin at `plugins/modelhum` in release archives. Existing installers use this path.
