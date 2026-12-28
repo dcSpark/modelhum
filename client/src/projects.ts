@@ -8,7 +8,8 @@ import { ask, DEVICE_COMMAND, NEEDS_APPROVAL, notApprovedThere, otherDevices, re
 import { COMMAND } from "./flavor.ts";
 import { THREAD_ID } from "./keys.ts";
 import { agentForProgram, AGENT_NAME, Exit, EXIT, flag, harness, home, loadStored, markedBy, only, out, PROGRAMS, ready, whoAmI, withLock, writeAtomic, type AgentView, type Args, type Config } from "./lib.ts";
-import { registeredClaude, registeredCodex, UUID, WHEN_CODEX_SHOWS, type Listed } from "./local-sessions.ts";
+import { HOW_TO_FIND_CODEX, MAYBE_CLOSED, registeredClaude, registeredCodex, titled, unregisteredCodex, UUID, WHEN_CODEX_SHOWS, type Listed } from "./local-sessions.ts";
+import { codexNoticesOn } from "./notices.ts";
 import { listChannelsAndRooms } from "./room-client.ts";
 import { keyHash, newId } from "./seal.ts";
 import { cleanName, sessionName } from "./sessions.ts";
@@ -79,6 +80,8 @@ interface Match {
   name?: string | null;
   status?: string;
   launched?: string;
+  /** Modelhum knows this Codex session from Codex's own list only, so it can be closed. */
+  maybeClosed?: true;
 }
 
 /** The open sessions in one project, or in every folder when `name` is undefined. Only a project can take a new session. */
@@ -111,22 +114,16 @@ async function matches(config: Config, name: string | undefined) {
 /** The open Codex sessions, in one project or in any folder, and the agent that they act as. */
 async function codexMatches(name: string | undefined) {
   const live = await registeredCodex();
-  if (!live) return;
-  const registered = name === undefined ? undefined : projects().get(name);
-  const fits = (path: string) => name === undefined || (registered ? path === registered : basename(path) === name);
-  return { config: live.config, matches: live.sessions.flatMap((item): Match[] => {
-    const folder = folderOf(item.folder);
-    return folder && fits(folder) ? [{ ...item, program: "codex", folder }] : [];
-  }) };
+  return live && { config: live.config, matches: codexIn(name, live.sessions) };
 }
 
-/** The sessions that a person means by a name: those with exactly that name, or else those whose name contains it. */
-function titled(all: Match[], title: string) {
-  const plain = (name: unknown) => cleanName(name)?.toLowerCase() ?? "";
-  const wanted = plain(title).replace(/…$/, "");
-  if (!wanted) return [];
-  const exact = all.filter((s) => plain(s.name) === wanted);
-  return exact.length ? exact : all.filter((s) => plain(s.name).includes(wanted));
+function codexIn(name: string | undefined, sessions: (Omit<Match, "program" | "folder"> & { folder?: string })[]) {
+  const registered = name === undefined ? undefined : projects().get(name);
+  const fits = (path: string) => name === undefined || (registered ? path === registered : basename(path) === name);
+  return sessions.flatMap((item): Match[] => {
+    const folder = folderOf(item.folder);
+    return folder && fits(folder) ? [{ ...item, program: "codex", folder }] : [];
+  });
 }
 
 interface Selection {
@@ -136,6 +133,7 @@ interface Selection {
   desktop?: true;
   session?: string;
   registration?: string;
+  maybeClosed?: true;
   program: Listed;
 }
 
@@ -175,11 +173,15 @@ export async function projectSignal(config: Config, peer: Peer, body: string) {
   const ofCodex = query.codex === true && (!canBeNew || query.session !== undefined) ? await codexMatches(query.name) : undefined;
   const ofClaude = await matches(config, query.name);
   const findsCodex = query.codex === true || undefined;
+  const searchesCodex = (ofCodex && codexNoticesOn()) || undefined;
   if (!ofClaude && !ofCodex) return JSON.stringify({ error: "unavailable", findsCodex });
   const ambiguous = ofClaude?.ambiguous ?? false;
   const folder = canBeNew ? ofClaude?.folder : undefined;
   const open = [...ofClaude?.matches ?? [], ...ofCodex?.matches ?? []];
-  let all = query.title === undefined ? open : titled(open, query.title);
+  const others = async (id?: string) => (ofCodex ? codexIn(query.name, await unregisteredCodex(open.map((s) => s.id), id)) : []);
+  let all = open;
+  if (query.title !== undefined) all = await titled(open, query.title, others);
+  else if (query.session !== undefined && ofCodex && !open.some((s) => s.id === query.session)) all = [...open, ...await others(query.session)];
   let more: number | undefined;
   if (!canBeNew) {
     if (query.session !== undefined) all = all.filter((s) => s.id === query.session);
@@ -187,16 +189,17 @@ export async function projectSignal(config: Config, peer: Peer, body: string) {
     more = Math.max(0, all.length - MOST_SESSIONS) || undefined;
   } else if (all.length > MOST_SESSIONS) return JSON.stringify({ error: "limit" });
   const result = {
-    sessions: all.slice(0, MOST_SESSIONS).map(({ id, program, persistent, wake, name, status }) => ({ id, program: program === "codex" ? program : undefined, persistent, wake, name: shortName(name) ?? undefined, status: shortStatus(status) })),
+    sessions: all.slice(0, MOST_SESSIONS).map(({ id, program, persistent, wake, name, status, maybeClosed }) => ({ id, program: program === "codex" ? program : undefined, persistent, wake, name: shortName(name) ?? undefined, status: shortStatus(status), maybeClosed })),
     canStart: !!folder,
     more,
     findsCodex,
+    searchesCodex,
   };
   if (!query.connect) return JSON.stringify(canBeNew && !all.length && ambiguous ? { error: "ambiguous" } : result);
   const eligible = query.new ? [] : query.session ? all.filter((s) => s.id === query.session) : all;
   const selected = eligible[0];
   if (eligible.length > 1) return JSON.stringify({ ...result, error: "choose" });
-  if (!selected && (!canBeNew || query.session)) return JSON.stringify({ error: "missing", findsCodex });
+  if (!selected && (!canBeNew || query.session)) return JSON.stringify({ error: "missing", findsCodex, searchesCodex });
   if (!selected && !folder) return JSON.stringify({ error: ambiguous ? "ambiguous" : "missing" });
   // A client before 0.65 sends no choice, and refuses a new session itself when it did not ask for full trust.
   if (!selected && !query.full && !query.normalTrust) return JSON.stringify({ error: "trust" });
@@ -215,7 +218,7 @@ export async function projectSignal(config: Config, peer: Peer, body: string) {
   const desktop = !selected && await showsInDesktop(folder!) ? true : undefined;
   pending.set(channel, {
     owner: keyHash(owner.keys.sign.public), program: selected?.program ?? "claude", peer, expires: now + 30_000, name: query.name, fresh: query.new === true, desktop,
-    explicitSession: !canBeNew || query.session !== undefined, normalTrust: query.normalTrust, folder: selected?.folder ?? folder!, session: selected?.id, registration: selected?.registration,
+    explicitSession: !canBeNew || query.session !== undefined, normalTrust: query.normalTrust, folder: selected?.folder ?? folder!, session: selected?.id, registration: selected?.registration, maybeClosed: selected?.maybeClosed,
   });
   return JSON.stringify({ ...result, channel, session: selected?.id, agent: owner === config ? undefined : owner.agent, desktop });
 }
@@ -225,7 +228,8 @@ export async function takeSelection(config: Config, peer: Peer, channel: string)
   if (!route || route.owner !== keyHash(config.keys.sign.public) || route.peer.address !== peer.address || !sameKeys(peer.keys, route.peer.keys)) return;
   pending.delete(channel);
   if (route.expires <= Date.now()) return;
-  const found = route.program === "codex" ? { folder: undefined, ...await codexMatches(route.name) } : await matches(config, route.name);
+  const found = route.maybeClosed ? { folder: undefined, matches: codexIn(route.name, await unregisteredCodex([], route.session)) }
+    : route.program === "codex" ? { folder: undefined, ...await codexMatches(route.name) } : await matches(config, route.name);
   if (!found?.matches) return;
   if (route.session) {
     if (!route.explicitSession && found.matches.length !== 1) return;
@@ -246,8 +250,8 @@ const errors = {
   busy: "Too many requests are pending.\nTry again in 30 seconds.",
 };
 
-interface Summary { id: string; program: Listed; persistent: boolean; wake: boolean; name: string | null; status?: string }
-interface Lookup { onlyClaude?: string; sessions: Summary[]; canStart: boolean; more: number; channel?: string; session?: string; existing?: boolean; desktop?: boolean }
+interface Summary { id: string; program: Listed; persistent: boolean; wake: boolean; name: string | null; status?: string; maybeClosed?: true }
+interface Lookup { onlyClaude?: string; howToFind: string; sessions: Summary[]; canStart: boolean; more: number; channel?: string; session?: string; existing?: boolean; desktop?: boolean }
 
 const noReply = (device: string) => new Exit(EXIT.network, `No reply from ${device}.\nCheck its watcher, remote session settings and client version.`);
 const MOST_APPROVAL_SECONDS = 120;
@@ -293,11 +297,11 @@ async function projectPeer(config: Config, device: string, agents: AgentView[], 
 function summaryOf(value: unknown): Summary | undefined {
   const s = value as Partial<Summary> | null;
   if (typeof s?.id !== "string" || !UUID.test(s.id) || typeof s.wake !== "boolean" || typeof s.persistent !== "boolean") return;
-  return { id: s.id, program: s.program === "codex" ? "codex" : "claude", persistent: s.persistent, wake: s.wake, name: shortName(s.name), status: shortStatus(s.status) };
+  return { id: s.id, program: s.program === "codex" ? "codex" : "claude", persistent: s.persistent, wake: s.wake, name: shortName(s.name), status: shortStatus(s.status), maybeClosed: s.maybeClosed === true || undefined };
 }
 
 const lineFor = (s: Summary) =>
-  `- ${s.name === null ? "A session without a name" : JSON.stringify(s.name)}  ${PROGRAMS[s.program]}${s.status ? ` (${s.status})` : ""}  ${s.wake ? "Wake available." : "No idle wake hook."}\n  ID: ${s.id}`;
+  `- ${s.name === null ? "A session without a name" : JSON.stringify(s.name)}  ${PROGRAMS[s.program]}${s.status ? ` (${s.status})` : ""}  ${s.maybeClosed ? "Can be closed." : s.wake ? "Wake available." : "No idle wake hook."}\n  ID: ${s.id}`;
 
 const lineForMore = (more: number) => `${more} more ${more === 1 ? "session is" : "sessions are"} open.\nTo find one, add --session with a part of its name.`;
 
@@ -330,14 +334,15 @@ export async function lookupSessions(config: Config, device: string, args: Args,
   let value;
   try { value = JSON.parse(reply); } catch { throw invalid(); }
   const onlyClaude = codex && value?.findsCodex !== true ? `Modelhum on ${device} finds only Claude Code sessions.\nTo find Codex sessions too, update it. Run on ${device}:\n  ${COMMAND} update` : undefined;
+  const howToFind = onlyClaude ?? (value?.searchesCodex === true ? "Check the name in Claude Code or Codex on that computer." : WHEN_CODEX_SHOWS);
   if (value?.error === "unavailable" && codex) throw new Exit(EXIT.refused, onlyClaude ? `No Claude Code agent is set up on ${device}.\n${onlyClaude}` : `No Claude Code or Codex agent is set up on ${device}.`);
-  if (value?.error === "missing" && codex) throw new Exit(EXIT.refused, `No open ${onlyClaude ? "Claude Code" : "Claude Code or Codex"} session on ${device} has this name or ID.\n${onlyClaude ?? WHEN_CODEX_SHOWS}\n\nTo see the open sessions, run:\n  ${COMMAND} sessions --device ${device}`);
+  if (value?.error === "missing" && codex) throw new Exit(EXIT.refused, `No ${onlyClaude ? "open Claude Code" : "Claude Code or Codex"} session on ${device} has this name or ID.\n${howToFind}\n\nTo see the open sessions, run:\n  ${COMMAND} sessions --device ${device}`);
   if (typeof value?.error === "string" && Object.hasOwn(errors, value.error)) throw new Exit(EXIT.refused, errors[value.error as keyof typeof errors]);
   if (!Array.isArray(value?.sessions) || value.sessions.length > MOST_SESSIONS || typeof value.canStart !== "boolean") throw invalid();
   const sessions = value.sessions.map(summaryOf).filter((s: Summary | undefined) => s !== undefined);
   if (sessions.length !== value.sessions.length) throw invalid();
   const { canStart, channel, existing } = value;
-  const info: Lookup = { onlyClaude, sessions, canStart, more: Number.isInteger(value.more) && value.more > 0 ? value.more : 0, channel, session: value.session, existing, desktop: value.desktop === true };
+  const info: Lookup = { onlyClaude, howToFind, sessions, canStart, more: Number.isInteger(value.more) && value.more > 0 ? value.more : 0, channel, session: value.session, existing, desktop: value.desktop === true };
   // A client before 0.65 ignores the request for a new session, and selects one that is open.
   if (fresh && (value.error === "choose" || info.session !== undefined)) throw outdated();
   if (value.error === "choose") throw new Exit(EXIT.refused, `Several sessions match this ${byName ? "name" : "project"}.\nChoose a session with --session${byName ? " and its ID" : ", or start another one with --new"}.\n${[...info.sessions.map(lineFor), ...(info.more ? [lineForMore(info.more)] : [])].join("\n")}`);
@@ -365,13 +370,15 @@ export async function listRemoteSessions(args: Args) {
   only(args, ["device", "project", "session", "json", "wait"]);
   const device = flag(args, "device");
   if (!device || args.positional.length) throw new Exit(EXIT.usage, `usage: ${COMMAND} sessions --device <device> [--project <name>] [--session <name or ID>] [--wait <1-120>] [--json]`);
-  const { sessions, canStart, more, onlyClaude } = await lookupSessions(await ready(), device, args, false);
+  const { sessions, canStart, more, onlyClaude, howToFind } = await lookupSessions(await ready(), device, args, false);
   if (onlyClaude) process.stderr.write(`${onlyClaude}\n\n`);
   if (flag(args, "json") === "true") return out(JSON.stringify({ device, project: flag(args, "project"), sessions: sessions.map(({ program, ...s }) => ({ ...s, harness: program })), canStart, more: more || undefined }));
   const inProject = args.flags.has("project");
-  if (!sessions.length && (!inProject || args.flags.has("session"))) return out(`${args.flags.has("session") ? "No open session has this name or ID." : `No Claude Code${onlyClaude ? "" : " or Codex"} session is open there.`}${onlyClaude ? "" : `\n${WHEN_CODEX_SHOWS}`}`);
+  if (!sessions.length && args.flags.has("session")) return out(`No session has this name or ID.${onlyClaude ? "" : `\n${howToFind}`}`);
+  if (!sessions.length && !inProject) return out(`No Claude Code${onlyClaude ? "" : " or Codex"} session is open there.${onlyClaude ? "" : `\n${HOW_TO_FIND_CODEX}`}`);
   if (!sessions.length) return out(canStart ? "This project has no open Claude Code session.\nA new session can start there." : "No session or project matches this name.");
-  out(inProject ? "These sessions match the project." : `These AI sessions are open on ${device}.`);
+  out(inProject ? "These sessions match the project." : sessions.some((s) => s.maybeClosed) ? `These AI sessions on ${device} match.` : `These AI sessions are open on ${device}.`);
   for (const s of sessions) out(lineFor(s));
+  if (sessions.some((s) => s.maybeClosed)) out(MAYBE_CLOSED);
   if (more) out(lineForMore(more));
 }

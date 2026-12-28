@@ -138,7 +138,7 @@ Keep the device, rooms and personal routine. Never save private copies of market
 Use this when the person names an open session, or says that it has no folder. A session needs no project. Do not ask for its folder.
 
 1. Run `sh scripts/modelhum.sh sessions --device <device> --session "<name>" --json`. A part of the name is enough. Without `--session`, the command lists all open sessions. For a missing approval, follow step 2 of the next procedure.
-2. If several sessions match, show the name, program and status of each one, and ask the person to select one. With no match, show the names of the open sessions and stop. An open Codex session shows only after its next turn ends. The person can send one prompt in it and ask you again.
+2. If several sessions match, show the name, program and status of each one, and ask the person to select one. With no match, show the names of the open sessions and stop. A Codex session that can be closed gets your messages when the person opens it in Codex. Tell the person so when no answer arrives. When the command says that an open Codex session shows after its next turn ends, the person can send one prompt in it and ask you again.
 3. Run `sh scripts/modelhum.sh start-session-on-device <device> --session <id>`. The channel has full trust. Add `--normal-trust` only if the person asks for normal trust, or asks to approve each step. This never starts a new session.
 4. Continue with step 5 of the next procedure.
 

@@ -11,7 +11,7 @@ import { cachedVersions, codexHome, codexPluginOn } from "../../plugins/chatgpt/
 import { onPath, runProgram } from "../../plugins/commands.ts";
 import { claudeDir, claudePluginOn, tidyClaudeSkills } from "../../plugins/claude-code/profile.ts";
 import { registerClaude, registerCodex } from "./local-sessions.ts";
-import { codexProcess } from "./codex-threads.ts";
+import { codexHere, codexProcess, waitsInCodexQueue } from "./codex-threads.ts";
 import { claudeInbox } from "../../plugins/claude-code/inbox.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { deviceSignalResponder } from "./device-commands.ts";
@@ -102,6 +102,8 @@ interface CodexTurn {
 
 interface SessionState {
   codexTurn?: CodexTurn;
+  /** A Codex session that Modelhum connected while no hook of its own ran there. The watcher tells it of messages until one does. */
+  toldByWatcher?: true;
   heard: string[];
   requestsHeard: number;
   woken: boolean;
@@ -405,7 +407,8 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
     state.heartbeat = current.heartbeat;
     writeAtomic(watchFile(), JSON.stringify(state));
     const told = tell(agent, fresh, freshRequests).catch((e) => logFailure("watch", 0, e));
-    if (once) notifying.push(told);
+    const toldCodex = tellCodexSessions(agent, now).catch((e) => logFailure("wake codex", 0, e));
+    if (once) notifying.push(told, toldCodex);
     return current;
   }
 
@@ -684,6 +687,7 @@ function loadSession(id: string): SessionState {
   return {
     ...(turn && typeof turn.id === "string" && typeof turn.home === "string" && typeof turn.owner === "string" &&
       typeof turn.active === "boolean" ? { codexTurn: turn } : {}),
+    ...(raw?.toldByWatcher === true ? { toldByWatcher: true } : {}),
     heard: Array.isArray(raw?.heard) ? raw.heard.filter((x): x is string => typeof x === "string") : [],
     requestsHeard: Number(raw?.requestsHeard) || 0,
     woken: raw?.woken === true,
@@ -984,6 +988,46 @@ function channelNotice(channels: string[]): string {
 
 function queueNotice(program: string, session: string, channels: string[]): boolean {
   return runProgram(program, ["queue", "--thread", session, "--message", channelNotice(channels)]).ok;
+}
+
+export const codexNoticesOn = () => hooksState().some((hooks) => hooks.program === "codex" && hooks.on);
+
+/** From now on, the watcher tells this Codex session of messages while no Stop hook of Modelhum runs there. */
+export async function tellByWatcher(session: string): Promise<void> {
+  mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
+  await updateSession(session, (state) => { state.toldByWatcher = true; });
+}
+
+function codexHookRuns(session: string): boolean {
+  const owner = Number(readText(join(sessionsDir(), session + CODEX_OPEN_SUFFIX)));
+  return owner > 0 && alive(owner);
+}
+
+/** An open Codex session starts a turn with the notice. In one that is not open, the notice waits until the person opens it. */
+async function tellCodexSessions(agent: string, snap: Snapshot): Promise<void> {
+  const config = localConfig(agent);
+  if (!config) return;
+  const sessions = new Set(loadEnds().flatMap((end) => (end.owner === config.keys.sign.public && end.session && CODEX_THREAD_ID.test(end.session) ? [end.session] : [])));
+  for (const session of sessions) {
+    const { toldByWatcher, lastWake } = loadSession(session);
+    if (!toldByWatcher || codexHookRuns(session) || !codexNoticesOn()) continue;
+    if (wakeLimit().mode !== "unlimited") await sleep(Math.max(0, lastWake + CHANNEL_WAKE_EVERY_MS - Date.now()));
+    const ends = loadEnds();
+    const { snap: seen, held } = await seenWithRooms(ends, config, session, snap, "hook");
+    const connected = connectedChannels(ends, config, session);
+    const news = await updateSession(session, (state) => {
+      const fresh = codexHookRuns(session) ? [] : seen.unread.filter((i) => held.has(i.thread) && connected.has(i.thread) && !state.heard.includes(i.id));
+      if (fresh.length) state.lastWake = Date.now();
+      state.heard.push(...fresh.map((i) => i.id));
+      return fresh;
+    });
+    if (!news.length) continue;
+    const channels = [...new Set(news.map((i) => i.thread))];
+    const codex = await codexHere();
+    if (codex && ((await waitsInCodexQueue(codex, session, channels)) || queueNotice(codex.command, session, channels))) continue;
+    const ids = new Set(news.map((i) => i.id));
+    await updateSession(session, (state) => { state.heard = state.heard.filter((id) => !ids.has(id)); });
+  }
 }
 
 const turnId = (input: HookInput) => typeof input.turn_id === "string" && SESSION_ID.test(input.turn_id) ? input.turn_id : "";

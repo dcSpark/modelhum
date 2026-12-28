@@ -30,6 +30,7 @@ The first run checks the Claude asyncRewake hook.
 The second run checks that Claude identifies the notice as a peer message from its inbox socket.
 The third run starts Claude Code sessions only. Each one ends its last turn while the computer is not set up, so no hook waits. After the setup, the MCP server must wake the session through its inbox socket. It checks the default permission mode and `bypassPermissions`.
 The fourth run starts two Codex threads and no Claude Code. A command with the identity of a Claude Code session finds one thread by the name that Codex has for it, connects and asks a question. Only that thread wakes and replies. A thread that is archived, or whose Codex was killed, leaves the list.
+It also starts a thread whose hooks nobody trusted, so no hook registers it. The command finds it by its name, and the watcher wakes it. After its Codex was killed, one notice waits for two questions, and runs when the thread is opened again.
 The first two runs use the Codex queue for idle threads.
 A local Modelhum watcher and background hooks run during the test.
 No session runs a foreground inbox listener.

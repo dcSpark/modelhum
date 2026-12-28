@@ -27,7 +27,8 @@ import { decideOpen, emailOf, isApproved, sameKeys, type TrustChoice } from "./t
 import { alive, describeIssue, sessionIssue, sessionLog, stopMonitoring } from "./session-health.ts";
 import { usable, unusable } from "./device-signals.ts";
 import { COMMAND } from "./flavor.ts";
-import { selfCommand, shellQuote } from "./notices.ts";
+import { MAYBE_CLOSED } from "./local-sessions.ts";
+import { selfCommand, shellQuote, tellByWatcher } from "./notices.ts";
 
 /** The programs that can start a session on this computer now, with what each can do there. */
 export async function startablePrograms(): Promise<{ program: string; name: string; can: string; modes: { mode: string; can: string }[] }[]> {
@@ -801,6 +802,7 @@ async function startFor(request: StartRequest, asked: Asked, joinBot?: JoinBot, 
           await startHere(launch, { opener: asked.from, remote: asked });
           return;
         }
+        if (selection.maybeClosed) await tellByWatcher(selection.session);
         if (!await joinProject(asked.config, request.channel, asked.from, asked.keys, selection.session, selection.folder, selection.normalTrust ? "normal" : "account")) {
           throw new NotStarted(`${PROGRAMS[request.program]} could not join the channel.`);
         }
@@ -988,7 +990,8 @@ export async function startSessionOnDevice(args: Args): Promise<void> {
     out(reused ? `Reused ${PROGRAMS[reused.program]} session ${reused.id} on ${device}.` : `Started Claude Code on ${device}.`);
     out(`Connected to channel ${channel}.\nTrust is ${trust}.`);
     if (!reused && route?.desktop) out(`In Claude Desktop on ${device}, open "${named}" in Code.`);
-    if (reused && !reused.wake) out("The idle wake hook is not active.\nClaude Code can check the channel on its next turn.");
+    if (reused?.maybeClosed) out(MAYBE_CLOSED);
+    else if (reused && !reused.wake) out(`The idle wake hook is not active.\n${PROGRAMS[reused.program]} can check the channel on its next turn.`);
   };
   if (route?.existing) return reportProject();
   const startRequestId = target ? newId("msg") : undefined;
