@@ -1,13 +1,16 @@
 #!/bin/sh
 #   sh .github/scripts/offline.sh <command> [argument]...
 #
-# Runs a command as this user on a Linux runner where only loopback works. So a test that starts
-# the AI programs can reach the servers that it starts itself, and nothing else.
-# It needs iproute2 and sudo without a password. sudo sets a PATH of its own, so PATH goes as an argument.
+# Runs a command as this user, with this environment, on a Linux runner where only loopback works.
+# So a test that starts the AI programs can reach the servers that it starts itself, and nothing else.
+# It needs iproute2 and sudo without a password. The sudo of Ubuntu 26.04 cannot keep the environment,
+# so a file takes it past sudo.
 set -eu
-exec sudo -n --preserve-env unshare --net sh -euc '
+environment=$(mktemp)
+export -p > "$environment"
+exec sudo -n unshare --net sh -euc '
   ip link set lo up
-  user=$1 path=$2 home=$3
-  shift 3
-  exec runuser -u "$user" -- env PATH="$path" HOME="$home" "$@"
-' sh "$(id -un)" "$PATH" "$HOME" "$@"
+  user=$1
+  shift
+  exec runuser -u "$user" -- sh -euc ". \"\$0\"; rm \"\$0\"; exec \"\$@\"" "$@"
+' sh "$(id -un)" "$environment" "$@"

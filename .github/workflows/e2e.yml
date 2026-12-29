@@ -117,7 +117,8 @@ jobs:
           name: e2e-transcripts-${{ strategy.job-index }}
           path: ${{ runner.temp }}/transcripts
           retention-days: 14
-          if-no-files-found: ignore
+          # A suite that ran leaves transcripts. Without its settings it is skipped, and node --test still passes.
+          if-no-files-found: error
 
   live:
     name: Claude Code and Codex with real models
