@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/channel-stress.yml
       - test/stress/**
+      - test/fake-model.ts
       - test/inbox-faults.ts
       - client/src/channels.ts
       - client/src/inbox.ts
