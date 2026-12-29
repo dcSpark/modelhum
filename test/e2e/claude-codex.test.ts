@@ -34,7 +34,7 @@ import { shellQuote } from "../../client/src/notices.ts";
 import { checkDownload, checkExchange, joining, models, opening, pairFor, type Agent, type ChannelList, type ChannelView } from "./directed-pair.ts";
 import { wakeEachOther, type Desktop } from "./desktop.ts";
 import { projectSessions } from "./projects.ts";
-import { ownDevices } from "./own-devices.ts";
+import { ownDevices, type Device } from "./own-devices.ts";
 import { contacts } from "./contacts.ts";
 import { clerk } from "../fake-clerk.ts";
 import { botLauncher, deviceEnv, joinDevice, type Client, type Env, type Result as Ran } from "./devices.ts";
@@ -440,10 +440,11 @@ for (const suite of (process.env.MODELHUM_E2E_SUITE ?? "recovery").split(" ")) t
     };
 
     if (suite === "own-devices") {
-      await step("the person's own devices need one approval, and say when a device has new keys", async (check) => {
+      await step("a person approves a new device once for all their devices, and hears when a device has new keys", async (check) => {
         const { script, env } = botLauncher(work, base);
         const bot: Client = (args, input) => run("sh", [script, ...args], env, { input });
-        await ownDevices({ t: check, relay, host, bot, env: base, watch: (name) => watch({ ...base, ...claudeOn(model.url, "claude") }, name) });
+        const device = (name: string, env: Env): Device => ({ name, env, run: client(env), watch: (log) => watch({ ...env, ...claudeOn(model.url, "started") }, log) });
+        await ownDevices({ t: check, relay, e2e: device("e2e", base), away: device("away", (await secondDevice()).env), bot, scripts });
       });
       return;
     }
