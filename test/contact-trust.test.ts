@@ -169,6 +169,34 @@ test("new keys also stop full trust that one channel has, until the person appro
   assert.equal(trustLine(await kai.ok(["read", second], undefined, here)), "full");
 });
 
+test("a session that takes a channel hears that new keys stopped the full trust, before it reads a message", async () => {
+  const [moe, nan] = await contacts("moe", "nan");
+  const NAN = "nan@acme.test/nan/claude";
+  const FULL = /\nThis end has full trust\./;
+  const STOPPED = /\nThis end has normal trust, because the person did not approve the keys of nan@acme\.test\.\n/;
+  const CHANGED = `The keys of ${NAN} changed.\nThe person trusts this contact, so messages go on.\nTell the person this one time.\n`;
+  await moe.ok(["contacts", "trust", "nan@acme.test", "--full"]);
+  await nan.ok(["contacts", "trust", "moe@acme.test"]);
+  const write = async () => threadId(await nan.ok(["send", "--to", "moe@acme.test"], "hello", terminal));
+  const connect = (channel: string, id: string, ...flags: string[]) => moe.ok(["connect-to-channel", NAN, channel, ...flags], undefined, session(id));
+  const held = await write();
+  assert.match(await connect(held, "moe-1"), FULL);
+  const opened = threadId(await moe.ok(["send", "--to", NAN], "hello", terminal));
+
+  await newKeys(nan);
+  const waits = await connect(await write(), "moe-2");
+  assert.ok(waits.startsWith(CHANGED), waits);
+  assert.match(waits, STOPPED);
+  assert.match(await connect(await write(), "moe-3", "--full-trust-with", "nan@acme.test"), STOPPED);
+  assert.match(await connect(held, "moe-1"), STOPPED, "an end that this session holds already");
+  assert.match(await connect(opened, "moe-4"), STOPPED, "a channel that a terminal here opened");
+
+  await moe.ok(["contacts", "approve", NAN, "--key-code", code(nan)]);
+  const approved = await connect(await write(), "moe-5");
+  assert.match(approved, FULL);
+  assert.ok(!approved.includes("changed"), "the change is said one time");
+});
+
 test("a channel goes on after the person approves the new keys of a contact without trust", async () => {
   const [uma, vic] = await contacts("uma", "vic");
   const VIC = "vic@acme.test/vic/claude";
