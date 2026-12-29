@@ -5,6 +5,7 @@ import { claudeDir } from "../../plugins/claude-code/profile.ts";
 import { pluginCopy, TAKERS, type Taker } from "../../plugins/install.ts";
 import { codexHome } from "../../plugins/chatgpt/desktop/profile.ts";
 import { findCommand } from "../../plugins/commands.ts";
+import { LOCAL_PROGRAMS } from "../../relay/src/programs.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 import { Exit, EXIT, flag, harness, only, out, PROGRAMS, type Args } from "./lib.ts";
 
@@ -34,7 +35,11 @@ export async function plugin(args: Args): Promise<void> {
   // step, so it does each program here, as the installers give each program its skills.
   const running = harness();
   if (asked && named === undefined && running !== null && !(TAKERS as readonly string[]).includes(running)) {
-    return out(`${PROGRAMS[running] ?? running} takes no plugin, so nothing changed.\n\nIt has the ${FLAVOR.app} skills as files.`);
+    const getsNothing = LOCAL_PROGRAMS.some(({ id, gets }) => id === running && gets === "nothing");
+    const skills = getsNothing
+      ? `${FLAVOR.app} has no skills for it.\nIt can still run ${COMMAND} commands.\n\nTo see the commands, run:\n  ${COMMAND} help`
+      : `It has the ${FLAVOR.app} skills as files.`;
+    return out(`${PROGRAMS[running] ?? running} takes no plugin, so nothing changed.\n\n${skills}`);
   }
   const one = (named ?? (asked && running !== null ? running : undefined)) as Taker | undefined;
   const programs = TAKERS.filter((program) => (one === undefined || program === one) && isHere(program));

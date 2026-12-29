@@ -18,8 +18,8 @@ port=$(node -e 'const s = require("node:net").createServer().listen(0, "127.0.0.
 echo "1 of 4: every history of the model, 12 steps deep (needs Java 17 or later)"
 $QUINT verify "$model" --invariant=allRules --backend=tlc --server-endpoint="localhost:$port"
 
-echo "2 of 4: the model still finds the line that somebody else saw, and the click on false keys"
-for gap in onlyYouEverStart onlyYouStartWhileTheLineIsSecret; do
+echo "2 of 4: the model still finds the line that somebody else saw, the click on false keys, and the device that somebody else holds"
+for gap in onlyYouEverStart onlyYouStartWhileTheLineIsSecret onlyYourOwnDeviceShares; do
   found=$($QUINT run "$model" --invariant=$gap 2>&1) || true
   case "$found" in
     *"Invariant violated"*) echo "It does." ;;

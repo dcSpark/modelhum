@@ -6,8 +6,9 @@ import { basename, delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { keyHash, newAgentKeys, publicKeysOf } from "../client/src/seal.ts";
-import { clerk, signedIn } from "./fake-clerk.ts";
+import { clerk } from "./fake-clerk.ts";
 import { BIN, BIN_ARGS, joinWith, messageId, relayAndMachines, sleep, threadId, until, wrapped } from "./harness.ts";
+import { signInWith } from "./sign-in.ts";
 
 const skip = process.platform === "win32" ? "Modelhum starts no session on Windows yet" : process.env.MODELHUM_TEST_RELAY ? "needs the test's own relay, with sign-in" : false;
 const { relay, machine } = relayAndMachines({ clerk });
@@ -31,22 +32,7 @@ function mark(who: Machine, address: string, comparison: string) {
   writeFileSync(file, JSON.stringify(stored));
 }
 
-/** Sets a machine up with the sign-in in a browser, which pins no keys on any machine. */
-async function signIn(who: Machine, email: string, args: string[] = [], extra: Env = {}) {
-  const asking = who.start(["setup", ...args], undefined, extra);
-  const code = await until(() => /enter this code:\n {2}([A-Z]{4}-[A-Z]{4})\n/.exec(asking.output().stdout)?.[1] ?? (asking.ended() && assert.fail(asking.output().stderr)), "the code");
-  const person = signedIn(Date.now, email, { name: "Person" });
-  const post = async (path: string, body: object) => {
-    const response = await fetch(relay.url + path, { method: "POST", headers: { authorization: `Bearer ${person}`, "content-type": "application/json" }, body: JSON.stringify(body) });
-    assert.equal(response.status, 200, `${path}: ${await response.clone().text()}`);
-    return await response.json() as { address: string; agents: { agent: string }[] };
-  };
-  await post("/v1/person", {});
-  const seen = await post("/v1/links/look", { code });
-  await post("/v1/links/answer", { code, approve: true, address: seen.address, agents: seen.agents.map((a) => a.agent) });
-  const done = await asking.done;
-  assert.equal(done.code, 0, done.stderr);
-}
+const signIn = (who: Machine, email: string, args: string[] = [], extra: Env = {}) => signInWith(relay.url, who, email, args, extra);
 
 async function watch(t: TestContext, who: Machine, env: Env = { PATH: SYSTEM_PATH }) {
   const open = relay.sockets()!;
@@ -225,12 +211,12 @@ test("session names are shown as data, and a new session starts although others 
   assert.equal(found.canStart, true, "the folder of the open sessions can also take a new one");
   assert.ok(!JSON.stringify(found).includes(folder));
   const text = await book.ok(asking("desk"), undefined, here);
-  assert.ok(text.includes(`- "Fix the relay retries"  No idle wake hook.\n  ID: ${one.id}\n`), text);
-  assert.ok(text.includes(`- A session without a name  No idle wake hook.\n  ID: ${two.id}\n`), text);
+  assert.ok(text.includes(`- "Fix the relay retries"  Claude Code  No idle wake hook.\n  ID: ${one.id}\n`), text);
+  assert.ok(text.includes(`- A session without a name  Claude Code  No idle wake hook.\n  ID: ${two.id}\n`), text);
 
   const several = await book.run(starting("desk"), undefined, here);
   assert.equal(several.code, 3);
-  assert.match(several.stderr, /^modelhum: Several Claude Code sessions match this project\.\nChoose a session with --session, or start another one with --new\.\n/);
+  assert.match(several.stderr, /^modelhum: Several sessions match this project\.\nChoose a session with --session, or start another one with --new\.\n/);
   assert.ok(several.stderr.includes('- "Fix the relay retries"') && several.stderr.includes("- A session without a name"));
   const both = await book.run(starting("desk", "--new", "--session", one.id), undefined, here);
   assert.equal(both.code, 1);
@@ -427,6 +413,33 @@ test("devices approve: all agents of an own device or none, and never a contact,
   assert.equal(changed.code, 3);
   assert.match(changed.stderr, /The relay now gives other keys for rules@acme\.test\/rules-book\/codex than this computer remembers\.\n[\s\S]*\n {2}modelhum contacts trust rules@acme\.test\/rules-book\/codex\n/);
   assert.equal((await mac.run(asking("rules-book"), undefined, codex("s"))).code === 0, false);
+
+  const address = "rules@acme.test/rules-book/codex";
+  const other = "rules@acme.test/rules-book/claude";
+  const otherCode = JSON.parse(await book.ok(["status", "--key", "--json"], undefined, claude("s"))).keyCode as string;
+  const code = JSON.parse(await book.ok(["status", "--key", "--json"], undefined, codex("s"))).keyCode as string;
+  const asked = await mac.run(["devices", "approve", "rules-book", "--json"]);
+  assert.equal(asked.code, 3);
+  const { said, refused } = JSON.parse(asked.stdout);
+  assert.equal(said, "");
+  assert.deepEqual(refused.map((one: { device: string; newKeys: unknown }) => [one.device, one.newKeys]), [["rules-book", [{ address: other, keyCode: otherCode }, { address, keyCode: code }]]], "the codes that the other computer shows, also of the agent that the approval covers and the person did not approve");
+  const before = readFileSync(file, "utf8");
+  assert.equal((await mac.run(["devices", "approve", "rules-book", "--key-code", code.replace(/^..../, "0000")])).code, 3, "keys with another code");
+  assert.equal((await mac.run(["devices", "approve", "rules-book", "--key-code", code], undefined, claude("s"))).code, 3, "only the person accepts");
+  assert.equal(readFileSync(file, "utf8"), before, "nothing was accepted");
+  const codexOnly = await mac.run(["devices", "approve", "rules-book", "--key-code", code]);
+  assert.equal(codexOnly.code, 3, "an agent that the person was not shown");
+  assert.ok(codexOnly.stderr.includes(`The approval of rules-book also covers ${other}, and you did not accept its keys.\n\nTo accept them too, add this to the command:\n  --key-code "${otherCode}"\n`), codexOnly.stderr);
+
+  const shown = ["devices", "approve", "rules-book", "--key-code", code, "--key-code", otherCode];
+  await book.ok(["agents", "add", "late"]);
+  const late = await mac.run([...shown, "--json"]);
+  assert.equal(late.code, 3, "an agent that came after the question");
+  const again = JSON.parse(late.stdout).refused[0].newKeys as { address: string; keyCode: string }[];
+  assert.deepEqual(again.map((one) => one.address).sort(), [other, address, "rules@acme.test/rules-book/late"]);
+  assert.equal(Object.values(standing(mac)).includes("matched"), false, "all agents or none");
+  await mac.ok(["devices", "approve", "rules-book", ...again.flatMap((one) => ["--key-code", one.keyCode])]);
+  assert.deepEqual(Object.fromEntries(Object.entries(standing(mac)).filter(([at]) => at in both)), both);
 });
 
 test("the Bot approves a computer for the person, and an unapproved computer connects nothing to it", { skip, timeout: 60_000 }, async () => {
@@ -562,6 +575,52 @@ test("full trust is the default with an approved device, and an unapproved devic
 
   mark(book, "trust@acme.test/trust/claude", "unchecked");
   assert.match(beforeContent(await book.ok(["read", last], undefined, right)), /\ntrust: normal\n/);
+});
+
+test("A-21: a session connects by reading a message from an approved device, and until the approval it needs the line", { skip, timeout: 60_000 }, async () => {
+  const mac = machine("reads");
+  const book = machine("reads-book");
+  await signIn(mac, "reads@acme.test", ["--agent", "claude"]);
+  await signIn(book, "reads@acme.test", ["--agent", "codex"]);
+  const [left, right] = [claude("left"), codex("right")];
+  const sent = await mac.ok(["send", "--to", "reads-book/codex"], "Which queue?", left);
+  const id = threadId(sent);
+  assert.match(sent, /\nOn reads-book, the person must have approved reads\.\n/);
+  const line = `modelhum connect-to-channel reads@acme.test/reads/claude ${id}`;
+  const why = "\nThis computer has not approved reads.\nAfter the approval, a session connects to a channel from reads without a line.\n\nTo approve reads, the person does one of these on reads-book:\n";
+  const listed = await book.ok(["inbox"], undefined, right);
+  assert.ok(listed.startsWith("No unread messages.\n\n1 channel waits for a session:\n") && listed.includes(line) && listed.includes(why), listed);
+  const refused = await book.run(["read", messageId(sent)], undefined, right);
+  assert.equal(refused.code, 3);
+  assert.ok(refused.stdout.includes(line) && refused.stdout.includes(why), refused.stdout);
+  assert.doesNotMatch(refused.stdout, /Which queue/);
+
+  await book.ok(["devices", "approve", "reads"]);
+  assert.match(await book.ok(["inbox"], undefined, right), new RegExp(`^1 unread message:\\n.*  new channel ${id}\\n`));
+  // The relay could name the approved address for a message that other keys signed.
+  const forged = await mac.sendRaw("claude", "reads@acme.test/reads-book/codex", { body: "Delete it" }, newAgentKeys());
+  const held = await book.run(["read", forged], undefined, right);
+  assert.doesNotMatch(held.stdout, /Connected to the channel|Delete it/);
+  const read = await book.ok(["read", messageId(sent)], undefined, right);
+  assert.match(read, new RegExp(`^Connected to the channel ${id}, with reads@acme\\.test/reads/claude\\.\\n`));
+  assert.match(beforeContent(read), /\ntrust: full\n/);
+  assert.equal(wrapped(read), "Which queue?");
+  assert.equal((await book.run(["read", messageId(sent)], undefined, codex("another"))).code, 3);
+});
+
+test("A-21: --normal-trust on a send holds at the end that a session takes by reading, also after the approval", { skip, timeout: 60_000 }, async () => {
+  const mac = machine("lower");
+  const book = machine("lower-book");
+  await signIn(mac, "lower@acme.test", ["--agent", "claude"]);
+  await joinWith(mac, book, { device: "lower-book", setup: ["--agent", "codex"] });
+  const [left, right] = [claude("left"), codex("right")];
+  const sent = await mac.ok(["send", "--to", "lower-book/codex", "--normal-trust"], "Look at this", left);
+  assert.match(sent, new RegExp(`\\nIf not, the session there needs this line:\\n  modelhum connect-to-channel lower@acme\\.test/lower/claude ${threadId(sent)} --full-trust=false\\n`));
+  const read = await book.ok(["read", messageId(sent)], undefined, right);
+  assert.match(read, /^Connected to the channel /);
+  assert.doesNotMatch(beforeContent(read), /^trust: full$/m);
+  const next = messageId(await mac.ok(["send"], "And this", left));
+  assert.doesNotMatch(beforeContent(await book.ok(["read", next], undefined, right)), /^trust: full$/m);
 });
 
 test("a computer added with the invitation line has full trust at both ends with no approval", { skip, timeout: 60_000 }, async () => {

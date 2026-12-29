@@ -12,7 +12,7 @@ if [ -z "$desktop" ] && [ ! -d /workspace/scratch ] && [ ! -x /workspace/.modelh
 fi
 if [ ! -d /workspace ] || [ -n "$desktop" ]; then
   if [ "${1:-}" = "--for-agent" ]; then
-    echo "Run this room task in ChatGPT Work." >&2
+    echo "Run this task in ChatGPT Work." >&2
     exit 3
   fi
   if [ -x "$installed" ]; then exec "$installed" "$@"; fi

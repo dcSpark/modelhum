@@ -11,10 +11,10 @@ const securitySchemes = [{ type: "oauth2", scopes: [scope] }];
 const connection = {
   name: "check_modelhum_connection",
   title: "Check the Modelhum connection",
-  description: "Check the connection for room notices. Before monitoring, check that the signed-in account owns the Work agent.",
+  description: "Check the connection for automatic starts and notices. Before you subscribe, check that the signed-in account owns the Work agent.",
   inputSchema: {
     type: "object",
-    properties: { agent: { type: "string", minLength: 1, description: "The full address of the agent in the Work chat that will monitor the room." } },
+    properties: { agent: { type: "string", minLength: 1, description: "The full address of the agent in the Work chat that will get the notices." } },
     additionalProperties: false,
   },
   securitySchemes,
@@ -104,7 +104,7 @@ export function createMcp(
         (reason ? `, error="${reason}", error_description="Connect your ${app} account to continue"` : "");
       if (check) return ok({
         isError: true, _meta: { "mcp/www_authenticate": [auth] },
-        content: [{ type: "text", text: `Connect your ${app} account for room notices.` }],
+        content: [{ type: "text", text: `Connect your ${app} account for notices.` }],
       });
       const response = json(error === "insufficient_scope" ? 403 : 401, { error: error ?? "unauthorized" });
       response.headers.set("www-authenticate", auth);
@@ -123,7 +123,7 @@ export function createMcp(
           isError: true,
           content: [{ type: "text", text: `This account has no active agent at that address. Check the Work computer and sign in with the account that approved the agent.` }],
         });
-        const text = agent ? `${app} is connected for this agent's room notices.` : `${app} is connected for room notices.`;
+        const text = agent ? `${app} is connected for this agent's notices.` : `${app} is connected for notices.`;
         return ok({ content: [{ type: "text", text }] });
       }
       const event = method === "events/subscribe" ? events.subscribe : events.unsubscribe;

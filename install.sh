@@ -63,7 +63,8 @@
 # that tell a session about new messages, as one piece that each program lists among its plugins.
 # They go in ~/.modelhum/plugin, a marketplace that both programs can add. Then the client adds the
 # plugin to each program with the program's own command (modelhum plugin update), where that
-# command is on PATH. A plugin that the person removed or turned off in a program stays so.
+# command is on PATH, or on macOS in the program's desktop app. A plugin that the person removed or
+# turned off in a program stays so.
 #   - Claude Code: where its claude command is on PATH, the skills do not go in ~/.claude/skills,
 #     and the client takes out the ones that an earlier install put there. When the plugin cannot
 #     be added, the client puts the skills there after all.
@@ -689,15 +690,16 @@ if [ -n "$grok_bot" ]; then
   fi
   echo
   echo "After device approval, use the ${FLAVOR_SKILL_PREFIX}check-messages skill to set up idle notices."
-  echo "Use one personal webhook routine for notices only by default."
+  echo "Use one personal webhook routine. By default, it answers the person's own AIs and gives a notice for other accounts."
   echo "Check for an existing routine first."
   echo "Ask before you create, change or resume a routine."
   echo "Check the registration on the Bot after linking the device:"
   echo "  sh $DIR/bin/grok-bot.sh wake grok status"
   echo "Keep an existing registration. Keep a paused routine paused."
   echo "If there is no registration, explain that the relay saves and uses the webhook for all senders."
-  echo "Ask separately before you allow full-trust connections from verified devices on this account."
-  echo "Ask for approval. Use secure secret cards for MODELHUM_GROK_WEBHOOK_URL and MODELHUM_GROK_WEBHOOK_KEY."
+  echo "Explain this before you ask for approval. The person can choose notices only."
+  echo "Ask for approval. Use one secure secret card, MODELHUM_GROK_WEBHOOK, for the URL and the key together."
+  echo "Before you show the card, tell the person where to find both values, as the Grok Bot guide says."
   echo "Keep the URL and key out of chat. Never put them in a command."
   echo "After approval, test and register the webhook once on the Bot:"
   echo "  sh $DIR/bin/grok-bot.sh wake grok register"

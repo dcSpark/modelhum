@@ -47,6 +47,8 @@ export function lyingRelay() {
     res.writeHead(status, { "content-type": "application/json", ...PROTOCOL_HEADER });
     res.end(JSON.stringify(answer));
   });
+  // It passes on no socket, as a network that blocks them.
+  server.on("upgrade", (_req, socket) => socket.destroy());
   return {
     url: "",
     async start(target: string): Promise<string> {

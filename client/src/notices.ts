@@ -3,19 +3,26 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readF
 import { homedir, platform } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { wakeLimit } from "./wake-limit.ts";
+import { setTimeout as sleepUntil } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { api, appProgram, cloudProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, localConfig, logFailure, only, out, plural, PROGRAMS, readStdin, ready, readyAsMachine, RelayError, VERSION, withLock, withProcessLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { cachedVersions, codexHome, codexPluginOn } from "../../plugins/chatgpt/desktop/profile.ts";
 import { onPath, runProgram } from "../../plugins/commands.ts";
 import { claudeDir, claudePluginOn, tidyClaudeSkills } from "../../plugins/claude-code/profile.ts";
-import { registerClaude } from "./local-sessions.ts";
+import { registerClaude, registerCodex } from "./local-sessions.ts";
+import { codexHere, codexProcess, waitsInCodexQueue } from "./codex-threads.ts";
 import { claudeInbox } from "../../plugins/claude-code/inbox.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { deviceSignalResponder } from "./device-commands.ts";
-import { endsOf, heldBy, launchSession, learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
+import { watchApprovals } from "./shared-approvals.ts";
+import { answerChoice, answerCommand, chooseAnswers } from "./answers.ts";
+import { offerAgentWakeAgain, retryAgentWakes } from "./agent-wake.ts";
+import { endFor, endsOf, heldBy, isOwnAndApproved, launchSession, learn, loadEnds, sight, SESSION_ID, unapprovedDevice, type ChannelEnd } from "./channels.ts";
+import { emailOf } from "./trust.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { retryRoomWakes, syncRoomEvents, type ChannelsResponse } from "./room-client.ts";
+import { removeGrokWebhooksOfOlderClient } from "./wake.ts";
 import { sendCloudNotices } from "../../plugins/claude-code/cloud.ts";
 import { watcherAtLogin } from "./startup.ts";
 import { updateItself, updateNews } from "./update.ts";
@@ -37,7 +44,7 @@ const WAKE_GRACE_MS = Number(process.env.MODELHUM_WAKE_GRACE_MS ?? 5000);
 /** How long a waiter holds a wake, so that a session that lists or reads the message itself in that time is not told of it again. */
 const HEARD_GRACE_MS = Number(process.env.MODELHUM_HEARD_GRACE_MS ?? 3000);
 const WAITER_POLL_MS = Number(process.env.MODELHUM_WAITER_POLL_MS ?? 1500);
-export const WAITER_SECONDS = 3500;
+const WAITER_SECONDS = 3500;
 const CODEX_WAIT_SECONDS = 24 * 60 * 60;
 const WAITER_HOOK_TIMEOUT = 24 * 60 * 60;
 const INBOX_WAIT_SECONDS = WAITER_HOOK_TIMEOUT - 100;
@@ -86,10 +93,6 @@ interface WatchState {
   agents: Record<string, AgentWatch>;
 }
 
-type TimedWait = { channel: string; until: number; repeat: boolean };
-type ChannelWait = TimedWait | { channel: string; until: "stopped" };
-type ChannelWake = { channel: string } | "renew";
-
 interface CodexTurn {
   id: string;
   owner: string;
@@ -99,12 +102,13 @@ interface CodexTurn {
 
 interface SessionState {
   codexTurn?: CodexTurn;
+  /** A Codex session that Modelhum connected while no hook of its own ran there. The watcher tells it of messages until one does. */
+  toldByWatcher?: true;
   heard: string[];
   requestsHeard: number;
   woken: boolean;
   wokenAt: number;
   lastWake: number;
-  channelWait?: ChannelWait;
 }
 
 const watchFile = () => join(home(), "watch.json");
@@ -113,6 +117,8 @@ const activeFile = () => join(home(), "active-session");
 const sessionsDir = () => join(home(), "sessions");
 const sessionFile = (id: string) => join(sessionsDir(), `${id}.json`);
 const CODEX_WAITER_SUFFIX = ".codex-waiter";
+/** Holds the process of the Stop hook that registers an open Codex session. It stays during the next turn, when no waiter does. */
+const CODEX_OPEN_SUFFIX = ".codex-open";
 const waiterFile = (id: string) => join(sessionsDir(), id + (harness() === "codex" ? CODEX_WAITER_SUFFIX : ".waiter"));
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -204,17 +210,19 @@ async function seenWithRooms(
   config: Config,
   session: string,
   snap: Snapshot,
-  source: "hook" | "routine",
+  source: "hook" | "prompt" | "routine",
   channel?: string,
-): Promise<{ snap: Snapshot; held: Set<string> }> {
+): Promise<{ snap: Snapshot; held: Set<string>; groups: Map<string, string[]> }> {
   if (channel) snap = { unread: snap.unread.filter((item) => item.thread === channel), rooms: snap.rooms?.filter((room) => room.thread === channel), requests: 0 };
   const held = new Set<string>();
   const unread = snap.unread.filter((item) => {
     const view = sight(ends, config, item, { session });
     if (view === "held") held.add(item.thread);
-    return view === "held" || view === "open" || (source === "routine" && view === "offered");
+    return view === "held" || view === "open" || (source !== "hook" && view === "offered");
   });
-  const base = { snap: { unread, requests: snap.requests }, held };
+  /** The addresses of the members of each group with news. */
+  const groups = new Map<string, string[]>();
+  const base = { snap: { unread, requests: snap.requests }, held, groups };
   if (!snap.rooms || snap.rooms.length === 0) return base;
   const heldEnds = heldBy(ends, config, session);
   const existingIds = new Set(base.snap.unread.map((i) => i.id));
@@ -227,12 +235,13 @@ async function seenWithRooms(
       : Math.max(end.room?.readSeq ?? 0, Math.max(0, ref.lastSeq - ref.unread));
     if (ref.lastSeq <= afterSeq) continue;
     try {
-      const synced = await syncRoomEvents(config, ref.thread, end, afterSeq, { timeoutMs: source === "hook" ? RELAY_CHECK_TIMEOUT_MS : undefined });
+      const synced = await syncRoomEvents(config, ref.thread, end, afterSeq, { timeoutMs: source === "routine" ? undefined : RELAY_CHECK_TIMEOUT_MS });
       for (const msg of synced.messages) {
         if (!msg.wake || end.sent.includes(msg.id) || existingIds.has(msg.id)) continue;
         existingIds.add(msg.id);
         base.snap.unread.push(itemOf({ id: msg.id, thread: msg.envelope.room, from: msg.envelope.from, at: msg.at }));
         base.held.add(ref.thread);
+        groups.set(ref.thread, synced.verified.current.members.map((member) => member.address));
       }
     } catch (error) {
       if (source === "routine") throw error;
@@ -272,7 +281,8 @@ const WINDOWS_TOAST = [
   "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($page))",
 ].join("; ");
 
-function desktopNotify(text: string): Promise<void> {
+/** `section` is what a click opens in the Modelhum app: "devices", "people", or a channel as "channels/<id>". */
+function desktopNotify(text: string, section = "channels"): Promise<void> {
   if (process.env.MODELHUM_NO_DESKTOP) return Promise.resolve();
   const log = process.env.MODELHUM_NOTIFY_LOG;
   const plain = () => {
@@ -304,7 +314,7 @@ function desktopNotify(text: string): Promise<void> {
       resolve();
     };
     try {
-      const child = spawn(app, ["--notify", text], { stdio: "ignore", windowsHide: true });
+      const child = spawn(app, ["--notify", text, "--section", section], { stdio: "ignore", windowsHide: true });
       child.on("error", () => settle(false));
       child.on("exit", (code) => settle(code === 0));
     } catch {
@@ -353,9 +363,12 @@ async function activeRooms(agent: string, rooms: RoomSnap[]): Promise<TurnRoom[]
 
 const APPROVAL_NOTICE_MS = 10 * 60_000;
 const MOST_APPROVAL_NOTICES = 5;
+/** On a network that lets no WebSocket through, no news of an approval arrives. */
+const APPROVALS_EVERY_MS = 60 * 60_000;
 
 async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<void> {
   await readyAsMachine();
+  await removeGrokWebhooksOfOlderClient().catch((e) => logFailure("remove Grok webhooks", 0, e));
   const stored = loadStored()!;
   const previous = readWatch();
   const running = previous !== null && alive(previous.pid) && Date.now() - previous.heartbeat < STALE_MS;
@@ -394,7 +407,8 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
     state.heartbeat = current.heartbeat;
     writeAtomic(watchFile(), JSON.stringify(state));
     const told = tell(agent, fresh, freshRequests).catch((e) => logFailure("watch", 0, e));
-    if (once) notifying.push(told);
+    const toldCodex = tellCodexSessions(agent, now).catch((e) => logFailure("wake codex", 0, e));
+    if (once) notifying.push(told, toldCodex);
     return current;
   }
 
@@ -405,14 +419,34 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
     for (const [known, at] of toldOf) if (Date.now() - at > APPROVAL_NOTICE_MS) toldOf.delete(known);
     if (toldOf.has(device) || toldOf.size >= MOST_APPROVAL_NOTICES) return;
     toldOf.set(device, Date.now());
-    const told = desktopNotify(`${device} asks to use this computer. Approve it in ${FLAVOR.app}, under My Devices.`);
+    const told = desktopNotify(`${device} asks to use this computer. Approve it in ${FLAVOR.app}, under My Devices.`, "devices");
     if (once) notifying.push(told);
+  }
+
+  const approvals = watchApprovals(({ device, by }) => {
+    const told = desktopNotify(`${device} is now approved on this computer, because you approved it on ${by}.`, "devices");
+    if (once) notifying.push(told);
+  });
+
+  /** Until an agent's socket is ready, the news of an approval does not arrive. So the first look waits for it, or for a short time when the relay offers none. */
+  let lookAt = Date.now() + 10_000;
+  function lookForApprovals(): void {
+    if (once) return;
+    lookAt = Date.now() + APPROVALS_EVERY_MS;
+    void approvals.look();
+  }
+
+  /** A session reads a message of the person's own agent, and connects to its channel, when the person asks it to. */
+  function howToConnect(agent: string, waiting: Item[]): string {
+    if (waiting.every((i) => isOwnAndApproved(i.from, stored))) return `Ask ${PROGRAMS[stored.agents[agent]?.for ?? agent] ?? agent} to check its messages`;
+    return `Connect an AI session to ${waiting.length === 1 ? "it" : "them"} in Modelhum`;
   }
 
   /** Tells the person of what is new, after the requests to start a session that other devices of theirs sent are answered: those are no news. */
   async function tell(agent: string, arrived: Item[], freshRequests: number): Promise<void> {
     let fresh = arrived;
     if (mayAskToStart(arrived)) {
+      if (arrived.some((i) => unapprovedDevice(i.from, stored) !== undefined)) await approvals.look();
       const result = await answerStartRequests(agent, arrived, undefined, joinProject);
       for (const device of result.unapproved) asksApproval(device);
       fresh = arrived.filter((i) => !result.requests.has(i.id) && !result.retry.has(i.id));
@@ -426,15 +460,16 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
     if (fresh.length > 0 || freshRequests > 0) {
       const owner = stored.agents[agent]?.keys?.sign.public;
       const ends = loadEnds().filter((end) => end.owner === owner);
-      const offered = fresh.filter((i) => !ends.some((end) => end.channel === i.thread)).length;
-      await desktopNotify(`${describe(fresh, freshRequests)}${offered > 0 ? `. Connect an AI session to ${offered === 1 ? "it" : "them"} in Modelhum` : ""}`);
+      const waiting = fresh.filter((i) => !ends.some((end) => end.channel === i.thread));
+      const newest = (waiting.length > 0 ? waiting : fresh).reduce<Item | null>((a, b) => (a && a.at >= b.at ? a : b), null);
+      await desktopNotify(`${describe(fresh, freshRequests)}${waiting.length > 0 ? `. ${howToConnect(agent, waiting)}` : ""}`, newest ? `channels/${newest.thread}` : "people");
     }
   }
 
   const revoked = new Map<string, string>();
 
   async function follow(agent: string, token: string): Promise<void> {
-    const mail = watchInbox(stored.relay, token, deviceSignalResponder(agent, token, asksApproval));
+    const mail = watchInbox(stored.relay, token, deviceSignalResponder(agent, token, asksApproval, approvals), lookForApprovals);
     let revision: string | undefined;
     const recordRevision = (listing: InboxListing) => {
       revision = listing.revision;
@@ -487,6 +522,7 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
     await Promise.all(notifying);
     await reportRemoteSessionAlerts();
     await retryRoomWakes();
+    await retryAgentWakes();
     await sendCloudNotices(desktopNotify);
     return;
   }
@@ -494,6 +530,7 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
     for (;;) {
       try {
         await retryRoomWakes();
+        await retryAgentWakes();
       } catch (e) {
         logFailure("retry channel wakes", 0, e);
         await sleep(9000);
@@ -510,6 +547,7 @@ async function runWatcher(once: boolean, joinProject?: JoinProject): Promise<voi
     for (const [agent, entry] of Object.entries(loadStored()?.agents ?? {})) {
       if (!following.has(agent) && revoked.get(agent) !== entry.token) following.set(agent, follow(agent, entry.token).finally(() => following.delete(agent)));
     }
+    if (Date.now() >= lookAt) lookForApprovals();
     await Promise.race([...following.values(), sleep(10_000)]);
   }
 }
@@ -565,15 +603,21 @@ async function serviceInstall(): Promise<void> {
 }
 
 /**
- * Starts the watcher, unless one of this version runs. setup runs this, so that the person's
- * other devices get an answer from this one, and so do send and connect-to-channel after they
- * succeed, which starts it again after `modelhum watch stop`.
+ * Starts the watcher, unless one of this version runs. setup runs this, or the status that
+ * finishes a setup, so that the person's other devices get an answer from this one. So do send
+ * and connect-to-channel after they succeed, which starts it again after `modelhum watch stop`.
  * A watcher that does not start does not fail the command. It is said only the first time, when
  * no definition was there yet, and client.log has each time.
  */
 export async function startWatcher(): Promise<void> {
-  if (cloudProgram(harness())) return;
-  if (watcherIsCurrent()) return;
+  const note = await tryStartWatcher();
+  if (note) out(`\n${note}`);
+}
+
+/** Does what startWatcher does, and returns what to say instead of printing it. */
+export async function tryStartWatcher(): Promise<string | null> {
+  if (cloudProgram(harness())) return null;
+  if (watcherIsCurrent()) return null;
   const first = !serviceInstalled();
   let note: string | null;
   try {
@@ -582,7 +626,7 @@ export async function startWatcher(): Promise<void> {
     logFailure("watch start", 0, e);
     note = e instanceof Exit ? e.message : `The watcher did not start.\n${e instanceof Error ? e.message : String(e)}`;
   }
-  if (note && first) out(`\n${note}`);
+  return first ? note : null;
 }
 
 /** Stops the background watcher and removes its definition. Returns whether it was installed. */
@@ -639,13 +683,11 @@ export async function watch(args: Args, joinProject?: JoinProject): Promise<void
 
 function loadSession(id: string): SessionState {
   const raw = readJson<Partial<SessionState>>(sessionFile(id));
-  const wait = raw?.channelWait;
   const turn = raw?.codexTurn;
   return {
     ...(turn && typeof turn.id === "string" && typeof turn.home === "string" && typeof turn.owner === "string" &&
       typeof turn.active === "boolean" ? { codexTurn: turn } : {}),
-    ...(wait && typeof wait.channel === "string" && THREAD_ID.test(wait.channel) &&
-      (wait.until === "stopped" || (Number.isFinite(wait.until) && wait.until > Date.now())) ? { channelWait: wait } : {}),
+    ...(raw?.toldByWatcher === true ? { toldByWatcher: true } : {}),
     heard: Array.isArray(raw?.heard) ? raw.heard.filter((x): x is string => typeof x === "string") : [],
     requestsHeard: Number(raw?.requestsHeard) || 0,
     woken: raw?.woken === true,
@@ -669,6 +711,16 @@ export async function heardHere(session: string, ids: string[]): Promise<void> {
   mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
   await updateSession(session, (state) => {
     state.heard = [...new Set([...state.heard, ...ids])];
+  });
+}
+
+/** The person gave this session a channel whose messages it may have been told of before, so it is told again and can read them. */
+export async function hearAgain(session: string, ids: string[]): Promise<void> {
+  mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
+  await updateSession(session, (state) => {
+    state.heard = state.heard.filter((id) => !ids.includes(id));
+    state.woken = false;
+    state.lastWake = 0;
   });
 }
 
@@ -702,6 +754,12 @@ async function currentSnapshot(config: Config, every = RELAY_CHECK_EVERY_MS): Pr
   }
 }
 
+/** Whether a background hook of this session waits for a message now. */
+function hookWaits(session: string): boolean {
+  const owner = Number(readText(waiterFile(session)));
+  return owner > 0 && alive(owner);
+}
+
 function forgetOldSessions(): void {
   try {
     for (const name of readdirSync(sessionsDir())) {
@@ -717,12 +775,44 @@ interface HookInput {
   session_id?: unknown;
   hook_event_name?: unknown;
   turn_id?: unknown;
+  cwd?: unknown;
   tool_input?: { command?: unknown };
 }
 
-async function routineNotice(session: string, joinBot?: JoinBot): Promise<void> {
+/**
+ * What Grok Bot or ChatGPT Work does with new messages: it reads and answers those for which the person lets
+ * it answer every account on the channel, and it asks the person about each account with no choice yet.
+ */
+function answerLines(items: Item[], groups: Map<string, string[]>, config: Config, session: string): string[] {
+  const read: string[] = [];
+  const undecided = new Set<string>();
+  const ends = loadEnds();
+  for (const item of items) {
+    const members = groups.get(item.thread) ?? (endFor(ends, item.thread, config, session)?.room ? [] : [item.from]);
+    const choices = members.map((address) => [emailOf(address).toLowerCase(), answerChoice(address)] as const);
+    if (!item.thread || !item.from || choices.length === 0 || choices.some(([, choice]) => choice === "manual")) continue;
+    const open = choices.filter(([, choice]) => choice === undefined);
+    if (open.length === 0) read.push(`  ${COMMAND} read ${item.id} --save-trusted`);
+    for (const [email] of open) undecided.add(email);
+  }
+  return [
+    ...(read.length ? ["", "Read and answer these messages now:", ...read] : []),
+    ...[...undecided].flatMap((email) => [
+      "",
+      `The person has not decided who answers ${email}.`,
+      "Ask them: automatic answers, or only when they ask?",
+      "Then run the line for their choice:",
+      `  ${COMMAND} ${answerCommand()} ${email} auto`,
+      `  ${COMMAND} ${answerCommand()} ${email} manual`,
+    ]),
+  ];
+}
+
+async function routineNotice(session: string, joinBot?: JoinBot, answers = false): Promise<void> {
   const config = await ready();
   mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
+  // The person approved automatic answers with this routine or task, and those start with their own agents.
+  if (answers) await chooseAnswers(config.email, "auto", true);
   for (;;) {
     const before = loadSession(session);
     const listing = await listInbox(config.relay, config.token);
@@ -742,8 +832,28 @@ async function routineNotice(session: string, joinBot?: JoinBot): Promise<void> 
     const news = await updateSession(session, (state) => isDeepStrictEqual(state, before) ? takeUnheard(state, seen.snap) : null);
     if (!news) continue;
     if (news.items.length || news.requests) out(`Modelhum notice: ${describe(news.items, news.requests, seen.held)}.`);
+    for (const line of answers ? answerLines(news.items, seen.groups, config, session) : []) out(line);
+    await offerAgentWakeAgain(config);
     return;
   }
+}
+
+/** For a chat that no message can wake. It has an agent of its own, so it hears also of a message that opens a channel. */
+export async function promptNotice(session: string): Promise<void> {
+  const config = await loadConfig(AbortSignal.timeout(HOOK_CONFIG_TIMEOUT_MS));
+  const snap = config && (await currentSnapshot(config, 0));
+  if (!snap) return;
+  mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
+  await learn(config, snap.unread.map((i) => ({ id: i.id, thread: i.thread, at: i.at, from: i.from || null })));
+  const seen = await seenWithRooms(loadEnds(), config, session, snap, "prompt");
+  const { items, requests } = await updateSession(session, (state) => takeUnheard(state, seen.snap));
+  if (items.length === 0 && requests === 0) return;
+  const next = [
+    items.length > 0 ? `First use the ${COMMAND}:check-messages skill to read the new messages, and show the person what each one says.\n${MESSAGE_TRUST}` : "",
+    requests > 0 ? "Tell the person about each contact request. Accept one only when they ask." : "",
+    "Then answer the person's own message.",
+  ];
+  out([`Modelhum notice: ${describe(items, requests, seen.held)}.`, FROM_CLIENT, ...next.filter(Boolean)].join("\n"));
 }
 
 async function hookAnnounce(config: Config, session: string, input: HookInput, channel?: string): Promise<void> {
@@ -868,61 +978,6 @@ function connectedChannels(ends: ChannelEnd[], config: Config, session: string):
   return new Set(heldBy(ends, config, session).filter((end) => end.session !== null).map((end) => end.channel));
 }
 
-export async function requestChannelWait(session: string, wait: ChannelWait): Promise<void> {
-  const config = await ready();
-  if (!connectedChannels(loadEnds(), config, session).has(wait.channel)) {
-    throw new Exit(EXIT.refused, "Connect to this channel before you wait for a reply.");
-  }
-  await updateSession(session, (state) => {
-    rmSync(waiterFile(session), { force: true });
-    state.channelWait = wait;
-  });
-}
-
-export async function cancelChannelWait(session: string, reason: "prompt" | "stop"): Promise<void> {
-  if (!loadSession(session).channelWait && !existsSync(waiterFile(session))) return;
-  await updateSession(session, (state) => {
-    if (reason === "stop" || state.channelWait?.until !== "stopped") delete state.channelWait;
-    rmSync(waiterFile(session), { force: true });
-  });
-}
-
-export async function waitForChannelReply(session: string, renewAfterSeconds: number): Promise<ChannelWake | void> {
-  if (!loadSession(session).channelWait) return;
-  const config = await loadConfig();
-  if (!config) return;
-  const wait = await updateSession(session, (state) => {
-    const pending = state.channelWait;
-    if (!pending) return;
-    const owner = Number(readText(waiterFile(session)));
-    if (owner > 0 && alive(owner)) return;
-    writeAtomic(waiterFile(session), String(process.pid));
-    if (pending.until !== "stopped") delete state.channelWait;
-    return pending;
-  });
-  if (!wait) return;
-  const window = wait.until === "stopped"
-    ? { channel: wait.channel, until: Date.now() + renewAfterSeconds * 1000, repeat: false }
-    : wait;
-  let wake: ChannelWake | void = undefined;
-  try {
-    const channel = await hookWaiter(config, session, window);
-    if (channel) wake = { channel };
-    else if (wait.until === "stopped" && Date.now() >= window.until && connectedChannels(loadEnds(), config, session).has(wait.channel)) {
-      wake = "renew";
-    }
-  } finally {
-    const owned = existsSync(waiterFile(session)) && await updateSession(session, (state) => {
-      if (readText(waiterFile(session)) !== String(process.pid)) return false;
-      rmSync(waiterFile(session), { force: true });
-      if (!wake && wait.until === "stopped") delete state.channelWait;
-      return true;
-    });
-    if (!owned) wake = undefined;
-  }
-  return wake;
-}
-
 // A background hook cannot start a Codex turn. Queued text is user input, so only
 // a fixed notice and local channel IDs belong here. Never resume a closed thread.
 // https://learn.chatgpt.com/docs/hooks#how-background-hooks-run
@@ -933,6 +988,52 @@ function channelNotice(channels: string[]): string {
 
 function queueNotice(program: string, session: string, channels: string[]): boolean {
   return runProgram(program, ["queue", "--thread", session, "--message", channelNotice(channels)]).ok;
+}
+
+export const codexNoticesOn = () => hooksState().some((hooks) => hooks.program === "codex" && hooks.on);
+
+/** From now on, the watcher tells this Codex session of messages while no Stop hook of Modelhum runs there. */
+export async function tellByWatcher(session: string): Promise<void> {
+  mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
+  await updateSession(session, (state) => { state.toldByWatcher = true; });
+}
+
+function codexHookRuns(session: string): boolean {
+  const owner = Number(readText(join(sessionsDir(), session + CODEX_OPEN_SUFFIX)));
+  return owner > 0 && alive(owner);
+}
+
+/** An open Codex session starts a turn with the notice. In one that is not open, the notice waits until the person opens it. */
+async function tellCodexSessions(agent: string, snap: Snapshot): Promise<void> {
+  const config = localConfig(agent);
+  if (!config) return;
+  const untilNextWake = (state: SessionState) => (wakeLimit().mode === "unlimited" ? 0 : Math.max(0, state.lastWake + CHANNEL_WAKE_EVERY_MS - Date.now()));
+  const sessions = new Set(loadEnds().flatMap((end) => (end.owner === config.keys.sign.public && end.session && CODEX_THREAD_ID.test(end.session) ? [end.session] : [])));
+  for (const session of sessions) {
+    let news: Snapshot["unread"] | undefined;
+    while (!news) {
+      const state = loadSession(session);
+      if (!state.toldByWatcher || codexHookRuns(session) || !codexNoticesOn()) break;
+      await sleep(untilNextWake(state));
+      const ends = loadEnds();
+      const { snap: seen, held } = await seenWithRooms(ends, config, session, freshWatch(config) ?? snap, "hook");
+      const connected = connectedChannels(ends, config, session);
+      news = await updateSession(session, (state) => {
+        const fresh = codexHookRuns(session) ? [] : seen.unread.filter((i) => held.has(i.thread) && connected.has(i.thread) && !state.heard.includes(i.id));
+        if (!fresh.length) return fresh;
+        if (untilNextWake(state) > 0) return undefined;
+        state.lastWake = Date.now();
+        state.heard.push(...fresh.map((i) => i.id));
+        return fresh;
+      });
+    }
+    if (!news?.length) continue;
+    const channels = [...new Set(news.map((i) => i.thread))];
+    const codex = await codexHere();
+    if (codex && ((await waitsInCodexQueue(codex, session, channels)) || queueNotice(codex.command, session, channels))) continue;
+    const ids = new Set(news.map((i) => i.id));
+    await updateSession(session, (state) => { state.heard = state.heard.filter((id) => !ids.has(id)); });
+  }
 }
 
 const turnId = (input: HookInput) => typeof input.turn_id === "string" && SESSION_ID.test(input.turn_id) ? input.turn_id : "";
@@ -965,6 +1066,7 @@ function activeMail(session: string, config: Config, id: string, state: SessionS
 }
 
 async function codexStop(session: string, input: HookInput): Promise<void> {
+  const openFile = join(sessionsDir(), session + CODEX_OPEN_SUFFIX);
   const program = onPath("codex") ?? process.env.CODEX_APP_RUNTIME_CLI_PATH;
   const config = program && isAbsolute(program) ? await loadConfig(AbortSignal.timeout(HOOK_CONFIG_TIMEOUT_MS)) : localConfig();
   if (!config) return;
@@ -973,11 +1075,21 @@ async function codexStop(session: string, input: HookInput): Promise<void> {
       if (!sameTurn(state.codexTurn, config, turnId(input))) return false;
       state.codexTurn.active = false;
     }
-    if (!program || !isAbsolute(program) || !connectedChannels(loadEnds(), config, session).size) return false;
+    if (!program || !isAbsolute(program)) return false;
     writeAtomic(waiterFile(session), String(process.pid));
+    writeAtomic(openFile, String(process.pid));
     return true;
   });
-  if (claimed && program) await hookWaiter(config, session, { codex: program });
+  if (!claimed || !program) return;
+  const parent = process.ppid;
+  const codex = codexProcess();
+  const deadline = Date.now() + CODEX_WAIT_SECONDS * 1000;
+  // Codex ends this process with the session, except when Codex itself was killed.
+  const open = () => readText(openFile) === String(process.pid) && process.ppid === parent && (codex === undefined || alive(codex)) && Date.now() < deadline;
+  const folder = typeof input.cwd === "string" && isAbsolute(input.cwd) ? input.cwd : undefined;
+  using _registration = registerCodex(session, { command: program, home: resolve(codexHome()), path: process.env.PATH }, folder, open, () => loadSession(session).codexTurn?.active === true);
+  await hookWaiter(config, session, { codex: program, open });
+  while (open()) await sleep(WAITER_POLL_MS);
 }
 
 async function codexTool(session: string, input: HookInput): Promise<void> {
@@ -1011,26 +1123,26 @@ function stillHeld(config: Config, session: string, before: ChannelEnd[], items:
  * (https://github.com/anthropics/claude-code/issues/102635). From the first prompt on, the waiters
  * of the later events keep the session open for a wake.
  */
-async function hookWaiter(config: Config, session: string, target?: { codex: string } | TimedWait | { channel: string }): Promise<string | void> {
+async function hookWaiter(config: Config, session: string, target?: { codex: string; open: () => boolean } | { channel: string }): Promise<void> {
   const channel = target && "channel" in target ? target.channel : undefined;
-  const codex = target && "codex" in target ? target.codex : undefined;
-  const scope = target && "until" in target ? target : undefined;
-  if (!scope && !codex) {
+  const { codex, open } = target && "codex" in target ? target : {};
+  if (!codex) {
     mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
     writeAtomic(waiterFile(session), String(process.pid));
   }
-  const inbox = !scope && harness() === "claude" && process.env.MODELHUM_CLAUDE_INBOX === "1" ? claudeInbox(session) : undefined;
+  const inbox = harness() === "claude" && process.env.MODELHUM_CLAUDE_INBOX === "1" ? claudeInbox(session) : undefined;
   const holdsWait = () => readText(waiterFile(session)) === String(process.pid);
   using registration = target ? undefined : registerClaude(session, holdsWait);
-  const current = () => holdsWait() && (inbox?.current() ?? registration?.current() ?? true);
+  const current = () => holdsWait() && (open?.() ?? inbox?.current() ?? registration?.current() ?? true);
   const seconds = codex ? CODEX_WAIT_SECONDS : inbox || registration ? INBOX_WAIT_SECONDS : WAITER_SECONDS;
-  const deadline = scope?.until ?? Date.now() + seconds * 1000;
+  const deadline = Date.now() + seconds * 1000;
   let freshSince = 0;
   while (Date.now() < deadline) {
     await sleep(WAITER_POLL_MS);
     if (!current() || Date.now() >= deadline) return;
     const ends = loadEnds();
     const connected = target ? connectedChannels(ends, config, session) : undefined;
+    if (codex && connected?.size === 0) continue;
     if (connected?.size === 0 || (channel && !connected?.has(channel))) return;
     const alerts = target ? [] : (await checkSessions(config, session)).alerts;
     if (alerts.length) {
@@ -1071,11 +1183,9 @@ async function hookWaiter(config: Config, session: string, target?: { codex: str
         state.wokenAt = Date.now();
       }
       state.lastWake = Date.now();
-      if (scope?.repeat === true) state.channelWait ??= scope;
       return { ...unheard, onChannels };
     });
     if (!news) continue;
-    if (scope) return scope.channel;
     if (codex || (inbox && news.onChannels)) {
       const channels = [...new Set(news.items.map((i) => i.thread))];
       const eligible = () => current() && stillHeld(config, session, ends, news.items);
@@ -1100,6 +1210,74 @@ async function hookWaiter(config: Config, session: string, target?: { codex: str
   }
 }
 
+// Claude Code gives CLAUDE_PID to its hooks only. An MCP server is a child of the session's process.
+const inboxOfMcpServer = (session: string) => claudeInbox(session, { ...process.env, CLAUDE_PID: process.env.CLAUDE_PID ?? String(process.ppid) });
+const claudeNoticesOn = () => hooksState().some((hooks) => hooks.program === "claude" && hooks.on);
+
+/** Whether the MCP server of this Claude Code session can wake it. */
+export const wakesWithoutHook = (session: string): boolean => inboxOfMcpServer(session) !== undefined && claudeNoticesOn();
+
+/**
+ * Wakes this Claude Code session for a message on a channel that it holds, while no hook waits.
+ * A hook starts only at a prompt or at the end of a turn, so a session that did neither since this
+ * computer was set up, or whose hook ended, has none. The session's MCP server runs this until
+ * `ended`. Claude Code treats what arrives in the inbox as a message of another session, which it
+ * can hold for approval or drop. So the message stays unheard here, and the next prompt tells of it.
+ */
+export async function wakeWithoutHook(session: string, ended: AbortSignal): Promise<void> {
+  const told = new Set<string>();
+  let toldOf = { mail: "", at: 0 };
+  let freshSince = 0;
+  let failed = false;
+
+  async function look(): Promise<void> {
+    const config = hookWaits(session) ? null : localConfig();
+    if (!config) return;
+    const ends = loadEnds();
+    const connected = connectedChannels(ends, config, session);
+    const inbox = connected.size > 0 ? inboxOfMcpServer(session) : undefined;
+    if (!inbox?.idle()) return;
+    const snap = await currentSnapshot(config, WAITER_RELAY_EVERY_MS);
+    if (!snap) return;
+    // A group channel asks the relay which of its messages are for this session. While nothing changed, that can wait.
+    const mail = JSON.stringify([snap.unread.map((i) => i.id), snap.rooms]);
+    if (mail === toldOf.mail && Date.now() - toldOf.at < RELAY_CHECK_EVERY_MS) return;
+    const seen = await seenWithRooms(ends, config, session, snap, "hook");
+    const freshIn = (state: SessionState) => seen.snap.unread.filter((i) => connected.has(i.thread) && seen.held.has(i.thread) && !state.heard.includes(i.id) && !told.has(i.id));
+    if (freshIn(loadSession(session)).length === 0) {
+      freshSince = 0;
+      return;
+    }
+    freshSince ||= Date.now();
+    if (Date.now() - freshSince < HEARD_GRACE_MS || !claudeNoticesOn()) return;
+    const free = () => !ended.aborted && !hookWaits(session) && inbox.idle();
+    const items = await updateSession(session, (state) => {
+      const interval = wakeLimit().mode === "unlimited" ? 0 : CHANNEL_WAKE_EVERY_MS;
+      if (!free() || Date.now() - state.lastWake < interval) return [];
+      const fresh = freshIn(state);
+      if (fresh.length > 0) state.lastWake = Date.now();
+      return fresh;
+    });
+    if (items.length === 0) return;
+    const channels = [...new Set(items.map((i) => i.thread))];
+    if (!(await inbox.send(channelNotice(channels), () => free() && stillHeld(config, session, ends, items)))) return;
+    for (const { id } of items) told.add(id);
+    toldOf = { mail, at: Date.now() };
+    freshSince = 0;
+  }
+
+  while (!ended.aborted) {
+    try {
+      await look();
+      failed = false;
+    } catch (e) {
+      if (!failed) logFailure("mcp wake", 0, e);
+      failed = true;
+    }
+    await sleepUntil(WAITER_POLL_MS, undefined, { signal: ended }).catch(() => undefined);
+  }
+}
+
 const READS_A_MESSAGE = new RegExp(String.raw`(?:^|[\s;&|(/'"])${commandWord(FLAVOR)}["']?\s+(?:--[a-z-]+(?:=\S+|\s+\S+)\s+)*read\b`);
 
 function hookGate(session: string, input: HookInput): void {
@@ -1120,14 +1298,17 @@ function hookGate(session: string, input: HookInput): void {
 export async function notice(args: Args, joinBot?: JoinBot): Promise<void> {
   const mode = args.positional[0];
   const launched = launchSession();
-  only(args, joinBot ? ["sessions"] : harness() === "claude" ? ["channel"] : []);
+  // All chats of ChatGPT Work act as one agent and have no session id, so its checks share one.
+  const routine = harness() === "chatgpt-work" ? "chatgpt-work" : harness() === "grok-bot" ? launched : null;
+  only(args, joinBot ? ["sessions", "answer"] : harness() === "chatgpt-work" ? ["answer"] : harness() === "claude" ? ["channel"] : []);
   const channel = flag(args, "channel");
   if (channel !== undefined && !THREAD_ID.test(channel)) throw new Exit(EXIT.usage, "Expected a channel ID.");
   if (args.positional.length !== 1 || !["hook", "waiter", "gate", "turn"].includes(mode ?? "") || process.stdin.isTTY) {
     throw new Exit(EXIT.usage, `agent hooks run ${COMMAND} notice, with the hook's JSON on stdin.\n\nTo turn the hooks on, run:\n  ${COMMAND} notices on`);
   }
-  if (mode === "hook" && harness() === "grok-bot" && launched) {
-    return routineNotice(launched, flag(args, "sessions") === "true" ? joinBot : undefined);
+  if (mode === "hook" && routine) {
+    const answers = flag(args, "answer") === "true";
+    return routineNotice(routine, answers || flag(args, "sessions") === "true" ? joinBot : undefined, answers);
   }
   try {
     const input = JSON.parse(await readStdin()) as HookInput;
@@ -1152,7 +1333,10 @@ export async function notice(args: Args, joinBot?: JoinBot): Promise<void> {
     const config = await loadConfig(mode === "hook" ? AbortSignal.timeout(HOOK_CONFIG_TIMEOUT_MS) : undefined);
     if (!config) return;
     if (mode === "hook") await hookAnnounce(config, session, input, channel);
-    else if (mode === "waiter") await hookWaiter(config, session, channel ? { channel } : undefined);
+    else if (mode === "waiter") {
+      await hookWaiter(config, session, channel ? { channel } : undefined);
+      if (readText(waiterFile(session)) === String(process.pid)) rmSync(waiterFile(session), { force: true });
+    }
     else hookGate(session, input);
   } catch (e) {
     if (mode !== "turn") logFailure(`notice ${mode}`, 0, e);
@@ -1346,7 +1530,10 @@ export async function notices(args: Args): Promise<void> {
   }
   const program = harness();
   if (program === "chatgpt-work") {
-    return out(`ChatGPT Work does not use local hooks.\n\nAsk ChatGPT to check or change room monitoring in the ${FLAVOR.app} store plugin.`);
+    return out(`ChatGPT Work does not use local hooks.\n\nAsk ChatGPT to turn on automatic answers with the ${FLAVOR.app} store plugin.`);
+  }
+  if (program === "grok-bot") {
+    return out(`Grok Bot does not use local hooks.\nIts webhook routine tells it about new messages.\n\nTo check the routine, run:\n  ${COMMAND} wake grok status`);
   }
   if (asked === undefined && program !== null && !targets().some((t) => t.harness === program)) {
     return out(`${PROGRAMS[program] ?? program} has no hooks, so nothing changed.\nIt hears about messages only when it runs ${COMMAND} inbox --wait.`);
@@ -1398,7 +1585,7 @@ export async function notices(args: Args): Promise<void> {
       writeHookFile(target.file, doc, withoutOurs(hookMapOf(doc)), existed);
       if (target.harness === "codex" && existsSync(sessionsDir())) {
         for (const name of readdirSync(sessionsDir())) {
-          if (name.endsWith(CODEX_WAITER_SUFFIX)) rmSync(join(sessionsDir(), name), { force: true });
+          if (name.endsWith(CODEX_WAITER_SUFFIX) || name.endsWith(CODEX_OPEN_SUFFIX)) rmSync(join(sessionsDir(), name), { force: true });
         }
       }
       out(`${target.name}: notices are off.\nRemoved the ${FLAVOR.app} hooks from ${target.file}.`);

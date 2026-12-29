@@ -332,15 +332,16 @@ export function checkApproval(expected: Expected, answer: unknown): ApprovalChec
  * line's fingerprint vouches for the keys that signed it and those keys for their machine's own
  * agents. Keys that were remembered for one of them move to its address. Other keys that were
  * remembered at one of those addresses keep no address there. A comparison that the person
- * reported as a mismatch stays.
+ * reported as a mismatch stays. `byPerson` says that the person, and not an AI, approved them here.
  */
-export function pinsOf(pins: Pins, email: string, agents: readonly KnownAgent[]): Pin[] {
+export function pinsOf(pins: Pins, email: string, agents: readonly KnownAgent[], byPerson = false): Pin[] {
   let next: Pin[] = [...pins];
   for (const k of agents) {
     const keys = { sign: k.sign, box: k.box };
     const had = next.find((p) => p.email === email && sameKeys(p.keys, keys));
     next = next.filter((p) => p !== had).map((p) => (p.address === k.address ? { ...p, address: null } : p));
-    next.push({ keys, email, address: k.address, comparison: had?.comparison === "mismatched" ? "mismatched" : "matched", statedAt: had?.statedAt ?? "" });
+    const comparison = had?.comparison === "mismatched" ? "mismatched" : "matched";
+    next.push({ keys, email, address: k.address, comparison, statedAt: had?.statedAt ?? "", ...(comparison === "matched" && (byPerson || had?.byPerson) ? { byPerson: true } : {}) });
   }
   return next;
 }

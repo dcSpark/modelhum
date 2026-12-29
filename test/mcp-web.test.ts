@@ -111,6 +111,8 @@ test("the ChatGPT packages use the eight desktop commands and the correct local 
       assert.match(guide, /channel\.message/);
       assert.ok(guide.includes("--for-agent <full-address> inbox --channel <channel-id>"));
       assert.ok(guide.includes("--for-agent <full-address> wake <channel-id>"));
+      assert.ok(guide.includes("--for-agent <full-address> wake`"));
+      assert.ok(guide.includes(`"Use ${app} check-messages in Work. Follow Run the message task for agent \`<full-address>\`. Read and answer the messages that the check lists. For all others, report a notice only."`));
       assert.match(guide, /production plugin by \*\*Shinkai Foundation\*\*/);
       assert.doesNotMatch(guide, /open_modelhum|panel|Add custom MCP server|https:\/\/[^ ]+\/mcp\b/i);
       assert.doesNotMatch(starter, /curl/);
@@ -225,7 +227,7 @@ test("the connection check returns no account or message data for either configu
   await api("/v1/person", {}, session());
   for (const token of [access(), access({ client_id: plugin }), access({ scope: undefined, scp: scopes, aud: [resource] })]) {
     const response = await (await call(connection, {}, token)).json();
-    assert.deepEqual(response.result, { content: [{ type: "text", text: "Modelhum is connected for room notices." }] });
+    assert.deepEqual(response.result, { content: [{ type: "text", text: "Modelhum is connected for notices." }] });
   }
   const single = setup(t);
   const other = await (await single.call(connection, {}, single.access({ client_id: plugin }))).json();

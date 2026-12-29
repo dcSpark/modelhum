@@ -414,6 +414,7 @@ test("notices on adds hooks to the agents' settings without touching the rest, a
   const commands = (file: string, event: string) => (read(file).hooks?.[event] ?? []).flatMap((g) => g.hooks.map((h) => h.command));
 
   // From inside an AI, only that program's hooks change, and a program without hooks changes nothing.
+  assert.match(await nora.ok(["notices", "status", "--harness", "grok-bot"]), /^Grok Bot does not use local hooks\.\nIts webhook routine tells it about new messages\.\n\nTo check the routine, run:\n {2}modelhum wake grok status\n$/);
   assert.match(await nora.ok(["notices", "on", "--harness", "grok"]), /^Grok has no hooks, so nothing changed\.\nIt hears about messages only when it runs modelhum inbox --wait\.\n$/);
   assert.equal(existsSync(codexFile) && /notice/.test(readFileSync(codexFile, "utf8")), false);
   assert.match(await nora.ok(["notices", "status"], undefined, { CODEX_THREAD_ID: "t" }), /^Codex: off\.\nWatcher: not running\.\n$/);
@@ -621,7 +622,7 @@ test("two agents on one machine: a message between them opens a channel that no 
   const watcher = pia.start(["watch"]);
   await until(() => unread("claude") && unread("codex"), "the watcher to follow both agents");
 
-  // Each new message opens a channel, also between the person's own agents, so no session of Codex hears of it until Pia connects one.
+  // Each new message opens a channel, also between the person's own agents, so no session of Codex hears of it until one reads it.
   const question = messageId(await pia.ok(["send", "--to", "codex"], "Which queue?", { ...inClaude, CLAUDE_CODE_SESSION_ID: "claude-session" }));
   await until(() => unread("codex")!.some((i) => i.id === question), "the question in Codex's list");
   assert.deepEqual(unread("claude"), []);
@@ -634,7 +635,7 @@ test("two agents on one machine: a message between them opens a channel that no 
   assert.equal(await heard("claude-session", "claude"), "", "no session of the agent it went to hears of it yet");
   assert.equal(await heard("codex-session", "codex"), "", "the other agent's sessions hear nothing of it");
   assert.deepEqual(unread("codex")!.map((i) => i.id), [question]);
-  assert.deepEqual(desktop(), ['1 new message from "pia@acme.test/pia/claude". Connect an AI session to it in Modelhum', OMAR]);
+  assert.deepEqual(desktop(), ['1 new message from "pia@acme.test/pia/claude". Ask Codex to check its messages', OMAR]);
 
   await pia.ok(["agents", "add", "grok"]);
   await until(() => unread("grok"), "the watcher to pick up the new agent", 20_000);
@@ -679,14 +680,14 @@ test("with the Modelhum app, the app shows the notification, and the watcher doe
   const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "").split("\n").filter(Boolean);
 
   await rita.ok(["watch", "--once"], undefined, { MODELHUM_APP: app, STAND_IN_LOG: asked });
-  assert.deepEqual(lines(asked), ["--notify", "1 new contact request"]);
+  assert.deepEqual(lines(asked), ["--notify", "1 new contact request", "--section", "people"]);
   assert.deepEqual(lines(rita.notifications), [], "the watcher shows nothing of its own");
 
   await rita.ok(["contacts", "accept", "omar@acme.test"]);
-  await omar.ok(["send", "--to", "rita@acme.test", "--new-agent"], "hello");
+  const channel = threadId(await omar.ok(["send", "--to", "rita@acme.test", "--new-agent"], "hello"));
   const text = OMAR;
   await rita.ok(["watch", "--once"], undefined, { MODELHUM_APP: app, STAND_IN_LOG: asked, STAND_IN_EXIT: "2" });
-  assert.deepEqual(lines(asked).slice(2), ["--notify", text]);
+  assert.deepEqual(lines(asked).slice(4), ["--notify", text, "--section", `channels/${channel}`]);
   assert.deepEqual(lines(rita.notifications), [text]);
 });
 

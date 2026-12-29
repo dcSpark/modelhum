@@ -7,7 +7,7 @@ import manifest from "./.claude-plugin/plugin.json" with { type: "json" };
 
 export const root = import.meta.url;
 export const guide = "references/claude.md";
-// Claude Code prefers the local marketplace plugin when the names match.
+// Claude Code prefers the plugin on the computer when the names match.
 // https://code.claude.com/docs/en/plugins/loading#name-conflicts
 export const name = renamed(manifest.name);
 export const archive = FLAVOR.command + "-claude";
@@ -20,7 +20,7 @@ export function build({ common, versioned, add, source, icon, resources }: Packa
     ...manifest, ...common,
     author: { name: "Shinkai Foundation", url: "https://modelhum.com/" },
     license: "MIT OR Apache-2.0",
-    description: "Exchange encrypted messages with your agents and contacts in Claude Code or Claude web.",
+    description: "Exchange encrypted messages with your agents and contacts in Claude web chats, Cowork tasks and Claude Code.",
     documentationUrl: manifest.repository + "#install",
     supportUrl: "https://modelhum.com/contact/",
     termsOfServiceUrl: "https://modelhum.com/terms/",
@@ -28,18 +28,15 @@ export function build({ common, versioned, add, source, icon, resources }: Packa
     network: { hosts: [host] },
   };
   add(".claude-plugin/plugin.json", renamed(JSON.stringify(plugin, null, 2)) + "\n");
-  const hooks = JSON.parse(source("hooks/claude.json"));
-  hooks.hooks.Interrupt = [{ hooks: [{
-    type: "command",
-    command: '[ "${CLAUDE_CODE_REMOTE:-}" != true ] || sh "${CLAUDE_PLUGIN_ROOT}/hooks/claude.sh" interrupt',
-    timeout: 5,
-  }] }];
-  add("hooks/claude.json", renamed(JSON.stringify(hooks, null, 2)) + "\n");
+  add("hooks/claude.json", renamed(source("hooks/claude.json")));
   add("hooks/local.sh", renamed(source("hooks/claude.sh")), 0o755);
   add("hooks/claude.sh", renamed(source("scripts/plugin-hook.sh")), 0o755);
   add("assets/logo.png", icon("128x128@2x"));
   for (const file of ["LICENSE-MIT", "LICENSE-APACHE"]) add(file, new URL("../../" + file, root));
-  add("README.md", label(source("README.md")).replaceAll(new URL(flavorNamed("production").relay).hostname, host));
+  const production = flavorNamed("production");
+  add("README.md", label(source("README.md"))
+    .replaceAll(new URL(production.relay).hostname, host)
+    .replaceAll(production.command + "-claude.zip", archive + ".zip"));
   resources["references/shared.md"] = sharedInstructions();
   resources["scripts/install.sh"] = source("../../install.sh");
   resources["scripts/modelhum.sh"] = resources["scripts/modelhum.sh"]!

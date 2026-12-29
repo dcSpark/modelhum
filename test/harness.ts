@@ -84,6 +84,12 @@ export function installClient(who: { home: string }, version: string): string {
   return `${join(who.home, "bin")}${delimiter}${PATH_WITHOUT_MODELHUM}`;
 }
 
+/** Puts the folder of Claude Desktop's own files on a machine, which shows that the app is there. */
+export function openClaudeDesktop({ userHome }: { userHome: string }): void {
+  const files = process.platform === "darwin" ? ["Library", "Application Support"] : process.platform === "win32" ? ["AppData", "Roaming"] : [".config"];
+  mkdirSync(join(userHome, ...files, "Claude"), { recursive: true });
+}
+
 /** The installed client of a machine, as the machine's messages give it for a terminal. */
 export const commandOn = (who: { home: string; userHome: string }): string => clientCommand(join(who.home, "bin", process.platform === "win32" ? "modelhum.exe" : "modelhum"), who.userHome);
 
@@ -113,9 +119,9 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
   const root = mkdtempSync(join(tmpdir(), "modelhum-test-"));
   const sql = sqliteSql(join(root, "relay.db"));
   const { server, relay: local } = serve({ sql, ...options }, files);
-  const openSockets = new Set<Duplex>();
-  server.on("upgrade", (_req, socket: Duplex) => {
-    openSockets.add(socket);
+  const openSockets = new Map<Duplex, string | undefined>();
+  server.on("upgrade", (req, socket: Duplex) => {
+    openSockets.set(socket, req.headers.authorization);
     socket.on("close", () => openSockets.delete(socket));
   });
   const external = process.env.MODELHUM_TEST_RELAY !== undefined;
@@ -123,9 +129,11 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     url: "",
     root,
     longPolls: (): number | null => (external ? null : local.waiting()),
-    sockets: (): number | null => (external ? null : openSockets.size),
+    /** The open connections, or only those of the agent with this token. */
+    sockets: (token?: string): number | null =>
+      external ? null : [...openSockets.values()].filter((authorization) => token === undefined || authorization === `Bearer ${token}`).length,
     dropSockets: () => {
-      for (const socket of openSockets) socket.destroy();
+      for (const socket of openSockets.keys()) socket.destroy();
     },
   };
   const running = new Set<Running>();

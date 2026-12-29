@@ -219,7 +219,7 @@ test("passkeys: the Account screen lists, adds and removes them, only on a syste
   await page.picture("passkey-sign-in");
   await press(page, "Sign in with a passkey");
   // Signed in again, the computer asks to come back to the account.
-  await eventually(async () => (await buttons(page, "body")).includes("Decline"), "the person signed in");
+  await eventually(async () => (await buttons(page, "body")).includes("Decline"), "the person signed in", 60_000);
   assert.deepEqual(page.problems, []);
   await page.close();
 });

@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { api, cloudProgram, Exit, EXIT, FULL_ADDRESS, fullAddress, harness, home, loadStored, locked, PROGRAMS, RelayError, writeAtomic, type Config, type MessageInfo, type Stored } from "./lib.ts";
-import { AT, isDigest, isPublicKeys, isSealed, isStatement, MESSAGE_ID, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
-import { decideOpen, decideSend, emailOf, sameKeys, type KeyAnswer, type OpenDecision, type Pin, type Pins, type Received, type RelaySays, type SendDecision } from "./trust.ts";
+import { AT, isDigest, isPublicKeys, isSealed, isStatement, keyCode, MESSAGE_ID, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
+import { decideOpen, decideSend, emailOf, sameKeys, personApproved, type KeyAnswer, type KeyChange, type OpenDecision, type Pin, type Pins, type Received, type RelaySays, type SendDecision } from "./trust.ts";
+import { contactTrust, noteKeyChangeLocked } from "./contact-trust.ts";
 import { COMMAND, FLAVOR } from "./flavor.ts";
 
 
@@ -20,6 +21,7 @@ const isPin = (value: unknown): value is Pin => {
     typeof pin.email === "string" &&
     (pin.address === null || (typeof pin.address === "string" && FULL_ADDRESS.test(pin.address))) &&
     (pin.comparison === "unchecked" || pin.comparison === "matched" || pin.comparison === "mismatched") &&
+    (pin.byPerson === undefined || pin.byPerson === true) &&
     typeof pin.statedAt === "string" &&
     (pin.statedAt === "" || AT.test(pin.statedAt))
   );
@@ -41,7 +43,7 @@ function readPins(): Pin[] {
   }
   if (isFromEarlierVersion(parsed)) return [];
   if (parsed?.v !== PINS_VERSION || !Array.isArray(parsed.pins) || !parsed.pins.every(isPin)) throw unreadable();
-  return parsed.pins.map((pin) => ({ keys: { sign: pin.keys.sign, box: pin.keys.box }, email: pin.email, address: pin.address, comparison: pin.comparison, statedAt: pin.statedAt }));
+  return parsed.pins.map((pin) => ({ keys: { sign: pin.keys.sign, box: pin.keys.box }, email: pin.email, address: pin.address, comparison: pin.comparison, statedAt: pin.statedAt, ...(pin.byPerson ? { byPerson: true } : {}) }));
 }
 
 const unreadable = () =>
@@ -81,13 +83,15 @@ export function updatePinsLocked(change: (pins: Pins) => Pins): void {
 
 type LookUp = { do: "look up"; keys: PublicKeys };
 
-export async function decided<D extends { do: string; pins?: Pins }>(config: Config, decide: (pins: Pins, incumbent: KeyAnswer | null | undefined) => D): Promise<Exclude<D, LookUp>> {
+export async function decided<D extends { do: string; pins?: Pins; changed?: KeyChange }>(config: Config, decide: (pins: Pins, incumbent: KeyAnswer | null | undefined) => D): Promise<Exclude<D, LookUp>> {
   let incumbent: KeyAnswer | null | undefined;
   for (let asked = 0; asked < 3; asked++) {
     const decision = await locked(async () => {
       const own = ownPins(loadStored());
       const pins = pinsWith(own, readPins());
       const made = decide(pins, incumbent);
+      // The note comes first: keys without it would keep the full trust of the keys before them.
+      if (made.changed) noteKeyChangeLocked(made.changed);
       if (made.pins !== undefined && made.pins !== pins) writePins(own, made.pins);
       return made;
     });
@@ -124,10 +128,13 @@ export async function keysOfKey(config: Asker, sign: string): Promise<KeyAnswer 
   }
 }
 
+/** Whether the person trusts the contact with this address, so that new keys need no question. */
+export const isTrusted = (address: string): boolean => contactTrust(address) !== undefined;
+
 /** The keys to use for an agent. A first use needs no confirmation when the agent is the person's own (rule P-9). */
 export async function keysToUse(config: Config, address: string) {
   const answer = await keysAt(config, address);
-  return decided(config, (pins, incumbent) => decideSend(pins, address, answer, { newAgent: emailOf(answer.address) === config.email, incumbent }));
+  return decided(config, (pins, incumbent) => decideSend(pins, address, answer, { newAgent: emailOf(answer.address) === config.email, trusted: isTrusted(answer.address), incumbent }));
 }
 
 export type FullMessage = MessageInfo & { sealed?: unknown; envelope?: unknown; fromAnswer?: unknown; title?: unknown; body?: unknown };
@@ -168,16 +175,18 @@ export function openAndUpdatePins(config: Config, m: FullMessage, id = m.id): Pr
   const received = receivedOf(m, id);
   const allowed = plainAllowed(loadStored());
   const me = { address: fullAddress(config), keys: config.keys };
-  return decided(config, (pins, incumbent) => decideOpen(pins, me, received, { plainAllowed: allowed, incumbent }));
+  return decided(config, (pins, incumbent) => decideOpen(pins, me, received, { plainAllowed: allowed, trusted: received.form === "sealed" && contactTrust(received.envelope.from)?.since === m.contactSince, incumbent }));
 }
 
-export async function wouldSend(asker: Asker, address: string, newAgent: boolean): Promise<SendDecision> {
+/** What a send to an agent would decide now, with the keys that the relay gives for it. It saves nothing. */
+export async function keysNow(asker: Asker, address: string, newAgent: boolean): Promise<{ decision: SendDecision; answer: KeyAnswer }> {
   const answer = await keysAt(asker, address);
   const pins = currentPins();
   const decision = decideSend(pins, address, answer, { newAgent });
-  if (decision.do !== "look up") return decision;
-  return decideSend(pins, address, answer, { newAgent, incumbent: await keysOfKey(asker, decision.keys.sign) });
+  return { answer, decision: decision.do !== "look up" ? decision : decideSend(pins, address, answer, { newAgent, incumbent: await keysOfKey(asker, decision.keys.sign) }) };
 }
+
+export const wouldSend = async (asker: Asker, address: string, newAgent: boolean): Promise<SendDecision> => (await keysNow(asker, address, newAgent)).decision;
 
 /**
  * How the keys that the relay gives for an address now stand to what this machine remembers. It
@@ -194,10 +203,46 @@ export async function standingOf(asker: Asker, address: string): Promise<Standin
   return "not signed";
 }
 
+/** An agent with keys that the person did not approve, and their code. */
+export type NewKey = { address: string; keyCode: string };
+
+/**
+ * What the person has to accept before they approve a device whose keys changed: each of its agents
+ * with keys that they did not approve, and not only the changed ones, because the approval covers
+ * them all. Without changed keys there is nothing to accept. It saves nothing.
+ */
+export async function newKeysOf(asker: Asker, addresses: string[]): Promise<NewKey[]> {
+  const found = await Promise.all(addresses.map(async (address) => ({ address, ...(await keysNow(asker, address, false)) })));
+  const changed = found.filter(({ decision }) => decision.do === "look up" || (decision.do === "refuse" && decision.why === "changed"));
+  if (!changed.length) return [];
+  const pins = currentPins();
+  return found
+    .filter((one) => changed.includes(one) || (one.decision.do === "send" ? !personApproved(pins, one.address, one.answer.keys) : one.decision.do === "refuse" && one.decision.why === "first use"))
+    .map(({ address, answer }) => ({ address, keyCode: keyCode(answer.keys) }));
+}
+
+/** The end of a sentence about new keys of another computer of the person. A program in the cloud has no app. */
+export function acceptDeviceKeys(device: string, addresses: string[]): string {
+  const commands = addresses.map((address) => `  ${COMMAND} contacts trust ${address}`).join("\n");
+  if (cloudProgram(harness())) return `run:\n${commands}`;
+  return `they do one of these:\n- In the ${FLAVOR.app} app, open My Devices. Select Approve on ${device}, or Approve again in its menu.\n- At a terminal, run:\n${commands}`;
+}
+
+function howToAccept(address: string): string {
+  const email = emailOf(address);
+  const device = address.split("/")[1]!;
+  const own = loadStored();
+  const mine = email.toLowerCase() === own?.email.toLowerCase();
+  if (mine && device !== own.device) return `Only if the person expects this change, ${acceptDeviceKeys(device, [address])}`;
+  const accept = `Only if the person says that the change is expected, run:\n  ${COMMAND} contacts trust ${address}`;
+  if (mine) return accept;
+  return `${accept}\n\nTo approve all the new keys of ${email} at one time, the person does one of these:\n- In the ${FLAVOR.app} app, open Contacts and select Review keys.\n- At a terminal, run:\n  ${COMMAND} contacts approve ${email}`;
+}
+
 export const howToTrust = (address: string) =>
   "This happens when the agent's machine was set up again, or when another agent got its name.\n" +
   "A relay that wants to read the messages can also do this.\n\n" +
-  `Only if the person says that the change is expected, run:\n  ${COMMAND} contacts trust ${address}`;
+  howToAccept(address);
 
 export const howToApprove = (device: string, there: string) =>
   `To approve ${device}, the person does one of these on ${there}:\n` +

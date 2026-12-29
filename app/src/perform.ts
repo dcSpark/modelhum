@@ -1,10 +1,13 @@
 // `Modelhum --do <action> [<value>...]` does what a button in the window does, through the same
 // code the button runs, and prints what the app then knows as JSON. This is how the buttons are
-// checked without a person at the window.
+// checked without a person at the window. The client refuses an approval, and trust in a contact,
+// from such a run, because an AI can start one. The tests press those buttons in the window's mode.
 //
 //   show
 //   accept | decline | connect | remove-contact <email>
 //   add-agent <program>                           gives an AI on this computer its agent
+//   add-to-claude-chats                           opens Modelhum's extension in Claude Desktop
+//   open-claude-chat                              opens a new chat there, which checks for messages
 //   set-up                                        sets this computer up, as the person approves it on the page
 //   set-up-here                                   asks to set this computer up, and shows the request to approve in the app
 //   approve-here [<agent>...] | decline-here      answers this computer's request in the app, with these agents or all
@@ -39,7 +42,8 @@
 //                                                 with the names typed in its fields
 //   cancel-codes                                  cancels every invite code that waits to be used
 //   approve-join | decline-join <join-id>         answers a computer that asks to join, as its card in Devices does
-//   approve-device <device>                       approves another computer of the person, as Approve in Devices does
+//   approve-device <device>...                    approves other computers of the person, as Approve in Devices does
+//   accept-new-keys <device>                      approves another computer again, and accepts its new keys when the app asks
 //   sign-in                                       opens the sign-in screen
 //   sign-out                                      signs the person out, also of a token given from outside
 //   set-relay default|<url>                       switches between the default relay and a self-hosted relay URL
@@ -77,6 +81,12 @@ export async function perform(model: AppModel, action: string, values: string[])
       break;
     case "add-agent":
       await model.addAgent(value(0));
+      break;
+    case "add-to-claude-chats":
+      await model.addToClaudeChats();
+      break;
+    case "open-claude-chat":
+      await model.openClaudeChat();
       break;
     case "set-up":
       await model.setUpInBrowser();
@@ -217,10 +227,41 @@ export async function perform(model: AppModel, action: string, values: string[])
       await model.answerJoin(join, action === "approve-join");
       break;
     }
-    case "approve-device":
-      if (!model.devices.some((device) => device.name === value(0) && device.approval === "notApproved")) return unknown(`no computer named ${value(0)} needs approval`);
-      await model.approveDevice(value(0));
+    case "approve-device": {
+      const other = values.length === 0 ? "" : values.find((name) => !model.devicesToApprove.includes(name));
+      if (other !== undefined) return unknown(`no computer named ${other} needs approval`);
+      await model.approveDevices(values);
       break;
+    }
+    case "accept-new-keys": {
+      if (!model.devices.some((device) => device.name === value(0) && device.approval !== null)) return unknown(`no other computer named ${value(0)}`);
+      await model.approveDevices([value(0)]);
+      const asked = model.state.newKeys[0];
+      if (asked) await model.acceptNewKeys(asked);
+      break;
+    }
+    // As a contact's menu in Contacts.
+    case "trust-contact":
+    case "full-trust-contact":
+    case "untrust-contact": {
+      if (!model.state.people.contacts.some((person) => person.email === value(0))) return unknown(`no contact ${value(0)}`);
+      if (!model.canTrustContacts) return unknown("this computer cannot keep trust in contacts");
+      if (action === "trust-contact") await model.trustContact(value(0));
+      else if (action === "untrust-contact") await model.endContactTrust(value(0));
+      else await model.fullyTrustContact(value(0));
+      break;
+    }
+    // Review keys, and with approve-contact-keys its button for a contact, a device or an AI.
+    case "contact-keys":
+    case "approve-contact-keys": {
+      await model.reviewContactKeys(value(0).split("/")[0]!);
+      const keys = model.state.contactKeys;
+      if (!keys || action === "contact-keys") break;
+      const one = [{ address: keys.target, keyCode: keys.keyCode }, ...keys.devices.flatMap(({ device, keyCode, agents }) => [{ address: `${keys.target}/${device}`, keyCode }, ...agents])].find(({ address }) => address === value(0));
+      if (!one) return unknown(`no keys for ${value(0)}`);
+      await model.approveContactKeys(one.address, one.keyCode);
+      break;
+    }
     case "cancel-codes":
       await model.loadWaitingCodes();
       for (const code of model.state.waitingCodes) await model.cancelCode(code.id);
@@ -247,7 +288,7 @@ export async function perform(model: AppModel, action: string, values: string[])
     default:
       return unknown(`unknown action ${action}`);
   }
-  return { code: model.state.problem === null ? 0 : 3, err: "" };
+  return { code: model.state.problem === null && model.state.newKeys.length === 0 && model.state.contactNewKeys === null ? 0 : 3, err: "" };
 }
 
 /** What a message shows. One that is held has its reason and no text. */
@@ -281,9 +322,16 @@ export function seen(model: AppModel): Record<string, unknown> {
     agents: model.agentRows.map((a) => ({ name: a.name, device: a.device, address: a.address, here: a.here, program: a.program ?? "", default: a.default, deviceDefault: a.deviceDefault })),
     hooks: (status?.hooks ?? []).map((h) => ({ program: h.program, on: h.on })),
     programs: model.programsHere,
+    claudeExtension: status?.claudeExtension ?? "",
+    finishingInClaude: state.finishingInClaude?.file ?? "",
     asking: status?.asking?.code ?? "",
     approval: state.approval ? { code: state.approval.code, address: state.approval.request.address, agents: state.approval.request.agents.map((a) => a.agent), thisComputer: state.approval.thisComputer } : {},
     approvedElsewhere: state.approvedElsewhere ?? "",
+    // The computers whose new keys the app asks about, with the codes on show.
+    newKeys: state.newKeys,
+    contactNewKeys: state.contactNewKeys,
+    contactKeys: state.contactKeys,
+    contactTrust: status?.contactTrust ?? [],
     unconnected: model.unconnectedHere,
     watcher: status?.watcher.service ?? false,
     openAtLogin: status?.menu.atLogin ?? false,

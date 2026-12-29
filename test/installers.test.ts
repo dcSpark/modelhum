@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { FLAVOR_NAMES, flavorNamed, SKILLS, skillFolder, skillReleaseFile, type Flavor } from "../client/src/flavor.ts";
+import { EQUIPPED_PROGRAMS } from "../relay/src/programs.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const INSTALLER = readFileSync(join(ROOT, "install.sh"), "utf8");
@@ -43,6 +44,22 @@ test("the flavor tables of install.sh and install.ps1 give each flavor of flavor
   const ps1Rows = rows(ps1, /^ {4}"(\w+)" \{ (.*) \}$/gm, /\$Flavor(\w+) = "([^"]*)"/g, (name) => name[0]!.toLowerCase() + name.slice(1));
   assert.deepEqual(Object.keys(ps1Rows), FLAVOR_NAMES);
   for (const name of FLAVOR_NAMES) assert.deepEqual(ps1Rows[name], names(flavorNamed(name), ["app", "appFile", "command", "home", "skillPrefix", "watchRunValue"]), name);
+});
+
+test("the installers take the programs that Modelhum installs something for, and name them when they refuse another one", () => {
+  const programs: string[] = EQUIPPED_PROGRAMS.map(({ id }) => id);
+  const named = (list: string) => list.split(/, (?:or )?/);
+
+  const sh = /\ncase "\$HARNESS" in\n {2}"" \| (.*)\) ;;\n {2}\*\) echo "modelhum: --harness is one of (.*), not \$HARNESS" >&2; exit 1 ;;\nesac\n/.exec(INSTALLER);
+  assert.ok(sh, "install.sh checks --harness");
+  const withGrokBot = programs.toSpliced(programs.indexOf("grok") + 1, 0, "grok-bot");
+  assert.deepEqual(sh[1]!.split(" | "), withGrokBot);
+  assert.deepEqual(named(sh[2]!), withGrokBot);
+
+  const ps1 = /\n {2}if \(\$Harness -and \$Harness -cnotin @\("(.*)"\)\) \{\n {4}throw "modelhum: -Harness is one of (.*), not \$Harness"\n {2}\}\n/.exec(WINDOWS_INSTALLER);
+  assert.ok(ps1, "install.ps1 checks -Harness");
+  assert.deepEqual(ps1[1]!.split('", "'), programs);
+  assert.deepEqual(named(ps1[2]!), programs);
 });
 
 const sha256 = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");

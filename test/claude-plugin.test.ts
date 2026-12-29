@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
@@ -43,7 +43,7 @@ test("the marketplace lists the plugin as Claude Code reads one, and the manifes
   assert.equal(marketplace.owner.name, "dcSpark");
   assert.deepEqual(
     marketplace.plugins.map((p: Json) => [p.name, p.displayName, p.source, p.author.name]),
-    [["modelhum", "Modelhum", { source: "git-subdir", url: "https://github.com/dcSpark/modelhum.git", ref: "desktop-plugins-0.64.0", path: "plugins/claude-code" }, "dcSpark"]],
+    [["modelhum", "Modelhum", { source: "git-subdir", url: "https://github.com/dcSpark/modelhum.git", ref: "desktop-plugins", path: "plugins/claude-code" }, "dcSpark"]],
     "the developer is in the entry too, as the entries of Anthropic's marketplace have it",
   );
 
@@ -102,7 +102,7 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
 
 // The version that a release of the plugin has, and a hash of all of its files then. Claude Code takes
 // a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
-const RELEASED = { version: "0.25.11", files: "a1805a44a6106ab9a07acd6671b816f70acdf4faa999d3880ca691a0c0b8a60a" };
+const RELEASED = { version: "0.25.20", files: "eb8d07c8b875c5937e477be94609d8239b50c5afec6f1c0b63dceb8ab4b06d08" };
 
 test("the plugin's version changes when its files change, so that Claude Code takes the new files", () => {
   const files = pluginHash(PLUGIN);
@@ -364,11 +364,11 @@ test("modelhum plugin: install and update add the plugin to Claude Code with its
   assert.equal(
     await eve.ok(["plugin", "update"], undefined, { PATH: PATH_WITHOUT_CLAUDE }),
     `Did not add the Modelhum plugin to Claude Code, because the claude command is not on PATH.\n\nPut the Modelhum skills in ${skills}, because Claude Code does not have them from the plugin.\n\n` +
-      `To add it, run:\n  claude plugin marketplace add ${folder}\n  claude plugin install modelhum@modelhum\n`,
+      `To add it, install the claude command so that it is on PATH, then run:\n  ${commandOn(eve)} plugin install --only claude\n`,
   );
   assert.equal(existsSync(claudeSkill(eve, "modelhum")), false, "the old combined command is gone");
   for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(name === "modelhum" ? join(skills, name, "shared.md") : claudeSkill(eve, name), "utf8"), readFileSync(join(REPO, source), "utf8"));
-  assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: PATH_WITHOUT_CLAUDE }), `Did not add the Modelhum plugin to Claude Code, because the claude command is not on PATH.\n\nTo add it, run:\n  claude plugin marketplace add ${folder}\n  claude plugin install modelhum@modelhum\n`, "skills that are there already are not written again");
+  assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: PATH_WITHOUT_CLAUDE }), `Did not add the Modelhum plugin to Claude Code, because the claude command is not on PATH.\n\nTo add it, install the claude command so that it is on PATH, then run:\n  ${commandOn(eve)} plugin install --only claude\n`, "skills that are there already are not written again");
 
   await eve.ok(["setup", "--email", "eve@acme.test", "--name", "Eve"]);
   write(settings, JSON.stringify({ model: "some-model", hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo mine" }] }] } }));
@@ -434,6 +434,26 @@ test("modelhum plugin: a claude command that only the person's shell has on its 
   assert.ok(added.startsWith("Added the Modelhum plugin 9.8.7 to Claude Code.\n"), added);
   assert.deepEqual(claude.calls(kai), [`plugin marketplace add ${join(kai.home, "plugin")}`, "plugin install modelhum@modelhum --scope user"]);
   assert.equal(existsSync(join(kai.userHome, ".claude", "skills")), false, "the skills come from the plugin, not as files");
+});
+
+test("modelhum plugin: on a Mac with only Claude Desktop, the newest copy of Claude Code in it adds the plugin", { skip: process.platform !== "darwin" }, async () => {
+  const mia = machine("mia");
+  const claude = fakeClaude();
+  placePlugin(mia);
+  mkdirSync(join(mia.userHome, ".claude"), { recursive: true });
+  const copies = join(mia.userHome, "Library", "Application Support", "Claude", "claude-code");
+  const copy = (version: string, script: string, mode = 0o755) => {
+    const file = join(copies, version, "claude.app", "Contents", "MacOS", "claude");
+    write(file, script);
+    chmodSync(file, mode);
+  };
+  const old = "#!/bin/sh\necho an old copy >&2\nexit 1\n";
+  copy("2.1.99", old);
+  copy("2.1.355/ade3ec381d7f", `#!/bin/sh\nexec '${join(claude.path.split(delimiter)[0]!, "claude")}' "$@"\n`);
+  copy("2.1.400", old, 0o644);
+  const added = await mia.ok(["plugin", "update"], undefined, { PATH: PATH_WITHOUT_CLAUDE });
+  assert.ok(added.startsWith("Added the Modelhum plugin 9.8.7 to Claude Code.\n"), added);
+  assert.deepEqual(claude.calls(mia), [`plugin marketplace add ${join(mia.home, "plugin")}`, "plugin install modelhum@modelhum --scope user"]);
 });
 
 test("modelhum plugin: when the first install fails after the marketplace was added, the marketplace goes, so the next update tries again", { skip: onWindows }, async () => {
@@ -616,7 +636,7 @@ test("an unavailable, disabled or unrelated synced plugin does not prevent local
   }
 });
 
-test("disabling the account copy leaves Claude Code free to install and update the local plugin", { skip: onWindows }, async () => {
+test("disabling the plugin of the Claude account leaves Claude Code free to install and update the plugin on the computer", { skip: onWindows }, async () => {
   const user = machine("synced");
   const claude = fakeClaude();
   placePlugin(user);

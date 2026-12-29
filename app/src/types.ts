@@ -92,6 +92,80 @@ export interface AgentPublicKeys {
 
 export const agentPublicKeys = shape<AgentPublicKeys>({ address: text, keyCode: text, fingerprint: text, box: text, sign: text });
 
+/** An agent whose keys are other ones than this computer remembers, with the code of the new ones. */
+export interface NewKey {
+  address: string;
+  keyCode: string;
+}
+
+/** What `devices approve --json` answers, also when it refuses. A client from before `said` and `refused` gives neither. */
+export interface DeviceApprovals {
+  /** What was approved, in words, or "". */
+  said: string | null;
+  refused: { device: string; said: string; newKeys: NewKey[] }[] | null;
+}
+
+export const deviceApprovals = shape<DeviceApprovals>({
+  said: maybe(text),
+  refused: maybe(list(shape<{ device: string; said: string; newKeys: NewKey[] }>({ device: text, said: text, newKeys: list(shape<NewKey>({ address: text, keyCode: text })) }))),
+});
+
+/** What `devices command --json` answers. It refuses a computer with new keys, and gives the codes to accept. */
+export interface DeviceReply {
+  version: string | null;
+  status: string | null;
+  newKeys: NewKey[] | null;
+}
+
+export const deviceReply = shape<DeviceReply>({ version: maybe(text), status: maybe(text), newKeys: maybe(list(shape<NewKey>({ address: text, keyCode: text }))) });
+
+/** Another computer of the person with new keys, and its agents with keys that the person did not approve. */
+export interface DeviceNewKeys {
+  device: string;
+  agents: NewKey[];
+}
+
+/** What `contacts approve` and `contacts trust --full` answer with --json. They refuse while there are keys that the person was not shown, and `keyCode` stands for all of them. */
+export interface ContactApproval {
+  keyCode: string;
+  newKeys: NewKey[];
+}
+
+export const contactApproval = shape<ContactApproval>({ keyCode: text, newKeys: list(shape<NewKey>({ address: text, keyCode: text })) });
+
+export type KeyState = "known" | "new" | "changed" | "refused";
+
+/** What `contacts verify <email> --json` answers: one code for the contact, for each device and for each AI. A code covers everything below it. */
+export interface ContactKeys {
+  target: string;
+  keyCode: string;
+  devices: { device: string; keyCode: string; agents: (NewKey & { state: KeyState })[] }[];
+}
+
+const keyState = required((value): value is KeyState => value === "known" || value === "new" || value === "changed" || value === "refused");
+export const contactKeys = shape<ContactKeys>({
+  target: text,
+  keyCode: text,
+  devices: list(shape<ContactKeys["devices"][number]>({ device: text, keyCode: text, agents: list(shape<NewKey & { state: KeyState }>({ address: text, keyCode: text, state: keyState })) })),
+});
+
+/** A contact that the person trusts on this computer. */
+export interface ContactTrust {
+  email: string;
+  level: "trusted" | "full";
+  /** The agents whose keys changed, until the person puts the notice away. */
+  changed: NewKey[];
+  /** The agents whose keys the person has to approve before full trust goes on. */
+  waiting: NewKey[];
+}
+
+const contactTrust = shape<ContactTrust>({
+  email: text,
+  level: required((value): value is ContactTrust["level"] => value === "trusted" || value === "full"),
+  changed: list(shape<NewKey>({ address: text, keyCode: text })),
+  waiting: list(shape<NewKey>({ address: text, keyCode: text })),
+});
+
 /** One of a person's agents, as the relay lists it and as the client lists a contact's. */
 export interface AgentAddress {
   device: string;
@@ -178,12 +252,18 @@ export interface ClientStatus {
   contacts: Person[];
   incoming: Person[];
   outgoing: Person[];
+  /** Null from a client before `contacts trust <email>`. */
+  contactTrust: ContactTrust[] | null;
   hooks: Hook[];
   wakeLimit?: WakeLimit;
   /** The AI programs on this computer, whether or not they have an agent. Null from a client before 0.5.3. */
   programs: string[] | null;
   /** What the person still has to do in Codex after the Modelhum plugin changed, until the app has shown it. Null from a client before 0.12.0. */
   pluginReview: string | null;
+  /** The page with the steps that add Modelhum to Claude chats, on a computer with Claude Desktop. Null from a client whose status does not say. */
+  claudeChats: string | null;
+  /** Whether the chats of Claude Desktop use this computer's client. Null where the client cannot add it, and from a client whose status does not say. */
+  claudeExtension: ClaudeExtension | null;
   /** The request that waits for the person, which `modelhum status` finishes once they approve. */
   asking: Asking | null;
   watcher: { running: boolean; service: boolean };
@@ -199,6 +279,16 @@ export interface ClientStatus {
   autoUpdate: boolean | null;
 }
 
+export type ClaudeExtension = "missing" | "added";
+
+/** Modelhum's extension for Claude Desktop: its file, and whether an app opened it. */
+export interface MadeExtension {
+  file: string;
+  opened: boolean;
+}
+
+export const madeExtension = shape<MadeExtension>({ file: text, opened: flag });
+
 export const clientStatus = shape<ClientStatus>({
   version: text,
   setUp: flag,
@@ -213,10 +303,13 @@ export const clientStatus = shape<ClientStatus>({
   contacts: list(person),
   incoming: list(person),
   outgoing: list(person),
+  contactTrust: maybe(list(contactTrust)),
   wakeLimit: optional(wakeLimit),
   hooks: list(shape<Hook>({ program: text, name: text, present: flag, on: flag })),
   programs: maybe(list(text)),
   pluginReview: maybe(text),
+  claudeChats: maybe(text),
+  claudeExtension: maybe(required((value): value is ClaudeExtension => value === "missing" || value === "added")),
   asking: maybe(shape<Asking>({ code: text, page: text, expires: count })),
   watcher: shape({ running: flag, service: flag }),
   menu: shape({ available: flag, atLogin: flag }),
@@ -383,6 +476,8 @@ export interface ChannelEnd {
   closed: boolean;
   /** The line that connects another AI session, while the channel waits for it. */
   line: string | null;
+  /** Whether a session of the agent that the message went to connects to the channel when it reads the message. */
+  byReading?: boolean;
   /** The name that Claude Code or Codex shows for the session that holds this end, when it has one. */
   session: string | null;
   /** The folder that the session worked in when it took this end, with ~ for the home folder. */
@@ -406,6 +501,7 @@ const channelEnd = shape<ChannelEnd>({
   closesAt: maybe(count),
   closed: flag,
   line: maybe(text),
+  byReading: optional(flag),
   session: maybe(text),
   folder: maybe(text),
   isGroup: optional(flag),
@@ -413,6 +509,35 @@ const channelEnd = shape<ChannelEnd>({
   maxAutoTurns: optional(count),
   members: optional(list(roomMemberInfo)),
   pendingJoins: optional(list(pendingRoomJoin)),
+});
+
+/** What `modelhum channel answer <channel-id> --json` prints: who can answer a message that waits here. */
+export interface AnswerChoices {
+  /** The address that the message came from. */
+  from: string;
+  /** The program that the message was sent to, or null when its agent has none. */
+  program: string | null;
+  /** The email of the contact that wrote, or null when an agent of the person wrote. */
+  contact: string | null;
+  /** Whether the person compared key codes with the sender. */
+  compared: boolean;
+  /** Whether the person gives the sender full trust by default. */
+  fullTrust?: boolean;
+  programs: { program: string; name: string; can: string; modes: { mode: string; can: string }[] }[];
+  /** The open Claude Code sessions that can take the channel. */
+  sessions: { id: string; name: string | null; folder: string | null; status?: string; wake: boolean }[];
+  folders: { name: string; path: string }[];
+}
+
+export const answerChoices = shape<AnswerChoices>({
+  from: text,
+  program: maybe(text),
+  contact: maybe(text),
+  compared: flag,
+  fullTrust: optional(flag),
+  programs: list(shape<AnswerChoices["programs"][number]>({ program: text, name: text, can: text, modes: list(shape<{ mode: string; can: string }>({ mode: text, can: text })) })),
+  sessions: list(shape<AnswerChoices["sessions"][number]>({ id: text, name: maybe(text), folder: maybe(text), status: optional(text), wake: flag })),
+  folders: list(shape<AnswerChoices["folders"][number]>({ name: text, path: text })),
 });
 
 /** What `modelhum channel invite <channel-id> --json` prints. */
@@ -450,6 +575,8 @@ export interface DoctorCheck {
   found: string;
   problems: string[];
   notes: string[];
+  /** The computers that the first problems are about, in the same order. */
+  newKeys: DeviceNewKeys[] | null;
 }
 
 /** What `modelhum doctor --json` prints, as client/src/doctor.ts has it. */
@@ -458,7 +585,13 @@ export interface DoctorReport {
   checks: DoctorCheck[];
 }
 
-export const doctorReport = shape<DoctorReport>({ problems: count, checks: list(shape<DoctorCheck>({ part: text, found: text, problems: list(text), notes: list(text) })) });
+export const doctorReport = shape<DoctorReport>({ problems: count, checks: list(shape<DoctorCheck>({
+  part: text,
+  found: text,
+  problems: list(text),
+  notes: list(text),
+  newKeys: maybe(list(shape<DeviceNewKeys>({ device: text, agents: list(shape<NewKey>({ address: text, keyCode: text })) }))),
+})) });
 
 // ---- what the relay says --------------------------------------------------------------------
 

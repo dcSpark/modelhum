@@ -70,8 +70,34 @@ export const isPublicKeys = (value: unknown): value is PublicKeys => {
  */
 const KEY_CODE_GROUPS = 10;
 
-export function keyCode(keys: PublicKeys): string {
-  const digest = hash(Buffer.concat([Buffer.from("modelhum key code v2\n"), raw(keys.sign), raw(keys.box)]));
+const keyDigest = (keys: PublicKeys) => hash(Buffer.concat([Buffer.from("modelhum key code v2\n"), raw(keys.sign), raw(keys.box)]));
+
+export const keyCode = (keys: PublicKeys): string => codeOf(keyDigest(keys));
+
+/** An agent with its full address and its keys. */
+export interface AgentAt {
+  address: string;
+  keys: PublicKeys;
+}
+
+export interface DeviceCode {
+  device: string;
+  keyCode: string;
+}
+
+/**
+ * One code for all the agents of a person, and one for each of their devices. Each is made from the names and
+ * the keys below it, so it changes when an agent below it changes, comes or goes.
+ */
+export function personCodes(agents: readonly AgentAt[]): { keyCode: string; devices: DeviceCode[] } {
+  const digestOf = (label: string, parts: [name: string, digest: Uint8Array][]) =>
+    hash(Buffer.concat([Buffer.from(label), ...parts.sort(([a], [b]) => (a < b ? -1 : 1)).flatMap(([name, digest]) => [Buffer.from(`${name}\n`), digest])]));
+  const byDevice = Map.groupBy(agents, ({ address }) => address.split("/")[1]!);
+  const devices = [...byDevice].map(([device, its]): [string, Buffer] => [device, digestOf("modelhum device key code v1\n", its.map(({ address, keys }) => [address.split("/")[2]!, keyDigest(keys)]))]);
+  return { keyCode: codeOf(digestOf("modelhum contact key code v1\n", devices)), devices: devices.map(([device, digest]) => ({ device, keyCode: codeOf(digest) })) };
+}
+
+function codeOf(digest: Buffer): string {
   const groups: string[] = [];
   for (let i = 0; i < KEY_CODE_GROUPS; i++) groups.push(String(digest.readUInt16BE(i * 2) % 10000).padStart(4, "0"));
   return groups.join(" ");
@@ -288,7 +314,11 @@ function exchangeOf(value: unknown): Exchange {
   throw new SealError("the question or reply is not valid");
 }
 
-export type Content = { exchange?: Exchange } & (
+/**
+ * With `normalTrust`, the person asked for normal trust on the channel that this message opens. A
+ * message can only lower trust. `agentWake` says how to start the agent that wrote the message.
+ */
+export type Content = { exchange?: Exchange; normalTrust?: true; agentWake?: AgentWake } & (
   | { title: string; body: string; attachments?: Attachment[] }
   | { title: string; body?: never; attachments: Attachment[] });
 
@@ -324,10 +354,11 @@ const KEY_INFO = Buffer.from("modelhum message key v2");
 
 const envelopeBytes = (e: Envelope) => Buffer.from(`modelhum message v4\n${e.id}\n${e.thread}\n${e.from}\n${e.to}\n${e.toBox}\n${e.re ?? ""}\n${e.at}\n`);
 
-type Purpose = "message" | "device-command";
+const SIGNAL_CONTEXT = { "device-command": "modelhum device command v1\n", "agent-wake": "modelhum agent wake v1\n", approvals: "modelhum approvals v1\n" } as const;
+type Purpose = "message" | keyof typeof SIGNAL_CONTEXT;
 
 const signedBytes = (e: Envelope, s: Omit<Sealed, "signature">, purpose: Purpose) => Buffer.concat([
-  ...(purpose === "device-command" ? [Buffer.from("modelhum device command v1\n")] : []),
+  ...(purpose === "message" ? [] : [Buffer.from(SIGNAL_CONTEXT[purpose])]),
   envelopeBytes(e),
   Buffer.from(`${s.v}\n${s.nonce}\n${s.text}\n${s.keyTo}\n${s.keyFrom}\n`),
 ]);
@@ -335,13 +366,17 @@ const signedBytes = (e: Envelope, s: Omit<Sealed, "signature">, purpose: Purpose
 // The slash is outside CLIENT. A v4 reader without file support holds the message before it can print a key.
 const FILE_MARKER = "attachments/1";
 const EXCHANGE_MARKER = "exchange/1";
+const NORMAL_TRUST_MARKER = "normal-trust/1";
+const WAKE_MARKER = "wake/1";
 
 function messageText(content: Content, client: string): Buffer {
   const { title, body, attachments } = messageContent(content.title, content.body, content.attachments);
   const head = attachments ? `${FILE_MARKER}\n${JSON.stringify({ attachments })}\n` : "";
   const text = body === undefined ? "" : `\n${body}`;
+  const trust = content.normalTrust ? `${NORMAL_TRUST_MARKER}\n` : "";
   const exchange = content.exchange ? `${EXCHANGE_MARKER}\n${content.exchange === "question" ? "question" : "answer"}\n` : "";
-  return Buffer.from(`${exchange}${head}${client}\n${title}${text}`, "utf8");
+  const wake = content.agentWake ? `${WAKE_MARKER}\n${JSON.stringify(content.agentWake)}\n` : "";
+  return Buffer.from(`${trust}${wake}${exchange}${head}${client}\n${title}${text}`, "utf8");
 }
 
 export function sealMessage(content: Content, envelope: Envelope, sender: AgentKeys, recipientBox: string, client: string, purpose: Purpose = "message"): Sealed {
@@ -382,6 +417,13 @@ export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: stri
   if (nonce.length !== 12) throw new SealError("it does not open with this key");
   const plain = decrypt("aes-256-gcm", key, nonce, aad, raw(sealed.text)).toString("utf8");
   const lines = plain.split("\n");
+  const normalTrust = lines[0] === NORMAL_TRUST_MARKER;
+  if (normalTrust) lines.shift();
+  let agentWake: AgentWake | null = null;
+  if (lines[0] === WAKE_MARKER) {
+    lines.shift();
+    agentWake = agentWakeIn(lines.shift() ?? "");
+  }
   let exchange: Exchange | undefined;
   if (lines[0] === EXCHANGE_MARKER) {
     lines.shift();
@@ -403,6 +445,8 @@ export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: stri
   if (!CLIENT.test(client) || title === undefined) throw new SealError("the message has no valid client version or title");
   const content = messageContent(title, body.join("\n"), attachments);
   if (exchange) content.exchange = exchange;
+  if (normalTrust) content.normalTrust = true;
+  if (agentWake) content.agentWake = agentWake;
   return { content, client };
 }
 
@@ -425,7 +469,7 @@ export type RoomPayload = Content & {
   wake?: Wake | null;
 };
 
-/** A subscription of ChatGPT to one channel: the address to call, and the Standard Webhooks secret that signs the call. */
+/** A subscription of ChatGPT: the address to call, and the Standard Webhooks secret that signs the call. */
 export interface Wake {
   id: string;
   url: string;
@@ -443,19 +487,36 @@ function wakeIn(value: unknown): Wake | null {
   return { id, url, secret, until: until as number };
 }
 
+/** The subscription of an agent for all its channels, and the time on the relay when ChatGPT asked for it or stopped it. The newest one counts. */
+export interface AgentWake {
+  at: number;
+  wake: Wake | null;
+}
+
+export function agentWakeIn(text: string): AgentWake | null {
+  try {
+    const { at, wake } = JSON.parse(text) as Record<string, unknown>;
+    if (!Number.isSafeInteger(at)) return null;
+    const given = wakeIn(wake);
+    return given || wake === null ? { at: at as number, wake: given } : null;
+  } catch {
+    return null;
+  }
+}
+
 const WAKE_INFO = Buffer.from("modelhum wake v1");
 
-/** What the relay encrypted for this agent when ChatGPT subscribed to a channel or stopped (sealForAgent in relay/src/wakes.ts). null when it does not open or is not valid. */
-export function openWake(sealed: string, id: string, reader: KeyPair): { id: string; at: number; channel: string; wake: Wake | null } | null {
+/** What the relay encrypted for this agent when ChatGPT subscribed or stopped (sealForAgent in relay/src/wakes.ts). Its channel is null when it covers all channels of the agent. null when it does not open or is not valid. */
+export function openWake(sealed: string, id: string, reader: KeyPair): { id: string; at: number; channel: string | null; wake: Wake | null } | null {
   let held: Record<string, unknown>;
   try {
     held = JSON.parse(hpkeOpen(reader, WAKE_INFO, Buffer.from(id), raw(sealed)).toString("utf8"));
   } catch {
     return null;
   }
-  if (held.id !== id || !WAKE_ID.test(id) || typeof held.at !== "number" || typeof held.channel !== "string") return null;
+  if (held.id !== id || !WAKE_ID.test(id) || typeof held.at !== "number" || (held.channel !== undefined && typeof held.channel !== "string")) return null;
   const wake = held.ended === true ? null : wakeIn(held);
-  return wake === null && held.ended !== true ? null : { id, at: held.at, channel: held.channel, wake };
+  return wake === null && held.ended !== true ? null : { id, at: held.at, channel: held.channel ?? null, wake };
 }
 
 export interface RoomEnvelope {

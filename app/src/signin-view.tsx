@@ -71,7 +71,7 @@ export function SignInSheet() {
     >
       <div className="column" style={{ gap: 10, alignItems: "center", textAlign: "center", paddingTop: 6 }}>
         <BrandMark size={40} />
-        <h2 className="display" style={{ fontSize: 20 }}>
+        <h2 className="display sheet-title">
           Sign in to Modelhum
         </h2>
         <span className="secondary">{away ? `Finish signing in with ${away.name} in your browser. This screen closes when you are back.` : step ? `Enter the code that was sent to ${email.trim()}.` : "Your email is how your contacts know it is you."}</span>

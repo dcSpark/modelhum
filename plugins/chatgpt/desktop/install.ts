@@ -2,11 +2,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CODEX_HOOK_REVIEW, CODEX_HOOK_REVIEW_CLI } from "../../../client/src/codex-hook-review.ts";
 import { cachedVersions, codexHome, codexMarketplace, codexPlugin } from "./profile.ts";
-import { findCommand, PLUGIN_KEY, runProgram, samePath } from "../../commands.ts";
+import { findPluginCommand, PLUGIN_KEY, runProgram, samePath } from "../../commands.ts";
 import { FLAVOR } from "../../../client/src/flavor.ts";
 import { Exit, EXIT, home, out, writeAtomic } from "../../../client/src/lib.ts";
 import { isNewer } from "../../../client/src/update.ts";
-import { details, dropSettingsHooks, firstLine, noCopy, pluginCopy, problemFor, tryAgain, typed, versionOf } from "../../install.ts";
+import { details, dropSettingsHooks, firstLine, needsCommand, noCopy, pluginCopy, problemFor, tryAgain, versionOf } from "../../install.ts";
 
 const installRecord = () => join(home(), "plugin-installed");
 export const reviewNote = () => join(home(), "plugin-review");
@@ -35,12 +35,18 @@ function recordInstall(): void {
   writeAtomic(installRecord(), [...installedHomes(), resolve(codexHome())].map((folder) => `${folder}\n`).join(""));
 }
 
+/**
+ * Codex looks for a new plugin only when the catalog's own branch has a new commit, and a release
+ * makes none on main. `codex plugin add` takes the newest plugin at once.
+ */
+const fromRepository = (source: string) => /^(https:\/\/github\.com\/|git@github\.com:)?dcSpark\/modelhum(\.git)?$/i.test(source);
+
 export async function repairCodexPlugin(): Promise<void> {
   const plugin = codexPlugin();
   if (!plugin?.enabled || plugin.key !== PLUGIN_KEY) return;
   const folder = pluginCopy();
   const source = codexMarketplace();
-  if (!source || !samePath(source, folder)) return;
+  if (!source || (!samePath(source, folder) && !fromRepository(source))) return;
   const version = versionOf(folder, "modelhum/.codex-plugin");
   if (version && cachedVersions(plugin.key).every((cached) => isNewer(`v${version}`, cached))) await forCodex(false, folder);
 }
@@ -62,32 +68,35 @@ export async function forCodex(asked: boolean, folder: string): Promise<boolean>
   const removedOrOff = (before === null && installedHere()) || before?.enabled === false;
   if (!asked && removedOrOff) return false;
 
-  const codex = await findCommand("codex");
+  const codex = await findPluginCommand("codex");
   if (!codex) {
-    if (before?.enabled) out(`The ${FLAVOR.app} plugin in Codex stays at its old version, because the codex command is not on PATH.\n\nTo update it, run:\n  codex plugin add ${PLUGIN_KEY}`);
-    else out(`Did not add the ${FLAVOR.app} plugin to Codex, because the codex command is not on PATH.\n\nCodex gets the ${FLAVOR.app} skills and hooks only from the ${FLAVOR.app} plugin.\n\nTo add it, run:\n  codex plugin marketplace add ${typed(folder)}\n  codex plugin add ${PLUGIN_KEY}`);
+    if (before?.enabled) out(`The ${FLAVOR.app} plugin in Codex stays at its old version, because the codex command is not on PATH.${needsCommand("codex", "update")}`);
+    else out(`Did not add the ${FLAVOR.app} plugin to Codex, because the codex command is not on PATH.\n\nCodex gets the ${FLAVOR.app} skills and hooks only from the ${FLAVOR.app} plugin.${needsCommand("codex", "add")}`);
     return true;
   }
+  const repository = registered !== null && fromRepository(registered);
   if (registered === null) {
     const added = runProgram(codex, ["plugin", "marketplace", "add", folder]);
     if (!added.ok) {
       problem(`Codex did not add the ${FLAVOR.app} marketplace in ${folder}.\n\nIt said: ${firstLine(added.output)}${tryAgain("codex")}`);
       return true;
     }
-  } else if (!samePath(registered, folder)) {
+  } else if (!repository && !samePath(registered, folder)) {
     // Codex takes one source for each marketplace name, as when the person added the repository.
     out(`Codex gets the ${FLAVOR.app} plugin from ${registered || "another marketplace"}, so ${folder} was not added.`);
     if (!asked) return true;
     version = "";
   }
   // Codex asks for a new review of the hooks after any change to the plugin's files, a new version too.
-  const known = before?.enabled === true && version !== "" && cachedVersions(before.key).includes(version);
+  const cached = before?.enabled ? cachedVersions(before.key) : [];
   const installed = runProgram(codex, ["plugin", "add", PLUGIN_KEY]);
   if (!installed.ok || codexPlugin()?.enabled !== true) {
     problem(`Codex did not install the ${FLAVOR.app} plugin.\n\nIt said: ${firstLine(installed.output)}${tryAgain("codex")}`);
     return true;
   }
   recordInstall();
+  if (repository) version = cachedVersions(PLUGIN_KEY)[0] ?? "";
+  const known = version !== "" && cached.includes(version);
 
   const hooks = dropSettingsHooks("codex");
   const numbered = version ? ` ${version}` : "";

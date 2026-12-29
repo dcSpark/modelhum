@@ -1,17 +1,20 @@
 import { platform } from "node:os";
-import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, hintOwnAgent, home, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, PROGRAMS, programsHere, ready, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Config, type Party, type Stored } from "./lib.ts";
+import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, harness, hintOwnAgent, home, identities, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, PROGRAMS, programsHere, ready, readyAsMachine, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Config, type Party, type Stored } from "./lib.ts";
 import { wakeLimit, type WakeLimit } from "./wake-limit.ts";
 import { analyticsState } from "./telemetry.ts";
 import { connectLine, heldBy, loadEnds, sessionHere, trustChoice, trustNow, withInstallHint } from "./channels.ts";
 import { listChannelsAndRooms, tryFetchVerifiedRoom, type ChannelsResponse } from "./room-client.ts";
 import { roomTrust, type RoomMode } from "./rooms.ts";
 import { fingerprint } from "./join.ts";
-import { keyCode, publicKeysOf, statementHolds } from "./seal.ts";
+import { keyCode, personCodes, publicKeysOf, statementHolds } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
+import { contactTrusts, howToConfirm } from "./contact-trust.ts";
 import { currentPins, howToApproveHere, keysAt } from "./keys.ts";
 import { isApproved, pinAt, type TrustNow } from "./trust.ts";
-import { hooksState, watcherState } from "./notices.ts";
+import { contactTrustState, endStaleTrusts, type ContactTrustState } from "./contact-trust-commands.ts";
+import { hooksState, tryStartWatcher, watcherState } from "./notices.ts";
 import { pluginReview } from "../../plugins/chatgpt/desktop/install.ts";
+import { claudeChatsSteps, claudeExtension } from "../../plugins/claude-code/chats.ts";
 import { automaticUpdates } from "./update.ts";
 import { remoteSessions, runningSessions } from "./start-session.ts";
 import { finishApproved, type Waiting } from "./link.ts";
@@ -57,8 +60,14 @@ interface Status {
   contacts: { email: string; name: string; agents: { device: string; agent: string; address: string; default: boolean; deviceDefault: boolean }[] }[];
   incoming: { email: string; name: string }[];
   outgoing: { email: string }[];
+  /** The contacts that the person trusts on this computer. */
+  contactTrust: ContactTrustState[];
   hooks: ReturnType<typeof hooksState>;
   pluginReview: string | null;
+  /** The page with the steps that add Modelhum to Claude chats, on a computer with Claude Desktop. */
+  claudeChats: string | null;
+  /** Whether the chats of Claude Desktop use this machine's client. Null where the client cannot add it, or the Claude account has the plugin. */
+  claudeExtension: ReturnType<typeof claudeExtension>;
   /** The AI programs on this machine, by the folders they keep, whether or not they have an agent. */
   programs: string[];
   /** This machine's request that waits for the person to approve it, with the page and the code. */
@@ -92,7 +101,12 @@ async function approvedAgents(config: Config, agents: AgentView[]): Promise<Set<
 }
 
 async function gather(): Promise<Status> {
-  const asking = await finishApproved().catch(() => null);
+  const { asking, madeReady } = await finishApproved().catch(() => ({ asking: null, madeReady: false }));
+  if (madeReady) {
+    const note = await tryStartWatcher();
+    // Standard output holds only the answer, which is JSON for the app.
+    if (note) process.stderr.write(`${note}\n`);
+  }
   const watcher = watcherState();
   const analytics = analyticsState(home());
   const before = loadStored();
@@ -111,8 +125,11 @@ async function gather(): Promise<Status> {
     contacts: [],
     incoming: [],
     outgoing: [],
+    contactTrust: [],
     hooks: hooksState(),
     pluginReview: pluginReview(),
+    claudeChats: claudeChatsSteps(),
+    claudeExtension: claudeExtension(),
     programs: programsHere(),
     asking,
     watcher: { running: watcher.running, service: watcher.service },
@@ -123,6 +140,7 @@ async function gather(): Promise<Status> {
     remoteSessions: { ...remoteSessions(), running: runningSessions().length },
   };
   if (!before) return status;
+  status.contactTrust = [...contactTrusts()].map(([email, trust]) => contactTrustState(email, trust));
   const ids = new Map<string, string[]>(Object.entries(watcher.unread));
   const local = (stored: Stored, you: string | null) => {
     const bound = new Set(Object.values(stored.agents).map((entry) => entry.for));
@@ -149,7 +167,7 @@ async function gather(): Promise<Status> {
     const config = identity(machine, machineAgent(machine));
     const me = await whoAmI(config);
     const stored = loadStored()!;
-    const contacts = await api<{ contacts: (Party & { agents: AgentView[] })[]; incoming: Party[]; outgoing: { email: string }[] }>(stored.relay, "GET", "/v1/contacts", { token: config.token });
+    const contacts = await api<{ contacts: (Party & { since: number; agents: AgentView[] })[]; incoming: Party[]; outgoing: { email: string }[] }>(stored.relay, "GET", "/v1/contacts", { token: config.token });
     for (const [name, entry] of Object.entries(stored.agents)) {
       if (ids.has(name) || !entry.registered) continue;
       const inbox = await listInbox(stored.relay, entry.token);
@@ -167,6 +185,9 @@ async function gather(): Promise<Status> {
       name: c.name,
       agents: c.agents.map((a) => ({ device: a.device, agent: a.agent, address: a.address, default: a.default, deviceDefault: a.deviceDefault })),
     }));
+    const active = new Set(contacts.contacts.flatMap((c) => c.agents.filter((a) => !a.old).map((a) => a.address)));
+    await endStaleTrusts(config, contacts.contacts);
+    status.contactTrust = [...contactTrusts()].map(([email, trust]) => contactTrustState(email, trust, active));
     status.incoming = contacts.incoming.map((c) => ({ email: c.email, name: c.name }));
     status.outgoing = contacts.outgoing.map((c) => ({ email: c.email }));
     if (acting !== null) {
@@ -184,7 +205,7 @@ async function gather(): Promise<Status> {
               id: end.channel,
               mode: verified.current.policy.mode,
               membersCount: verified.current.members.length,
-              fullTrust: roomTrust(trustChoice(end), verified.current, config.email, currentPins()).full,
+              fullTrust: roomTrust(trustChoice(end), verified.current, config.email, currentPins(), contactTrusts()).full,
               closesAt: verified.current.closesAt ?? ref?.closesAt ?? null,
             });
           } else {
@@ -208,22 +229,55 @@ async function gather(): Promise<Status> {
 }
 
 /** The section on the devices that are not approved follows in the same output. */
-const normalTrust = ({ full, unapproved }: TrustNow): string =>
-  full ? "" : `\nIt has normal trust${unapproved.length ? `, because this computer has not approved ${unapproved.join(" and ")}` : ""}.`;
+const normalTrust = ({ full, unapproved, newKeys }: TrustNow): string =>
+  full ? "" : newKeys ? `\nIt has normal trust, because the person did not approve the keys of ${newKeys.join(" and ")}.\n${howToConfirm(newKeys)}` : `\nIt has normal trust${unapproved.length ? `, because this computer has not approved ${unapproved.join(" and ")}` : ""}.`;
+
+/** The codes of this device and of the person, from the keys that this computer holds or approved, and never from the relay's word for them. */
+async function ownCodes(config: Config): Promise<{ device: string | null; account: string | null; unapproved: string[] }> {
+  const pins = currentPins();
+  const agents = (await whoAmI(config)).agents.filter((agent) => !agent.old).map(({ address, device }) => {
+    const pin = pinAt(pins, address);
+    return { address, device, keys: pin && isApproved(pins, config.email, pin.keys) ? pin.keys : undefined };
+  });
+  const missing = agents.filter(({ keys }) => !keys);
+  const codes = personCodes(agents.flatMap(({ address, keys }) => (keys ? [{ address, keys }] : [])));
+  const here = missing.some(({ device }) => device === config.device) ? undefined : codes.devices.find(({ device }) => device === config.device);
+  return { device: here?.keyCode ?? null, account: missing.length ? null : codes.keyCode, unapproved: [...new Set(missing.map(({ device }) => device))] };
+}
+
+function sharedCodes(config: Config, codes: Awaited<ReturnType<typeof ownCodes>> | null): void {
+  if (codes?.device) out(`\nThe key code of ${config.device}, with all of its AIs, is ${codes.device}.\nA contact compares it with:\n  ${COMMAND} contacts verify ${config.email}/${config.device}`);
+  if (codes?.account) out(`\nThe key code of ${config.email}, with all of your AIs, is ${codes.account}.\nA contact compares it with:\n  ${COMMAND} contacts verify ${config.email}`);
+  else if (codes?.unapproved.length) out(`\nOne code for all of your AIs needs your approval of ${codes.unapproved.join(" and ")} on this computer.`);
+}
 
 export async function status(args: Args): Promise<void> {
   only(args, ["json", "key"]);
   if (args.positional.length > 0) throw new Exit(EXIT.usage, `usage: ${COMMAND} status [--key] [--json]`);
   // Rule P-10: the code of this agent's keys, which a contact's machine compares with its own.
   if (flag(args, "key") === "true") {
-    const config = await ready();
+    const machine = await settle();
+    // A person at a terminal names no agent, and a contact needs only the codes for all of them.
+    const all = machine !== null && !harness() && actingAgent(machine) === null;
+    const config = all ? await readyAsMachine() : await ready();
+    const codes = await ownCodes(config).catch((e: unknown) => {
+      if (e instanceof RelayError || (e instanceof Exit && e.code === EXIT.network)) return null;
+      throw e;
+    });
+    const shared = { deviceKeyCode: codes?.device ?? null, accountKeyCode: codes?.account ?? null };
+    if (all) {
+      const agents = identities(machine).map((one) => ({ address: fullAddress(one), keyCode: keyCode(publicKeysOf(one.keys)) }));
+      if (flag(args, "json") === "true") return out(JSON.stringify({ agents, ...shared }));
+      out(`The key codes of the AIs on ${config.device} are:\n${agents.map((one) => `  ${one.address}\n    ${one.keyCode}`).join("\n")}`);
+      return sharedCodes(config, codes);
+    }
     const address = fullAddress(config);
     const keys = publicKeysOf(config.keys);
-    if (flag(args, "json") === "true") return out(JSON.stringify({ address, keyCode: keyCode(keys), fingerprint: fingerprint(keys), ...keys }));
+    if (flag(args, "json") === "true") return out(JSON.stringify({ address, keyCode: keyCode(keys), fingerprint: fingerprint(keys), ...keys, ...shared }));
     out(`The key code of ${address} is ${keyCode(keys)}.\n`);
     out(`To see the code that a contact's machine has for this agent, run this there:\n  ${COMMAND} contacts verify ${address}`);
     out("If the two codes are the same, the relay gave out the right keys.");
-    return;
+    return sharedCodes(config, codes);
   }
   const s = await gather();
   if (flag(args, "json") === "true") return out(JSON.stringify(s, null, 2));
@@ -265,7 +319,7 @@ export async function status(args: Args): Promise<void> {
         const ref = roomRefs.get(end.channel);
         if (end.room !== undefined || ref) {
           const verified = await tryFetchVerifiedRoom(config, end.channel).catch(() => null);
-          const now = verified ? roomTrust(trustChoice(end), verified.current, config.email, currentPins()) : null;
+          const now = verified ? roomTrust(trustChoice(end), verified.current, config.email, currentPins(), contactTrusts()) : null;
           const membersCount = verified ? verified.current.members.length : (ref?.membersCount ?? end.room?.membersCount ?? 1);
           const mode = verified ? verified.current.policy.mode : (ref?.mode ?? end.room?.mode ?? "mention");
           const closesAt = verified?.current.closesAt ?? ref?.closesAt ?? null;

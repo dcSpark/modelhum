@@ -8,7 +8,7 @@ import { serve, sqliteSql } from "../relay/src/node.ts";
 import { fakeAuthenticator, fakeClerk, windowBuilt, windowServer } from "./app-backend.ts";
 import { eventually, findChrome, launch } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
-import { BIN, BIN_ARGS, messageId, PATH_WITHOUT_MODELHUM, PROTOCOL_HEADER, threadId } from "./harness.ts";
+import { BIN, BIN_ARGS, messageId, openClaudeDesktop, PATH_WITHOUT_MODELHUM, PROTOCOL_HEADER, threadId } from "./harness.ts";
 import { startIngest } from "./ingest.ts";
 
 const root = mkdtempSync(join(tmpdir(), "modelhum-app-"));
@@ -95,6 +95,7 @@ const studio = machine("studio");
 await studio.setUp(ana, "claude", { CLAUDECODE: "1" });
 await studio.run(null, ["agents", "add", "codex"]);
 await call(ana.token, "POST", "/v1/agents", { device: "laptop", agent: "claude" });
+await call(ana.token, "POST", "/v1/agents", { device: "grok-bot", agent: "grok" });
 const desk = machine("desk");
 await desk.setUp(bob, "main");
 await desk.run(null, ["agents", "add", "codex"]);
@@ -134,12 +135,9 @@ const sessionFolder = (folder: string) => {
   mkdirSync(at, { recursive: true });
   return at;
 };
-const connectLine = /\n {2}modelhum connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n/;
 await pause();
 const review = await studio.run(null, ["send", "--to", "codex", "--title", "Review the retry worker"], "Please review the retry worker in billing/retry.ts before the flag goes on for the first tenant.", claudeSession("review"), sessionFolder("billing"));
-const [, channelAt, channelId] = connectLine.exec(review)!;
-await studio.run(null, ["connect-to-channel", channelAt!, channelId!], "", codexSession("backoff"), sessionFolder("billing-retries"));
-await studio.run(null, ["read", messageId(review)], "", codexSession("backoff"));
+await studio.run(null, ["read", messageId(review)], "", codexSession("backoff"), sessionFolder("billing-retries"));
 await pause();
 await studio.run(null, ["send", "--title", "Updated draft"], "Looks right. I tightened the backoff and added a test for the 2024 backfill.", codexSession("backoff"));
 await pause();
@@ -185,8 +183,26 @@ if (folder === undefined) {
     await ready(page);
     await save(page, section);
   }
+  const faq = await browser.open(served.page(asAna, "welcome", ["show"]), size);
+  await ready(faq);
+  await faq.run(`[...document.querySelectorAll(".welcome-action")].at(-1).click()`);
+  await eventually(() => faq.run<boolean>(`document.querySelector(".welcome-action") === null`), "the questions");
+  await save(faq, "faq");
+  for (const [section, button, name] of [
+    ["channels", "New channel", "new-channel"],
+    ["devices", "Add a device", "add-a-device"],
+    ["people", "Connect someone", "connect-someone"],
+    ["settings", "Send feedback", "send-feedback"],
+    ["settings", "Restore", "question"],
+  ] as const) {
+    const page = await browser.open(served.page(asAna, section, ["show"]), size);
+    await ready(page);
+    await page.call((label) => [...document.querySelectorAll("button")].find((one) => one.textContent.trim() === label)!.click(), button);
+    await eventually(() => page.run<boolean>(`document.querySelector(".sheet") !== null && document.querySelector(".sheet .spinner") === null`), `the sheet of ${button}`);
+    await save(page, name);
+  }
   // The channel that Bob's briefing opened, which waits for Ana to connect a session of the AI it went to.
-  const offered = (JSON.parse(await studio.run(null, ["channels", "--json"])) as { channels: { id: string; role: string }[] }).channels.find((c) => c.role === "offered");
+  const offered = (JSON.parse(await studio.run(null, ["channels", "--json"])) as { channels: { id: string; role: string; peer: string | null }[] }).channels.find((c) => c.role === "offered" && c.peer?.startsWith("bob@"));
   if (!offered) throw new Error("the briefing opened no channel that waits for a session");
   const waits = await browser.open(served.page(asAna, "channels", ["thread", offered.id]), size);
   await ready(waits);
@@ -212,6 +228,19 @@ if (folder === undefined) {
   const setup = await browser.open(served.page({ ...fresh.env, MODELHUM_APP_PERSON_TOKEN: person("ana@example.com", "Ana Pérez"), MODELHUM_BIN: bin }, null, ["set-up-here"]), size);
   await ready(setup);
   await save(setup, "setup");
+  // The same computer once it is approved, with Claude Desktop, and what the app shows after Add to Claude chats.
+  if (process.platform === "darwin" || process.platform === "win32") {
+    openClaudeDesktop(fresh);
+    const chats = await browser.open(served.page({ ...fresh.env, MODELHUM_APP_PERSON_TOKEN: person("ana@example.com", "Ana Pérez"), MODELHUM_BIN: bin }, null, ["approve-here"]), size);
+    await ready(chats);
+    const add = `[...document.querySelectorAll("button")].find((button) => button.textContent === "Add to Claude chats")`;
+    await eventually(() => chats.run<boolean>(`${add} !== undefined`), "Add to Claude chats");
+    await chats.run(`${add}.scrollIntoView({ block: "center" })`);
+    writeFileSync(join(folder, "setup-claude-chats.png"), await chats.shot());
+    await chats.run(`${add}.click()`);
+    await eventually(() => chats.run<boolean>(`document.querySelector(".sheet") !== null`), "the steps in Claude Desktop");
+    await save(chats, "finish-in-claude");
+  }
   // The app's own sign-in screen, with a stand-in for the sign-in service.
   const signIn = await browser.open(served.page({ ...machine("guest").env, MODELHUM_BIN: bin }, null, null, { clerk: fakeClerk(), builtInRelay: address }, "window"), size);
   await ready(signIn);

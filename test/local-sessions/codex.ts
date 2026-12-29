@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { until } from "../harness.ts";
@@ -37,6 +37,7 @@ export async function codexServer(
   env: Env,
   provider: string | Settings,
   completed: (thread: string, turn: { status: string; error?: unknown }) => void,
+  { trusted = true } = {},
 ) {
   const config = join(env.CODEX_HOME, "config.toml");
   if (typeof provider === "string") writeFileSync(config, [
@@ -50,8 +51,10 @@ export async function codexServer(
     'enabled = false',
     '',
   ].join("\n"));
+  const socket = join(env.CODEX_HOME, "app-server-control", "app-server-control.sock");
+  rmSync(socket, { force: true });
   start("codex", [...(typeof provider === "string" ? [] : provider.args), "app-server", "--listen", "unix://"], env);
-  const ws = await controlSocket(t, join(env.CODEX_HOME, "app-server-control", "app-server-control.sock"));
+  const ws = await controlSocket(t, socket);
   const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   let next = 0;
   ws.onmessage = ({ data }) => {
@@ -98,6 +101,7 @@ export async function codexServer(
       assert.equal(hook.pluginId, "modelhum@modelhum");
       assert.ok(hook.command.includes("hooks/notice.sh"), "Unexpected hook in the fresh profile.");
     }
+    if (!trusted) continue;
     // Codex reports both hashes in currentHash but stores the plugin content hash separately.
     const [definition, contents] = hook.currentHash.split("/");
     assert.ok(definition);
@@ -109,12 +113,12 @@ export async function codexServer(
   }
   const approved = await listHooks();
   assert.equal(approved.length, hooks.length);
-  for (const hook of approved) assert.equal(hook.trustStatus, "trusted", hook.key);
-  return async function startThread() {
+  for (const hook of approved) assert.equal(hook.trustStatus === "trusted", trusted, hook.key);
+  return Object.assign(async function startThread() {
     const { thread } = await call<{ thread: { id: string } }>("thread/start", { cwd: typeof provider === "string" ? env.HOME : provider.cwd, approvalPolicy: "never", sandbox: "danger-full-access" });
     return {
       id: thread.id,
       prompt: (text: string) => call("turn/start", { threadId: thread.id, input: [{ type: "text", text }] }),
     };
-  };
+  }, { call });
 }

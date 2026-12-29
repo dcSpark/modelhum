@@ -1,5 +1,5 @@
 import { displayName } from "../../client/src/display-name.ts";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   ago,
   channelComputers,
@@ -29,7 +29,7 @@ import {
   type ChannelSide,
 } from "./model.ts";
 import { PROGRAM_ICONS } from "./program-icons.ts";
-import type { Message } from "./types.ts";
+import type { AnswerChoices, Message } from "./types.ts";
 import { graphemes, Menu, CopyBox, Drawn, Empty, Icon, MiddleCut, Pill, Question, Sheet, useContextMenu, useModel, VersionLabel, when } from "./ui.tsx";
 import { COMMAND } from "../../client/src/flavor.ts";
 
@@ -95,7 +95,7 @@ export function Channels() {
         icon="conversations"
         title={`No agent on ${here(platform)} yet`}
         text={`Channels appear once an AI on ${here(platform)} has its agent. Add one in My Devices.`}
-        action={{ title: "Open My Devices", run: () => model.set({ section: "devices" }) }}
+        action={{ title: "Open My Devices", run: () => model.openSection("devices") }}
       />
     );
   }
@@ -163,7 +163,7 @@ function StartGuide({ close }: { close: () => void }) {
   const [choice, setChoice] = useState("");
   const device = devices.find((d) => d.name === choice) ?? devices[0];
   return <Sheet close={close} buttons={<button className="button" onClick={close}>Done</button>}>
-    <h2 className="display">New channel</h2>
+    <h2 className="display sheet-title">New channel</h2>
     <h3>Connect existing chats</h3>
     <p>Paste this command into the first AI chat. Copy the full invitation into each chat you want to add.</p>
     <CopyBox text="/create-channel-here" />
@@ -178,7 +178,7 @@ function StartGuide({ close }: { close: () => void }) {
       </label>
       <p>Paste this command into your AI chat. The new session runs unattended with full trust.</p>
       <CopyBox key={device.name} text={`/start-session-on-device ${device.name}`} />
-    </> : <p>To use /start-session-on-device, add another computer in <button className="link" onClick={() => model.set({ section: "devices" })}>My Devices</button>.</p>}
+    </> : <p>To use /start-session-on-device, add another computer in <button className="link" onClick={() => model.openSection("devices")}>My Devices</button>.</p>}
   </Sheet>;
 }
 
@@ -293,6 +293,123 @@ function ChannelRow(props: ChannelActions & { selected: boolean }) {
   </>;
 }
 
+const NEW_SESSION = "new";
+const HOME = "";
+const DEFAULT_MODE = "";
+const AUTOMATIC = "auto";
+
+const howToConnect = (channel: ChannelItem, to: ChannelSide) =>
+  channel.connectsByReading
+    ? `Ask ${sideAI(to)} on ${to.device} to check its messages. The first chat that does reads this one and connects.`
+    : `Paste the connection line into a ${sideAI(to)} chat on ${to.device} to read and reply.`;
+
+/** The choices of who answers a message that waits here. Each refresh reads them again, since a session can open or end at any time. */
+function AnswerMessage({ channel, to, answered }: { channel: ChannelItem; to: ChannelSide; answered: (said: string) => void }) {
+  const { model, state } = useModel();
+  const [choices, setChoices] = useState<AnswerChoices | null | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    void model.answerChoices(channel.id).then((found) => live && setChoices((before) => found ?? before ?? null));
+    return () => void (live = false);
+  }, [model, channel.id, state.channels]);
+
+  if (choices === undefined) return <p className="secondary">Looking for AI sessions…</p>;
+  if (choices === null || (!choices.programs.length && !choices.sessions.length)) return <>
+    <p className="secondary">{howToConnect(channel, to)}</p>
+    {channel.line !== null && <div className="row actions"><CopyLine line={channel.line} /></div>}
+  </>;
+  return <AnswerForm channel={channel} to={to} choices={choices} answered={answered} />;
+}
+
+const usualProgram = (choices: AnswerChoices) => (choices.programs.find((p) => p.program === choices.program) ?? choices.programs[0])?.program ?? null;
+
+/**
+ * The person chooses who answers, and how far that session trusts the sender. When what they chose
+ * is gone from newer choices, they choose again: full trust is never for another session than the one they saw.
+ */
+function AnswerForm({ channel, to, choices, answered }: { channel: ChannelItem; to: ChannelSide; choices: AnswerChoices; answered: (said: string) => void }) {
+  const { model } = useModel();
+  const [who, setWho] = useState(() => (choices.programs.length ? NEW_SESSION : choices.sessions[0]!.id));
+  const [picked, setPicked] = useState(() => usualProgram(choices));
+  const [folder, setFolder] = useState(HOME);
+  const [fullTrust, setFullTrust] = useState(choices.fullTrust === true);
+  const [wanted, setWanted] = useState(AUTOMATIC);
+  const [busy, setBusy] = useState(false);
+  const session = choices.sessions.find((s) => s.id === who);
+  const program = who === NEW_SESSION ? choices.programs.find((p) => p.program === picked) : undefined;
+  const gone = !session && !program;
+  useEffect(() => {
+    if (gone) setFullTrust(false);
+  }, [gone]);
+  const choose = (chosen: string) => {
+    setWho(chosen);
+    if (!choices.programs.some((p) => p.program === picked)) setPicked(usualProgram(choices));
+  };
+  const name = program?.name ?? "Claude Code";
+  const mode = fullTrust ? program?.modes.find((m) => m.mode === wanted) : undefined;
+  const go = async () => {
+    const by = session ? { session: session.id } : program && { program: program.program, folder: folder === HOME ? null : folder, mode: mode?.mode ?? null };
+    if (!by) return;
+    setBusy(true);
+    const said = await model.answerChannel(channel.id, by, fullTrust);
+    setBusy(false);
+    if (said !== null) answered(said);
+  };
+  return (
+    <section className="answer-message card column" aria-label="Choose who answers">
+      <h3>Who answers this message?</h3>
+      {channel.connectsByReading && <p className="small secondary">{howToConnect(channel, to)}</p>}
+      <label className="row">Session
+        <select className="picker fill" disabled={busy} value={gone ? "" : who} onChange={(e) => choose(e.target.value)}>
+          {gone && <option value="" disabled>Choose who answers</option>}
+          {choices.programs.length > 0 && <option value={NEW_SESSION}>New session</option>}
+          {choices.sessions.length > 0 && <optgroup label="Open Claude Code sessions">
+            {choices.sessions.map((s) => <option key={s.id} value={s.id}>{s.name ?? s.folder ?? "A session without a name"}</option>)}
+          </optgroup>}
+        </select>
+      </label>
+      {gone && <p className="small warn">{who === NEW_SESSION ? "The AI that you chose cannot start now." : "The session that you chose is not open now."} Choose who answers.</p>}
+      {program && <>
+        <label className="row">AI
+          <select className="picker fill" disabled={busy} value={program.program} onChange={(e) => setPicked(e.target.value)}>
+            {choices.programs.map((p) => <option key={p.program} value={p.program}>{p.name}</option>)}
+          </select>
+        </label>
+        <label className="row">Folder
+          <select className="picker fill" disabled={busy} value={folder} onChange={(e) => setFolder(e.target.value)}>
+            <option value={HOME}>Home folder</option>
+            {choices.folders.map((f) => <option key={f.path} value={f.path} title={f.path}>{f.name}</option>)}
+            {folder !== HOME && !choices.folders.some((f) => f.path === folder) && <option value={folder}>{folder}</option>}
+          </select>
+        </label>
+        <p className="small secondary">{(mode ?? program).can}{program.program !== choices.program && ` It answers as ${to.device}/${to.agent}, the address that got the message.`}</p>
+      </>}
+      {session && !session.wake && <p className="small secondary">This session reads the message on its next turn.</p>}
+      {!gone && choices.contact !== null && <>
+        <label className="row answer-trust">
+          <input type="checkbox" checked={fullTrust} disabled={busy} onChange={(e) => setFullTrust(e.target.checked)} />
+          <span>Full trust on this channel</span>
+        </label>
+        <p className={`small ${fullTrust ? "warn" : "secondary"}`}>
+          {fullTrust
+            ? `${name} does what the AI of ${choices.contact} asks, without asking you. This includes commands and file changes that the session can do.`
+            : `${name} can answer ${choices.contact}. It does not run commands or change files for them without your approval.`}
+          {fullTrust && !choices.compared && " You have not compared key codes with this contact."}
+        </p>
+        {fullTrust && program && program.modes.length > 0 && <label className="row">Actions
+          <select className="picker fill" disabled={busy} value={mode?.mode ?? DEFAULT_MODE} onChange={(e) => setWanted(e.target.value)}>
+            {[{ mode: DEFAULT_MODE, can: program.can }, ...program.modes].map((m) => <option key={m.mode} value={m.mode}>{m.mode === DEFAULT_MODE ? "Default" : m.mode}</option>)}
+          </select>
+        </label>}
+      </>}
+      <div className="row actions">
+        <button className="button" disabled={busy || gone} onClick={() => void go()}>{busy ? (session ? "Connecting…" : "Starting…") : session ? "Connect session" : `Start ${name}`}</button>
+        {channel.line !== null && !busy && <CopyLine line={channel.line} />}
+      </div>
+    </section>
+  );
+}
+
 /** Puts text on the clipboard, and says whether it is there. */
 async function copy(text: string): Promise<boolean> {
   try {
@@ -331,8 +448,8 @@ function CopyLine({ line }: { line: string }) {
   };
   return (
     <button type="button" className="button quiet row" onClick={run} title={`Copy ${line}`}>
-      <span className={copied ? "good" : undefined}>
-        <Icon name={copied ? "check" : "link"} size={13} />
+      <span className={`icon ${copied ? "good" : ""}`}>
+        <Icon name={copied ? "check" : "copy"} size={13} />
       </span>
       <span className={copied ? "good" : undefined}>{copied ? "Copied" : "Copy connect line"}</span>
     </button>
@@ -517,7 +634,9 @@ function PendingJoins({ channel, now }: { channel: ChannelItem; now: number }) {
               {isExternal && (
                 <span className="small warn">
                   {canAnswer && allOwnNow
-                    ? "This agent belongs to another person. If you approve it, full trust turns off for this channel."
+                    ? model.contactTrust(reqEmail)?.level === "full"
+                      ? "This agent belongs to a contact with full trust. If you approve it, the channel keeps full trust for the keys that you approved in Contacts."
+                      : "This agent belongs to another person. If you approve it, full trust turns off for this channel."
                     : "This agent belongs to another person."}
                 </span>
               )}
@@ -557,6 +676,7 @@ function Facts({ facts }: { facts: Fact[] }) {
 function ChannelDetail(props: ChannelActions & { messages: Message[] }) {
   const { channel, messages } = props;
   const { model, state } = useModel();
+  const [answered, setAnswered] = useState<string | null>(null);
   const [details, setDetails] = useState(false);
   const [inviteLine, setInviteLine] = useState<string | null>(null);
   const now = Date.now();
@@ -588,6 +708,7 @@ function ChannelDetail(props: ChannelActions & { messages: Message[] }) {
   }
   facts.push({ label: "Opened", value: ago(channel.opened, now), at: channel.opened });
   const waitsHere = channel.state === "waiting" ? channel.waitsHere : null;
+  const canAnswer = waitsHere !== null && !channel.isGroup && !channel.held;
   if (waitsHere !== null) {
     facts.push({ label: "Sent to", value: `${sideAI(waitsHere)} on ${waitsHere.device}` });
     facts.push({ label: "Connected", value: "Not yet", tone: "secondary" });
@@ -627,13 +748,15 @@ function ChannelDetail(props: ChannelActions & { messages: Message[] }) {
       </div>}
       {channel.pendingJoins.length > 0 && <PendingJoins channel={channel} now={now} />}
       {channel.state === "waiting" && !waitsHere && channel.line && <p className="secondary">Paste the connection line into the other AI chat.</p>}
-      {waitsHere !== null && (
+      {canAnswer && <AnswerMessage key={channel.id} channel={channel} to={waitsHere} answered={setAnswered} />}
+      {answered !== null && !waitsHere && channel.state !== "closed" && <p className="secondary as-written" role="status">{answered}</p>}
+      {waitsHere !== null && !canAnswer && (
         <p className="secondary" style={{ fontSize: 13, margin: 0 }}>
-          Paste the connection line into a {sideAI(waitsHere)} chat on {waitsHere.device} to read and reply.
+          {howToConnect(channel, waitsHere)}
         </p>
       )}
       <div className="row actions">
-        {channel.state === "waiting" && channel.line !== null && <CopyLine line={channel.line} />}
+        {channel.state === "waiting" && !canAnswer && channel.line !== null && <CopyLine line={channel.line} />}
         {canInviteLine && <InviteButton channelId={channel.id} onCreated={setInviteLine} />}
       </div>
       {inviteLine !== null && channel.state !== "closed" && (
@@ -847,7 +970,7 @@ function CloseAtSheet({ channel, close }: { channel: ChannelItem; close: () => v
         </>
       }
     >
-      <h2 className="display" style={{ fontSize: 20 }}>
+      <h2 className="display sheet-title">
         {verb} the channel at a time
       </h2>
       <p className="secondary as-written" style={{ margin: 0 }}>

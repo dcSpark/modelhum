@@ -107,10 +107,9 @@ export function ComputerMark({ here, size = 20 }: { here: boolean; size?: number
 // ---- small pieces ----
 
 /** A small rounded label, such as "delivered" or "signed in". */
-export function Pill({ text, tone = "tertiary", title }: { text: string; tone?: "tertiary" | "good" | "warn" | "brand" | "accent"; title?: string }) {
-  const color = tone === "brand" ? "var(--brand)" : tone === "accent" ? "var(--accent)" : null;
+export function Pill({ text, tone = "tertiary", title }: { text: string; tone?: "tertiary" | "good" | "warn" | "accent"; title?: string }) {
   return (
-    <span className={`pill ${color ? "" : tone}`} style={color ? { color } : undefined} title={title}>
+    <span className={`pill ${tone}`} title={title}>
       {text}
     </span>
   );
@@ -239,7 +238,7 @@ export function Page({ title, action, children }: { title: string; action?: { ti
       <div className="inner">
         <div className="column" style={{ gap: 4 }}>
           {back && (
-            <button type="button" className="back row" aria-label={`Back to ${back.title}`} onClick={() => model.set({ section: back.id })}>
+            <button type="button" className="back row" aria-label={`Back to ${back.title}`} onClick={() => model.openSection(back.id)}>
               <Drawn name="back" size={18} weight={2.4} />
               {back.title}
             </button>
@@ -370,6 +369,30 @@ export function Question({
         </div>
       </div>
     </Over>
+  );
+}
+
+/**
+ * Something the app tells in a corner of the window, which stays usable. It stays until the person
+ * closes it, because they can need its text while they work in another program.
+ */
+export function Toast({ title, text, close }: { title: string; text: string | null; close: () => void }) {
+  // A screen reader announces what changes inside a live region that is already on the page:
+  // https://developer.mozilla.org/docs/Web/Accessibility/ARIA/Guides/Live_regions
+  return (
+    <div className="toast-region" role="status">
+      {text !== null && (
+        <div className="toast">
+          <div className="body">
+            <h2 className="display select">{title}</h2>
+            <p className="secondary select as-written">{text}</p>
+          </div>
+          <button type="button" className="close" aria-label="Close" title="Close" onClick={close}>
+            <Icon name="close" size={11} />
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 

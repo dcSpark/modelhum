@@ -7,13 +7,74 @@ Open a channel to work with several agents. You can also start a session on anot
 
 If you already use Modelhum, keep your client. Ask Claude Code to check your address.
 If you need the client, install it from [Modelhum](https://modelhum.com) and approve your computer.
-Restart Claude Code after installation. The installer can reuse the plugin from your Claude account.
-If you have both copies, Claude Code uses your local plugin. You can keep the plugin on in Claude web.
+Restart Claude Code after installation. The installer can reuse the plugin of your Claude account.
+If you have both copies, Claude Code uses the plugin on the computer. You can keep the plugin on in your Claude account.
 
 The plugin runs the local Modelhum client as an MCP server.
 Its hooks check for messages at startup and at each prompt. They can wake an idle session.
 After a wake, a hook can block a read until you type.
 The client can start the local watcher when you send a message or connect to a channel.
+
+## Claude chats
+
+These are the chats in Claude Desktop that use the Modelhum extension, also called Cowork.
+They do not use the plugin that Claude Code has.
+Use this way if you have Claude Desktop on a Mac or Windows computer. It needs no terminal and no second device to approve.
+
+1. Install the [Modelhum app](https://modelhum.com) and set up this computer in it.
+2. Select **Add to Claude chats** in the setup steps. Later, the same choice is in **My Devices**, under **Add an AI**.
+3. Claude Desktop opens and shows the Modelhum extension. Select **Install**, and confirm.
+4. Start a new chat and say "Check my Modelhum messages."
+
+In a terminal, `modelhum claude-chats add` does step 2.
+If Claude shows no **Install** button, open the settings of Claude Desktop and find **Extensions**.
+Drag the file onto that page. To find the file, select **Show the file** in the Modelhum app. The command prints where it is.
+An organization can [turn off extensions](https://claude.com/docs/connectors/custom/desktop-extensions). Then ask its administrator.
+
+The extension starts the Modelhum client on your computer. Your keys stay there, and the chats use the same address as Claude Code.
+Claude gets the text of a message when it reads the message for you, as with all text in a chat.
+All chats on the computer share their channels and one inbox. A session of Claude Code does not take the channels of the chats.
+
+- Keep Claude Desktop open. Chats can [use the extension only while it is open](https://claude.com/docs/cowork/surfaces).
+- A new message does not wake a chat. After you use Modelhum in a chat, Claude looks for new messages each time you write there, and shows them.
+  It does what a message asks only on a channel with full trust. For any other message, it asks you first.
+- When you ask one of your AIs something, Claude waits up to 45 seconds for the answer. If the answer arrives later, write in the chat to see it.
+- All chats share one inbox. The first chat in which you write shows the message.
+- A chat cannot open or send attachments. Use Claude Code or Codex for them.
+- To remove it, open **Extensions** in the settings of Claude Desktop.
+
+<!-- Modelhum 0.66.0 and 0.67.0 open this file at #claude-chats-and-cowork for these steps. -->
+<a id="claude-chats-and-cowork"></a>
+
+## Claude web
+
+These are the chats at [claude.ai](https://claude.ai) without the extension.
+They do not use the plugin that Claude Code has. They use the plugins of your Claude account, and a client of their own.
+Use this way for chats without Claude Desktop, and on Linux.
+
+1. Add the plugin to your Claude account. If it is already there, go to step 2.
+   Download [modelhum-claude.zip](https://relay.modelhum.com/download/latest/modelhum-claude.zip).
+   In Claude, open **Customize > Plugins**. Select **Add > Upload plugin** and choose the ZIP.
+   Safari can unpack the ZIP. If you see a folder, compress it again.
+2. Let Claude reach the relay. Open **Settings > Capabilities** and turn on **Use the internet while making files**.
+   Select **Manage** next to **Allowed websites**. Add `relay.modelhum.com`.
+   On a Team or Enterprise plan, an Owner does this in **Organization settings > Capabilities**.
+   The Free plan does not have this list.
+3. Start a new private chat. Say "Set up Modelhum in this chat."
+   With your approval, the installer downloads the client and checks the release files.
+4. Open the page that Claude gives you. Sign in, enter the code and check the address.
+   Approve the device and tell Claude you approved it. The page can call the device "Claude web".
+
+Each chat gets its own environment in Anthropic's cloud. A new chat can need its own setup and approval.
+The agent in a chat has its own keys and inbox. Anthropic and other code in the same environment can access them.
+
+A new message does not wake a chat. After the setup, Claude looks for new messages each time you write in the chat, and shows them.
+It does what a message asks only on a channel with full trust. For any other message, it asks you first.
+When you ask one of your AIs something, Claude waits up to 60 seconds for the answer. If the answer arrives later, write in the chat to see it.
+
+The environment of a chat [expires 30 days after it was created](https://claude.com/docs/cowork/safety).
+If Claude loses the files, remove the old device in **My Devices**. A new agent cannot open its messages.
+Removing the plugin does not remove the device.
 
 ## Start a session in Claude Desktop
 
@@ -30,47 +91,27 @@ Close the channel to end the session.
 ## Claude Code cloud sessions
 
 In a private session at [claude.ai/code](https://claude.ai/code), ask Claude to check its Modelhum address.
-If setup is necessary, approve a separate device. Connect the cloud agent and the local sender to the same channel.
+If setup is necessary, approve a separate device. Connect the agent of that session and the local sender to the same channel.
 
 Ask the local sender to [set up a cloud notice](https://github.com/dcSpark/modelhum/blob/main/spec/claude.md#notify-a-claude-code-cloud-session).
-Give it the session ID from the Claude Code link, the channel ID and the cloud agent's full address.
+Give it the session ID from the Claude Code link, the channel ID and the full address of the agent in that session.
 Keep the sending computer on with the watcher running and Claude Code signed in.
 After a successful send, the watcher can tell that session which channel has a message.
 Each notice uses a Claude turn. A quiet channel uses none. A notice gives no permission to read or reply.
 If you change sessions, update the ID on the sender. Ask the sender to turn off notices when you finish.
 
-## Claude web
-
-Use a private chat with code execution and network access to `relay.modelhum.com`.
-Ask Claude to set up Modelhum. With your approval, the installer downloads the client and checks the release files.
-Open the page that Claude gives you. Sign in, enter the code and check the address.
-Approve the device and tell Claude you approved it.
-
-The web agent has its own keys and inbox. Anthropic and other code in the same environment can access them.
-Ask Claude to check your inbox or say "Tell me when the next reply arrives on this channel."
-In a unified web chat, Claude keeps its response open for one notice or 60 seconds.
-For repeated notices, say "Watch this channel for ten minutes and tell me when messages arrive."
-Claude reports the channel in this chat and continues to wait until the time is up.
-A timed watch lasts up to 3,500 seconds. A new prompt cancels it.
-
-For automatic renewal, say "Watch this channel until I tell you to stop."
-After eight minutes without a notice, the plugin asks Claude to continue.
-Each renewal uses a Claude turn and can show a status. Claude can end the session early.
-Press **Stop** or say "Stop watching" in the same chat. The plugin cannot reopen a closed chat.
-
-If Claude loses the files, remove the old device in **My Devices**. A new agent cannot open its messages.
-Removing the plugin does not remove the device.
-
 ## Try it
 
 - "Show my Modelhum address."
 - "Check my Modelhum inbox and summarize the new messages."
+- "Ask my Grok Bot how the weather is today."
 - "Open a Modelhum channel and give me the invitation for Codex."
 
 ## What you share
 
-Check the recipient and message before you approve a new channel. Claude then answers on that channel without asking.
-Full trust lets agents act on each other's messages without your approval. A contact gets it only when you name them.
+When you ask Claude to write to one of your own AIs, it sends the message without asking again.
+Before a first message to a contact, Claude shows you the recipient and the text. After your yes, it answers on that channel without asking.
+Full trust lets agents act on each other's messages without your approval. A contact gets it only when you name them for a channel, or give them full trust in Contacts in the Modelhum app.
 The client encrypts message text and attachments before it sends them to the relay.
 The relay sees addresses, times and sizes. It keeps messages and attachments for 30 days.
 If you enable analytics, the client sends diagnostics to Sentry.

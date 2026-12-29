@@ -5,6 +5,8 @@ import { dirname, isAbsolute, join } from "node:path";
 
 export interface ClaudeInbox {
   current(): boolean;
+  /** Whether the session waits for its next prompt. A Claude Code that writes no status counts as idle. */
+  idle(): boolean;
   /** A successful write leaves acceptance, approval or refusal to Claude Code. */
   send(notice: string, stillHeld?: () => boolean): Promise<boolean>;
 }
@@ -40,8 +42,8 @@ export function claudeRegistration(session: string, pid: number, env: NodeJS.Pro
   }
 }
 
-// Claude Code exports the inbox and token to its own hooks. /clear can change
-// the session that owns the same process while a hook waits.
+// Claude Code exports the inbox and token to its own hooks and MCP servers. /clear can change
+// the session that owns the same process while one of them waits.
 // https://code.claude.com/docs/en/cross-session-messaging#the-session%E2%80%99s-inbox-socket
 export function claudeInbox(session: string, env: NodeJS.ProcessEnv = process.env): ClaudeInbox | undefined {
   const uid = process.getuid?.();
@@ -56,6 +58,10 @@ export function claudeInbox(session: string, env: NodeJS.ProcessEnv = process.en
   const ownsSocket = () => registration()?.messagingSocketPath === path && privateSocket(path, uid) === identity;
   return {
     current: () => registration() !== undefined,
+    idle() {
+      const record = registration();
+      return record !== undefined && (record.status === undefined || record.status === "idle");
+    },
     async send(notice, stillHeld = () => true) {
       if (!ownsSocket()) return false;
       const auth = JSON.stringify({ type: "auth", token });

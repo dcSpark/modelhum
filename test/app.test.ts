@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { AppModel, canApprove, channelList, channelMine, closeVerb, doctorParagraphs, findChannel, here, isOlder, menuLines, menuList, sideAI } from "../app/src/model.ts";
+import { AppModel, canApprove, channelList, channelMine, closeVerb, cloudPrompt, doctorParagraphs, findChannel, here, isOlder, menuLines, menuList, sideAI } from "../app/src/model.ts";
 import type { ChannelEnd, ClientStatus, Conversation, JoinRequest, Side } from "../app/src/types.ts";
 import type { Tray } from "../app/src/backend.ts";
 import { doInNode, fakeClerk, standIn, windowBuilt, windowServer, type Instead, type WindowServer } from "./app-backend.ts";
@@ -15,7 +15,7 @@ import { fingerprint, parseToken } from "../client/src/join.ts";
 import { keyCode, newAgentKeys, publicKeysOf } from "../client/src/seal.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
 import { runOnce } from "../app/src/perform.ts";
-import { BIN, BIN_ARGS, installClient, joinWith, messageId, PATH_WITHOUT_MODELHUM, PROTOCOL_HEADER, relayAndMachines, threadId, until, waitingJoin, wrapped } from "./harness.ts";
+import { BIN, BIN_ARGS, installClient, joinWith, messageId, openClaudeDesktop, PATH_WITHOUT_MODELHUM, PROTOCOL_HEADER, relayAndMachines, threadId, until, waitingJoin, wrapped } from "./harness.ts";
 
 /** Where build-app.sh leaves the app: a bundle on macOS, and the program itself elsewhere. */
 const BUILT = process.env.MODELHUM_APP ?? join(import.meta.dirname, "../dist", process.platform === "darwin" ? `${FLAVOR.app}.app` : process.platform === "win32" ? `${FLAVOR.appFile}.exe` : FLAVOR.appFile);
@@ -87,10 +87,18 @@ interface Seen {
   agents: { name: string; device: string; address: string; here: boolean; program: string; default: boolean | null; deviceDefault: boolean | null }[];
   hooks: { program: string; on: boolean }[];
   programs: string[];
+  /** Whether the chats of Claude Desktop use this computer's client: missing, added, or "" where the client cannot add it. */
+  claudeExtension: string;
+  /** The file of the extension while the app shows how to install it in Claude Desktop, or "". */
+  finishingInClaude: string;
   unconnected: string[];
   asking: string;
   approval: { code?: string; address?: string; agents?: string[]; thisComputer?: boolean };
   approvedElsewhere: string;
+  newKeys: { device: string; agents: { address: string; keyCode: string }[] }[];
+  contactNewKeys: { email: string; keyCode: string; newKeys: { address: string; keyCode: string }[] } | null;
+  contactKeys: { target: string; keyCode: string; devices: { device: string; keyCode: string; agents: { address: string; keyCode: string; state: string }[] }[] } | null;
+  contactTrust: { email: string; level: string; changed: { address: string; keyCode: string }[]; waiting: { address: string; keyCode: string }[] }[];
   watcher: boolean;
   openAtLogin: boolean;
   /** Modelhum is set to open at login, and macOS has it switched off in Login Items. */
@@ -247,6 +255,13 @@ async function press(who: Machine, token: string, action: string, ...values: str
   const seen = seenIn(result.out);
   assert.equal(seen.clientProblem, "", `${action} ${values.join(" ")}: the app could not use the client`);
   return seen;
+}
+
+/** Presses a button as the person does in the window. The client refuses an approval, and trust in a contact, from a run with --do. */
+async function click(who: Machine, token: string, action: string, ...values: string[]): Promise<Seen> {
+  const result = await runOnce(new AppModel(standIn(environment(who, token), { mode: "picture", section: null, action: ["show"] })), action, values);
+  assert.equal(result.code, 0, `${action} ${values.join(" ")}: ${result.err}${result.out}`);
+  return seenIn(result.out);
 }
 
 const asPerson = (token: string, path: string, body: object) =>
@@ -423,7 +438,11 @@ test("devices: the person sets this computer up in the app, and approves another
   const told = readFileSync(hal.notifications, "utf8").split("\n").filter((line) => line.startsWith("vm wants to join"));
   assert.deepEqual(told, ["vm wants to join as scout (Grok). Approve it in Modelhum."]);
   // Approving gives it its agent, and its setup finishes.
-  const joinApproved = await step(hal, token(), "devices-8-join-approved", "approve-join", waitingJoin.joins[0]!.id);
+  const joinId = waitingJoin.joins[0]!.id;
+  const unattended = await run(hal, token(), ["--do", "approve-join", joinId]);
+  assert.equal(unattended.code, 3);
+  assert.match(seenIn(unattended.out).problem, /Only the person can approve a computer that asks to join/);
+  const joinApproved = SHOTS ? await step(hal, token(), "devices-8-join-approved", "approve-join", joinId) : await click(hal, token(), "approve-join", joinId);
   assert.deepEqual(joinApproved.joins, []);
   assert.match(joinApproved.approvedElsewhere, /^Approved hal@acme\.test\/vm\/scout\. /);
   const joined = await joining.done;
@@ -514,7 +533,13 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
 
   const seen = await press(ana, anaToken(), "show");
   assert.deepEqual([seen.signedIn, seen.channelsProblem], [true, ""]);
-  assert.deepEqual([out.email, out.unread, out.conversations, out.channels], [seen.email, seen.unread, seen.conversations, seen.channels], "the setup of the computer is enough to see its conversations");
+  // The built app keeps from one run to the next that Ana has signed in, so without a sign-in it hides her account. In Node each run is as the first.
+  const keepsSignIn = REAL;
+  assert.deepEqual(
+    [out.email, out.unread, out.conversations, out.channels],
+    keepsSignIn ? ["", 0, [], []] : [seen.email, seen.unread, seen.conversations, seen.channels],
+    keepsSignIn ? "signing out hides the account" : "the setup of the computer is enough to see its conversations",
+  );
   assert.deepEqual(seen.conversations.map((c) => [c.with, c.messages, c.unread, c.title, c.text, c.held !== ""]), [
     ["Bob Lee", 1, 1, "", "", true],
     ["ana/claude and ana/codex", 1, 1, "", "between Ana's own agents", false],
@@ -528,7 +553,7 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
     "[waiting] main ↔ Claude Code · bob · Bob Lee ↔ ana",
     "Connect a Claude Code session to read it",
     "[waiting] Claude Code ↔ Codex",
-    "Connect a Codex session to read it",
+    "Ask Codex to check its messages",
     "[active] Claude Code ↔ main · ana ↔ bob · Bob Lee",
     "Waits for Claude Code · They were migrated by hand. · <age>",
   ]);
@@ -679,14 +704,13 @@ test("My Devices shows whether each other computer of the person is approved, an
 
     await page.run(`${approve}.click()`);
     await eventually(async () => asks.approvals.length === 2, "the second approval");
-    answer({ code: 0, out: `Approved ${other}.\n2 agents of that computer can now start AI sessions.\n\nTo check the keys, compare the codes:\n- codex: ABCD\n`, err: "" });
+    answer({ code: 0, out: JSON.stringify({ device: other, approved: true, agents: [], shared: [], said: `Approved ${other}.\n2 agents of that computer can now start AI sessions.`, refused: [] }), err: "" });
     await eventually(() => page.run<boolean>(`${approve} === null`), "no more to approve");
     assert.equal(await heading(page, other), "2 AIs · Approved");
     assert.match(await page.run<string>(`${card(other)}.querySelector(".device-approval").title`), /^It can start AI sessions on the computer you are using.+ without asking you\.$/);
     assert.ok((await text(page)).includes(`Approved ${other}. 2 agents of that computer can now start AI sessions.`));
-    assert.doesNotMatch(await text(page), /To check the keys/);
     assert.doesNotMatch(await text(page), effect);
-    assert.deepEqual(asks.approvals, [["devices", "approve", other], ["devices", "approve", other]]);
+    assert.deepEqual(asks.approvals, [["devices", "approve", other, "--json"], ["devices", "approve", other, "--json"]]);
     assert.deepEqual(page.problems, []);
   } finally {
     await page.close();
@@ -716,12 +740,315 @@ test("My Devices shows whether each other computer of the person is approved, an
   }
 });
 
+test("one confirmation approves all other computers of the person, on the setup screen and in My Devices", { skip: onlyWithPictures }, async () => {
+  const lena = machine("lenas-macbook");
+  const token = person("lena.park@acme.test", "Lena Park");
+  await setUp(lena, token, "claude", { CLAUDECODE: "1" });
+  for (const device of ["studio", "tower"]) assert.equal((await asPerson(token, "/v1/agents", { device, agent: "claude" })).status, 201);
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const card = `document.querySelector(".approve-others")`;
+  const button = `${card}?.querySelector("button")`;
+  const differs = "The person reported a different key code for lena.park@acme.test/tower/claude.";
+  let answer = { code: 3, out: JSON.stringify({ approved: [], shared: [], said: "Approved studio.\n1 agent of that computer can now start AI sessions.", refused: [{ device: "tower", said: differs, newKeys: [] }] }), err: `modelhum: ${differs}\n` };
+  const asks = withApprovals(environment(lena, token), () => false, async () => answer);
+  const page = await (await browser).open((await served).pageFor(asks.backend), { width: 940, height: 620 });
+  try {
+    await eventually(() => page.run<boolean>(`!!${card}`).catch(() => false), "the confirmation", 60_000);
+    assert.deepEqual(await page.run(`[...${card}.querySelectorAll("li")].map((li) => li.innerText)`), ["studio", "tower"]);
+    assert.match(await page.run<string>(`${card}.innerText`), /they can start AI sessions on the computer you are using\. .+ Approve only computers that are yours\./);
+    assert.equal(await page.run(`${button}.innerText`), "Approve all 2");
+    await page.run(`${button}.click()`);
+    await eventually(() => page.run<boolean>(`document.querySelector("[role=alertdialog]")?.innerText.includes("a different key code") === true`), "the reason for the one that is refused");
+    assert.ok((await page.run<string>("document.body.innerText")).includes("Approved studio."), "and the one that is approved");
+    await page.run(`document.querySelector("[role=alertdialog] button").click()`);
+    answer = { code: 0, out: JSON.stringify({ approved: [], shared: [], said: "Approved studio and tower.", refused: [] }), err: "" };
+    await eventually(() => page.run<boolean>(`!!${button} && !${button}.disabled`), "the button, to try again");
+    await page.run(`${button}.click()`);
+    await eventually(() => page.run<boolean>(`!${card}`), "nothing more to approve");
+    assert.deepEqual(asks.approvals, [["devices", "approve", "studio", "tower", "--json"], ["devices", "approve", "studio", "tower", "--json"]]);
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
+});
+
+test("a computer with new keys: the app shows their codes, and approves it with exactly those when the person accepts them", { skip: onlyWithPictures }, async () => {
+  const ines = machine("ines-macbook");
+  const token = person("ines.mora@acme.test", "Ines Mora");
+  await setUp(ines, token, "claude", { CLAUDECODE: "1" });
+  assert.equal((await asPerson(token, "/v1/agents", { device: "tower", agent: "claude" })).status, 201);
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const code = "1111 2222 3333 4444 5555 6666 7777 8888 9999 0000";
+  const later = code.replace("1111", "1234");
+  const address = "ines.mora@acme.test/tower/claude";
+  const changed = (keyCode: string) => {
+    const said = `The relay now gives other keys for ${address} than this computer remembers.\nrun:\n  modelhum contacts trust ${address}`;
+    return { code: 3, out: JSON.stringify({ approved: [], shared: [], said: "", refused: [{ device: "tower", said, newKeys: [{ address, keyCode }] }] }), err: `modelhum: ${said}\n` };
+  };
+  let answer = changed(code);
+  const asks = withApprovals(environment(ines, token), () => false, async () => answer);
+  const page = await (await browser).open((await served).pageFor(asks.backend), { width: 940, height: 620 });
+  const dialog = `document.querySelector("[role=alertdialog]")`;
+  const press = (label: string) => page.run(`[...${dialog}.querySelectorAll("button")].find((b) => b.innerText === "${label}").click()`);
+  const approve = `document.querySelector('button[aria-label="Approve tower"]')`;
+  const shows = (keyCode: string) => eventually(() => page.run<boolean>(`${dialog}?.innerText.includes("${keyCode}") === true`), "the question with the code");
+  try {
+    await eventually(() => page.run<boolean>(`!!${approve}`).catch(() => false), "Approve", 60_000);
+    await page.run(`${approve}.click()`);
+    await shows(code);
+    assert.equal(await page.run(`${dialog}.querySelector("h2").innerText`), "tower has new keys");
+    assert.doesNotMatch(await page.run<string>(`${dialog}.innerText`), /contacts trust/);
+    await press("Cancel");
+    await eventually(() => page.run<boolean>(`!${dialog} && !${approve}.disabled`), "no question, and Approve again");
+    assert.equal(asks.approvals.length, 1, "Cancel accepts nothing");
+
+    await page.run(`${approve}.click()`);
+    await shows(code);
+    answer = changed(later);
+    await press("Accept and approve");
+    await shows(later);
+    answer = { code: 0, out: JSON.stringify({ device: "tower", approved: true, agents: [], shared: [], said: "Approved tower.", refused: [] }), err: "" };
+    await press("Accept and approve");
+    await eventually(() => page.run<boolean>(`!${dialog} && ${approve} === null`), "the approval");
+    const plain = ["devices", "approve", "tower", "--json"];
+    const accepting = (keyCode: string) => ["devices", "approve", "tower", "--key-code", keyCode, "--json"];
+    assert.deepEqual(asks.approvals, [plain, plain, accepting(code), accepting(later)]);
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
+});
+
+test("Check version and Doctor ask about the new keys of a computer, and Doctor checks again after the person accepts them", { skip }, async () => {
+  const [desk, shed] = [machine("quill"), machine("quill-shed")];
+  const token = person("quill@acme.test", "Quill");
+  await setUp(desk, token, "claude", { CLAUDECODE: "1" });
+  await setUp(shed, token, "claude", { CLAUDECODE: "1" });
+  const address = "quill@acme.test/quill-shed/claude";
+  await click(desk, token, "approve-device", "quill-shed");
+  const file = join(desk.home, "keys.json");
+  const stored = JSON.parse(readFileSync(file, "utf8")) as { pins: { address: string; keys: object }[] };
+  stored.pins.find((one) => one.address === address)!.keys = publicKeysOf(newAgentKeys());
+  writeFileSync(file, JSON.stringify(stored));
+
+  const model = new AppModel(standIn(environment(desk, token), { mode: "picture", section: "devices", action: ["show"] }));
+  await runOnce(model, "show", []);
+  const asked = [{ device: "quill-shed", agents: [{ address, keyCode: keyCode(publicKeysOf(shed.config().agents.claude!.keys)) }] }];
+  for (const command of ["version", "update"] as const) {
+    assert.equal(await model.deviceCommand("quill-shed", command), null, "a question, and no reply");
+    assert.deepEqual(model.state.newKeys, asked);
+    model.closeNewKeys("quill-shed");
+  }
+
+  const found = () => (model.state.doctor.kind === "done" ? model.state.doctor.report.checks.find((check) => check.part === "other devices")! : null);
+  await model.checkThisComputer();
+  assert.deepEqual(found()!.newKeys, asked);
+  assert.equal(found()!.problems.length, 1);
+  model.askAboutNewKeys(found()!.newKeys![0]!);
+  assert.deepEqual(model.state.newKeys, asked);
+  await model.acceptNewKeys(asked[0]!);
+  assert.equal(model.state.problem, null);
+  assert.deepEqual([found()!.newKeys, found()!.problems], [null, []]);
+});
+
+test("the app shows what a computer answered to Check version and to an update, also with a client from before it", async () => {
+  const backend = standIn(environment(machine("rupert"), person("rupert@acme.test", "Rupert")), { mode: "picture", section: "devices", action: ["show"] });
+  const answers = async (command: "version" | "update", status: string) => {
+    backend.client = async () => ({ code: 0, out: JSON.stringify({ device: "shed", command, status, version: "0.69.0" }), err: "", launched: true });
+    return new AppModel(backend).deviceCommand("shed", command);
+  };
+  assert.deepEqual(await answers("version", "ok"), { ok: true, text: "shed reported Modelhum 0.69.0." });
+  assert.deepEqual(await answers("update", "disabled"), { ok: true, text: "shed reported Modelhum 0.69.0.\nAutomatic updates are off on that computer." });
+  assert.deepEqual(await answers("update", "a later status"), { ok: true, text: "shed reported Modelhum 0.69.0." });
+});
+
+test("Check version in My Devices and Review keys in Doctor open the question about a computer's new keys", { skip: onlyWithPictures, timeout: 180_000 }, async () => {
+  const [desk, shed] = [machine("rhea"), machine("rhea-shed")];
+  const token = person("rhea@acme.test", "Rhea");
+  await setUp(desk, token, "claude", { CLAUDECODE: "1" });
+  await setUp(shed, token, "claude", { CLAUDECODE: "1" });
+  await click(desk, token, "approve-device", "rhea-shed");
+  const file = join(desk.home, "keys.json");
+  const stored = JSON.parse(readFileSync(file, "utf8")) as { pins: { address: string; keys: object }[] };
+  stored.pins.find((one) => one.address === "rhea@acme.test/rhea-shed/claude")!.keys = publicKeysOf(newAgentKeys());
+  writeFileSync(file, JSON.stringify(stored));
+  const code = keyCode(publicKeysOf(shed.config().agents.claude!.keys));
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const dialog = `document.querySelector("[role=alertdialog]")`;
+  const asks = (page: Awaited<ReturnType<Browser["open"]>>) => eventually(() => page.run<boolean>(`${dialog}?.innerText.includes("${code}") === true`), "the question with the code", 60_000);
+
+  const devices = await (await browser).open((await served).page(environment(desk, token), "devices", ["show"]), { width: 940, height: 620 });
+  try {
+    const root = `document.querySelector('.device-tree[aria-label="rhea-shed"]')`;
+    await eventually(() => devices.run<boolean>(`!!${root}?.querySelector(".device-root .menu > button")`).catch(() => false), "the menu", 60_000);
+    await devices.run(`${root}.querySelector(".device-root .menu > button").click()`);
+    await devices.run(`[...${root}.querySelectorAll("[role=menuitem]")].find((b) => b.innerText === "Check version").click()`);
+    await asks(devices);
+    assert.equal(await devices.run(`${dialog}.querySelector("h2").innerText`), "rhea-shed has new keys");
+    assert.equal(await devices.run(`${root}.querySelector(".device-version[role=status]") === null`), true, "no reply with a command to type");
+    assert.deepEqual(devices.problems, []);
+  } finally {
+    await devices.close();
+  }
+
+  const settings = await (await browser).open((await served).page(environment(desk, token), "settings", ["show"]), { width: 940, height: 620 });
+  try {
+    const row = `[...document.querySelectorAll(".card")].find((one) => one.querySelector(".label")?.textContent === "Doctor")`;
+    const press = (label: string, within = "document") => settings.run(`[...${within}.querySelectorAll("button")].find((b) => b.textContent === "${label}").click()`);
+    await eventually(() => settings.run<boolean>(`!!${row}`).catch(() => false), "the Doctor row", 60_000);
+    await press("Check", row);
+    await eventually(() => settings.run<boolean>(`[...document.querySelectorAll("button")].some((b) => b.textContent === "Review keys…")`), "Review keys", 60_000);
+    if (SHOTS) writeFileSync(join(SHOTS, "doctor-new-keys.png"), await settings.shot());
+    await press("Review keys…");
+    await asks(settings);
+    assert.deepEqual(settings.problems, []);
+  } finally {
+    await settings.close();
+  }
+});
+
+test("accept-new-keys approves a computer that was set up again, and approve-device alone keeps the old keys", { skip }, async () => {
+  const [desk, shed] = [machine("desk"), machine("shed")];
+  const token = person("remy@acme.test", "Remy Roy");
+  await setUp(desk, token, "claude", { CLAUDECODE: "1" });
+  await setUp(shed, token, "claude", { CLAUDECODE: "1" });
+  const address = "remy@acme.test/shed/claude";
+  assert.equal((await click(desk, token, "approve-device", "shed")).newKeys.length, 0);
+  const file = join(desk.home, "keys.json");
+  const stored = JSON.parse(readFileSync(file, "utf8")) as { pins: { address: string; comparison: string; keys: object; byPerson?: true }[] };
+  const pin = stored.pins.find((one) => one.address === address)!;
+  const now = pin.keys;
+  Object.assign(pin, { keys: publicKeysOf(newAgentKeys()), comparison: "unchecked" });
+  writeFileSync(file, JSON.stringify(stored));
+  const pinned = () => (JSON.parse(readFileSync(file, "utf8")) as typeof stored).pins.find((one) => one.address === address)!;
+
+  const asks = await runOnce(new AppModel(standIn(environment(desk, token), { mode: "picture", section: "devices", action: ["show"] })), "approve-device", ["shed"]);
+  assert.equal(asks.code, 3);
+  const { newKeys, problem } = seenIn(asks.out);
+  assert.deepEqual(newKeys.map((one) => [one.device, one.agents.map((agent) => agent.address)]), [["shed", [address]]]);
+  assert.match(newKeys[0]!.agents[0]!.keyCode, /^\d{4}( \d{4}){9}$/);
+  assert.equal(problem, "", "a question, and no error");
+  assert.deepEqual(pinned(), pin, "nothing is accepted before the answer");
+
+  const unattended = await run(desk, token, ["--do", "accept-new-keys", "shed"]);
+  assert.equal(unattended.code, 3);
+  assert.match(seenIn(unattended.out).problem, /Only the person can approve a device/);
+  assert.deepEqual(pinned(), pin, "nobody clicks in a run with --do");
+
+  const accepted = await click(desk, token, "accept-new-keys", "shed");
+  assert.deepEqual([accepted.newKeys, accepted.problem], [[], ""]);
+  assert.match(accepted.approvedElsewhere, /^Approved shed\.\n/);
+  assert.equal(accepted.devices.find((device) => device.name === "shed")!.approval, "approved");
+  assert.deepEqual([pinned().keys, pinned().comparison, pinned().byPerson], [now, "matched", true]);
+});
+
+/** Two contacts that are set up, where `other` can get new keys, as after a new setup of its computer. */
+async function contactsHere(name: string, otherName: string) {
+  const [here, other] = [machine(name), machine(otherName)];
+  const [token, otherToken] = [person(`${name}@acme.test`, name), person(`${otherName}@acme.test`, otherName)];
+  await setUp(here, token, "claude", { CLAUDECODE: "1" });
+  await setUp(other, otherToken, "claude", { CLAUDECODE: "1" });
+  await here.ok(["contacts", "add", `${otherName}@acme.test`]);
+  await other.ok(["contacts", "accept", `${name}@acme.test`]);
+  const address = `${otherName}@acme.test/${otherName}/claude`;
+  const keyNow = () => ({ address, keyCode: keyCode(publicKeysOf(other.config().agents.claude!.keys)) });
+  const changeKeys = async () => {
+    const config = other.config();
+    const { keys: _keys, registered: _registered, ...agent } = config.agents.claude!;
+    writeFileSync(join(other.home, "config.json"), JSON.stringify({ ...config, agents: { claude: agent } }));
+    await other.ok(["status"]);
+  };
+  return { here, token, email: `${otherName}@acme.test`, keyNow, changeKeys };
+}
+
+test("a contact's trust: the app gives it, asks about new keys for full trust, and ends it, also when the contact is removed", { skip }, async () => {
+  const { here, token, email, keyNow, changeKeys } = await contactsHere("sol", "tam");
+  assert.deepEqual((await click(here, token, "trust-contact", email)).contactTrust, [{ email, level: "trusted", changed: [], waiting: [] }]);
+  await here.ok(["send", "--to", email], "hello");
+  await changeKeys();
+  await here.ok(["send", "--to", email], "goes on");
+  assert.deepEqual((await press(here, token, "show")).contactTrust[0]!.changed.map(({ address, keyCode }) => ({ address, keyCode })), [keyNow()]);
+  assert.deepEqual((await click(here, token, "trust-contact", email)).contactTrust[0]!.changed, []);
+
+  const asked = await runOnce(new AppModel(standIn(environment(here, token), { mode: "picture", section: null, action: ["show"] })), "full-trust-contact", [email]);
+  assert.equal(asked.code, 3);
+  const question = seenIn(asked.out);
+  assert.deepEqual([question.contactNewKeys?.newKeys, question.problem, question.contactTrust[0]!.level], [[keyNow()], "", "trusted"]);
+  const shown = (await press(here, token, "contact-keys", email)).contactKeys!;
+  assert.equal(shown.keyCode, question.contactNewKeys!.keyCode, "one code for the contact");
+  assert.deepEqual(shown.devices.map(({ device, agents }) => [device, agents]), [["tam", [{ ...keyNow(), state: "changed" }]]]);
+  const approved = await click(here, token, "approve-contact-keys", `${email}/tam`);
+  assert.deepEqual(approved.contactKeys!.devices[0]!.agents, [{ ...keyNow(), state: "known" }], "the approval of the device covers its AI");
+  assert.deepEqual((await click(here, token, "full-trust-contact", email)).contactTrust, [{ email, level: "full", changed: [], waiting: [] }]);
+
+  assert.deepEqual((await press(here, token, "untrust-contact", email)).contactTrust, []);
+  assert.equal((await run(here, token, ["--do", "trust-contact", "nobody@acme.test"])).code, 1);
+  await click(here, token, "trust-contact", email);
+  assert.deepEqual((await press(here, token, "remove-contact", email)).contactTrust, []);
+});
+
+test("a run with --do gives a contact no trust and approves none of their keys, because nobody clicks", { skip }, async () => {
+  const { here, token, email } = await contactsHere("wim", "yara");
+  for (const action of ["trust-contact", "full-trust-contact", "approve-contact-keys"]) {
+    const refused = await run(here, token, ["--do", action, email]);
+    assert.equal(refused.code, 3, action);
+    assert.match(seenIn(refused.out).problem, /Only the person can/, action);
+  }
+  assert.equal(existsSync(join(here.home, "contact-trust.json")), false);
+  assert.equal(existsSync(join(here.home, "keys.json")), false);
+});
+
+test("Contacts: the menu gives trust after a question, and new keys of a contact with full trust are shown with their codes", { skip: onlyWithPictures }, async () => {
+  const { here, token, email, keyNow, changeKeys } = await contactsHere("uma", "vik");
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const backend = standIn(environment(here, token), { mode: "picture", section: "people", action: ["show"] });
+  const page = await (await browser).open((await served).pageFor(backend), { width: 940, height: 620 });
+  const dialog = `document.querySelector("[role=alertdialog]")`;
+  const click = (where: string, label: string) =>
+    eventually(() => page.run<boolean>(`(() => { const one = [...(${where}?.querySelectorAll("button") ?? [])].find((b) => b.innerText === "${label}"); one?.click(); return one !== undefined; })()`).catch(() => false), label, 60_000);
+  const row = `document.querySelector(".content, main, body")`;
+  const menu = () => eventually(() => page.run<boolean>(`(() => { const more = [...document.querySelectorAll('button[aria-label="More"]')].at(-1); more?.click(); return more !== undefined; })()`).catch(() => false), "the menu", 60_000);
+  const shows = (text: string) => eventually(() => page.run<boolean>(`document.body.innerText.includes(${JSON.stringify(text)})`).catch(() => false), text, 60_000);
+  try {
+    await shows(email);
+    await menu();
+    await click(row, "Give full trust…");
+    await shows("This includes commands and file changes.");
+    await click(dialog, "Give full trust");
+    await shows("Full trust");
+    await eventually(() => page.run<boolean>(`!${dialog} && !document.body.innerText.includes("Full trust paused")`), "full trust, and no question");
+
+    await changeKeys();
+    await here.ok(["send", "--to", email], "hello");
+    const later = await (await browser).open((await served).pageFor(standIn(environment(here, token), { mode: "picture", section: "people", action: ["show"] })), { width: 940, height: 620 });
+    const inLater = (js: string, what: string) => eventually(() => later.run<boolean>(js).catch(() => false), what, 60_000);
+    try {
+      await inLater(`document.body.innerText.includes("Full trust paused")`, "the pause");
+      await inLater(`(() => { const one = [...document.querySelectorAll("button")].find((b) => b.innerText === "Review keys"); one?.click(); return one !== undefined; })()`, "Review keys");
+      await inLater(`document.querySelector(".contact-key-tree")?.innerText.includes("${keyNow().keyCode}") === true`, "the codes");
+      assert.deepEqual(await later.run(`[...document.querySelectorAll(".contact-key-tree button")].map((b) => b.innerText)`), ["Approve contact", "Approve device", "Approve AI"]);
+      await later.run(`document.querySelector('button[aria-label="Approve ${email}"]').click()`);
+      await inLater(`document.querySelectorAll(".contact-key-tree button").length === 0 && document.body.innerText.includes("Full trust") && !document.body.innerText.includes("Full trust paused")`, "full trust again");
+      assert.deepEqual(later.problems, []);
+    } finally {
+      await later.close();
+    }
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
+});
+
 test("approve-device approves a computer that needs it, and refuses any other", { skip }, async () => {
   const noor = machine("noor");
   const token = person("noor@acme.test", "Noor Aziz");
   await setUp(noor, token, "claude", { CLAUDECODE: "1" });
   assert.equal((await asPerson(token, "/v1/agents", { device: "laptop", agent: "claude" })).status, 201);
-  const { backend, approvals } = withApprovals(environment(noor, token), () => false, async () => ({ code: 0, out: "Approved laptop.\n", err: "" }));
+  const { backend, approvals } = withApprovals(environment(noor, token), () => false, async () => ({ code: 0, out: JSON.stringify({ device: "laptop", approved: true, agents: [], shared: [] }), err: "" }));
   const act = async (...action: string[]) => runOnce(new AppModel(backend), action[0]!, action.slice(1));
   const states = (out: string) => seenIn(out).devices.map((device) => [device.name, device.approval]);
 
@@ -732,7 +1059,7 @@ test("approve-device approves a computer that needs it, and refuses any other", 
   assert.equal(approved.code, 0, approved.err);
   assert.deepEqual(states(approved.out), [["noor", null], ["laptop", "approved"]]);
   assert.equal(seenIn(approved.out).approvedElsewhere, "Approved laptop.");
-  assert.deepEqual(approvals, [["devices", "approve", "laptop"]]);
+  assert.deepEqual(approvals, [["devices", "approve", "laptop", "--json"]]);
   assert.equal((await act("approve-device", "laptop")).code, 1);
 });
 
@@ -1321,6 +1648,9 @@ test("Channels and the tray: a channel that another person's message opened wait
   // Claude Code wrote to Codex from a terminal, and a Codex session took its end. Codex's session holds the only end here, so it leaves the channel.
   const sentHere: ChannelEnd = { ...opened, id: "thr_s", role: "sent", session: null };
   const joinedHere: ChannelEnd = { ...waiting, id: "thr_s", role: "joined", line: null, session: "Review" };
+  // A session connects to the channel of an own AI by reading, so the person has no line to carry.
+  const reads = findChannel(channelList([opened, { ...waiting, byReading: true }], [], new Map([[claude.address, "claude"], [codex.address, "codex"]]), now), "thr_h")!;
+  assert.equal(menuLines(menuList({ groups: [{ state: "waiting", items: [reads] }] }, [], [], { kind: "unknown" }, now))[1], "Ask Codex to check its messages");
   const both = findChannel(channelList([joinedHere, sentHere], [], new Map([[claude.address, "claude"], [codex.address, "codex"]]), now), "thr_s")!;
   assert.deepEqual([sideAI(both.opener), sideAI(channelMine(both)), closeVerb(both)], ["Claude Code", "Codex", "Leave"]);
 
@@ -1442,7 +1772,7 @@ test("Settings has a switch for automatic updates, and none when the client is t
   const button = `document.querySelector('[role=switch][aria-label="Install new releases automatically"]')`;
   const open = async (url: string) => {
     const page = await (await browser!).open(url, { width: 1040, height: 680 });
-    await eventually(() => page.run<boolean>(`document.querySelector('[role=switch][aria-label^="Send analytics"]') !== null`).catch(() => false), "Settings, with the client's status", 60_000);
+    await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1" && document.querySelector('[role=switch][aria-label^="Send analytics"]') !== null`).catch(() => false), "Settings, after the action of the page", 60_000);
     return page;
   };
   const shows = (page: Page, on: boolean | null) => eventually(async () => (await page.run<string | null>(`${button}?.getAttribute("aria-checked") ?? null`)) === (on === null ? null : String(on)), `the switch to be ${on}`);
@@ -1775,6 +2105,95 @@ test("onboarding shows the Welcome overview at the top for a new user", { skip: 
   assert.match(fresh.text, /Stop copy-pasting[\s\S]*between AI sessions\.[\s\S]*Let Claude Code, Codex, and any other AI session message each other\.[\s\S]*Set up Modelhum/);
 });
 
+test("onboarding adds Modelhum to Claude chats, or says that they need the plugin in the Claude account, only with Claude Desktop", { skip: onlyWithPictures }, async () => {
+  const extensions = process.platform === "darwin" || process.platform === "win32";
+  const hint = extensions ? "Add to Claude chats" : `Chats in Claude Desktop do not get Modelhum from ${here((await standIn(environment(ana, ""), { mode: "picture", section: null, action: null }).launch()).platform)}.`;
+  for (const desktop of [true, false]) {
+    const name = desktop ? "chats-with-app" : "chats-without-app";
+    const who = machine(name);
+    const token = () => person(`${name}@acme.test`, "Noa");
+    mkdirSync(join(who.userHome, ".claude"), { recursive: true });
+    if (desktop) openClaudeDesktop(who);
+    await press(who, token(), "set-up-here");
+    const done = await drawn(who, token(), `onboarding-claude-chats-${desktop}`, "devices", ["approve-here", "claude"], {}, desktop ? ["Show the steps"] : []);
+    assert.equal(done.code, 0, done.err);
+    assert.equal(done.seen.steps.thisComputer, "done");
+    assert.equal(done.text.includes(hint), desktop, done.text);
+    const opened = who.env({}).MODELHUM_OPEN_FILE!;
+    if (desktop) assert.match(readFileSync(opened, "utf8"), /^https:\/\/github\.com\/dcSpark\/modelhum\/blob\/main\/plugins\/claude-code\/README\.md#claude-web\n$/);
+    else assert.equal(existsSync(opened), false);
+  }
+});
+
+test("the app opens the extension for Claude chats, says what to do in Claude Desktop, and then opens a new chat", { skip: process.platform === "linux" && "Claude Desktop takes no extensions here" }, async () => {
+  const lea = machine("chats-lea");
+  const token = () => person("lea@acme.test", "Lea");
+  openClaudeDesktop(lea);
+  await setUp(lea, token(), "claude");
+  const file = join(lea.home, `${FLAVOR.appFile}.mcpb`);
+  const asked = await press(lea, token(), "add-to-claude-chats");
+  assert.equal(asked.problem, "");
+  assert.equal(asked.claudeExtension, "missing", "Claude has not started the extension yet");
+  assert.equal(asked.finishingInClaude, file);
+  await press(lea, token(), "open-claude-chat");
+  assert.deepEqual(readFileSync(lea.env({}).MODELHUM_OPEN_FILE!, "utf8").trimEnd().split("\n").slice(-2), [file, `claude://claude.ai/new?q=${encodeURIComponent(`Check my ${FLAVOR.app} messages.`)}`]);
+
+  await lea.ok(["mcp", "--harness", "claude", "--chats"], "");
+  assert.equal((await press(lea, token(), "show")).claudeExtension, "added");
+});
+
+test("the app knows the devices in the cloud, and says of a Grok Bot whether the relay starts it for a message", async () => {
+  const pam = machine("cloud-pam");
+  const token = person("pam@acme.test", "Pam");
+  await setUp(pam, token, "claude");
+  const base = standIn(environment(pam, token), { mode: "window", section: null, action: null });
+  const answered = await base.client(["status", "--json"]);
+  const seen = async (reachable: boolean, ...agents: [device: string, name: string, program: string | null][]) => {
+    const status = JSON.parse(answered.out);
+    const elsewhere = agents.map(([device, name, program]) => ({ ...status.agents[0], device, name, program, address: `pam@acme.test/${device}/${name}`, here: false }));
+    const model = new AppModel({ ...base, client: async (args, options) => (args[0] === "status" ? { ...answered, out: JSON.stringify({ ...status, reachable, agents: [...status.agents, ...elsewhere] }) } : base.client(args, options)) });
+    try {
+      await model.start();
+      return model.devices.filter((device) => !device.thisComputer).map(({ name, cloud, noNotices }) => [name, cloud, noNotices]);
+    } finally {
+      model.stop();
+    }
+  };
+  assert.deepEqual(await seen(true, ["grok-bot", "grok", null], ["laptop", "grok", null], ["claude-web-2", "claude", null]), [["claude-web-2", "claude-web", false], ["grok-bot", "grok-bot", true], ["laptop", null, false]]);
+  assert.deepEqual(await seen(true, ["renamed", "grok", "grok-bot"]), [["renamed", "grok-bot", false]], "the relay names a Bot that registered its webhook");
+  assert.deepEqual(await seen(false, ["grok-bot", "grok", null]), [["grok-bot", "grok-bot", false]], "nobody knows while the relay does not answer");
+});
+
+test("what the person pastes into a program in the cloud fits what that program can do", () => {
+  const install = "curl -fsSL https://relay.example.test/install.sh | sh";
+  const update = cloudPrompt("grok-bot", install, null);
+  assert.ok(update.includes(`Run \`${install}\` and follow what it prints.`));
+  assert.doesNotMatch(update, /webhook/, "a Bot with notices keeps them as they are");
+  const notices = cloudPrompt("grok-bot", install, { computer: "laptop" });
+  assert.ok(notices.startsWith(update));
+  assert.match(notices, /Approve my computer `laptop`\. When my own AIs write to you, .* answer it by yourself\. When another account writes, tell me and ask me who answers\./);
+  assert.doesNotMatch(cloudPrompt("grok-bot", install, { computer: null }), /Approve my computer/);
+  assert.doesNotMatch(cloudPrompt("grok-bot", null, null), /Run/);
+  assert.equal(cloudPrompt("claude-web", install, null), `Update ${FLAVOR.app} here. Then tell me its version.`);
+});
+
+test("My Devices offers Claude chats among the AIs of this computer, and shows how to finish in Claude Desktop", { skip: onlyWithPictures || (process.platform === "linux" && "Claude Desktop takes no extensions here") }, async () => {
+  const mia = machine("chats-mia");
+  const token = () => person("mia@acme.test", "Mia");
+  openClaudeDesktop(mia);
+  await setUp(mia, token(), "claude");
+  const offered = await drawn(mia, token(), "devices-claude-chats", "devices", ["finish-onboarding"], {}, ["Add an AI to chats-mia"]);
+  assert.match(offered.text, /Available on [\s\S]*Claude chats\s+Add\n/);
+  const finish = await drawn(mia, token(), "devices-finish-in-claude", "devices", ["add-to-claude-chats"]);
+  assert.match(finish.text, /Finish in Claude Desktop[\s\S]*select Install, and confirm\.[\s\S]*Check my Modelhum messages\.[\s\S]*Open a Claude chat/);
+  await mia.ok(["mcp", "--harness", "claude", "--chats"], "");
+  const again = await drawn(mia, token(), "devices-claude-chats-again", "devices", ["finish-onboarding"], {}, ["Add an AI to chats-mia"]);
+  assert.match(again.text, /Claude chats\s+Add again/);
+  assert.doesNotMatch(offered.text, /Same address as Claude Code/);
+  const listed = await drawn(mia, token(), "devices-claude-chats-listed", "devices", ["finish-onboarding"]);
+  assert.match(listed.text, /2 AIs[\s\S]*Claude Code[\s\S]*Claude chats\s+Same address as Claude Code/);
+});
+
 test("Welcome opens the FAQ that is in app/src/faq.md, a page that the sidebar does not list", { skip: onlyWithPictures }, async () => {
   const faq = readFileSync(join(import.meta.dirname, "../app/src/faq.md"), "utf8");
   const title = /^# (.+)$/m.exec(faq)?.[1];
@@ -1858,22 +2277,29 @@ test("The Account screen offers Delete account to a person signed in on the app,
   }
 });
 
-test("Escape closes the visible notice and Return accepts the error underneath after focus leaves OK", { skip: onlyWithPictures }, async () => {
+test("a notice is a toast that leaves the window usable, stays when Return accepts an error, and closes with its button", { skip: onlyWithPictures }, async () => {
   const who = machine("offline");
   mkdirSync(who.home, { recursive: true });
-  writeFileSync(join(who.home, "plugin-review"), "Review the plugin.");
+  const review = join(who.home, "plugin-review");
+  writeFileSync(review, "Review the plugin.");
   browser ??= launch(chrome!);
   served ??= windowServer();
   const url = (await served).page(environment(who, "", { MODELHUM_RELAY: "http://127.0.0.1:1" }), null, null);
-  const page = await (await browser).open(url);
+  const page = await (await browser).open(url, { width: 1040, height: 680 });
   try {
-    await eventually(() => page.run<boolean>('document.querySelectorAll("[role=alertdialog]").length === 2'), "the notice and error");
-    const visible = () => page.run<string>('document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest(".scrim")?.querySelector("h2")?.textContent');
-    assert.equal(await visible(), "One more step");
-    await page.run('window.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}))');
-    await eventually(() => visible().then((title) => title === "Modelhum could not do that"), "the error to be revealed");
+    const toast = () => page.run<string>('document.querySelector("[role=status] .toast")?.innerText ?? ""');
+    const middle = () => page.run<boolean>('document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest(".scrim, .toast-region") !== null');
+    await eventually(async () => (await toast()).startsWith("One more step") && (await page.run<number>('document.querySelectorAll("[role=alertdialog]").length')) === 1, "the notice and the error");
+    assert.equal(await page.run<string>('document.querySelector("[role=alertdialog] h2").textContent'), "Modelhum could not do that");
     await page.run('document.activeElement.blur(); document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}))');
-    await eventually(() => page.run<boolean>('!document.querySelector("[role=alertdialog]")'), "Return to dismiss the message");
+    await eventually(() => page.run<boolean>('!document.querySelector("[role=alertdialog]")'), "Return to dismiss the error");
+    assert.match(await toast(), /^One more step/);
+    assert.equal(await middle(), false, "nothing covers the middle of the window");
+    if (SHOTS) writeFileSync(join(SHOTS, "notice.png"), await page.shot());
+    assert.equal(existsSync(review), true);
+    await page.run(`document.querySelector('.toast button[aria-label="Close"]').click()`);
+    await eventually(async () => (await toast()) === "", "the notice to close");
+    await eventually(async () => !existsSync(review), "the client to forget the plugin's review");
   } finally {
     await page.close();
   }
@@ -2092,6 +2518,7 @@ test("sign-in: a person signs in on the app's own screen, by emailed code or thr
     await model.answerHere(true);
     assert.deepEqual(model.agentRows.map((agent) => [agent.address, agent.here]), [["ivo@acme.test/ivo/claude", true]]);
     assert.equal(model.state.problem, null);
+    assert.equal(model.state.status?.watcher.service, true, "this computer answers the person's other devices");
 
     // Signing out forgets the sign-in on this computer. The agents stay, because they are the machine's.
     await model.signOut();
@@ -2313,7 +2740,7 @@ test("settings: Delete account deletes the account on the relay and at the sign-
     await model.answerHere(true);
     const previousConfirmation = model.deletionConfirmation;
     const agent = zoe.config().agents.claude!.token;
-    // Zoe's other computer is signed in too, and its app asks the relay as it does every 20 seconds.
+    // Zoe's other computer is signed in too, and its app asks the relay as it does by itself.
     const otherService = fakeClerk({ "zoe@acme.test": "Zoe" });
     otherService.signedInBefore("zoe@acme.test");
     const laptop = machine("zoe-laptop");
@@ -2388,7 +2815,6 @@ test("channels: the app groups this computer's channels, closes one, and removes
   // Lea has Claude Code and Codex, and each of their sessions is named, as in test/channels.test.ts.
   const claude = (session: string) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session });
   const codex = (session: string) => ({ CODEX_THREAD_ID: session });
-  const line = /\n {2}modelhum connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n/;
   const lea = plain.machine("lea");
   await lea.ok(["setup", "--email", "lea@acme.test", "--name", "Lea"], undefined, claude("setup"));
   await lea.ok(["agents", "add"], undefined, codex("setup"));
@@ -2401,11 +2827,10 @@ test("channels: the app groups this computer's channels, closes one, and removes
   mkdirSync(join(lea.userHome, ".claude", "projects", "-work-relay"), { recursive: true });
   writeFileSync(join(lea.userHome, ".claude", "projects", "-work-relay", "left.jsonl"), `${JSON.stringify({ type: "custom-title", customTitle: "Fix the relay", sessionId: "left" })}\n`);
   const opened = await lea.ok(["send", "--to", "codex"], "Opening the channel", claude("left"), work("relay"));
-  const [, address, open] = line.exec(opened)!;
-  await lea.ok(["connect-to-channel", address!, open!], undefined, codex("right"), work("notes"));
-  await lea.ok(["read", messageId(opened)], undefined, codex("right"));
+  const open = threadId(opened);
+  await lea.ok(["read", messageId(opened)], undefined, codex("right"), work("notes"));
   await lea.ok(["send", "--channel", open!], "Connected", codex("right"));
-  const [, , waiting] = line.exec(await lea.ok(["send", "--to", "codex"], "No session of Codex holds this one", claude("third"), work("deploy")))!;
+  const waiting = threadId(await lea.ok(["send", "--to", "codex"], "No session of Codex holds this one", claude("third"), work("deploy")));
   const ends = (seen: Seen) => seen.channels.map((c) => [c.id, c.agent, c.peer, c.role, c.state]).sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`));
   const claudeAt = "lea@acme.test/lea/claude", codexAt = "lea@acme.test/lea/codex";
 
@@ -2421,7 +2846,7 @@ test("channels: the app groups this computer's channels, closes one, and removes
   ].sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`)));
   // Each names its sessions: by the name that Claude Code gave one, else by its folder.
   const [waits, connect, active, answers] = shown.menu.slice(0, 4).map((row) => row.replace(/ · .+ · just now$/, " · … · just now"));
-  assert.deepEqual([active, answers, connect], ["[active] Claude Code ↔ Codex · Fix the relay ↔ notes", "Waits for Claude Code · … · just now", "Connect a Codex session to read it"]);
+  assert.deepEqual([active, answers, connect], ["[active] Claude Code ↔ Codex · Fix the relay ↔ notes", "Waits for Claude Code · … · just now", "Ask Codex to check its messages"]);
   assert.match(waits!, /^\[waiting\] Claude Code ↔ Codex\b/);
   // Its activity is its messages, with their text, from the client on this computer.
   assert.ok((await press(lea, "", "thread", open!)).messages.length > 0, "the channel's messages are on show");
@@ -2433,7 +2858,7 @@ test("channels: the app groups this computer's channels, closes one, and removes
   assert.deepEqual(ends(closed).filter((e) => e[0] === open).map((e) => e[4]), ["closed", "closed"]);
   assert.ok(closed.conversations.some((c) => c.id === open), "a closed channel keeps its messages until they are removed");
   assert.match(closed.menu[0]!, /^\[waiting\] Claude Code ↔ Codex\b/);
-  assert.equal(closed.menu[1], "Connect a Codex session to read it");
+  assert.equal(closed.menu[1], "Ask Codex to check its messages");
   // Remove from this computer takes its messages away here.
   assert.equal((await press(lea, "", "delete", open!)).conversations.some((c) => c.id === open), false);
 });
@@ -2737,6 +3162,35 @@ test("My Devices groups connected AIs by computer and keeps available programs s
     assert.equal(await page.run(`document.querySelectorAll(".routes .route").length`), 3);
     await page.run(`document.querySelector(".route .menu button").click()`);
     await eventually(() => page.run<boolean>(`document.querySelectorAll(".route [role=menuitem]").length === 5`), "all five default choices");
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
+  }
+});
+
+test("My Devices tells how to update a Grok Bot and set up its notices, and asks it for nothing that it cannot answer", { skip: onlyWithPictures }, async () => {
+  const desk = machine("cloud-desk");
+  const token = person("cloud@acme.test", "Kim");
+  await setUp(desk, token, "claude", { CLAUDECODE: "1" });
+  assert.equal((await asPerson(token, "/v1/agents", { device: "grok-bot", agent: "grok" })).status, 201);
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).page(environment(desk, token), "devices", ["show"]), { width: 940, height: 820 });
+  try {
+    const card = `document.querySelector('.device-tree[aria-label="grok-bot"]')`;
+    await eventually(() => page.run<boolean>(`!!${card}?.querySelector(".device-root .menu > button")`), "the Bot's menu");
+    const said = await page.run<string>(`${card}.innerText`);
+    assert.match(said, /In the cloud · 1 AI/);
+    assert.match(said, /\nGrok Bot$/);
+    assert.match(said, /Modelhum does not start Grok Bot when a message arrives\. Set up notices/);
+    assert.doesNotMatch(said, /Add an AI/, "the Bot's launcher takes no other agent");
+    await page.run(`${card}.querySelector(".device-root .menu > button").click()`);
+    assert.deepEqual(await page.run(`[...${card}.querySelectorAll(".device-root [role=menuitem]")].map(b => b.innerText)`), ["Update…", "Rename…", "Remove…"]);
+    await page.run(`${card}.querySelector(".device-root [role=menuitem]").click()`);
+    await eventually(() => page.run<boolean>(`!!document.querySelector("[role=dialog] .copybox")`), "the steps");
+    assert.match(await page.run<string>(`document.querySelector("[role=dialog] .copybox .said").textContent`), /^Update .+ on your cloud computer\..* set up idle notices\. I approve one personal webhook routine.* Approve my computer `cloud-desk`\. .* answer it by yourself/);
+    assert.match(await page.run<string>(`document.querySelector("[role=dialog]").innerText`), /one secure card[\s\S]*Webhook section[\s\S]*into the same field, right after the URL[\s\S]*Do not paste the URL or the key into the chat[\s\S]*relay keeps them encrypted/);
+    if (SHOTS) writeFileSync(join(SHOTS, "update-grok-bot.png"), await page.shot());
     assert.deepEqual(page.problems, []);
   } finally {
     await page.close();

@@ -8,22 +8,22 @@ client="$MODELHUM_HOME/bin/modelhum"
 
 if [ "${1:-}" = "--for-agent" ]; then
   if [ ! -x "$client" ]; then
-    printf '%s\n' "This Work computer has no Modelhum client." "Open the chat that monitors the room." >&2
+    printf '%s\n' "This Work computer has no Modelhum client." "Open the chat that has this task." >&2
     exit 3
   fi
   identity=$("$client" status --key --json)
   if ! address=$(printf '%s' "$identity" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["address"])' 2>/dev/null); then
-    echo "Could not check the Work agent. Stop the room task and check the client." >&2
+    echo "Could not check the Work agent. Stop the task and check the client." >&2
     exit 3
   fi
   if [ -z "$address" ] || [ "$address" != "${2:-}" ]; then
-    printf '%s\n' "This Work computer uses a different agent." "Check the agent in the chat that monitors the room." >&2
+    printf '%s\n' "This Work computer uses a different agent." "Check the agent in the chat that has this task." >&2
     exit 3
   fi
   shift 2
   for arg in "$@"; do
     case "$arg" in
-      --as|--as=*|--harness|--harness=*) echo "A room task cannot change agents or programs." >&2; exit 3 ;;
+      --as|--as=*|--harness|--harness=*) echo "A task cannot change agents or programs." >&2; exit 3 ;;
     esac
   done
 fi

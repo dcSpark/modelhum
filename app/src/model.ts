@@ -10,6 +10,7 @@
 // Nothing here draws, and nothing here knows the program around the window: that is Backend. So
 // the tests run this file as it is, in Node, with a stand-in for that program.
 
+import { deviceAnswer } from "../../client/src/device-answers.ts";
 import { displayName } from "../../client/src/display-name.ts";
 import { isNewerBuild } from "../../client/src/version.ts";
 import { CODEX_HOOK_REVIEW } from "../../client/src/codex-hook-review.ts";
@@ -17,14 +18,21 @@ import type { AppEvent, Backend, Launch, Output, Platform, Tray, TrayDot, TrayRo
 import { ClerkSignIn } from "./signin.ts";
 import {
   agentPublicKeys,
+  answerChoices,
+  type AnswerChoices,
   channelInvite,
   clientStatus,
   contactList,
   channelsListed,
   conversationDetail,
+  contactApproval,
+  contactKeys,
+  deviceApprovals,
+  deviceReply,
   inviteCode,
   joinsListed,
   linkRequest,
+  madeExtension,
   parse,
   personProfile,
   relayConfig,
@@ -36,15 +44,23 @@ import {
   type AgentAddress,
   type ClientStatus,
   type ContactList,
+  type ContactApproval,
+  type ContactKeys,
+  type ContactTrust,
   type ChannelEnd,
   type ClientVersion,
   type Conversation,
+  type DeviceApprovals,
+  type DeviceNewKeys,
+  type DeviceReply,
   type DoctorReport,
   type Hook,
   type InviteCode,
   type JoinRequest,
   type LinkRequest,
+  type MadeExtension,
   type Message,
+  type NewKey,
   type PendingRoomJoin,
   type Person,
   type Reader,
@@ -54,24 +70,18 @@ import {
   type WakeLimit,
 } from "./types.ts";
 import { COMMAND, FLAVOR, flavorNamed, type Flavor } from "../../client/src/flavor.ts";
+import { CLOUD_PROGRAMS, cloudDevice, isCloudProgram, type CloudProgram } from "../../relay/src/cloud.ts";
+import { EQUIPPED_PROGRAMS, LOCAL_PROGRAMS } from "../../relay/src/programs.ts";
 
 // ---- words ----------------------------------------------------------------------------------
 
 /** The programs Modelhum installs its skill for, and what people call them. */
-export const PROGRAMS: { id: string; name: string }[] = [
-  { id: "claude", name: "Claude Code" },
-  { id: "codex", name: "Codex" },
-  { id: "grok", name: "Grok" },
-  { id: "muse", name: "Muse" },
-  { id: "openclaw", name: "OpenClaw" },
-  { id: "hermes", name: "Hermes" },
-  { id: "antigravity", name: "Antigravity" },
-];
+export const PROGRAMS: { id: string; name: string }[] = EQUIPPED_PROGRAMS.map(({ id, name }) => ({ id, name }));
 
 export function programName(id: string | null | undefined): string | null {
   if (!id) return null;
-  if (id === "gemini") return "Gemini CLI";
-  return PROGRAMS.find((program) => program.id === id)?.name ?? id;
+  if (isCloudProgram(id)) return CLOUD_PROGRAMS[id];
+  return LOCAL_PROGRAMS.find((program) => program.id === id)?.name ?? id;
 }
 
 /**
@@ -186,6 +196,8 @@ export const SECTIONS: { id: Listed; title: string }[] = [
   { id: "settings", title: "Settings" },
 ];
 const isSection = (name: string | null): name is Section => SECTIONS.some((section) => section.id === name);
+/** The channel that a click on its notification opens, from "channels/thr_…". */
+const channelShown = (section: string | null): string | null => /^channels\/(thr_[0-9A-Z]{26})$/.exec(section ?? "")?.[1] ?? null;
 
 /** An agent as Devices lists it. */
 export interface AgentRow {
@@ -206,6 +218,11 @@ export interface AgentRow {
 /** How the client's commands name an agent on any device. */
 export const onDevice = (agent: { device: string; name: string }): string => `${agent.device}/${agent.name}`;
 
+/** A contact that the person wants to give full trust, with keys that they did not approve. */
+export interface ContactNewKeys extends ContactApproval {
+  email: string;
+}
+
 /** A device with its agents, as Devices lists them. */
 export interface DeviceGroup {
   name: string;
@@ -213,6 +230,10 @@ export interface DeviceGroup {
   thisComputer: boolean;
   /** Whether this computer approved every agent of another computer. Null for this computer, without an agent here, and when the client did not say. */
   approval: "approved" | "notApproved" | null;
+  /** The program of a device in the cloud. It has no watcher, so no other computer can ask it for its version or to update. */
+  cloud: CloudProgram | null;
+  /** Whether it is a Grok Bot that the relay does not start when a message arrives, because the Bot registered no webhook. */
+  noNotices: boolean;
   agents: AgentRow[];
 }
 
@@ -444,6 +465,8 @@ export function menuLines(list: MenuList): string[] {
  *     Waits for the other AI to connect
  *   ◌ Claude Code ↔ Codex · laptop · Bob Lee ↔ studio
  *     Connect a Codex session to read it
+ *   ◌ Claude Code ↔ Codex
+ *     Ask Codex to check its messages
  */
 function menuChannel(channel: ChannelItem & { state: TrayDot }, now: number): MenuChannel {
   const { opener, joiner } = channel;
@@ -457,7 +480,9 @@ function menuChannel(channel: ChannelItem & { state: TrayDot }, now: number): Me
     pending > 0
       ? `${pending} join request${pending === 1 ? "" : "s"} waiting · Approve in Modelhum…`
       : channel.state === "waiting" && channel.waitsHere !== null
-        ? `Connect a ${sideAI(channel.waitsHere)} session to read it`
+        ? channel.connectsByReading
+          ? `Ask ${sideAI(channel.waitsHere)} to check its messages`
+          : `Connect a ${sideAI(channel.waitsHere)} session to read it`
         : channel.state === "waiting"
           ? "Waits for the other AI to connect"
           : last === null
@@ -583,6 +608,8 @@ export interface ChannelItem {
   offered: boolean;
   /** The side here whose end waits for the person to connect a session, which its line connects. */
   waitsHere: ChannelSide | null;
+  /** Whether the session that reads its message connects to it, because it is from another of the person's AIs. */
+  connectsByReading: boolean;
   /** Whether a session here holds an end of it, which can close or leave it. */
   held: boolean;
   /** The side here whose end a session holds, which closes or leaves the channel. */
@@ -695,6 +722,7 @@ function channelItem(ends: ChannelEnd[], conversation: Conversation | null, prog
     openedHere,
     offered: waitsHere !== null,
     waitsHere,
+    connectsByReading: waitsHere !== null && waitingEnd?.end.byReading === true,
     held,
     holder,
     opened: Math.min(...ends.map((end) => end.opened)),
@@ -938,6 +966,18 @@ export const addAgentCommand = (program: string): string => `${CLIENT} agents ad
 export const addAgentPrompt = (program: string): string =>
   `${FLAVOR.app} is set up on this computer. Add yourself to it as one of my AI agents. Run this command in your shell: \`${addAgentCommand(program)}\`. Then tell me what the command printed.`;
 
+/**
+ * What the person pastes into a chat of a program in the cloud, to update Modelhum there. `install`
+ * is the relay's install command. With `notices`, a Grok Bot also sets up the webhook that starts it,
+ * and answers the person's own AIs by itself, for which it has to approve this computer.
+ */
+export function cloudPrompt(program: CloudProgram, install: string | null, notices: { computer: string | null } | null): string {
+  if (program !== "grok-bot") return `Update ${FLAVOR.app} here. Then tell me its version.`;
+  const update = `Update ${FLAVOR.app} on your cloud computer. ${install ? `Run \`${install}\` and follow what it prints. ` : ""}If I added ${FLAVOR.app} in Connect apps, update it there instead. Then tell me its version.`;
+  if (!notices) return update;
+  return `${update} After that, set up idle notices. I approve one personal webhook routine, and its registration with the ${FLAVOR.app} relay. ${notices.computer ? `Approve my computer \`${notices.computer}\`. ` : ""}When my own AIs write to you, read the message, do what it asks and answer it by yourself. When another account writes, tell me and ask me who answers. Show me one secure card for the URL and the key of the webhook, and tell me where I find them.`;
+}
+
 /** A name as it goes into the line: without spaces around it, in small letters. */
 export const typedName = (typed: string): string => typed.trim().toLowerCase();
 
@@ -1047,9 +1087,17 @@ export function sameRelay(a: string, b: string): boolean {
 /** What the relay said was wrong. `code` is its short name for it, such as agent_taken. */
 export class RelayProblem extends Error {
   readonly code: string | null;
-  constructor(message: string, code: string | null = null) {
+  /** The HTTP status that the relay refused with. Null when the app could not read an answer that the relay gave. */
+  readonly status: number | null;
+  constructor(message: string, code: string | null = null, status: number | null = null) {
     super(message);
     this.code = code;
+    this.status = status;
+  }
+
+  /** Whether the relay does not know the person, or not with this sign-in. A relay that has a fault of its own, or cannot be reached, says nothing about them. */
+  get refusesPerson(): boolean {
+    return this.status === 401 || this.status === 403 || this.status === 404;
   }
 }
 
@@ -1122,10 +1170,18 @@ export interface State {
   approval: PendingApproval | null;
   /** What the person last approved for another computer, which that computer picks up by itself. */
   approvedElsewhere: string | null;
+  /** The computers that the person wanted to approve and that have new keys, which the app asks about one by one. */
+  newKeys: DeviceNewKeys[];
+  /** The keys of the contact on show in Review keys. */
+  contactKeys: ContactKeys | null;
+  /** The contact whose new keys the app asks about. */
+  contactNewKeys: ContactNewKeys | null;
   /** Whether the person opened Add device. */
   addingDevice: boolean;
   /** Whether Add an AI is open, for the computer on show in Devices. */
   addingAI: boolean;
+  /** The extension that the person now installs in Claude, while the app shows how. */
+  finishingInClaude: MadeExtension | null;
   /**
    * The invite that the line in Add an AI carries, whether it is being made, how many minutes a
    * new one lasts (null: until it is used), and the codes that wait to be used (rule A-13).
@@ -1184,6 +1240,10 @@ export function namedRelays(flavor: Flavor, builtIn: string): NamedRelay[] {
   ];
 }
 
+/** How often the window reads its state by itself: OFTEN while the relay may know something that nothing tells the window of, and SELDOM otherwise. */
+const OFTEN_MS = 20_000;
+const SELDOM_MS = 5 * 60_000;
+
 export class AppModel {
   readonly backend: Backend;
   launch: Launch = { version: "dev", builtInRelay: DEFAULT_RELAY, platform: "macos", mode: "window", section: null, action: null, relay: null, personToken: null, canSendFeedback: false, canUsePasskeys: false };
@@ -1216,8 +1276,12 @@ export class AppModel {
     settingUp: null,
     approval: null,
     approvedElsewhere: null,
+    newKeys: [],
+    contactKeys: null,
+    contactNewKeys: null,
     addingDevice: false,
     addingAI: false,
+    finishingInClaude: null,
     aiCode: null,
     makingAICode: false,
     aiCodeMinutes: 24 * 60,
@@ -1248,8 +1312,8 @@ export class AppModel {
   private accountGone = false;
   /** Whether the person has signed in to this app since the computer was last reset. */
   private hasSignedIn = typeof window !== "undefined" && window.localStorage.getItem(HAS_SIGNED_IN) !== null;
-  /** Whether the problem on show came from loading, which the next good load clears. One that came from something the person did stays until they have seen it. */
-  private loadingFailed = false;
+  /** Why the last load failed, or null after a good one. The next good load takes it off the screen. A problem with something the person did stays until they have seen it. */
+  private loadingProblem: string | null = null;
   private session = 0;
   /** The last problem each section showed and when, and when the app last refreshed, for app-state.json. */
   private lastProblems: Record<string, { message: string; at: string }> = {};
@@ -1343,7 +1407,7 @@ export class AppModel {
   }
 
   get checkingAccount(): boolean {
-    return this.state.signedIn && !this.state.email && !this.loadingFailed && !this.state.problem;
+    return this.state.signedIn && !this.state.email && this.loadingProblem === null && !this.state.problem;
   }
 
   /**
@@ -1434,6 +1498,7 @@ export class AppModel {
     const [kind, what, ...rest] = id.split(":");
     if (kind === "show") {
       this.set({ onboarding: false });
+      void this.refresh();
       if (what === "thread") {
         this.set({ section: "channels" });
         return this.select(rest.join(":"));
@@ -1513,6 +1578,11 @@ export class AppModel {
     return versionSaid(this.modelhumVersion(email, device), this.state.status?.version ?? null, this.platform);
   }
 
+  /** The other computers of the person that this one did not approve. */
+  get devicesToApprove(): string[] {
+    return this.devices.filter((device) => device.approval === "notApproved").map((device) => device.name);
+  }
+
   /** The agents by device, with this computer's device first. */
   get devices(): DeviceGroup[] {
     const status = this.state.status;
@@ -1523,7 +1593,16 @@ export class AppModel {
     return names.map((name) => {
       const agents = byDevice.get(name) ?? [];
       const said = this.hasAgentHere && name !== mine ? agents.map((agent) => agent.approved) : [null];
-      return { name, thisComputer: name === mine, approval: said.includes(false) ? "notApproved" : said.includes(null) ? null : "approved", agents };
+      const registered = agents.some((agent) => agent.program === "grok-bot");
+      const cloud = name === mine ? null : registered ? "grok-bot" : cloudDevice(name);
+      return {
+        name,
+        thisComputer: name === mine,
+        approval: said.includes(false) ? "notApproved" : said.includes(null) ? null : "approved",
+        cloud,
+        noNotices: cloud === "grok-bot" && !registered && mine !== null && status?.reachable === true,
+        agents,
+      };
     });
   }
 
@@ -1567,17 +1646,23 @@ export class AppModel {
     return this.programsHere.filter((program) => !taken.has(program));
   }
 
+  get hasAvailableHere(): boolean {
+    return this.unconnectedHere.length > 0 || this.state.status?.claudeExtension != null;
+  }
+
   // ---- starting ----
 
   async start(): Promise<void> {
     this.launch = await this.backend.launch();
     const launch = this.launch;
+    const channel = channelShown(launch.section);
+    const asked = channel !== null ? "channels" : isSection(launch.section) ? launch.section : null;
     const saved = launch.relay === null ? await this.backend.savedRelay().catch(() => null) : null;
     const savedUrl = saved ? parseRelayUrl(saved) : null;
     this.set({
       relay: (launch.relay ?? (savedUrl?.ok ? savedUrl.url : null) ?? launch.builtInRelay).replace(/\/+$/, ""),
       signedIn: launch.personToken !== null,
-      ...(isSection(launch.section) ? { section: launch.section } : {}),
+      ...(asked !== null ? { section: asked } : {}),
     });
     this.backend.listen((event) => void this.heard(event));
 
@@ -1590,6 +1675,9 @@ export class AppModel {
     if (launch.relay === null && status?.relay) this.set({ relay: status.relay.replace(/\/+$/, "") });
     await this.loadSignIn();
     this.set({ loaded: true, ...(this.willAutoSetUp() ? { settingUp: "preparing" as const } : {}) });
+    const staysOpen = launch.mode === "window" || launch.mode === "background";
+    // Before the first load, so that one that fails is followed by others.
+    if (staysOpen) this.timer = setInterval(() => this.look(), OFTEN_MS);
     try {
       // A token given from outside is a sign-in that starts with this run.
       if (launch.personToken !== null) await this.signUp();
@@ -1597,9 +1685,9 @@ export class AppModel {
     } finally {
       if (this.state.settingUp === "preparing") this.set({ settingUp: null });
     }
-    if (!isSection(launch.section) && !this.startDone) this.set({ section: "welcome" });
-    if (launch.mode === "window" || launch.mode === "background") {
-      this.timer = setInterval(() => void this.refresh(), 20_000);
+    if (asked === null && !this.startDone) this.set({ section: "welcome" });
+    if (channel !== null && findChannel(this.channelList, channel)) await this.select(channel);
+    if (staysOpen) {
       // The tray's menu offers a newer release once one is out, so the app looks once a day.
       void this.checkForUpdates();
       this.updateTimer = setInterval(() => void this.checkForUpdates(), 24 * 60 * 60 * 1000);
@@ -1714,8 +1802,12 @@ export class AppModel {
               channelsProblem: null,
               approval: null,
               approvedElsewhere: null,
+              newKeys: [],
+              contactKeys: null,
+              contactNewKeys: null,
               addingDevice: false,
               addingAI: false,
+              finishingInClaude: null,
               aiCode: null,
               waitingCodes: [],
               joins: [],
@@ -1734,7 +1826,7 @@ export class AppModel {
     }
   }
 
-  /** Stops looking again every 20 seconds. */
+  /** Stops looking again. */
   stop(): void {
     if (this.timer !== null) clearInterval(this.timer);
     if (this.updateTimer !== null) clearInterval(this.updateTimer);
@@ -1750,12 +1842,29 @@ export class AppModel {
     }
   }
 
+  /** Shows a section that the person opened, and reads its state again. */
+  openSection(section: Section): void {
+    this.set({ section });
+    void this.refresh();
+  }
+
   /** Something reached the window from outside it. */
+  private async show(section: string): Promise<void> {
+    const channel = channelShown(section);
+    if (channel !== null) this.set({ section: "channels" });
+    else if (isSection(section)) this.set({ section });
+    await this.refresh();
+    if (channel !== null && findChannel(this.channelList, channel)) await this.select(channel);
+  }
+
   private async heard(event: AppEvent): Promise<void> {
     switch (event.kind) {
       case "show":
-        if (isSection(event.section)) this.set({ section: event.section });
-        return this.refresh();
+        return this.show(event.section);
+      case "changed":
+      case "focused":
+        if (this.state.loaded) await this.refresh();
+        return;
       case "menu":
         return this.menuClicked(event.id);
       case "callback":
@@ -1784,7 +1893,17 @@ export class AppModel {
    * person finishes does this. Other requests do not, so an app that is still signed in on another
    * computer does not bring back an account that the person deleted.
    */
-  private async signUp(): Promise<void> {
+  private signUp(): Promise<void> {
+    const made = this.makeAccount().finally(() => {
+      if (this.signingUp === made) this.signingUp = null;
+    });
+    this.signingUp = made;
+    return made;
+  }
+
+  private signingUp: Promise<void> | null = null;
+
+  private async makeAccount(): Promise<void> {
     try {
       await this.request("/v1/person", "POST", {});
     } catch (problem) {
@@ -1813,6 +1932,7 @@ export class AppModel {
       people: { contacts: [], incoming: [], outgoing: [] },
       addingDevice: false,
       addingAI: false,
+      finishingInClaude: null,
       aiCode: null,
       waitingCodes: [],
       feedback: null,
@@ -1838,7 +1958,9 @@ export class AppModel {
    * and the reason is kept, so that an answer the app cannot read is not shown as no client.
    */
   private async readStatus(): Promise<void> {
+    const session = this.session;
     const read = await this.json(clientStatus, ["status", "--json"]);
+    if (session !== this.session) return;
     if (read.ok) this.set({ status: read.value, clientProblem: null });
     else this.set({ status: null, clientProblem: read.why });
     if (read.ok) await this.followClient(read.value.version);
@@ -1864,21 +1986,79 @@ export class AppModel {
     if (fromPlugin) await this.backend.client(["plugin", "dismiss"]);
   }
 
+  /** The read of the state that runs now, for the sign-in it began with, and the one that starts when it ends. */
+  private reading: { session: number; ended: Promise<void>; next: Promise<void> | null } | null = null;
+
+  /** When the last read ended, or null while one runs and after one that failed. */
+  private readAt: number | null = null;
+
+  /** Reads the state when it is time to. Otherwise the views only draw again, for the times on show. */
+  private look(): void {
+    if (this.readAt === null || this.asksOften || Date.now() - this.readAt >= SELDOM_MS) void this.refresh();
+    else this.set({});
+  }
+
+  /** Whether something can change, or is about to, that nothing on this computer tells the window of. */
+  private get asksOften(): boolean {
+    const { status, addingAI, addingDevice, channelsProblem, joinsProblem, config } = this.state;
+    if (status === null || !status.reachable || !status.watcher.running || status.asking !== null) return true;
+    if (addingAI || addingDevice || this.invitationWaits) return true;
+    return config === null || this.loadingProblem !== null || channelsProblem !== null || joinsProblem !== null;
+  }
+
+  /** Whether an invitation with an end can still bring a computer that asks to join. One without an end would count for ever. */
+  private get invitationWaits(): boolean {
+    return this.state.waitingCodes.some((code) => code.expires !== null && code.expires > Date.now());
+  }
+
+  /** Reads the state again, one read at a time. A call that comes while one runs waits for the next, which all such calls share. */
   async refresh(): Promise<void> {
     if (this.state.loaded) await this.loadSignIn();
     await this.refreshState();
   }
 
+  /** Reads the state again without a new try to restore the sign-in, for a caller that has just made one. */
   private async refreshState(): Promise<void> {
+    const session = this.session;
+    await this.readAgain();
+    if (session !== this.session || !this.willAutoSetUp()) return;
+    this.setUpAfterSignIn = false;
+    this.showedSetUpUnasked = true;
+    await this.setUpHere();
+  }
+
+  private readAgain(): Promise<void> {
+    const running = this.reading;
+    if (running !== null && running.session === this.session) {
+      const again = () => this.readAgain();
+      return (running.next ??= running.ended.then(again, again));
+    }
+    // A client that hangs gives no answer, so nothing waits for a read longer than this.
+    let limit: ReturnType<typeof setTimeout>;
+    const tooLong = new Promise<void>((resolve) => (limit = setTimeout(resolve, 60_000)));
+    const ended = Promise.race([this.readState(), tooLong]).finally(() => {
+      clearTimeout(limit);
+      if (this.reading === started) this.reading = null;
+    });
+    const started: NonNullable<typeof this.reading> = { session: this.session, ended, next: null };
+    this.reading = started;
+    return ended;
+  }
+
+  private async readState(): Promise<void> {
+    const session = this.session;
+    this.readAt = null;
+    // The relay does not know a new person until this ends.
+    await this.signingUp;
     const wasSetUp = this.state.status?.setUp;
     await this.readStatus();
     const setUpElsewhere = wasSetUp !== true && this.state.status?.setUp === true && this.state.settingUp === null;
     if (this.state.onboarding && !this.state.signedIn && setUpElsewhere) this.finishOnboarding();
     this.set({ noticesOff: await this.backend.noticesOff(), loginItemOff: await this.backend.loginItemOff() });
+    if (session !== this.session) return;
     const status = this.state.status;
     if (this.state.signedIn) {
       this.rememberSignIn(true);
-      const session = this.session;
       let profileLoaded = false;
       try {
         const profile = answered(personProfile, await this.request("/v1/person", "GET"));
@@ -1888,16 +2068,18 @@ export class AppModel {
         const people = answered(contactList, await this.request("/v1/contacts", "GET"));
         if (session !== this.session) return;
         this.set({ people });
-        if (this.loadingFailed) {
-          this.loadingFailed = false;
-          this.set({ problem: null });
+        if (this.loadingProblem !== null) {
+          if (this.state.problem === this.loadingProblem) this.set({ problem: null });
+          this.loadingProblem = null;
         }
       } catch (problem) {
         if (session !== this.session && this.state.signedIn) return;
-        if (session === this.session && !profileLoaded) this.set({ email: null, name: null, accountAgents: [] });
-        if (this.state.problem === null) {
-          this.loadingFailed = true;
-          this.set({ problem: said(problem) });
+        if (session === this.session && !profileLoaded && problem instanceof RelayProblem && problem.refusesPerson) this.set({ email: null, name: null, accountAgents: [] });
+        // The person can close the reason and go on with what is on show. The same reason does not open again.
+        const why = said(problem);
+        if (this.state.problem === null && this.loadingProblem !== why) {
+          this.loadingProblem = why;
+          this.set({ problem: why });
         }
       }
     } else if (this.accountHidden) {
@@ -1908,13 +2090,17 @@ export class AppModel {
     }
     await this.loadChannels();
     await this.loadJoins();
-    this.lastRefresh = new Date().toISOString();
-    this.saveState();
-    if (this.willAutoSetUp()) {
-      this.setUpAfterSignIn = false;
-      this.showedSetUpUnasked = true;
-      await this.setUpHere();
+    if ((this.state.addingAI || this.state.addingDevice || this.invitationWaits) && this.loadingProblem === null) {
+      await this.readWaitingCodes().catch((problem) => void this.backend.log(`the invitations that wait could not be listed: ${said(problem)}`));
     }
+    this.readAt = Date.now();
+    this.lastRefresh = new Date(this.readAt).toISOString();
+    this.saveState();
+  }
+
+  /** Whether the client answered how this computer is set up, or there is no client. Without either, nothing says that what is on show is gone. */
+  private get statusKnown(): boolean {
+    return this.state.status !== null || this.state.clientProblem?.kind === "notInstalled";
   }
 
   private willAutoSetUp(): boolean {
@@ -2016,6 +2202,7 @@ export class AppModel {
    * cannot give them, what was on show stays, with the reason.
    */
   async loadChannels(): Promise<void> {
+    if (!this.statusKnown) return;
     if (this.accountHidden || !this.hasAgentHere) return this.set({ conversations: [], channels: [], clients: [], messages: [], selectedThread: null, channelsProblem: null });
     const session = this.session;
     const listed = await this.json(channelsListed, ["channels", "--json"]);
@@ -2083,6 +2270,21 @@ export class AppModel {
   leaveChannel(id: string, agent?: string): Promise<void> {
     const actor = agent ?? this.channelActor(id, "holder");
     return this.runClient(this.asArgs(actor, ["leave-channel", id]));
+  }
+
+  /** The sessions and programs here that can answer a message that waits on a channel. */
+  async answerChoices(channelId: string): Promise<AnswerChoices | null> {
+    const answer = await this.json(answerChoices, ["channel", "answer", channelId, "--json"]);
+    return answer.ok ? answer.value : null;
+  }
+
+  /** Has a session answer a message that waits. Returns what the client said, or null when it did not. */
+  async answerChannel(channelId: string, by: { session: string } | { program: string; folder: string | null; mode: string | null }, fullTrust: boolean): Promise<string | null> {
+    const who = "session" in by ? ["--session", by.session] : ["--program", by.program, ...(by.folder === null ? [] : ["--folder", by.folder]), ...(by.mode === null ? [] : ["--mode", by.mode])];
+    const result = await this.backend.client(["channel", "answer", channelId, ...who, ...(fullTrust ? ["--full-trust"] : [])]);
+    if (result.code !== 0) this.set({ problem: complaint(result, this.platform) });
+    await this.refresh();
+    return result.code === 0 ? result.out.trim() : null;
   }
 
   approveRoomJoin(channelId: string, requestId: string): Promise<void> {
@@ -2290,6 +2492,9 @@ export class AppModel {
       settingUp: null,
       approval: null,
       approvedElsewhere: null,
+      newKeys: [],
+      contactKeys: null,
+      contactNewKeys: null,
       addingDevice: false,
       addingAI: false,
       aiCode: null,
@@ -2397,8 +2602,71 @@ export class AppModel {
     return this.change("/v1/contacts", { email }, ["contacts", "add", email]);
   }
 
-  remove(email: string): Promise<void> {
-    return this.change("/v1/contacts/remove", { email }, ["contacts", "remove", email]);
+  async remove(email: string): Promise<void> {
+    const trusted = this.contactTrust(email) !== null;
+    await this.change("/v1/contacts/remove", { email }, ["contacts", "remove", email]);
+    // The relay does not know of the trust, which this computer keeps.
+    if (trusted && this.state.signedIn && !this.state.people.contacts.some((person) => person.email === email)) await this.endContactTrust(email);
+  }
+
+  /** Whether this computer can keep trust in contacts: it is set up for the account on show, with a client that knows of it. */
+  get canTrustContacts(): boolean {
+    const { status, email } = this.state;
+    return status !== null && status.setUp && status.contactTrust !== null && status.email === email;
+  }
+
+  contactTrust(email: string): ContactTrust | null {
+    return (this.canTrustContacts && this.state.status?.contactTrust?.find((trust) => trust.email === email.toLowerCase())) || null;
+  }
+
+  /** The person trusts a contact with all of their AIs. It also puts the notice about changed keys away. */
+  trustContact(email: string): Promise<void> {
+    return this.runClient(["contacts", "trust", email]);
+  }
+
+  /** Full trust by default. Keys that the person did not approve bring a question with one code for the contact, and only what that code covers is accepted. */
+  async fullyTrustContact(email: string, keyCode?: string): Promise<void> {
+    this.set({ contactNewKeys: null });
+    const asked = await this.approval(["contacts", "trust", email, "--full"], keyCode);
+    if (asked) this.set({ contactNewKeys: { email, ...asked } });
+    await this.refresh();
+  }
+
+  /** Shows the keys of a contact, of each device and of each AI. */
+  async reviewContactKeys(email: string): Promise<void> {
+    const keys = await this.json(contactKeys, ["contacts", "verify", email, "--json"]);
+    this.set(keys.ok ? { contactKeys: keys.value } : { contactKeys: null, problem: problemText(keys.why, this.platform) });
+  }
+
+  closeContactKeys(): void {
+    this.set({ contactKeys: null });
+  }
+
+  /** The person approves a contact, one of its devices or one AI, with everything below it, as the code on show says. */
+  async approveContactKeys(target: string, keyCode: string): Promise<void> {
+    if (await this.approval(["contacts", "approve", target], keyCode)) this.set({ problem: "The keys changed again. Nothing was approved. Check the new codes." });
+    await this.refresh();
+    await this.reviewContactKeys(target.split("/")[0]!);
+  }
+
+  /** Runs a command that approves keys. Returns the keys that the person was not shown, if there are any. */
+  private async approval(command: string[], keyCode: string | undefined): Promise<ContactApproval | null> {
+    const result = await this.backend.client([...command, ...(keyCode === undefined ? [] : ["--key-code", keyCode]), "--json"]);
+    if (result.code === 0) return null;
+    try {
+      return parse(contactApproval, result.out);
+    } catch {
+      this.set({ problem: complaint(result, this.platform) });
+      return null;
+    }
+  }
+
+  endContactTrust(email: string): Promise<void> {
+    return this.runClient(["contacts", "untrust", email]);
+  }
+
+  closeContactNewKeys(): void {
+    this.set({ contactNewKeys: null });
   }
 
   // ---- agents ----
@@ -2432,6 +2700,17 @@ export class AppModel {
    */
   addAgent(program: string): Promise<void> {
     return this.runClient(["agents", "add", program]);
+  }
+
+  /** Opens Modelhum's extension in Claude Desktop, where the person installs it. Its chats then use this computer's client. */
+  async addToClaudeChats(): Promise<void> {
+    const made = await this.json(madeExtension, ["claude-chats", "add", "--json"]);
+    this.set(made.ok ? { finishingInClaude: made.value } : { problem: problemText(made.why, this.platform) });
+    await this.refresh();
+  }
+
+  openClaudeChat(): Promise<void> {
+    return this.runClient(["claude-chats", "open"]);
   }
 
   /**
@@ -2620,14 +2899,21 @@ export class AppModel {
 
   /** The codes that wait, which the relay lists to the person who is signed in. A code on show that was used, cancelled, or ran out is not shown any more. */
   async loadWaitingCodes(): Promise<void> {
-    if (!this.state.signedIn) return;
     try {
-      const listed = answered(waitingCodes, await this.request("/v1/agents/invites", "GET")).invites;
-      const shown = this.state.aiCode?.id;
-      this.set({ waitingCodes: listed, ...(shown && !listed.some((code) => code.id === shown) ? { aiCode: null } : {}) });
+      await this.readWaitingCodes();
     } catch (problem) {
       this.set({ problem: said(problem) });
     }
+  }
+
+  private async readWaitingCodes(): Promise<void> {
+    if (!this.state.signedIn) return;
+    const session = this.session;
+    // A code that is made while the relay answers is not in that answer.
+    const shown = this.state.aiCode?.id;
+    const listed = answered(waitingCodes, await this.request("/v1/agents/invites", "GET")).invites;
+    if (session !== this.session) return;
+    this.set({ waitingCodes: listed, ...(shown && this.state.aiCode?.id === shown && !listed.some((code) => code.id === shown) ? { aiCode: null } : {}) });
   }
 
   async cancelCode(id: string): Promise<void> {
@@ -2662,6 +2948,7 @@ export class AppModel {
    * stays, with the reason.
    */
   async loadJoins(): Promise<void> {
+    if (!this.statusKnown) return;
     if (this.accountHidden || !this.hasAgentHere) return this.set({ joins: [], joinsProblem: null });
     const session = this.session;
     const listed = await this.json(joinsListed, ["agents", "joins", "--json"]);
@@ -2712,18 +2999,63 @@ export class AppModel {
     return this.json(agentPublicKeys, ["--as", agent, "status", "--key", "--json"]);
   }
 
-  async deviceCommand(device: string, command: "version" | "update"): Promise<{ ok: boolean; text: string }> {
-    const result = await this.backend.client(["devices", "command", device, command]);
+  /** Null when the computer has new keys. The window then asks about them. */
+  async deviceCommand(device: string, command: "version" | "update"): Promise<{ ok: boolean; text: string } | null> {
+    const result = await this.backend.client(["devices", "command", device, command, "--json"]);
+    let answer: DeviceReply = { version: null, status: null, newKeys: null };
+    try {
+      answer = parse(deviceReply, result.out);
+    } catch {
+      // A refusal for another reason prints no answer, and its words say why.
+    }
+    if (answer.newKeys?.length) {
+      this.askAboutNewKeys({ device, agents: answer.newKeys });
+      return null;
+    }
     if (result.code !== 0) return { ok: false, text: complaint(result, this.platform) };
-    return { ok: true, text: result.out.trim() };
+    return { ok: true, text: answer.version === null ? `${device} answered.` : deviceAnswer(device, answer.version, answer.status ?? "") };
+  }
+
+  askAboutNewKeys(asked: DeviceNewKeys): void {
+    this.set({ newKeys: [...this.state.newKeys.filter(({ device }) => device !== asked.device), asked] });
   }
 
   /** Approves the keys of every agent on another computer of the person, so that it can start AI sessions on this one and gets full trust on channels. */
-  async approveDevice(device: string): Promise<void> {
-    const result = await this.backend.client(["devices", "approve", device]);
-    // The rest of what the client prints is an extra check of the key codes, at a terminal.
-    const said = result.out.trim().split("\n\n")[0];
-    this.set(result.code === 0 ? { approvedElsewhere: said || `Approved ${device}.` } : { problem: complaint(result, this.platform) });
+  approveDevices(devices: string[]): Promise<void> {
+    return this.approve(devices, []);
+  }
+
+  /** The person accepts the new keys of a computer, as the question showed their codes, and approves it. Keys with another code bring the question again. */
+  async acceptNewKeys({ device, agents }: DeviceNewKeys): Promise<void> {
+    this.closeNewKeys(device);
+    await this.approve([device], agents.map((agent) => agent.keyCode));
+    if (this.state.doctor.kind === "done") await this.checkThisComputer();
+  }
+
+  /** Puts the question about a computer's new keys away. This computer keeps the keys that it remembers. */
+  closeNewKeys(device: string): void {
+    this.set({ newKeys: this.state.newKeys.filter((asked) => asked.device !== device) });
+  }
+
+  private async approve(devices: string[], keyCodes: string[]): Promise<void> {
+    const result = await this.backend.client(["devices", "approve", ...devices, ...keyCodes.flatMap((code) => ["--key-code", code]), "--json"]);
+    let answer: DeviceApprovals = { said: null, refused: null };
+    try {
+      answer = parse(deviceApprovals, result.out);
+    } catch {
+      // A client that stopped before its answer, or one from before it. Its exit code and its words say what happened.
+    }
+    // One that is refused does not stop the others.
+    const refused = answer.refused ?? [];
+    const newKeys = refused.filter((one) => one.newKeys.length > 0).map(({ device, newKeys }) => ({ device, agents: newKeys }));
+    const others = refused.filter((one) => one.newKeys.length === 0).map((one) => one.said);
+    const problem = result.code === 0 ? null : refused.length > 0 ? others.join("\n\n") : complaint(result, this.platform);
+    const said = answer.said || (result.code === 0 ? `Approved ${spoken(devices)}.` : "");
+    this.set({
+      ...(said ? { approvedElsewhere: said } : {}),
+      ...(problem ? { problem } : {}),
+      newKeys: [...this.state.newKeys.filter((asked) => !devices.includes(asked.device)), ...newKeys],
+    });
     await this.refresh();
   }
 
@@ -2896,6 +3228,6 @@ export class AppModel {
       // The relay said no without saying why.
     }
     const code = typeof refusal.error === "string" ? refusal.error : null;
-    throw new RelayProblem(typeof refusal.detail === "string" ? refusal.detail : (code ?? "The relay did not accept that."), code);
+    throw new RelayProblem(typeof refusal.detail === "string" ? refusal.detail : (code ?? "The relay did not accept that."), code, answer.status);
   }
 }

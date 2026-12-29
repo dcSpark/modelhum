@@ -315,10 +315,15 @@ test("doctor says how the keys of the person's other devices stand, and names on
   assert.ok(
     changed.stdout.includes(
       "\n\nThe device laptop has other keys than this computer remembers.\nThis happens when that machine was reset and set up again.\nA relay that wants to read the messages can also do this.\n" +
-        "This computer sends nothing to laptop, and holds what comes from it, until the person accepts the new keys.\n\nOnly if the person set up laptop again themselves, run:\n  modelhum contacts trust ike@acme.test/laptop/main\n\n",
+        "This computer sends nothing to laptop, and holds what comes from it, until the person accepts the new keys.\n\nOnly if the person set up laptop again themselves, they do one of these:\n- In the Modelhum app, open My Devices. Select Approve on laptop, or Approve again in its menu.\n- At a terminal, run:\n  modelhum contacts trust ike@acme.test/laptop/main\n\n",
     ),
     changed.stdout,
   );
+
+  const report = JSON.parse((await doctor(ike, { PATH: path }, "--json")).stdout) as { checks: { part: string; newKeys?: { device: string; agents: { address: string; keyCode: string }[] }[] }[] };
+  const [asked, ...more] = report.checks.find((check) => check.part === "other devices")!.newKeys!;
+  assert.deepEqual([asked!.device, asked!.agents.map(({ address }) => address), more], ["laptop", ["ike@acme.test/laptop/main"], []]);
+  assert.match(asked!.agents[0]!.keyCode, /^\d{4}( \d{4}){9}$/, "the code that the app shows");
 
   await ike.ok(["contacts", "trust", "ike@acme.test/laptop/main"]);
   const accepted = await others(ike);

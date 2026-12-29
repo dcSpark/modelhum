@@ -166,7 +166,7 @@ test("existing sessions exchange a question and a reply via " + (native ? "Claud
   await waitFor(() => claudeTurns.length === 2 && codexTurns.length === 2, "two idle sessions on another channel");
 
   await waitFor(async () => {
-    const sessions = JSON.parse(await box.ok(["sessions", "--json"]));
+    const sessions = JSON.parse(await box.ok(["sessions", "--json"])).filter((s) => s.harness === "claude");
     return sessions.length === 2 && sessions.every((s) => s.persistent && s.wake);
   }, "two idle, registered Claude Code sessions");
   await codex.prompt("Send a question to Claude");

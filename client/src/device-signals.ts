@@ -8,7 +8,12 @@ import { emailOf, sameKeys, type SendRefusal } from "./trust.ts";
 // Keep the Claude availability check compatible with 0.54.0.
 export const CLAUDE_CHECK = { request: `${COMMAND} check Claude`, reply: `${COMMAND} Claude status`, purpose: "message" } as const;
 export const DEVICE_COMMAND = { request: `${COMMAND} device command`, reply: `${COMMAND} command result`, purpose: "device-command" } as const;
-type Protocol = typeof CLAUDE_CHECK | typeof DEVICE_COMMAND;
+/** A watcher from before this protocol gives no answer to it, and asks its person nothing. */
+export const AGENT_WAKE = { request: `${COMMAND} agent wake`, reply: `${COMMAND} agent wake kept`, purpose: "agent-wake" } as const;
+/** The devices of the person that a device approved, for the others that it approved. A watcher from before this protocol gives no answer. */
+export const APPROVALS = { request: `${COMMAND} approvals`, reply: `${COMMAND} approvals list`, purpose: "approvals" } as const;
+const PROTOCOLS = [DEVICE_COMMAND, AGENT_WAKE, APPROVALS, CLAUDE_CHECK] as const;
+type Protocol = (typeof PROTOCOLS)[number];
 const FRESH_MS = 30_000;
 const MOST_SEEN = 32;
 /** The answer to an own device that this computer has not approved. A client before 0.65 takes it as no answer. */
@@ -41,8 +46,8 @@ function arrived(config: Config, frame: unknown): Arrived | undefined {
 }
 
 function open(config: Config, { envelope, sealed }: Arrived, keys: PublicKeys) {
-  const protocol = signedBy(sealed, envelope, keys.sign, DEVICE_COMMAND.purpose) ? DEVICE_COMMAND : CLAUDE_CHECK;
-  if (protocol === CLAUDE_CHECK && !signedBy(sealed, envelope, keys.sign)) return;
+  const protocol = PROTOCOLS.find(({ purpose }) => signedBy(sealed, envelope, keys.sign, purpose));
+  if (!protocol) return;
   const { content, client } = openMessage(sealed, envelope, keys.sign, config.keys.box, "to", protocol.purpose);
   if (content.title !== (envelope.re ? protocol.reply : protocol.request) || !content.body || content.attachments) return;
   return { protocol, client, body: content.body.trimEnd(), peer: { address: envelope.from, keys } };
@@ -107,6 +112,9 @@ export function responder(agent: string, token: string, handle: (config: Config,
   return (frame: unknown) => void answer(frame).catch(() => {});
 }
 
+/** Sends a signal without waiting for an answer, which this computer cannot hear when its network has no WebSocket. */
+export const tell = (config: Config, peer: Peer, protocol: Protocol, payload: string, timeoutMs: number) => send(config, peer, envelopeTo(config, peer), protocol, payload, timeoutMs);
+
 export interface Unusable {
   address: string;
   why: "changed" | "mismatched" | "unavailable";
@@ -139,10 +147,19 @@ export async function otherDevices(config: Config, agents: AgentView[], deadline
   })));
 }
 
+export const hasOtherKeys = (address: string) => `The relay now gives other keys for ${address} than this computer remembers.\n${howToTrust(address)}`;
+
+/** Nothing goes to an agent with other keys than this computer remembers. */
+export class ChangedKeys extends Exit {
+  constructor(address: string) {
+    super(EXIT.refused, hasOtherKeys(address));
+  }
+}
+
 export function usable(device: string, found: Peer | Unusable | undefined): Peer {
   if (!found) throw new Exit(EXIT.refused, `This account has no device named ${device}.`);
   if ("keys" in found) return found;
-  if (found.why === "changed") throw new Exit(EXIT.refused, `The relay now gives other keys for ${found.address} than this computer remembers.\n${howToTrust(found.address)}`);
+  if (found.why === "changed") throw new ChangedKeys(found.address);
   if (found.why === "mismatched") throw new Exit(EXIT.refused, `The person reported a different key code for ${found.address}.\n\nTo compare the codes again, run:\n  ${COMMAND} contacts verify ${found.address}`);
   throw new Exit(EXIT.network, `Could not get valid keys for ${device}.\nTry again in a moment.`);
 }
@@ -170,7 +187,7 @@ export interface Target {
   reply?: Reply;
 }
 
-export async function ask(config: Config, peers: Target[], protocol: Protocol, payload: string, deadline: number, stop?: AbortSignal) {
+export async function ask(config: Config, peers: Target[], protocol: Protocol, payload: string, deadline: number, stop?: AbortSignal, heard?: (target: Target) => void) {
   if (!peers.length || stop?.aborted || Date.now() >= deadline) return;
   const targets = new Map<string, { target: Target; request: Envelope }>();
   for (const target of peers) {
@@ -191,6 +208,7 @@ export async function ask(config: Config, peers: Target[], protocol: Protocol, p
     if (opened?.protocol !== protocol) return;
     target.reply = { client: opened.client, body: opened.body };
     targets.delete(envelope.re!);
+    heard?.(target);
   });
   stop?.addEventListener("abort", socket.close, { once: true });
   try {

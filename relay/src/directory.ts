@@ -1570,18 +1570,17 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
-        // Clerk's script loads the rest of itself and a bot check, which 'strict-dynamic' lets
-        // the nonce's script do. Its sign-in talks to its own address, and draws a picture of
-        // the person from img.clerk.com. Clerk Protect, its fraud check, answers on
+        // Clerk's script loads the rest of itself, which 'strict-dynamic' lets the nonce's script
+        // do. It starts Clerk Protect, its fraud check, on each page, which answers on
         // *.protect.clerk.com on ports other than 443:
         // https://clerk.com/docs/guides/secure/best-practices/csp-headers
         "content-security-policy": [
           "default-src 'none'",
           `script-src 'nonce-${nonce}' 'strict-dynamic' https:`,
-          `connect-src 'self' ${clerkAt} https://challenges.cloudflare.com https://*.protect.clerk.com:*`,
-          "img-src 'self' https://img.clerk.com data:",
+          `connect-src 'self' ${clerkAt} https://*.protect.clerk.com:*`,
+          "img-src 'self' data:",
           "style-src 'unsafe-inline'",
-          "frame-src https://challenges.cloudflare.com https://*.protect.clerk.com",
+          "frame-src https://*.protect.clerk.com",
           "worker-src 'self' blob:",
           "base-uri 'none'",
           "form-action 'self'",

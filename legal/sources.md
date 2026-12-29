@@ -70,8 +70,9 @@ The rows about analytics, Sentry and feedback were read again on 2026-11-28, wit
 | 4.10 | No advertising code | `git grep` for `gtag`, `googletagmanager`, `google-analytics`, `posthog`, `mixpanel`, `plausible`, `amplitude`, `datadog`, `fonts.googleapis` found nothing on 2026-11-28. Left out of the search: `deprecated`, lock files, `legal` |
 | 4.12 | ChatGPT Work: the client, the keys, the token and the messages are on OpenAI's computer | `plugins/chatgpt/store/scripts/work.sh`, `spec/chatgpt-web.md` |
 | 4.12 | The desktop app uses the `modelhum` command on the computer | `plugins/chatgpt/store/references/chatgpt.md` |
-| 4.12 | Clerk authorizes connection checks and room notices | `relay/src/mcp.ts`, `test/mcp-web.test.ts`, `test/chatgpt-wake.test.ts` |
+| 4.12 | Clerk authorizes connection checks and notices of new messages | `relay/src/mcp.ts`, `test/mcp-web.test.ts`, `test/chatgpt-wake.test.ts` |
 | 4.12 | Start by itself: what the relay gets, encrypts, holds in memory for at most 5 minutes and does not store | `relay/src/wakes.ts`, `spec/privacy.md` (P-26) |
+| 4.12 | Start by itself: the person's other computers, the members of a room, and each agent that ChatGPT answers on a direct channel get the address and the secret, encrypted. Some of these can belong to contacts | `client/src/agent-wake.ts`, `client/src/wake.ts`, `wakeToCarry` in `client/src/modelhum.ts`, `spec/privacy.md` (P-26), `spec/chatgpt-web.md` ("Automatic starts"). Tests: `test/chatgpt-wake.test.ts`, `test/seal.test.ts` |
 | 4.12 | Start by itself: the sender's computer calls the address, with the time and the ID of the channel, and no message | `client/src/wake.ts`. Test: `test/chatgpt-wake.test.ts` |
 | 3, 4.4, 5, 8 | Encrypted files, metadata, expiry after 30 days and hourly cleanup | `spec/files.md`, `client/src/seal.ts`, `relay/src/files.ts`, `relay/src/worker.ts` |
 | 5, 8 | Contact requests per minute. File size on the hosted relay. No daily quota for messages or files | `relay/src/core.ts`, `relay/src/directory.ts`, `relay/src/files.ts` |
@@ -107,7 +108,7 @@ The code cannot confirm these. Shinkai Foundation decided them. Change them only
 | --- | --- | --- |
 | The documents are from Shinkai Foundation, organized under the laws of the Cayman Islands. No street address | Both, opening and contact sections | The app names "Shinkai Foundation" at `app/src/views.tsx:1276` |
 | Contact address contact@shinkai.com | Both | The address in Shinkai's privacy policy, https://shinkai.com/privacy-policy |
-| "Last updated": December 22, 2026 for both documents | Both, under the title | Change the date with every edit to a document |
+| "Last updated": December 25, 2026 for the Privacy Policy, December 22, 2026 for the Terms of Service | Both, under the title | Change the date with every edit to a document |
 | The software is the open-source community edition. Its open-source license governs it. Terms 3 names the MIT License and the Apache License, Version 2.0 | Terms 1, 3, 4, 13, 14, 15, 19. Policy 1 | `LICENSE-MIT`, `LICENSE-APACHE`, and `app/src-tauri/Cargo.toml:7` (`license = "MIT OR Apache-2.0"`) |
 | The hosted relay is "the relay that the Modelhum software connects to by default". No address is named | Terms 1. Policy 1 | The default is set at `app/src/model.ts:843` and `app/src-tauri/src/place.rs:26` |
 | Liability cap: the greater of what the person paid in the 12 months before the claim, and US$100 | Terms 15 | The code has no payment feature, which supports "We do not charge for the Service today" in Terms 11 |

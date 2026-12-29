@@ -35,7 +35,7 @@ interface State {
 
 const INVITATIONS = join(import.meta.dirname, "../spec/invitations.qnt");
 const SPEC = join(import.meta.dirname, "../spec/channels.qnt");
-const ANSWERS = ["created", "connected", "moved", "choose", "already", "no_channel", "wrong_line", "taken", "sent", "waiting", "usage", "read", "mine", "hidden", "offered", "other_agent", "both_here"];
+const ANSWERS = ["created", "connected", "moved", "choose", "already", "no_channel", "wrong_line", "taken", "sent", "waiting", "usage", "read", "took", "mine", "hidden", "offered", "other_agent", "both_here"];
 
 function histories(): State[][] {
   const dir = mkdtempSync(join(tmpdir(), "modelhum-model-"));
@@ -79,14 +79,19 @@ function sight(ends: End[], m: Msg, s: string): string {
   return mine.sent.includes(m.id) ? "mine" : "held";
 }
 
+/** What a session's inbox lists: also a message on a channel that it connects to by reading. */
 const unreadFor = (state: State, s: string): number[] =>
-  state.messages.filter((m) => m.to === SESSIONS[s] && !m.read && sight(state.ends, m, s) === "held").map((m) => m.id).sort((a, b) => a - b);
+  state.messages
+    .filter((m) => m.to === SESSIONS[s] && !m.read && (sight(state.ends, m, s) === "held" || (sight(state.ends, m, s) === "offered" && m.from !== "far")))
+    .map((m) => m.id)
+    .sort((a, b) => a - b);
 
 // A step with no session, such as say, runs as the person at a terminal does.
 const env = (s: string | undefined): Record<string, string> =>
   s === undefined ? {} : SESSIONS[s] === "claude" ? { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: s } : { CODEX_THREAD_ID: s };
 
 function answerOf(command: string, code: number, out: string): string {
+  if (command === "read" && code === 0) return /^Connected to the channel /.test(out) ? "took" : "read";
   const said: [RegExp, string][] = [
     [/^Opened the channel /, "created"],
     [/^Connected to the channel /, "connected"],
@@ -107,7 +112,6 @@ function answerOf(command: string, code: number, out: string): string {
   ];
   for (const [pattern, answer] of said) if (pattern.test(out)) return answer;
   if ((command === "send" || command === "connect") && code === 1) return "usage";
-  if (command === "read" && code === 0) return "read";
   return `exit ${code}: ${out}`;
 }
 

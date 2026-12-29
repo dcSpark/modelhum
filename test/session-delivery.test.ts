@@ -13,11 +13,9 @@ const codex = (session: string) => ({ CODEX_THREAD_ID: session });
 const left = claude("left");
 const right = codex("right");
 const other = claude("other");
-const line = (text: string) => {
-  const match = /modelhum connect-to-channel (\S+) (thr_\w+)/.exec(text);
-  assert.ok(match);
-  return [match[1]!, match[2]!] as const;
-};
+
+/** The words after connect-to-channel for a channel that Claude Code opened here with a send. */
+const line = (sent: string) => ["claude", threadId(sent)] as const;
 
 async function programs(name: string, url = relay.url) {
   const m = machine(name);
@@ -141,7 +139,7 @@ test("A-21: on a channel to itself, the same line takes again the end that an ea
   // The join message that an earlier client sent from the other session to the channel that this agent opened.
   const sent = await m.ok(["send", "--to", "claude"], "Connected to the channel", other);
   const [address, id] = line(sent);
-  lostJoin(m, id, { agent: "claude", session: "left" }, { agent: "claude", session: "other", peer: address, message: messageId(sent) });
+  lostJoin(m, id, { agent: "claude", session: "left" }, { agent: "claude", session: "other", peer: "self@example.test/retry-self/claude", message: messageId(sent) });
   const args = ["connect-to-channel", address, id];
   assert.match(await m.ok(args, undefined, other), new RegExp(`^Connected to the channel ${id}, with another session of this agent\\.\\n`));
   const third = claude("third");

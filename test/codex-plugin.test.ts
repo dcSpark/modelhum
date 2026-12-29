@@ -30,7 +30,7 @@ const PLUGIN = join(unpacked, "plugins/modelhum");
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.25.11", files: "e7834511962a0fbbf5ef00e4f77c3c4fa1d34dee8fe02fccca81c2e3bf8948ac" };
+const RELEASED = { version: "0.25.20", files: "1a40a6fd1a3c784edb0945bf8acd163a76657d62e85455d249c3d2110ae65eb4" };
 
 test("the plugin's skills and icons are copies of their one source, as build-plugin.sh makes them", () => {
   for (const [name, source] of Object.entries(SKILLS)) {
@@ -48,7 +48,7 @@ test("the marketplace lists the plugin as Codex reads a marketplace, and the man
   assert.equal(marketplace.name, "modelhum");
   assert.equal(marketplace.interface.displayName, "Modelhum");
   assert.deepEqual(marketplace.plugins, [
-    { name: "modelhum", source: { source: "git-subdir", url: "https://github.com/dcSpark/modelhum.git", ref: "desktop-plugins-0.64.0", path: "./plugins/modelhum" }, policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" }, category: "Productivity" },
+    { name: "modelhum", source: { source: "git-subdir", url: "https://github.com/dcSpark/modelhum.git", ref: "desktop-plugins", path: "./plugins/modelhum" }, policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" }, category: "Productivity" },
   ]);
 
   const manifest = json(join(PLUGIN, ".codex-plugin", "plugin.json"));
@@ -212,6 +212,7 @@ case "$1 $2 $3" in
   "plugin add modelhum@modelhum")
     # Codex copies the plugin into its cache, under the version in its manifest, in place of the one it had.
     source=$(sed -n 's/^source = "\\(.*\\)"$/\\1/p' "$config" | head -n 1)
+    case "$source" in https://*) source="$FAKE_CODEX_REPOSITORY" ;; esac
     version=$(sed -n 's/^  "version": "\\([^"]*\\)",$/\\1/p' "$source/plugins/modelhum/.codex-plugin/plugin.json" 2>/dev/null)
     rm -rf "$dir/plugins/cache/modelhum/modelhum"
     mkdir -p "$dir/plugins/cache/modelhum/modelhum/\${version:-unknown}"
@@ -406,7 +407,7 @@ test("modelhum plugin: install and update add the plugin to Codex with Codex's c
   const folder = join(ida.home, "plugin");
   assert.equal(
     await ida.ok(["plugin", "update"], undefined, { PATH: NO_CODEX }),
-    `Did not add the Modelhum plugin to Codex, because the codex command is not on PATH.\n\nCodex gets the Modelhum skills and hooks only from the Modelhum plugin.\n\nTo add it, run:\n  codex plugin marketplace add ${folder}\n  codex plugin add modelhum@modelhum\n`,
+    `Did not add the Modelhum plugin to Codex, because the codex command is not on PATH.\n\nCodex gets the Modelhum skills and hooks only from the Modelhum plugin.\n\nTo add it, install the codex command so that it is on PATH, then run:\n  ${commandOn(ida)} plugin install --only codex\n`,
   );
 
   const ours = `${join(ida.home, "bin", "modelhum")} notice hook --harness codex`;
@@ -491,6 +492,20 @@ test("modelhum plugin: a codex command that only the person's shell has on its P
   assert.equal(readFileSync(`${shell}.calls`, "utf8"), "-ilc\n", "the shell is asked once, and not when the command is on PATH");
 });
 
+for (const place of ["ChatGPT.app/Contents/Resources/codex-cli/bin", "Codex.app/Contents/Resources"]) {
+  test(`modelhum plugin: on a Mac with no codex command, the copy in ${place.split("/")[0]} adds the plugin`, { skip: process.platform !== "darwin" }, async () => {
+    const max = machine(`max-${place.split(".")[0]!.toLowerCase()}`);
+    const codex = fakeCodex();
+    placePlugin(max);
+    mkdirSync(join(max.userHome, ".codex"), { recursive: true });
+    const folder = join(max.userHome, "Applications", place);
+    mkdirSync(folder, { recursive: true });
+    cpSync(join(codex.path.split(":")[0]!, "codex"), join(folder, "codex"));
+    assert.match(await max.ok(["plugin", "update"], undefined, { PATH: NO_CODEX }), new RegExp(`^Added the Modelhum plugin ${VERSION.replaceAll(".", "\\.")} to Codex\\.\\n`));
+    assert.deepEqual(codex.calls(max), [`plugin marketplace add ${join(max.home, "plugin")}`, "plugin add modelhum@modelhum"]);
+  });
+}
+
 test("modelhum plugin: a first install that failed is tried again at the next update, and a removed plugin is not", { skip: onWindows }, async () => {
   const rae = machine("rae");
   const codex = fakeCodex();
@@ -530,15 +545,36 @@ test("modelhum plugin: Codex that gets its agent after the install is told how t
   assert.equal(existsSync(join(tom.userHome, ".agents")), false);
 });
 
-test("modelhum plugin: a marketplace from another source, such as the repository, is kept", { skip: onWindows }, async () => {
+test("modelhum plugin: a marketplace from another source is kept", { skip: onWindows }, async () => {
   const jon = machine("jon");
   const codex = fakeCodex();
   placePlugin(jon);
-  write(config(jon), '[marketplaces.modelhum]\nsource_type = "git"\nsource = "dcSpark/modelhum"\n\n[plugins."modelhum@modelhum"]\nenabled = true\n');
-  assert.equal(await jon.ok(["plugin", "update"], undefined, { PATH: codex.path }), `Codex gets the Modelhum plugin from dcSpark/modelhum, so ${join(jon.home, "plugin")} was not added.\n`);
+  write(config(jon), '[marketplaces.modelhum]\nsource_type = "git"\nsource = "acme/modelhum"\n\n[plugins."modelhum@modelhum"]\nenabled = true\n');
+  assert.equal(await jon.ok(["plugin", "update"], undefined, { PATH: codex.path }), `Codex gets the Modelhum plugin from acme/modelhum, so ${join(jon.home, "plugin")} was not added.\n`);
   assert.deepEqual(codex.calls(jon), []);
   assert.match(await jon.ok(["plugin", "install"], undefined, { PATH: codex.path }), /was not added\.\nCodex installed the Modelhum plugin again, from where it gets it\.\n$/);
   assert.deepEqual(codex.calls(jon), ["plugin add modelhum@modelhum"]);
+});
+
+test("modelhum plugin: Codex that gets the plugin from the Modelhum repository takes the new one with an update", { skip: onWindows }, async () => {
+  const ivy = machine("ivy");
+  const codex = fakeCodex();
+  placePlugin(ivy);
+  const source = "https://github.com/dcSpark/modelhum.git";
+  const settings = `[marketplaces.modelhum]\nsource_type = "git"\nsource = "${source}"\n\n[plugins."modelhum@modelhum"]\nenabled = true\n`;
+  write(config(ivy), settings);
+  mkdirSync(join(ivy.userHome, ".codex", "plugins", "cache", "modelhum", "modelhum", "0.0.1"), { recursive: true });
+  const repository = { PATH: codex.path, FAKE_CODEX_REPOSITORY: join(ivy.home, "plugin") };
+
+  const updated = await ivy.ok(["plugin", "update"], undefined, repository);
+  assert.ok(updated.startsWith(`The Modelhum plugin in Codex is now version ${VERSION}.\n\nReview the four Modelhum hooks.\n`), updated);
+  assert.equal(await ivy.ok(["plugin", "update"], undefined, repository), `The Modelhum plugin in Codex is up to date, at version ${VERSION}.\n`);
+  assert.deepEqual(codex.calls(ivy), ["plugin add modelhum@modelhum", "plugin add modelhum@modelhum"]);
+  assert.equal(readFileSync(config(ivy), "utf8"), settings, "the person's catalog stays");
+
+  write(config(ivy), settings.replace("enabled = true", "enabled = false"));
+  assert.equal(await ivy.ok(["plugin", "update"], undefined, repository), "");
+  assert.equal(codex.calls(ivy).length, 2, "a plugin that is off stays off");
 });
 
 test("notices with the plugin on: Codex gets its hooks from the plugin, not from hooks.json, and off cannot take them away", { skip: onWindows }, async () => {

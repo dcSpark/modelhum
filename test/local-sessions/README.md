@@ -4,14 +4,16 @@ Run these commands from the repository root after you install the project depend
 
     sh test/local-sessions/run.sh
     MODELHUM_CLAUDE_INBOX=1 sh test/local-sessions/run.sh
+    sh test/local-sessions/run.sh test/local-sessions/wake.mjs
+    sh test/local-sessions/run.sh test/local-sessions/codex-open.mjs
 
 The test needs Node.js 26, sandbox-exec, Claude Code and the Codex CLI on PATH.
-We tested Claude Code 2.1.353 and Codex CLI 0.171.0.
+We tested Claude Code 2.1.357 and Codex CLI 0.171.0. The fourth run was tested with Codex CLI 0.179.0.
 The normal test suite does not start these programs.
 The test runs the source client by default.
 To test a local build, set `MODELHUM_BIN` to the absolute path of the client executable.
 
-Each run starts two Claude Code sessions and two Codex threads.
+Each of the first two runs starts two Claude Code sessions and two Codex threads.
 One pair starts with its own full-trust channel. Codex lists the two idle Claude Code sessions and connects to the selected session with full trust. Claude Code receives no connection prompt.
 All four sessions finish a turn before the first question.
 
@@ -26,7 +28,10 @@ The sessions on the second channel must stay idle.
 
 The first run checks the Claude asyncRewake hook.
 The second run checks that Claude identifies the notice as a peer message from its inbox socket.
-Both runs use the Codex queue for idle threads.
+The third run starts Claude Code sessions only. Each one ends its last turn while the computer is not set up, so no hook waits. After the setup, the MCP server must wake the session through its inbox socket. It checks the default permission mode and `bypassPermissions`.
+The fourth run starts two Codex threads and no Claude Code. A command with the identity of a Claude Code session finds one thread by the name that Codex has for it, connects and asks a question. Only that thread wakes and replies. A thread that is archived, or whose Codex was killed, leaves the list.
+It also starts a thread whose hooks nobody trusted, so no hook registers it. The command finds it by its name, and the watcher wakes it. After its Codex was killed, one notice waits for two questions, and runs when the thread is opened again.
+The first two runs use the Codex queue for idle threads.
 A local Modelhum watcher and background hooks run during the test.
 No session runs a foreground inbox listener.
 

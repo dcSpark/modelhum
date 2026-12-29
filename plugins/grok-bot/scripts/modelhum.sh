@@ -14,7 +14,7 @@ unset MODELHUM_AGENT XDG_CONFIG_HOME
 client="$MODELHUM_HOME/bin/modelhum"
 
 if [ "${1:-} ${2:-} ${3:-}" != "wake grok register" ]; then
-  unset MODELHUM_GROK_WEBHOOK_URL MODELHUM_GROK_WEBHOOK_KEY
+  unset MODELHUM_GROK_WEBHOOK MODELHUM_GROK_WEBHOOK_URL MODELHUM_GROK_WEBHOOK_KEY
 fi
 
 case "${1:-}" in

@@ -54,7 +54,9 @@ test("only a connected session receives one automatic queue notice without sende
   assert.deepEqual(f.calls(), []);
   await f.send(channel, "--title", "CANARY-TITLE");
   await f.refresh();
-  assert.deepEqual(await second.done, { code: 0, stdout: "", stderr: "" });
+  await until(() => f.calls().length === 5, "the notice");
+  const { stdout, stderr } = await second.stop();
+  assert.deepEqual([stdout, stderr], ["", ""]);
   const args = f.calls();
   assert.deepEqual(args.slice(0, 4), ["queue", "--thread", f.session, "--message"]);
   assert.equal(args.length, 5);
@@ -68,22 +70,31 @@ test("only a connected session receives one automatic queue notice without sende
   assert.equal(await f.prompt(), "", "a queued notice is not announced again");
 });
 
-test("queue failure leaves the message for the next prompt and a new prompt stops the waiter", { skip, timeout: 20_000 }, async () => {
+test("queue failure leaves the message for the next prompt, and no waiter wakes the session during a turn", { skip, timeout: 20_000 }, async (t) => {
   const f = await fixture("fallback");
   const channel = await f.pair(f.session);
   await f.send(await f.pair("session-name"));
   await f.send(channel);
   await f.refresh();
   await f.stop("session-name").done;
-  await f.stop(randomUUID()).done;
+  const unconnected = f.stop(randomUUID());
+  t.after(() => unconnected.stop());
+  await sleep(500);
   assert.deepEqual(f.calls(), []);
-  await f.stop(f.session, 1).done;
+  const failing = f.stop(f.session, 1);
+  await until(() => f.calls().length === 5, "the queue that fails");
+  await sleep(300);
   assert.match(await f.prompt(), new RegExp(channel));
   const waiting = f.stop();
+  await failing.done;
   await until(f.waiting, "new waiter");
   await f.prompt();
-  await waiting.done;
-  assert.equal(f.calls().length, 5);
+  await f.send(channel);
+  await f.refresh();
+  await sleep(500);
+  assert.equal(f.calls().length, 5, "no notice from the queue during a turn");
+  assert.equal(waiting.ended(), false, "the session stays open during a turn");
+  await waiting.stop();
 });
 
 test("turning off standalone notices stops a running waiter", { skip, timeout: 20_000 }, async () => {
@@ -112,8 +123,8 @@ test("a room wakes its named session for a mention and stays quiet for FYI", { s
   assert.deepEqual(f.calls(), []);
   await f.send(channel!, "--mention", "codex");
   await f.refresh();
-  await waiting.done;
-  assert.equal(f.calls().length, 5);
+  await until(() => f.calls().length === 5, "the notice");
+  await waiting.stop();
   assert.ok(f.calls()[4]!.includes(channel!));
 });
 
@@ -153,7 +164,8 @@ test("one tool hook delivers local context to the connected thread and turn, wit
   await until(f.waiting, "idle waiter");
   await sleep(400);
   assert.equal(await f.prompt(randomUUID()), "");
-  await idle.done;
+  await sleep(500);
+  await idle.stop();
   assert.deepEqual(f.calls(), [], "Stop does not queue a message delivered in the active turn");
 });
 
@@ -171,8 +183,8 @@ test("a stale Stop cannot take a new turn, and a stopped turn cannot claim an id
   await f.send(channel);
   await f.refresh();
   assert.equal(await f.tool(turn), "");
-  await idle.done;
-  assert.equal(f.calls().length, 5);
+  await until(() => f.calls().length === 5, "the notice");
+  await idle.stop();
   assert.ok(f.calls()[4]!.includes(channel));
 });
 

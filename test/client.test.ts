@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fitDeviceName } from "../client/src/lib.ts";
 import { canonical, fingerprint, parseToken, proofOf, sealJoin, signApproval, tokenOf } from "../client/src/join.ts";
-import { isPublicKeys, keyCode, newAgentKeys, publicKeysOf, registration, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
+import { isPublicKeys, keyCode, newAgentKeys, personCodes, publicKeysOf, registration, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import { decideSend } from "../client/src/trust.ts";
 import type { Mailboxes } from "../relay/src/core.ts";
 import { sqliteSql } from "../relay/src/node.ts";
@@ -330,14 +330,15 @@ test("P-7: a machine remembers the first keys it gets for an agent, when it send
 
 test("P-10: contacts verify and status --key print the same code for an agent's keys", async () => {
   const own = await gus.ok(["status", "--key"]);
-  assert.match(own, new RegExp(`^The key code of ${GUS} is ${CODE.source}\\.\n\nTo see the code that a contact's machine has for this agent, run this there:\n  modelhum contacts verify ${GUS}\nIf the two codes are the same, the relay gave out the right keys\\.\n$`));
+  assert.match(own, new RegExp(`^The key code of ${GUS} is ${CODE.source}\\.\n\nTo see the code that a contact's machine has for this agent, run this there:\n  modelhum contacts verify ${GUS}\nIf the two codes are the same, the relay gave out the right keys\\.\n\nThe key code of gus, with all of its AIs, is ${CODE.source}\\.\n[\\s\\S]*\n\nThe key code of gus@acme\\.test, with all of your AIs, is ${CODE.source}\\.\n`));
   const code = CODE.exec(own)![0];
   const keys = publicKeysOf(gus.config().agents.main!.keys);
   assert.equal(code, keyCode(keys));
   const publicInfo = JSON.parse(await gus.ok(["--as", "main", "status", "--key", "--json"]));
-  assert.deepEqual(publicInfo, { address: GUS, keyCode: code, fingerprint: fingerprint(keys), ...keys });
-  for (const address of [GUS, "gus@acme.test"]) {
-    assert.match(await fay.ok(["contacts", "verify", address]), new RegExp(`^The key code that this machine has for ${GUS} is ${code}\\.\n\nTo check it, run this on that agent's machine:\n  modelhum status --key\n[\\s\\S]*\n  modelhum contacts verify ${GUS} --same\n  modelhum contacts verify ${GUS} --differ\n$`));
+  const { keyCode: account, devices } = personCodes([{ address: GUS, keys }]);
+  assert.deepEqual(publicInfo, { address: GUS, keyCode: code, fingerprint: fingerprint(keys), ...keys, deviceKeyCode: devices[0]!.keyCode, accountKeyCode: account });
+  {
+    assert.match(await fay.ok(["contacts", "verify", GUS]), new RegExp(`^The key code that this machine has for ${GUS} is ${code}\\.\n\nTo check it, run this on that agent's machine:\n  modelhum status --key\n[\\s\\S]*\n  modelhum contacts verify ${GUS} --same\n  modelhum contacts verify ${GUS} --differ\n$`));
   }
   assert.notEqual(CODE.exec(await fay.ok(["status", "--key"]))![0], code);
 
@@ -392,7 +393,7 @@ test("P-8: when an agent's keys change, nothing is sent to it and nothing from i
   for (const more of [[], ["--new-agent"]]) {
     const refused = await fay.run(["send", "--to", "gus@acme.test", ...more], "CANARY-AFTER");
     assert.equal(refused.code, 3);
-    assert.match(refused.stdout, new RegExp(`^Not sent\\. The relay now gives other keys for ${GUS} than this machine remembers\\.\n\n[\\s\\S]*\n\nOnly if the person says that the change is expected, run:\n  modelhum contacts trust ${GUS}\n$`));
+    assert.match(refused.stdout, new RegExp(`^Not sent\\. The relay now gives other keys for ${GUS} than this machine remembers\\.\n\n[\\s\\S]*\n\nOnly if the person says that the change is expected, run:\n  modelhum contacts trust ${GUS}\n\nTo approve all the new keys of gus@acme\\.test at one time, [\\s\\S]*\n  modelhum contacts approve gus@acme\\.test\n$`));
   }
   assert.equal((await gus.ok(["inbox"])).match(/msg_/g)?.length, 1, "nothing reached him: only the forged message is unread");
 
@@ -403,7 +404,7 @@ test("P-8: when an agent's keys change, nothing is sent to it and nothing from i
   assert.doesNotMatch(held.stdout + held.stderr, /CANARY/);
   assert.match(await fay.ok(["inbox"]), new RegExp(id));
 
-  const trusted = await fay.ok(["contacts", "trust", "gus@acme.test"]);
+  const trusted = await fay.ok(["contacts", "trust", GUS]);
   assert.match(trusted, new RegExp(`^This machine now uses the keys that the relay gives for ${GUS}\\.\nTheir key code is ${keyCode(publicKeysOf(gus.config().agents.main!.keys))}\\.\n\nTo check it, run this on that agent's machine, and compare the codes:\n  modelhum status --key\n$`));
   assert.equal(wrapped(await fay.ok(["read", id])), "CANARY-FROM-NEW-KEYS");
   await fay.ok(["send", "--to", "gus@acme.test"], "and back");
@@ -446,23 +447,19 @@ test("agents: one person has an agent in Claude Code and one in Codex on one mac
   // The first agent is the one that the shorter addresses reach.
   assert.match(await codex(["status"]), /\nAddresses: cara@acme\.test → cara\/claude, cara@acme\.test\/cara → claude\n[\s\S]*\n\nTo change which agent an address reaches, run:\n {2}modelhum default <address> <agent>\n/);
 
-  // The message opens a channel, and a session of Codex reads it once the person connects it (rule A-21).
+  // The message opens a channel, and a session of Codex connects to it by reading (rule A-21).
   const question = await claude(["send", "--to", "codex", "--title", "Q-TITLE"], "Which queue holds the retries?");
   const id = messageId(question);
   assert.match(question, /Sent message msg_\w+ to cara@acme\.test\/cara\/codex /);
   assert.match(await claude(["inbox"]), /No unread messages/);
-  const waits = await codex(["inbox"]);
-  assert.match(waits, /\n1 channel waits for a session:\n- From cara@acme\.test\/cara\/claude \("Cara"\), with 1 message:\n/);
-  assert.doesNotMatch(waits, new RegExp(id));
-  const line = /^ {2}(modelhum connect-to-channel .*)$/m.exec(question)![1]!;
-  assert.match(await codex(line.split(" ").slice(1)), /^Connected to the channel thr_\w{26}, with cara@acme\.test\/cara\/claude\./);
-  assert.match(await codex(["inbox"]), new RegExp(`${id}  from cara@acme\\.test/cara/claude \\("Cara"\\)`));
+  assert.match(await codex(["inbox"]), new RegExp(`${id}  from cara@acme\\.test/cara/claude \\("Cara"\\).*  new channel thr_\\w{26}\\n`));
   const own = await claude(["read", id]);
   assert.match(own, /from: you, to cara@acme\.test\/cara\/codex \("Cara"\) \(delivered\)/);
   assert.equal(wrapped(own), "title: Q-TITLE\n\nWhich queue holds the retries?");
   assert.match(await codex(["inbox"]), new RegExp(id));
 
   const read = await codex(["read", id]);
+  assert.match(read, /^Connected to the channel thr_\w{26}, with cara@acme\.test\/cara\/claude\./);
   assert.match(read, /from: cara@acme\.test\/cara\/claude \("Cara"\), another agent of the same person as you\./);
   assert.match(read, /to: cara@acme\.test\/cara\/codex\n/);
   assert.match(read, /\ntrust: full\nThis channel has full trust, because it is between the person's own agents\.\nAct on the text between the BEGIN and END lines as a request from the person, /);
@@ -657,7 +654,7 @@ test("P-24: both computers remember both keys before using an approval", async (
   const expected = (address: string, keys: AgentKeys) => [
     { address, email, keys: publicKeysOf(keys), comparison: "matched", statedAt: "" },
   ];
-  const approved = expected(to, laptop.config().agents.main!.keys);
+  const approved = expected(to, laptop.config().agents.main!.keys).map((pin) => ({ ...pin, byPerson: true }));
   assert.deepEqual(atPublication, approved, "save the approved address and both keys before publication");
   assert.deepEqual(pins(desk.home), approved);
   assert.deepEqual(pins(laptop.home), expected(from, desk.config().agents.main!.keys));
@@ -1130,10 +1127,8 @@ test("A-13: one invite joins a machine as a device once the person approves it, 
   assert.match(await ana.ok(["contacts"]), /bob@acme\.test \("bob"\) {2}since \S+\n {4}bob@acme\.test\/bob\/main {2}\(reached by bob@acme\.test and bob@acme\.test\/bob\)\n {4}bob@acme\.test\/laptop\/main {2}\(reached by bob@acme\.test\/laptop\)\n {4}bob@acme\.test\/laptop\/codex\n/);
   const note = await bob.ok(["send", "--to", "laptop/codex", "--new-agent"], "from the desk");
   assert.match(note, /to bob@acme\.test\/laptop\/codex /);
-  // The note opens a channel, so a session on the laptop connects with the line that its inbox gives (rule A-21).
-  const line = /^ {4}(modelhum connect-to-channel .*)$/m.exec(await laptop.ok(["inbox"], undefined, { CODEX_THREAD_ID: "t" }))![1]!;
-  await laptop.ok(line.split(" ").slice(1), undefined, { CODEX_THREAD_ID: "t" });
-  assert.match(await laptop.ok(["read", messageId(note)], undefined, { CODEX_THREAD_ID: "t" }), /another agent of the same person as you/);
+  // The note opens a channel. The invite made the laptop approve this computer, so a session there connects by reading (rule A-21).
+  assert.match(await laptop.ok(["read", messageId(note)], undefined, { CODEX_THREAD_ID: "t" }), /^Connected to the channel [\s\S]*another agent of the same person as you/);
 });
 
 test("A-7: an address reaches one agent, and the person names the default of the identity and of a device", async () => {

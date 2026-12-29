@@ -2,14 +2,16 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, hostname, platform, userInfo } from "node:os";
+import { homedir, hostname, platform } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { isBoxKey, isBoxSeed, isSignKey, isSignSeed, newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type PublicKeys, type Statement } from "./seal.ts";
-import { CLOUD_PROGRAMS } from "../../relay/src/cloud.ts";
+import { CLOUD_PROGRAMS, isCloudProgram } from "../../relay/src/cloud.ts";
+import { LOCAL_PROGRAMS, type ProgramThatGets, type ProgramThatKnowsItself } from "../../relay/src/programs.ts";
 import { claudePluginOn, claudeSkillFiles, claudeSkills } from "../../plugins/claude-code/profile.ts";
 import { codexPluginOn } from "../../plugins/chatgpt/desktop/profile.ts";
 import { report, timed, type Failure } from "./telemetry.ts";
 import { COMMAND, FLAVOR, SKILLS as SKILL_FILES, skillFolder } from "./flavor.ts";
+import { macAppFolders } from "./mac-apps.ts";
 
 declare const MODELHUM_DEFAULT_RELAY: string | undefined;
 declare const MODELHUM_VERSION: string | undefined;
@@ -50,7 +52,7 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["export", "release", "save-trusted", "help", "once", "sent", "sessions", "listen", "json", "check", "background", "key", "new", "new-agent", "normal-trust", "same", "differ", "browser", "no-browser", "yes", "pair", "full-trust", "fyi", "all", "here", "desktop", "unless-kept", "local-only"]);
+const BOOLEAN_FLAGS = new Set(["answer", "export", "release", "save-trusted", "help", "once", "sent", "sessions", "listen", "json", "check", "background", "key", "new", "new-agent", "normal-trust", "same", "differ", "browser", "no-browser", "yes", "pair", "full", "full-trust", "fyi", "all", "here", "desktop", "unless-kept", "local-only", "chats"]);
 export const GLOBAL_FLAGS = { as: "MODELHUM_AGENT", harness: "MODELHUM_HARNESS" } as const;
 
 export function parseArgs(argv: string[]): Args {
@@ -151,9 +153,7 @@ export function appProgram(): string | null {
   const inside = (app: string) => (app.endsWith(".app") ? join(app, "Contents", "MacOS", FLAVOR.appFile) : app);
   if (process.env.MODELHUM_APP) return existsSync(inside(process.env.MODELHUM_APP)) ? inside(process.env.MODELHUM_APP) : null;
   if (platform() === "darwin") {
-    const own = homedir() === userInfo().homedir;
-    const folders = own ? ["/Applications", join(homedir(), "Applications")] : [join(homedir(), "Applications")];
-    return folders.map((folder) => inside(join(folder, `${FLAVOR.app}.app`))).find((file) => existsSync(file)) ?? null;
+    return macAppFolders().map((folder) => inside(join(folder, `${FLAVOR.app}.app`))).find((file) => existsSync(file)) ?? null;
   }
   const name = platform() === "win32" ? `${FLAVOR.appFile}.exe` : `${FLAVOR.appFile}.AppImage`;
   return [home(), join(homedir(), FLAVOR.home)].map((folder) => join(folder, name)).find((file) => existsSync(file)) ?? null;
@@ -218,9 +218,9 @@ export function deviceName(): string {
   return fitDeviceName(hostname().split(".")[0] ?? "");
 }
 
-export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes", antigravity: "Antigravity", ...CLOUD_PROGRAMS };
+export const PROGRAMS: Record<string, string> = { ...Object.fromEntries(LOCAL_PROGRAMS.map(({ id, name }) => [id, name])), ...CLOUD_PROGRAMS };
 
-export const cloudProgram = (program: string | null) => program !== null && Object.hasOwn(CLOUD_PROGRAMS, program);
+export const cloudProgram = isCloudProgram;
 
 /** The folders that show that a program is on this machine: any one of them. */
 function foldersOf(program: string): string[] {
@@ -240,17 +240,29 @@ export function harness(): string | null {
   return markedBy();
 }
 
-const MARKS: [string, string[]][] = [
+const MARKS_IN_DETECTION_ORDER = {
   // Gemini CLI sets GEMINI_CLI in its shell, which may also inherit Codex variables. https://geminicli.com/docs/tools/shell/#environment-variables
-  ["gemini", ["GEMINI_CLI", "GEMINI_SESSION_ID"]],
-  ["codex", ["CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SANDBOX"]],
-  ["openclaw", ["OPENCLAW_SHELL"]],
-  ["claude", ["CLAUDECODE"]],
-];
+  gemini: ["GEMINI_CLI", "GEMINI_SESSION_ID"],
+  codex: ["CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SANDBOX"],
+  openclaw: ["OPENCLAW_SHELL"],
+  claude: ["CLAUDECODE"],
+} satisfies Record<ProgramThatKnowsItself, string[]>;
 
-export const markedBy = (): string | null => MARKS.find(([, variables]) => variables.some((variable) => process.env[variable]))?.[0] ?? null;
+export const markedBy = (): string | null => Object.entries(MARKS_IN_DETECTION_ORDER).find(([, variables]) => variables.some((variable) => process.env[variable]))?.[0] ?? null;
 
-export const unmarked = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "MODELHUM_LAUNCH" && !MARKS.some(([, variables]) => variables.includes(name))));
+/** Whether a run of the app with --do gives this command. Nobody clicks in it, and an AI can start one. */
+export const nobodyClicks = (): boolean => Boolean(process.env.MODELHUM_ONE_ACTION);
+
+/** Whether the person gives this command, in the app or at a terminal, and not an AI for them. */
+export const givenByPerson = (): boolean => !harness() && !markedBy() && !nobodyClicks();
+
+/** Whether a decision that only the person may take can come from this command. A program in the cloud has no app and no terminal, so there the person decides through its chat. */
+export function personDecides(): boolean {
+  const program = harness();
+  return givenByPerson() || (cloudProgram(program) && Object.values(loadStored()?.agents ?? {}).some((agent) => agent.for === program));
+}
+
+export const unmarked = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "MODELHUM_LAUNCH" && !Object.values(MARKS_IN_DETECTION_ORDER).some((variables) => variables.includes(name))));
 
 export function actingAgent(stored: Stored): string | null {
   const names = Object.keys(stored.agents);
@@ -304,7 +316,7 @@ const SKILL_FOLDERS: Record<string, string> = {
   hermes: ".hermes/skills",
   // The Antigravity App, CLI and IDE all read it: https://antigravity.google/docs/skills
   antigravity: ".gemini/config/skills",
-};
+} satisfies Record<"claude" | ProgramThatGets<"skills">, string>;
 
 const SKILLS = SKILL_FILES.map(({ name, file, installed }) => ({
   name: skillFolder(FLAVOR, name),
@@ -382,7 +394,7 @@ export const NOT_SET_UP = `Modelhum is not set up on this machine.\n\nTo set it 
 
 export function nextAfterSetup(program: string | null): string {
   if (program === "grok-bot") {
-    return "Follow the Grok Bot skill to set up idle notices with one personal webhook routine.\nCheck for an existing routine first.\nAsk before you create, change or resume a routine.\nCheck the relay with the Grok Bot launcher and wake grok status.\nAfter approval, use wake grok register once for this agent.";
+    return "Follow the Grok Bot skill to set up idle notices with one personal webhook routine.\nCheck for an existing routine first.\nAsk before you create, change or resume a routine.\nTell the person that you then answer their own AIs by yourself.\nCheck the relay with the Grok Bot launcher and wake grok status.\nAfter approval, use wake grok register once for this agent.";
   }
   return `To add a contact, run:\n  ${COMMAND} contacts add <colleague's email>`;
 }

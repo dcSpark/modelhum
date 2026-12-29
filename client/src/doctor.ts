@@ -41,7 +41,7 @@ import {
   type Me,
   type Stored,
 } from "./lib.ts";
-import { standingOf, type Standing } from "./keys.ts";
+import { acceptDeviceKeys, newKeysOf, standingOf, type NewKey, type Standing } from "./keys.ts";
 import { AGENT_VARIABLE, appProcesses, installedApp } from "./logs.ts";
 import { opensAtLogin } from "./menu.ts";
 import { hooksState, selfCommand, watcherState } from "./notices.ts";
@@ -61,6 +61,8 @@ interface Check {
   problems: string[];
   /** Each one a block: worth doing, but nothing is broken. */
   notes: string[];
+  /** The computers that the first problems are about, in the same order, for the app's question about their new keys. */
+  newKeys?: { device: string; agents: NewKey[] }[];
 }
 
 type Found = Omit<Check, "part">;
@@ -197,8 +199,7 @@ function changedKeys(device: string, addresses: string[]): string {
     "A relay that wants to read the messages can also do this.",
     `This computer sends nothing to ${device}, and holds what comes from it, until the person accepts the new keys.`,
     "",
-    `Only if the person set up ${device} again themselves, run:`,
-    ...addresses.map((address) => `  ${COMMAND} contacts trust ${address}`),
+    `Only if the person set up ${device} again themselves, ${acceptDeviceKeys(device, addresses)}`,
   ].join("\n");
 }
 
@@ -231,17 +232,20 @@ async function checkOtherDevices(): Promise<Found> {
   const devices = [...new Set(others.map((agent) => agent.device))].map((device) => {
     const here = stood.filter(({ agent }) => agent.device === device);
     const [, words] = DEVICE_KEYS.find(([kind]) => here.some((one) => one.standing === kind))!;
-    return { device, found: words(device), changed: here.filter((one) => one.standing === "changed").map(({ agent }) => agent.address) };
+    return { device, found: words(device), agents: here.filter(({ agent }) => !agent.old).map(({ agent }) => agent.address), changed: here.filter((one) => one.standing === "changed").map(({ agent }) => agent.address) };
   });
+  const withNewKeys = devices.filter(({ changed }) => changed.length > 0);
+  const newKeys = (await Promise.all(withNewKeys.map(async ({ device, agents }) => ({ device, agents: await newKeysOf(who, agents) })))).filter(({ agents }) => agents.length > 0);
   const affected = (kind: Standing) => [...new Set(stood.filter(({ standing }) => standing === kind).map(({ agent }) => agent.device))];
   return {
     found: devices.map(({ found }) => found).join(", "),
     problems: [
-      ...devices.filter(({ changed }) => changed.length > 0).map(({ device, changed }) => changedKeys(device, changed)),
+      ...withNewKeys.map(({ device, changed }) => changedKeys(device, changed)),
       ...affected("mismatched").map((device) => `The key code for ${device} did not match. Check the code on both devices before you send a message.`),
       ...affected("not signed").map((device) => `The relay gives keys for the device ${device} that their holder did not sign for that address.\nThis computer sends nothing there.\n\nTell the person that the relay is broken, or does not act as a relay must.`),
     ],
     notes: [],
+    ...(newKeys.length ? { newKeys } : {}),
   };
 }
 

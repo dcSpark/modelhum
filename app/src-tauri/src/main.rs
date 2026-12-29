@@ -24,6 +24,7 @@
 // Without this, Windows would open a console window next to the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod changes;
 mod client;
 mod flavor;
 mod login_item;
@@ -107,6 +108,10 @@ pub fn one_action() -> bool {
 pub enum Told {
     /// A notification was clicked, or the app was asked for a section.
     Show { section: String },
+    /// What the client keeps on this computer changed.
+    Changed,
+    /// The window came to the front.
+    Focused,
     /// A row of the tray's menu was clicked, by its id.
     Menu { id: String },
     /// A sign-in service came back to the app, with the address it came back on.
@@ -178,10 +183,19 @@ pub fn came(app: &AppHandle, url: &str) {
     if url.starts_with(&format!("{}://callback", place::SCHEME)) {
         tell(app, Told::Callback { url: url.to_string() });
     } else {
-        // A notification's address names the section it opens, such as io.dcspark.modelhum://devices. The window knows the sections.
-        let named = url.split_once("://").map_or("", |(_, rest)| rest).split(['/', '?', '#']).next().unwrap_or("");
-        let section = if named.is_empty() || named == "conversations" { "channels" } else { named };
-        tell(app, Told::Show { section: section.to_string() });
+        tell(app, Told::Show { section: section_of(url) });
+    }
+}
+
+/// The section that a notification's address opens, such as io.dcspark.modelhum://devices, or one
+/// channel, as in io.dcspark.modelhum://channels/thr_… The window knows the sections.
+fn section_of(url: &str) -> String {
+    let path = url.split_once("://").map_or("", |(_, rest)| rest).split(['?', '#']).next().unwrap_or("");
+    let mut parts = path.split('/').filter(|part| !part.is_empty());
+    match (parts.next(), parts.next()) {
+        (Some("channels"), Some(channel)) => format!("channels/{channel}"),
+        (None | Some("conversations"), _) => "channels".into(),
+        (Some(section), _) => section.into(),
     }
 }
 
@@ -400,6 +414,19 @@ fn open_notice_settings() {
     }
 }
 
+/// A shell that waits until a process has ended, at most 10 seconds, and then runs a program.
+///
+/// It has a process group of its own, because launchd ends the group of an app that it opened at
+/// login together with the app: see AbandonProcessGroup in launchd.plist(5).
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn once_ended(process: u32, program: &str) -> std::process::Command {
+    use std::os::unix::process::CommandExt;
+    const WAIT: &str = r#"left=100; while [ $left -gt 0 ] && kill -0 "$0" 2>/dev/null; do sleep 0.1; left=$((left - 1)); done; exec "$@""#;
+    let mut starting = client::program("/bin/sh");
+    starting.args(["-c", WAIT]).arg(process.to_string()).arg(program).process_group(0);
+    starting
+}
+
 /// After an update: starts the app that was installed, and ends this one. The app that runs is
 /// the old one until it is opened again.
 #[tauri::command]
@@ -407,12 +434,12 @@ fn reopen(app: AppHandle) {
     let installed = place::installed_app();
     // This app steps aside first, so that the new one is not taken for a second start of it.
     tauri_plugin_single_instance::destroy(&app);
-    let started = if cfg!(target_os = "macos") {
-        // -n, because macOS would otherwise only bring this old one to the front.
-        client::program("/usr/bin/open").arg("-n").arg(installed).spawn()
-    } else {
-        client::program(&(if installed.exists() { installed } else { place::this_program() }).to_string_lossy()).spawn()
-    };
+    // The Dock of macOS 27 can keep an icon for each of two copies that run at the same time, so
+    // the new one waits for the end of this one. -n opens it also when this one does not end.
+    #[cfg(target_os = "macos")]
+    let started = once_ended(std::process::id(), "/usr/bin/open").arg("-n").arg(installed).spawn();
+    #[cfg(not(target_os = "macos"))]
+    let started = client::program(&(if installed.exists() { installed } else { place::this_program() }).to_string_lossy()).spawn();
     if let Err(problem) = started {
         logs::write(&format!("could not open the app again after the update: {problem}"));
         telemetry::warn("could not open the app again after the update");
@@ -517,11 +544,9 @@ fn main() {
             #[cfg(target_os = "macos")]
             {
                 window = window.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
-                // WebKit can suspend a hidden view before a client reply. A --do window never becomes visible to resume it.
+                // WebKit can suspend a hidden view. The page behind a closed window still keeps the tray current and tells of computers that ask to join.
                 // https://developer.apple.com/documentation/webkit/wkpreferences/inactiveschedulingpolicy
-                if mode == "do" {
-                    window = window.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
-                }
+                window = window.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
             }
             window.build()?;
             if mode != "do" {
@@ -530,6 +555,13 @@ fn main() {
                 if let Err(problem) = tray::make(&handle) {
                     logs::write(&format!("the tray has no place for the app: {problem}"));
                     telemetry::warn("the tray has no place for the app");
+                }
+            }
+            if mode == "window" || mode == "background" {
+                let told = handle.clone();
+                if let Err(problem) = changes::watch(place::home(), move || tell(&told, Told::Changed)) {
+                    logs::write(&format!("changes on this computer cannot be followed: {problem}"));
+                    telemetry::warn("changes on this computer cannot be followed");
                 }
             }
             let _ = APP.set(handle.clone());
@@ -546,13 +578,15 @@ fn main() {
         })
         .on_window_event(|window, event| {
             // Closing the window leaves the app in the tray.
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if !one_action() {
+            match event {
+                WindowEvent::CloseRequested { api, .. } if !one_action() => {
                     api.prevent_close();
                     let _ = window.hide();
                     #[cfg(target_os = "macos")]
                     in_the_dock(window.app_handle(), false);
                 }
+                WindowEvent::Focused(true) if !one_action() => tell(window.app_handle(), Told::Focused),
+                _ => {}
             }
         })
         .build(tauri::generate_context!())
@@ -573,4 +607,35 @@ fn main() {
             let _ = app;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::section_of;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_new_app_opens_only_after_the_old_one_has_ended() {
+        let mut old = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let mut new = super::once_ended(old.id(), "/bin/sh").args(["-c", "exit 7"]).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(new.try_wait().unwrap().is_none(), "the old one still runs");
+        old.kill().unwrap();
+        old.wait().unwrap();
+        assert_eq!(new.wait().unwrap().code(), Some(7));
+    }
+
+    #[test]
+    fn a_click_opens_the_section_or_the_channel_that_its_address_names() {
+        for (address, section) in [
+            ("io.dcspark.modelhum://channels/thr_01ABC", "channels/thr_01ABC"),
+            ("io.dcspark.modelhum://channels/thr_01ABC/?x=1", "channels/thr_01ABC"),
+            ("io.dcspark.modelhum://channels/", "channels"),
+            ("io.dcspark.modelhum://devices/", "devices"),
+            ("io.dcspark.modelhum://conversations", "channels"),
+            ("io.dcspark.modelhum://", "channels"),
+        ] {
+            assert_eq!(section_of(address), section, "{address}");
+        }
+    }
 }
