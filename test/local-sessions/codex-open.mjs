@@ -4,9 +4,9 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fakeModel } from "../fake-model.ts";
 import { installClient, messageId, relayAndMachines, threadId, until } from "../harness.ts";
 import { codexServer } from "./codex.ts";
-import { models } from "./models.mjs";
 
 assert.match(process.env.HOME, /^\/tmp\/modelhum-local\.\w+$/, "Use sh test/local-sessions/run.sh");
 const { machine } = relayAndMachines();
@@ -26,27 +26,26 @@ test("Claude Code finds an open Codex session by its name, connects, and its que
   let failure, question, answer, server;
   const turns = [];
   function* steps() {
-    const notice = yield { text: "Ready" };
+    const notice = yield { say: "Ready" };
     assert.ok(notice.includes("Automatic notification from modelhum") && !notice.includes("ALPHA"), notice);
-    const read = yield { command: "modelhum read " + question + " --save-trusted" };
+    const read = yield { run: "modelhum read " + question + " --save-trusted" };
     assert.ok(read.includes("ALPHA") && read.includes("trust: full"), read);
-    const sent = yield { command: "echo BETA | modelhum reply " + question };
+    const sent = yield { run: "echo BETA | modelhum reply " + question };
     answer = messageId(sent);
-    yield { text: "Answered" };
+    yield { say: "Answered" };
   }
-  const script = steps();
-  const base = await models(t, async (_agent, message) => {
-    if (message.includes("Start the other thread")) return { text: "Other ready" };
-    const { value, done } = script.next(message);
-    assert.ok(!done, "another turn");
-    return value;
-  }, (error) => { failure ??= error; });
+  function* otherSteps() {
+    yield { say: "Other ready" };
+  }
+  const model = await fakeModel({ codex: (prompt) => prompt.includes("Start the other thread") ? otherSteps() : steps() });
+  t.after(() => model.stop().catch(() => {}));
+  model.failed.catch((error) => { failure ??= error; });
   const start = (name, args, e) => {
     server = spawn(name, args, { env: e, cwd: e.HOME, detached: true });
     t.after(() => { try { process.kill(-server.pid, "SIGKILL"); } catch {} });
     return server;
   };
-  const startThread = await codexServer(t, start, env, base, (id) => turns.push(id));
+  const startThread = await codexServer(t, start, env, model.url, (id) => turns.push(id));
   const wanted = await startThread();
   const other = await startThread();
   await wanted.prompt("Start this thread");
@@ -73,6 +72,7 @@ test("Claude Code finds an open Codex session by its name, connects, and its que
   await waitFor(async () => (await list()).length === 1, "the thread that stays open");
   process.kill(server.pid, "SIGKILL");
   await waitFor(async () => (await list()).length === 0, "the list without a Codex that was killed");
+  await model.stop();
   t.diagnostic("Codex " + wanted.id + " answered " + question + " with " + answer);
 });
 
@@ -89,15 +89,19 @@ test("a Codex session with no Modelhum hook is found by its name, and a question
   t.after(() => watcher.stop());
 
   let failure, server;
-  const asked = [], notices = [], turns = [];
-  const base = await models(t, async (_agent, message) => {
-    if (message.includes("Start this thread")) return { text: "Ready" };
-    if (message.includes("Automatic notification from modelhum")) {
-      notices.push(message);
-      return { command: asked.splice(0).map((id) => "modelhum read " + id + " --save-trusted && echo SEEN | modelhum reply " + id).join("; ") };
+  const asked = [], turns = [];
+  let notices = 0;
+  const model = await fakeModel({ codex: function* () {
+    let prompt = yield { say: "Ready" };
+    while (notices < 2) {
+      assert.ok(prompt.includes("Automatic notification from modelhum"), prompt);
+      notices++;
+      yield { run: asked.splice(0).map((id) => "modelhum read " + id + " --save-trusted && echo SEEN | modelhum reply " + id).join("; ") };
+      prompt = yield { say: "Answered" };
     }
-    return { text: "Answered" };
-  }, (error) => { failure ??= error; });
+  } });
+  t.after(() => model.stop().catch(() => {}));
+  model.failed.catch((error) => { failure ??= error; });
   const start = (name, args, e) => {
     server = spawn(name, args, { env: e, cwd: e.HOME, detached: true });
     const { pid } = server;
@@ -108,7 +112,7 @@ test("a Codex session with no Modelhum hook is found by its name, and a question
     if (failure) throw failure;
     return done();
   }, what, 20000);
-  const open = () => codexServer(t, start, env, base, (id) => turns.push(id), { trusted: false });
+  const open = () => codexServer(t, start, env, model.url, (id) => turns.push(id), { trusted: false });
   const startThread = await open();
   const wanted = await startThread();
   await wanted.prompt("Start this thread");
@@ -123,21 +127,23 @@ test("a Codex session with no Modelhum hook is found by its name, and a question
   const ask = async (text) => { asked.push(messageId(await box.ok(["ask", "--channel", channel], text, claude))); };
   await ask("ALPHA");
   await waitFor(() => turns.length === 2, "the turn for the question");
-  assert.equal(notices.length, 1);
+  assert.equal(notices, 1);
   assert.equal((await box.ok(["inbox", "--channel", channel], undefined, claude)).match(/msg_\w+/g)?.length, 1, "the answer to the first question");
 
   process.kill(-server.pid, "SIGKILL");
+  assert.deepEqual((await list("--session", "validation EVIDENCE")).map((s) => s.id), [wanted.id], "the name also finds a closed session");
   await ask("GAMMA");
   await new Promise((resolve) => setTimeout(resolve, 8000));
   await ask("DELTA");
   await new Promise((resolve) => setTimeout(resolve, 8000));
-  assert.equal(notices.length, 1, "nothing runs in a closed session");
+  assert.equal(notices, 1, "nothing runs in a closed session");
   const again = await open();
   const { data } = await again.call("thread/queue/list", { threadId: wanted.id });
   assert.equal(data.length, 1, "one notice waits for both questions");
   await again.call("thread/resume", { threadId: wanted.id });
   await waitFor(() => turns.length === 3, "the turn after the person opened the session");
-  assert.equal(notices.length, 2);
+  assert.equal(notices, 2);
   const inbox = await box.ok(["inbox", "--channel", channel], undefined, claude);
   assert.equal(inbox.match(/msg_\w+/g)?.length, 2, "the answers to the two later questions: " + inbox);
+  await model.stop();
 });

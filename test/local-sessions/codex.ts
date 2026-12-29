@@ -47,6 +47,7 @@ export async function codexServer(
     'name = "Local test"',
     'base_url = "' + provider + '/v1"',
     'wire_api = "responses"',
+    'http_headers = { Authorization = "Bearer codex" }',
     '[analytics]',
     'enabled = false',
     '',
