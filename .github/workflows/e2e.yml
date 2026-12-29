@@ -1,19 +1,21 @@
 name: E2E
 
 # Runs the end-to-end tests in test/e2e against a release of Modelhum, on a Linux runner with the
-# Claude Code and Codex CLIs. A test installs the release as a person would, from a relay of its
-# own, so it never reaches the deployed relay. node --test gives each test the release's tag, its
-# folder, and a folder for transcripts, in MODELHUM_E2E_TAG, MODELHUM_E2E_RELEASE and
-# MODELHUM_E2E_TRANSCRIPTS. Without MODELHUM_E2E_RELEASE, as in CI, a test skips its run. Release
-# runs this workflow after it publishes, and puts the release on R2, where installs and updates
-# get it, only when every test passes. A pull request that changes a test runs the tests against
-# a build of that pull request, with the version 0.0.0-pr<number>. To run them by hand for a
-# release:
+# Claude Code, Codex and Antigravity CLIs. The CLIs are real. A server of the test's own plays the
+# AI model behind them (test/fake-model.ts), so the tests need no key and use no tokens. They run
+# with only the loopback network. A test installs the release as a person would, from a relay of its
+# own, so it never reaches the deployed relay.
+#
+# Release runs this workflow after it publishes, and puts the release on R2, where installs and
+# updates get it, only when every test passes. A pull request that changes what the tests run gets
+# the same tests on a build of its own code. To run them by hand, for a release or, without a tag,
+# for a build of the branch:
 #
 #   gh workflow run E2E -f tag=v0.22.0
+#   gh workflow run E2E --ref <branch>
 #
-# It needs the repository secrets ANTHROPIC_API_KEY, which Claude Code signs in with, and
-# OPENAI_API_KEY, which Codex signs in with.
+# With "-f live=true", a run by hand also starts one exchange between Claude Code and Codex with real models.
+# That uses tokens of the repository secret OPENROUTER_API_KEY. Nothing else starts it.
 on:
   workflow_call:
     inputs:
@@ -23,114 +25,128 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: A published release's tag, such as v0.22.0
-        required: true
+        description: A published release's tag, such as v0.22.0. Without it, the run builds the branch.
+      live:
+        description: Also run Claude Code and Codex with real models, which uses tokens
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/e2e.yml
+      - .github/actions/e2e/**
+      - .github/scripts/offline.sh
+      - build-client.sh
+      - build-plugin.sh
+      - client/**
+      - flavors.json
+      - install.sh
+      - package-lock.json
+      - plugins/**
+      - relay/**
+      - skills/**
+      - test/*.ts
       - test/e2e/**
+      - test/local-sessions/**
 
 permissions:
   contents: read
+
+# A new push to a pull request replaces the run before it. No other run stops one.
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 env:
   MODELHUM_SENTRY_DSN: "off"
 
 jobs:
   e2e:
-    name: End-to-end tests
+    name: End-to-end tests (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: pairs on one device
+            suites: claude-to-codex claude-to-antigravity codex-to-claude codex-to-antigravity antigravity-to-claude antigravity-to-codex
+            codex-sandbox: true
+          - name: pairs on two devices
+            suites: remote-claude-to-codex remote-claude-to-antigravity remote-codex-to-claude remote-codex-to-antigravity remote-antigravity-to-claude remote-antigravity-to-codex
+          - name: recovery and idle sessions
+            suites: recovery idle
+          - name: projects, devices and contacts
+            suites: projects own-devices contacts
+          - name: open sessions
     runs-on: ubuntu-latest
-    # A pull request from a fork gets no secrets. These tests need ANTHROPIC_API_KEY and
-    # OPENAI_API_KEY, so for a fork the job would only fail.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/own-home
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-      - name: Fetch gh where the machine has none
-        env:
-          VERSION: 2.105.0
-          SHA256_AMD64: 79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f
-          SHA256_ARM64: b1278c75107423d818f1937fd92cafc9e5e9b606631568f68d7fb816f5885a02
-        run: |
-          if command -v gh > /dev/null; then exit 0; fi
-          case "$(uname -m)" in
-            arm64 | aarch64) arch=arm64 sha=$SHA256_ARM64 ;;
-            *) arch=amd64 sha=$SHA256_AMD64 ;;
-          esac
-          archive="gh_${VERSION}_linux_$arch"
-          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/$archive.tar.gz" "https://github.com/cli/cli/releases/download/v$VERSION/$archive.tar.gz"
-          echo "$sha  $RUNNER_TEMP/$archive.tar.gz" | sha256sum --check --quiet
-          tar -xzf "$RUNNER_TEMP/$archive.tar.gz" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/$archive/bin" >> "$GITHUB_PATH"
-      - name: Check that the API keys are there
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: |
-          if [ -z "$ANTHROPIC_API_KEY" ] || [ -z "$OPENAI_API_KEY" ]; then
-            echo "::error::Add the repository secrets ANTHROPIC_API_KEY and OPENAI_API_KEY, then run this workflow again."
-            exit 1
-          fi
-      - name: Download the release's files for this runner and check them
-        if: github.event_name != 'pull_request'
-        env:
-          TAG: ${{ inputs.tag }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          case "$TAG" in
-            v[0-9]*) ;;
-            *) echo "::error::$TAG is not a release tag. Release tags start with v."; exit 1 ;;
-          esac
-          case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; *) arch=x64 ;; esac
-          release="$RUNNER_TEMP/release/$TAG"
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$release" \
-            --pattern "modelhum-linux-$arch" --pattern modelhum-plugin.tar.gz --pattern '*.md' --pattern install.sh --pattern checksums.txt
-          (cd "$release" && sha256sum --check --ignore-missing checksums.txt)
-          echo "TAG=$TAG" >> "$GITHUB_ENV"
-          echo "RELEASE=$release" >> "$GITHUB_ENV"
-      # A pull request has no release, so it makes the files that Release makes for this runner.
-      # The test checks that the installed client has the version of the tag.
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        if: github.event_name == 'pull_request'
+      - uses: ./.github/actions/e2e
         with:
-          bun-version: 1.4.4
-      - name: Build the pull request's files for this runner
-        if: github.event_name == 'pull_request'
-        env:
-          VERSION: 0.0.0-pr${{ github.event.pull_request.number }}
+          tag: ${{ inputs.tag }}
+      # Codex runs commands in a sandbox by default. On Ubuntu that needs bubblewrap:
+      # https://learn.chatgpt.com/docs/sandboxing
+      - name: Install what the sandbox of Codex needs
+        if: matrix.codex-sandbox
         run: |
-          case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; *) arch=x64 ;; esac
-          release="$RUNNER_TEMP/release/v$VERSION"
-          mkdir -p "$release"
-          MODELHUM_VERSION="$VERSION" sh build-client.sh "linux-$arch" "$release/modelhum-linux-$arch"
-          sh build-plugin.sh --release "$release"
-          cp install.sh "$release/"
-          (cd "$release" && sha256sum modelhum-* *.md install.sh > checksums.txt)
-          echo "TAG=v$VERSION" >> "$GITHUB_ENV"
-          echo "RELEASE=$release" >> "$GITHUB_ENV"
-      - name: Install the Claude Code and Codex CLIs
-        run: |
-          npm install --global --prefix "$RUNNER_TEMP/agents" @anthropic-ai/claude-code @openai/codex
-          echo "$RUNNER_TEMP/agents/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/agents/bin/claude" --version
-          "$RUNNER_TEMP/agents/bin/codex" --version
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap
+          bwrap --ro-bind / / --unshare-user true
       - name: Run the end-to-end tests
+        if: matrix.suites
         env:
+          MODELHUM_E2E_SUITE: ${{ matrix.suites }}
           MODELHUM_E2E_TAG: ${{ env.TAG }}
           MODELHUM_E2E_RELEASE: ${{ env.RELEASE }}
           MODELHUM_E2E_TRANSCRIPTS: ${{ runner.temp }}/transcripts
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           TMPDIR: ${{ runner.temp }}
-        run: node --test --test-reporter=spec 'test/e2e/*.test.ts'
+        run: sh .github/scripts/offline.sh node --test --test-reporter=spec test/e2e/claude-codex.test.ts
+      - name: Run the tests of open sessions with the release's client
+        if: ${{ !matrix.suites }}
+        run: |
+          MODELHUM_BIN=$(ls "$RELEASE"/modelhum-linux-* | grep -v '\.map$')
+          chmod +x "$MODELHUM_BIN"
+          export MODELHUM_BIN
+          sh .github/scripts/offline.sh sh test/local-sessions/run.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && matrix.suites
+        with:
+          name: e2e-transcripts-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/transcripts
+          retention-days: 14
+          # A suite that ran leaves transcripts. Without its settings it is skipped, and node --test still passes.
+          if-no-files-found: error
+
+  live:
+    name: Claude Code and Codex with real models
+    if: github.event_name == 'workflow_dispatch' && inputs.live
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/own-home
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - uses: ./.github/actions/e2e
+        with:
+          tag: ${{ inputs.tag }}
+      - name: Run the exchange with real models
+        env:
+          MODELHUM_E2E_SUITE: live
+          MODELHUM_E2E_TAG: ${{ env.TAG }}
+          MODELHUM_E2E_RELEASE: ${{ env.RELEASE }}
+          MODELHUM_E2E_TRANSCRIPTS: ${{ runner.temp }}/transcripts
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          TMPDIR: ${{ runner.temp }}
+        run: node --test --test-reporter=spec test/e2e/claude-codex.test.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: e2e-transcripts
+          name: e2e-transcripts-live
           path: ${{ runner.temp }}/transcripts
           retention-days: 14
           if-no-files-found: ignore

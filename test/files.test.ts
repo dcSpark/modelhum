@@ -6,36 +6,9 @@ import { test } from "node:test";
 import { conversationDetail } from "../app/src/types.ts";
 import { newAgentKeys, newId, atOf, keyHash, openFile, openMessage, openRoomMessage, sealFile, sealMessage, sealRoomMessage, SealError, type Attachment, type Content } from "../client/src/seal.ts";
 import { DAY, HttpError, LIMITS } from "../relay/src/core.ts";
-import { fileStorage, type AttachmentBucket } from "../relay/src/files.ts";
+import { fileStorage } from "../relay/src/files.ts";
+import { Bucket } from "./attachment-bucket.ts";
 import { messageId, PROTOCOL_HEADER, relayAndMachines, threadId, wrapped } from "./harness.ts";
-
-class Bucket implements AttachmentBucket {
-  objects = new Map<string, ArrayBuffer>();
-  reads = 0;
-  broken = false;
-  failAtSize = Infinity;
-
-  async put(key: string, bytes: ArrayBuffer, options: { onlyIf: { etagDoesNotMatch: "*" } }) {
-    if (this.broken || this.objects.size === this.failAtSize) throw new Error("unavailable");
-    assert.deepEqual(options, { onlyIf: { etagDoesNotMatch: "*" } });
-    if (this.objects.has(key)) return null;
-    this.objects.set(key, bytes);
-    return {};
-  }
-  async get(key: string) {
-    this.reads++;
-    const bytes = this.objects.get(key);
-    return bytes && { body: new Blob([bytes]).stream(), size: bytes.byteLength } || null;
-  }
-  async list({ prefix, limit }: { prefix: string; limit: number }) {
-    const keys = [...this.objects.keys()].filter((k) => k.startsWith(prefix)).sort();
-    const objects = keys.slice(0, Math.min(limit, 3)).map((key) => ({ key }));
-    return { objects, truncated: keys.length > objects.length };
-  }
-  async delete(keys: string[]) {
-    for (const key of keys) this.objects.delete(key);
-  }
-}
 
 const bucket = new Bucket();
 let now = Date.now();

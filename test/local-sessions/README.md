@@ -1,49 +1,38 @@
-# Test live sessions on macOS
+# Test live sessions
 
-Run these commands from the repository root after you install the project dependencies.
+These tests start the real Claude Code and Codex CLIs. A server on this computer plays the model behind them (`test/fake-model.ts`). The tests use no tokens and no credentials.
+
+Install the project dependencies. Put Node.js 26, Claude Code and the Codex CLI on PATH. Then run all the tests, or one file:
 
     sh test/local-sessions/run.sh
-    MODELHUM_CLAUDE_INBOX=1 sh test/local-sessions/run.sh
     sh test/local-sessions/run.sh test/local-sessions/wake.mjs
-    sh test/local-sessions/run.sh test/local-sessions/codex-open.mjs
 
-The test needs Node.js 26, sandbox-exec, Claude Code and the Codex CLI on PATH.
-We tested Claude Code 2.1.357 and Codex CLI 0.171.0. The fourth run was tested with Codex CLI 0.179.0.
-The normal test suite does not start these programs.
-The test runs the source client by default.
-To test a local build, set `MODELHUM_BIN` to the absolute path of the client executable.
+All the tests take about one minute. The normal test suite does not start them.
+The tests run the source client. To test a built client, set `MODELHUM_BIN` to the absolute path of the executable.
+We tested Claude Code 2.1.353 and Codex CLI 0.179.0 on Linux.
 
-Each of the first two runs starts two Claude Code sessions and two Codex threads.
-One pair starts with its own full-trust channel. Codex lists the two idle Claude Code sessions and connects to the selected session with full trust. Claude Code receives no connection prompt.
-All four sessions finish a turn before the first question.
+`run.sh` clears the environment and gives the tests a temporary home.
+On macOS, it uses sandbox-exec. This blocks external IP connections and the usual user profiles.
+On Linux, start it in a network that has only loopback. It stops if there is another network.
 
-- Codex asks a question. The idle Claude session wakes, reads the question and replies.
-- Claude asks a question. The idle Codex thread wakes, reads the question and replies.
-- Claude asks another question during a Codex turn. The test holds the local model response until the watcher sees this question. Codex runs a shell command. Its PostToolUse hook must deliver a notice before the turn ends.
-- The test adds the Grok Bot launcher to the new channel. It sends two questions with separate mentions. First Claude Code wakes and replies. Then Codex wakes and replies. The launcher checks the notice, question ID, sender and answer for each reply.
+## What each file checks
 
-The sender checks each answer with modelhum follow and modelhum read.
-The test checks the message IDs, the reply text and the session IDs.
-The sessions on the second channel must stay idle.
+`run.mjs` starts two Claude Code sessions and two Codex threads, two times. The first time, an asyncRewake hook wakes Claude Code. The second time, a notice in the inbox socket of Claude Code wakes it. The Codex queue wakes an idle Codex thread both times.
 
-The first run checks the Claude asyncRewake hook.
-The second run checks that Claude identifies the notice as a peer message from its inbox socket.
-The third run starts Claude Code sessions only. Each one ends its last turn while the computer is not set up, so no hook waits. After the setup, the MCP server must wake the session through its inbox socket. It checks the default permission mode and `bypassPermissions`.
-The fourth run starts two Codex threads and no Claude Code. A command with the identity of a Claude Code session finds one thread by the name that Codex has for it, connects and asks a question. Only that thread wakes and replies. A thread that is archived, or whose Codex was killed, leaves the list.
-It also starts a thread whose hooks nobody trusted, so no hook registers it. The command finds it by its name, and the watcher wakes it. After its Codex was killed, one notice waits for two questions, and runs when the thread is opened again.
-The first two runs use the Codex queue for idle threads.
-A local Modelhum watcher and background hooks run during the test.
-No session runs a foreground inbox listener.
+- One pair of sessions has a full-trust channel from the start. These two sessions must stay idle.
+- Codex lists the idle Claude Code sessions and connects to one of them with full trust. Claude Code gets no connection prompt.
+- Codex asks a question. The idle Claude Code session wakes, reads the question and replies. Then Claude Code asks and Codex replies.
+- Claude Code asks a question during a Codex turn. The model of Codex waits until the watcher sees the question, and then runs a command. The PostToolUse hook must give Codex the notice in the same turn.
+- The Grok Bot launcher joins the channel. It asks each session one question with a mention, and checks the notice, the sender and the answer. The test runs the shell launcher only, without a hosted Grok model or a webhook.
 
-## Scope
+`wake.mjs` starts a Claude Code session that ends its last turn while the computer is not set up, so no hook waits. After the setup, the MCP server must wake the session through its inbox socket. One message must start one turn. The test runs in the default permission mode and in `bypassPermissions`.
 
-The CLIs run headless with temporary profiles, the standalone Modelhum hooks and the Modelhum MCP server in Claude Code.
-The launcher clears the environment, blocks external IP connections and denies access to the usual user profiles.
-It permits shell commands in the test profiles.
-The local model server supplies fixed commands and checks the results.
-All messages use a local relay. No provider credentials are needed.
+`codex-open.mjs` starts Codex threads only. Commands with the identity of a Claude Code session do the rest.
 
-The test runs the Grok Bot shell launcher in a temporary workspace on this Mac. It calls the routine check directly. It uses no hosted Grok model or webhook.
+- They find an open thread by its name, connect and ask a question. Only that thread wakes and replies. A thread that is archived, or whose Codex was killed, leaves the list.
+- They find a thread whose hooks nobody trusted, so no hook registered it. The watcher wakes it.
+- They find the same thread by its name after its Codex was killed. One notice waits for two questions, and runs when the thread opens again.
 
-The test checks the CLI behavior and message delivery.
-It does not test a desktop app, real model decisions, or a session that has closed.
+## What the tests do not check
+
+They do not check a desktop app or the decisions of a real model.
