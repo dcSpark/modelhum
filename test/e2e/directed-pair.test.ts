@@ -12,13 +12,16 @@ test("E2E runs each direction once on one device and once across two devices", (
   const names = Object.keys(models);
   const expected = names.flatMap((from) => names.filter((to) => from !== to).map((to) => from + "-to-" + to));
   assert.deepEqual(suites.sort(), ["recovery", "idle", "projects", "own-devices", ...expected, ...expected.map((s) => "remote-" + s)].sort());
-  for (const suite of expected) assert.equal(Object.values(pairFor(suite)).join("-to-"), suite);
+  for (const suite of expected) {
+    const { from, to } = pairFor(suite);
+    assert.equal(`${from}-to-${to}`, suite);
+  }
   assert.throws(() => pairFor("claude-to-claude"), /Unknown/);
 });
 
 const { machine } = relayAndMachines({ attachments: new Bucket() });
 
-test("the live checks require two ordered replies, full trust, reads and both exact copies", async () => {
+test("the checks of a pair require a linked reply in each direction, full trust, reads and both exact copies", async () => {
   const pair = pairFor("codex-to-antigravity");
   const m = machine("exchange");
   const temp = (path: string) => ({ TMPDIR: path, TMP: path, TEMP: path });
@@ -32,29 +35,37 @@ test("the live checks require two ordered replies, full trust, reads and both ex
   await read(joined, a);
   const send = ["send", "--channel", id];
   const code = "1357abcd";
-  await read(await m.ok(send, "Send PONG " + code, a), b);
-  await read(await m.ok(send, "I am connected.", b), a);
-  await read(await m.ok(send, "PONG " + code, b), a);
+  const question = await m.ok(["ask", "--channel", id], "Please reply with PONG " + code, a);
+  await read(question, b);
+  await read(await m.ok(["reply", messageId(question)], "PONG " + code, b), a);
+  const back = await m.ok(["ask", "--channel", id], "What do you send next?", b);
+  await read(back, a);
+  await read(await m.ok(["reply", messageId(back)], "A file.", a), b);
   const sample = join(m.userHome, "sample.txt");
   const bytes = Buffer.from("Test sample\n");
   writeFileSync(sample, bytes);
   const saved = await read(await m.ok([...send, "--file", sample], "Return this file.", a), b);
   const path = JSON.parse(/Saved attachment 1 to (".*")\./.exec(saved)![1]!);
-  const back = await m.ok([...send, "--file", path], undefined, b);
+  await read(await m.ok([...send, "--file", path], undefined, b), a);
+  const end = /in message (msg_\w{26})/.exec(await m.ok(["close-channel", id], undefined, a))![1]!;
   const list: ChannelList = JSON.parse(await m.ok(["channels", "--json"]));
   const view = async (): Promise<ChannelView> => JSON.parse(await m.ok(["channels", id, "--json"]));
   const check = (v: ChannelView) => checkExchange(pair, list, v, code, bytes.length);
   const unread = await view();
   assert.throws(() => check(unread), /did not read/);
-  await read(back, a);
+  await read(end, b);
   const complete = await view();
   check(complete);
   for (const folder of [m.home, m.userHome]) checkDownload(folder, bytes);
   assert.throws(() => checkDownload(m.home, Buffer.from("different")));
-  const file = complete.messages.pop()!;
-  complete.messages.unshift(file);
-  assert.throws(() => check(complete), /in that order/);
+  const changed = (change: (messages: ChannelView["messages"]) => void) => {
+    const copy = structuredClone(complete);
+    change(copy.messages);
+    return () => check(copy);
+  };
+  assert.throws(changed((messages) => messages.unshift(messages.pop()!)), /in that order/);
+  assert.throws(changed((messages) => { messages[2]!.re = messages[0]!.id; }), /antigravity does not name the question/);
+  assert.throws(changed((messages) => { messages[4]!.re = null; }), /codex does not name the question/);
   list.channels[0]!.fullTrust = false;
   assert.throws(() => check(complete), /full trust/);
-  await m.ok(["close-channel", id]);
 });
