@@ -319,8 +319,12 @@ for (const suite of (process.env.MODELHUM_E2E_SUITE ?? "recovery").split(" ")) t
       for (const signal of ["SIGINT", "SIGTERM"]) process.off(signal, stopped);
       await model.stop().catch((error) => { if (!failed) throw error; });
     });
-    // When node --test is stopped, it stops this file's process with SIGTERM.
-    const stopped = (signal: NodeJS.Signals) => void cleanUp().finally(() => process.exit(signal === "SIGINT" ? 130 : 143));
+    // When node --test is stopped, it stops this file's process with SIGTERM, and ends before it. A write
+    // to its closed pipe must not end the clean-up.
+    const stopped = (signal: NodeJS.Signals) => {
+      for (const output of [process.stdout, process.stderr]) output.on("error", () => {});
+      void cleanUp().finally(() => process.exit(signal === "SIGINT" ? 130 : 143));
+    };
     for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, stopped);
 
     // The first step in, so the last step out: after the processes that write the files stop.
