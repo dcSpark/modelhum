@@ -136,4 +136,7 @@ test("Claude Code gets a summary when it compacts, and a step when a background 
   assert.deepEqual(await claude.send(model.url, "one", "j", { prompt: compact }), { text: "<summary>A test of Modelhum.</summary>" });
   const wake = "<task-notification><summary>Stop hook feedback</summary></task-notification>";
   assert.deepEqual(await claude.send(model.url, "one", "j", { prompt: wake }), { command: "say " + wake });
+  const messages = [{ role: "user", content: compact }, { role: "system", content: "100 tokens left" }];
+  const reply = await events(model.url + "/v1/messages?beta=true", { "x-api-key": "one", "x-claude-code-session-id": "k" }, { model: "m", messages, tools: [{ name: "Bash" }] });
+  assert.ok(reply.some((event) => event.delta?.text === "<summary>A test of Modelhum.</summary>"));
 });
