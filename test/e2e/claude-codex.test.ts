@@ -35,6 +35,7 @@ import { checkDownload, checkExchange, joining, models, opening, pairFor, type A
 import { idleSessions } from "./desktop.ts";
 import { projectSessions } from "./projects.ts";
 import { ownDevices } from "./own-devices.ts";
+import { contacts } from "./contacts.ts";
 import { clerk } from "../fake-clerk.ts";
 import { botLauncher, deviceEnv, joinDevice, type Client, type Env, type Result as Ran } from "./devices.ts";
 import { liveModels } from "./live.ts";
@@ -283,7 +284,7 @@ for (const suite of (process.env.MODELHUM_E2E_SUITE ?? "recovery").split(" ")) t
   async (t) => {
     const env = process.env;
     const remote = suite.startsWith("remote-");
-    const pair = ["live", "recovery", "idle", "projects", "own-devices"].includes(suite) ? undefined : pairFor(suite.replace(/^remote-/, ""));
+    const pair = ["live", "recovery", "idle", "projects", "own-devices", "contacts"].includes(suite) ? undefined : pairFor(suite.replace(/^remote-/, ""));
     assert.ok(RELEASE);
     const tag = env.MODELHUM_E2E_TAG ?? "";
     assert.match(tag, /^v\d[\w.-]*$/, `MODELHUM_E2E_TAG is "${tag}", which is not a release tag. A release tag starts with v and a number.`);
@@ -482,6 +483,12 @@ for (const suite of (process.env.MODELHUM_E2E_SUITE ?? "recovery").split(" ")) t
         watch(context.claude);
         await projectSessions(context, bot);
       });
+      return;
+    }
+
+    if (suite === "contacts") {
+      await step("a contact's messages reach Claude Code with the trust that the person chose", (check) =>
+        contacts({ t: check, relay, env: base, client, install, claude: turns.claude, model: model.url, scripts }));
       return;
     }
 

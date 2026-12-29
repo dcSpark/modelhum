@@ -6,20 +6,11 @@ import { claudeOn, type Script, type Scripts, type Step } from "../fake-model.ts
 import { messageId, threadId, wrapped } from "../harness.ts";
 import { tag } from "./desktop.ts";
 import { deviceEnv, ok, type Client, type Env } from "./devices.ts";
+import { answerWith, found, read, withText, type Play } from "./scripts.ts";
 
 const PERSON = "e2e@modelhum.test";
 const CONTACT = "friend@modelhum.test";
 const KEY_CODE = /\d{4}(?: \d{4}){9}/;
-
-function found(pattern: RegExp, text: string): string {
-  const match = pattern.exec(text);
-  assert.ok(match, `Expected ${pattern} in:\n${text}`);
-  return match[1] ?? match[0];
-}
-
-function* read(listed: string): Generator<Step, string, string> {
-  return yield { run: found(/^ {2}(modelhum read <message-id>.*)$/m, listed).replace("<message-id>", messageId(listed)) };
-}
 
 /** Connects the session to a channel that waits, with the line that its inbox shows, and reads the message there. */
 function* take(channel: string): Generator<Step, string, string> {
@@ -41,8 +32,7 @@ export async function contacts({ t, relay, env, client, install, claude, model, 
   env: Env;
   client: (device: Env) => Client;
   install: (device: Env) => Promise<void>;
-  /** Runs one turn of a session that the person opens. */
-  claude: (name: string, prompt: string, script: Scripts[string]) => Promise<unknown>;
+  claude: Play;
   model: string;
   scripts: Scripts;
 }) {
@@ -64,7 +54,7 @@ export async function contacts({ t, relay, env, client, install, claude, model, 
     let message = "";
     scripts[name] = function* (prompt): Script {
       message = yield* read(yield { run: found(/modelhum inbox --wait .+/, prompt) });
-      yield { run: `${found(/^ {2}(modelhum send --channel thr_\w+)$/m, message)} <<'TEXT'\n${wrapped(message)}\nTEXT` };
+      yield { run: withText(answerWith(message), wrapped(message)) };
       yield { say: "I answered." };
     };
     t.after(async () => { await person(["remote-sessions", "stop", channel]); });
