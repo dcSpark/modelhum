@@ -13,6 +13,7 @@
 // The release folder holds the release's files for this machine, as GitHub has them. Each suite
 // installs them in a home folder of its own, with the installer that a relay of its own serves.
 // The run needs the claude, codex and agy programs on PATH, and no network.
+// Codex runs commands in its sandbox in some suites, so on Ubuntu it needs what the workflow installs for it.
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";

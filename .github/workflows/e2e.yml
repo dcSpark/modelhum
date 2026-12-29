@@ -68,6 +68,7 @@ jobs:
         include:
           - name: pairs on one device
             suites: claude-to-codex claude-to-antigravity codex-to-claude codex-to-antigravity antigravity-to-claude antigravity-to-codex
+            codex-sandbox: true
           - name: pairs on two devices
             suites: remote-claude-to-codex remote-claude-to-antigravity remote-codex-to-claude remote-codex-to-antigravity remote-antigravity-to-claude remote-antigravity-to-codex
           - name: recovery and idle sessions
@@ -86,6 +87,16 @@ jobs:
       - uses: ./.github/actions/e2e
         with:
           tag: ${{ inputs.tag }}
+      # Codex runs commands in a sandbox by default. On Ubuntu that needs bubblewrap and its AppArmor
+      # profile: https://learn.chatgpt.com/docs/sandboxing
+      - name: Install what the sandbox of Codex needs
+        if: matrix.codex-sandbox
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap apparmor-profiles
+          sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          bwrap --ro-bind / / --unshare-user true
       - name: Run the end-to-end tests
         if: matrix.suites
         env:

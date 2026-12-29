@@ -45,9 +45,12 @@ function* ask(channel: string, text: string) {
   return yield* shell(found(/^ {2}(modelhum read msg_[0-9A-Z]{26} .*)$/m, followed));
 }
 
-/** The session that a person asks: it starts the other one, asks and answers a question, sends a file, and closes the channel. */
+/**
+ * The session that a person asks: it starts the other one, asks and answers a question, sends a file, and closes the channel.
+ * On one device, the other one has its default permissions. On another device, Codex has the wider mode that the person allowed there.
+ */
 export const opening = ({ to }: Pair, code: string, folder: string, remoteFolder?: string) => function* (): Script {
-  const started = yield* shell(`modelhum start-session-on-device ${remoteFolder ? "away --wait 60" : "--here"} --program ${to} --model ${models[to]}${to === "codex" ? " --mode danger-full-access" : ""} --folder '${remoteFolder ?? folder}'`);
+  const started = yield* shell(`modelhum start-session-on-device ${remoteFolder ? "away --wait 60" : "--here"} --program ${to} --model ${models[to]}${remoteFolder && to === "codex" ? " --mode danger-full-access" : ""} --folder '${remoteFolder ?? folder}'`);
   const connected = yield* read(yield* shell(found(/^ {2}(modelhum inbox .*--channel thr_[0-9A-Z]{26})$/m, started)));
   const channel = threadId(started);
   const next = `modelhum inbox --wait 90 --channel ${channel}`;
