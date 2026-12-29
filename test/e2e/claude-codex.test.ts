@@ -32,7 +32,7 @@ import { onPath as executable } from "../../plugins/commands.ts";
 import { COMMAND_SKILLS } from "../../client/src/flavor.ts";
 import { shellQuote } from "../../client/src/notices.ts";
 import { checkDownload, checkExchange, joining, models, opening, pairFor, type Agent, type ChannelList, type ChannelView } from "./directed-pair.ts";
-import { idleSessions } from "./desktop.ts";
+import { wakeEachOther, type Desktop } from "./desktop.ts";
 import { projectSessions } from "./projects.ts";
 import { ownDevices } from "./own-devices.ts";
 import { contacts } from "./contacts.ts";
@@ -378,7 +378,6 @@ for (const suite of (process.env.MODELHUM_E2E_SUITE ?? "recovery").split(" ")) t
       ...nonEmpty(env, ["LANG", "TMPDIR", "RUNNER_TRACKING_ID"]),
       MODELHUM_RELAY: relay,
       MODELHUM_NO_APP: "1",
-      MODELHUM_NO_DESKTOP: "1",
       MODELHUM_SERVICE_DRY_RUN: "1",
       MODELHUM_AUTO_UPDATE: "off",
       MODELHUM_SENTRY_DSN: "off",
@@ -425,6 +424,21 @@ for (const suite of (process.env.MODELHUM_E2E_SUITE ?? "recovery").split(" ")) t
       );
     });
 
+    /** Installs Modelhum on another device of the person. */
+    const secondDevice = async () => {
+      const away = deviceEnv(base, join(work, "away"));
+      const folder = join(away.HOME!, "workspace");
+      // The installer sets up the programs whose folders it finds.
+      for (const name of [".claude", ".codex", ".gemini/antigravity-cli"]) mkdirSync(join(away.HOME!, name), { recursive: true });
+      mkdirSync(folder);
+      await install(away);
+      undo.push(() => {
+        const logs = join(away.MODELHUM_HOME!, "logs");
+        if (existsSync(logs)) cpSync(logs, join(transcripts, "away-logs"), { recursive: true });
+      });
+      return { env: away, folder };
+    };
+
     if (suite === "own-devices") {
       await step("the person's own devices need one approval, and say when a device has new keys", async (check) => {
         const { script, env } = botLauncher(work, base);
@@ -468,20 +482,26 @@ for (const suite of (process.env.MODELHUM_E2E_SUITE ?? "recovery").split(" ")) t
     };
 
     if (suite === "idle" || suite === "projects") {
-      const name = suite === "idle" ? "idle desktop sessions wake and answer in both directions" : "Grok Bot selects and starts Claude Code sessions by project";
-      await step(name, async (check) => {
-        const context = { t: check, project, transcripts, host, claude: { ...base, ...claudeOn(model.url, "claude") }, codex: base, codexConfig: codexOn(model.url, "codex"), model: model.url, scripts };
-        if (suite === "idle") {
-          watch(base);
-          await idleSessions(context);
-          return;
-        }
+      const desktop = (t: TestContext, device = "e2e", env = base, folder = project): Desktop => ({ t, device, project: folder, transcripts, host: client(env), env, model: model.url, scripts });
+      if (suite === "idle") {
+        watch(base);
+        await step("idle sessions of Claude Code and Codex find each other by name, wake and answer", (check) => wakeEachOther(desktop(check), desktop(check)));
+        return;
+      }
+      await must("modelhum", ["agents", "rename", "claude", "writer"], base);
+      watch({ ...base, ...claudeOn(model.url, "started") });
+      await step("idle sessions of Claude Code and Codex on two devices find each other by name, wake and answer", async (check) => {
+        const away = await secondDevice();
+        // The person approves the new device here, and does no other step.
+        await joinDevice(host, client(away.env), "away", "codex");
+        watch(away.env, "watch-away");
+        await wakeEachOther(desktop(check), desktop(check, "away", away.env, away.folder));
+      });
+      await step("Grok Bot selects and starts Claude Code sessions by project", async (check) => {
         const { script, env } = botLauncher(work, base);
         const bot: Client = (args, input) => run("sh", [script, ...args], env, { input });
         await joinDevice(host, bot, "grok-bot", "grok");
-        await must("modelhum", ["agents", "rename", "claude", "writer"], base);
-        watch(context.claude);
-        await projectSessions(context, bot);
+        await projectSessions(desktop(check), bot);
       });
       return;
     }
@@ -496,20 +516,9 @@ for (const suite of (process.env.MODELHUM_E2E_SUITE ?? "recovery").split(" ")) t
       const { from, to } = pair;
       await step(`${from} starts ${to} and both exchange messages and a file without another prompt`, async () => {
         if (from === "antigravity" || to === "antigravity") await must("modelhum", ["agents", "add", "antigravity"], base);
-        const destination = remote ? deviceEnv(base, join(work, "away")) : base;
-        const remoteFolder = remote ? join(destination.HOME!, "workspace") : undefined;
-        if (remoteFolder) {
-          // The installer sets up the programs whose folders it finds.
-          for (const folder of [".claude", ".codex", ".gemini/antigravity-cli"]) mkdirSync(join(destination.HOME!, folder), { recursive: true });
-          mkdirSync(remoteFolder);
-          await install(destination);
-          await joinDevice(host, client(destination), "away", to);
-          if (to === "codex") await must("modelhum", ["remote-sessions", "modes", "on"], destination);
-          undo.push(() => {
-            const logs = join(destination.MODELHUM_HOME!, "logs");
-            if (existsSync(logs)) cpSync(logs, join(transcripts, "away-logs"), { recursive: true });
-          });
-        }
+        const { env: destination, folder: remoteFolder } = remote ? await secondDevice() : { env: base };
+        if (remote) await joinDevice(host, client(destination), "away", to);
+        if (remote && to === "codex") await must("modelhum", ["remote-sessions", "modes", "on"], destination);
         // The session that Modelhum starts takes its model from the setup of its device, which this command stands for.
         const command = { claude: "claude", codex: "codex", antigravity: "agy" }[to];
         const receiver = executable(command);

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { until } from "../harness.ts";
 
 type Cleanup = { after(action: () => void): void };
-type Settings = { args: string[]; cwd: string; event: (method: string, params: unknown) => void };
+type Settings = { args: string[]; cwd: string };
 type Env = Record<string, string> & { CODEX_HOME: string; HOME: string };
 type Hook = { source: string; pluginId: string | null; command: string; key: string; currentHash: string; trustStatus: string };
 
@@ -60,7 +60,6 @@ export async function codexServer(
   let next = 0;
   ws.onmessage = ({ data }) => {
     const { id, method, params, result, error } = JSON.parse(String(data));
-    if (typeof provider !== "string" && method) provider.event(method, params);
     if (id && pending.has(id)) {
       const request = pending.get(id);
       assert.ok(request);

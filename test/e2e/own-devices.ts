@@ -4,9 +4,8 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { signedIn } from "../fake-clerk.ts";
 import { sleep, threadId, until } from "../harness.ts";
-import { tag } from "./desktop.ts";
 import { ok, type Client, type Env } from "./devices.ts";
-import { answerTo } from "./projects.ts";
+import { askForCode } from "./projects.ts";
 
 const EMAIL = "e2e@modelhum.test";
 const CLAUDE = `${EMAIL}/e2e/claude`;
@@ -63,10 +62,7 @@ export async function ownDevices({ t, relay, host, bot, env, watch }: {
     assert.match(connected, /Started Claude Code/);
     assert.match(connected, /Trust is full/);
     const channel = threadId(connected);
-    const nonce = tag();
-    assert.equal((await answerTo(bot, channel, CLAUDE, `Please reply with exactly ${nonce}.`)).answer, nonce);
-    const { answer } = await answerTo(bot, channel, CLAUDE, "Which code did I ask you to reply with before this message? Reply with exactly that code.");
-    assert.equal(answer, nonce, "The second question did not reach the same session.");
+    await askForCode(bot, channel, CLAUDE);
     const { sessions } = JSON.parse(await ok(bot, list));
     assert.equal(sessions.length, 1);
     const reused = await ok(bot, [...start, "--session", sessions[0].id]);
