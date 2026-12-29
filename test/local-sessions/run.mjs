@@ -4,17 +4,15 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { claudeOn, fakeModel } from "../fake-model.ts";
 import { installClient, messageId, relayAndMachines, threadId, until } from "../harness.ts";
 import { codexServer } from "./codex.ts";
 import { grokBot } from "./grok.mjs";
 
 assert.match(process.env.HOME, /^\/tmp\/modelhum-local\.\w+$/, "Use sh test/local-sessions/run.sh");
-const { machine } = relayAndMachines();
-const native = process.env.MODELHUM_CLAUDE_INBOX === "1";
 
-test("existing sessions exchange a question and a reply via " + (native ? "Claude inbox" : "asyncRewake") + " and Codex queue", { timeout: 120000 }, async (t) => {
+async function exchangeQuestions(t, machine, native) {
   const box = machine("sandbox");
   const env = box.env({
     PATH: installClient(box, "0.0.0"),
@@ -195,4 +193,11 @@ test("existing sessions exchange a question and a reply via " + (native ? "Claud
   t.diagnostic("Both sessions on the other channel stayed idle");
   t.diagnostic("Codex asked " + first.question + " and Claude replied " + first.answer);
   t.diagnostic("Claude asked " + second.question + " and Codex replied " + second.answer);
+}
+
+describe("existing sessions", { concurrency: true }, () => {
+  for (const native of [false, true]) describe((native ? "Claude inbox" : "asyncRewake") + " and Codex queue", () => {
+    const { machine } = relayAndMachines();
+    test("exchange a question and a reply", { timeout: 120000 }, (t) => exchangeQuestions(t, machine, native));
+  });
 });

@@ -26,4 +26,4 @@ home=$(mktemp -d /tmp/modelhum-local.XXXXXXXX)
 trap 'rm -r "$home"' EXIT
 path="$(dirname "$(command -v node)"):$(dirname "$(command -v codex)"):$(dirname "$(command -v claude)"):/usr/bin:/bin:/usr/sbin:/sbin"
 env -i PATH="$path" HOME="$home" TMPDIR="$home" MODELHUM_HOME="$home/.modelhum" \
-  MODELHUM_BIN="${MODELHUM_BIN:-}" MODELHUM_CLAUDE_INBOX="${MODELHUM_CLAUDE_INBOX:-0}" MODELHUM_SENTRY_DSN=off "$@"
+  MODELHUM_BIN="${MODELHUM_BIN:-}" MODELHUM_SENTRY_DSN=off "$@"
