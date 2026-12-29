@@ -129,3 +129,11 @@ test("a request without a shell tool gets a text and no step of the script", asy
   assert.ok(reply.some((event) => event.type === "content_block_delta" && event.delta.type === "text_delta"));
   assert.deepEqual(await claude.send(model.url, "one", "i", { prompt: "first" }), { command: "say first" });
 });
+
+test("Claude Code gets a summary when it compacts, and a step when a background hook wakes it", async (t) => {
+  const model = await server(t, { one: echo });
+  const compact = "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools. Your entire response must be plain text: a <summary> block.";
+  assert.deepEqual(await claude.send(model.url, "one", "j", { prompt: compact }), { text: "<summary>A test of Modelhum.</summary>" });
+  const wake = "<task-notification><summary>Stop hook feedback</summary></task-notification>";
+  assert.deepEqual(await claude.send(model.url, "one", "j", { prompt: wake }), { command: "say " + wake });
+});

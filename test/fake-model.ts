@@ -34,8 +34,8 @@ const bearer = (headers: IncomingHttpHeaders) => headers.authorization?.replace(
 const claude: Format = {
   key: (headers) => header(headers, "x-api-key") ?? bearer(headers),
   conversation: (headers) => header(headers, "x-claude-code-session-id"),
-  // Claude Code compacts a conversation with its tools in the request, and asks for a <summary>.
-  hasShell: (body) => body.tools?.some((tool: Json) => tool.name === "Bash") && !JSON.stringify(body.messages.at(-1)).includes("<summary>"),
+  // Claude Code compacts a conversation with its tools in the request, and says that the model can not use them.
+  hasShell: (body) => body.tools?.some((tool: Json) => tool.name === "Bash") && !JSON.stringify(body.messages.at(-1)).includes("Respond with TEXT ONLY"),
   items: (body) => body.messages,
   byModel: (item) => item.role === "assistant",
   reply(step, id, body) {
