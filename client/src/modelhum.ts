@@ -15,7 +15,7 @@ import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { reset } from "./reset.ts";
 import { contactTrust, contactTrusts, howToConfirm, keysChanged, noteComparedLocked } from "./contact-trust.ts";
 import { approveContact, endContactTrust, endStaleTrust, endStaleTrusts, trustContact, trustsNow, untrustContact, verifyContact } from "./contact-trust-commands.ts";
-import { currentPins, decided, howToApproveHere, howToTrust, keysAt, keysOfKey, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
+import { currentPins, decided, howToApproveHere, howToTrust, keysAt, keysOfKey, keysToUse, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
 import { comparisonPin, decideCompared, decideSend, decideTrust, emailOf, pinAt, reaches, sameKeys, tookOver, trustCovers, type AskedTrust, type SendRefusal } from "./trust.ts";
 import {
   agentForProgram,
@@ -1694,10 +1694,11 @@ async function connectToChannel(args: Args): Promise<void> {
   }
   if (pick !== undefined && (pick !== "default" || own.length !== 1)) throw new Exit(EXIT.usage, usage);
   if (own.length > 1) throw new Exit(EXIT.refused, `the channel ${channel} is between two sessions of ${me}, but this line names ${other}.\nPaste the line into a session of the agent that it names.`);
+  const keys = await contactKeysNow(config, other);
   const moved = await updateEnds((ends) => {
     const end = endsOf(ends, channel, config)[0];
     if (end && pick === undefined) requireFreeEnd(end, session);
-    if (end) Object.assign(end, { session, folder: folderHere(), at: Date.now(), ...movedTrust(end, asked) });
+    if (end) Object.assign(end, { session, folder: folderHere(), at: Date.now(), ...movedTrust(end, asked), ...(keys && end.peer === other ? { peerKeys: keys } : {}) });
     return end ? { ...end } : null;
   });
   if (moved) {
@@ -1705,7 +1706,7 @@ async function connectToChannel(args: Args): Promise<void> {
     out(moved.peer ? `It talks with ${moved.peer}.` : `No other session has connected to it yet.\nTo connect one, the person pastes this line into it:\n  ${withInstallHint(config.relay, connectLine(me, channel, { trust: trustChoice(moved) }))}`);
     return;
   }
-  if (await takeEnd(config, channel, other, session, asked)) return;
+  if (await takeEnd(config, channel, other, session, asked, keys)) return;
   return joinChannel(args, config, channel, other, session, trusted);
 }
 
@@ -1775,6 +1776,21 @@ async function joinStartedSession(args: Args): Promise<void> {
   } catch (error) {
     logFailure("connect a started Claude session", 0, error);
     out(JSON.stringify({ continue: false, stopReason: "Modelhum could not connect this Claude session to its channel." }));
+  }
+}
+
+/** Takes over the keys that a trusted contact's agent has now, as a send does. So the trust of a channel counts them before a message on it is read. */
+async function contactKeysNow(config: Config, address: string): Promise<PublicKeys | undefined> {
+  if (samePerson(address, config) || !(await trustsNow(config, address))) return undefined;
+  try {
+    const decision = await keysToUse(config, address);
+    if (decision.do === "refuse") return undefined;
+    if (decision.changed) out(`${keysChanged(decision.to)}\n`);
+    return decision.keys;
+  } catch (e) {
+    // The relay gives no keys for an agent that the contact removed, whose messages can still wait here.
+    if (e instanceof RelayError && [403, 404, 409].includes(e.status)) return undefined;
+    throw e;
   }
 }
 
@@ -1876,7 +1892,7 @@ async function joinedMessage(config: Config, channel: string, peer: string, id: 
  * or when this machine's terminal opened it to `other`, and sends nothing (rule A-21). A message from
  * `other` to another agent on this machine says which AI the line is for.
  */
-async function takeEnd(config: Config, channel: string, other: string, session: string | null, asked: AskedTrust | undefined): Promise<boolean> {
+async function takeEnd(config: Config, channel: string, other: string, session: string | null, asked: AskedTrust | undefined, keys?: PublicKeys): Promise<boolean> {
   const named = other.toLowerCase();
   const from = (m: MessageInfo) => m.thread === channel && m.toYou && m.from.address.toLowerCase() === named;
   const [inbox, sent] = await Promise.all([
@@ -1913,7 +1929,7 @@ async function takeEnd(config: Config, channel: string, other: string, session: 
     if (there) {
       requireFreeEnd(there, session);
       Object.assign(there, { session, folder: folderHere(), at: Date.now(), ...movedTrust(there, asked) });
-    } else ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: other, peerKeys: opened?.peerKeys, ...newEndTrust(asked), last: last.id, lastAt: last.at, at: Date.now(), sent: pendingJoins(config, channel), role: "joined" });
+    } else ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: other, peerKeys: keys ?? opened?.peerKeys, ...newEndTrust(asked), last: last.id, lastAt: last.at, at: Date.now(), sent: pendingJoins(config, channel), role: "joined" });
   });
   const unread = incoming.filter((m) => m.state !== "read").length;
   out(`Connected to the channel ${channel}, with ${other}.\n${holding(config.agent, session)}${trustHere(config, channel, session)}\n`);
