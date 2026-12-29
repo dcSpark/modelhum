@@ -30,6 +30,9 @@ export type ChannelView = {
 const agents = Object.keys(models) as Agent[];
 const pairs = agents.flatMap((from) => agents.filter((to) => to !== from).map((to) => ({ suite: `${from}-to-${to}`, from, to })));
 
+/** What the E2E workflow runs. A person starts the suite "live" by hand, because it spends tokens. */
+export const suites = ["recovery", "idle", "projects", "own-devices", ...pairs.flatMap(({ suite }) => [suite, "remote-" + suite])];
+
 export function pairFor(suite: string): Pair {
   const pair = pairs.find((one) => one.suite === suite);
   assert.ok(pair, `Unknown E2E suite ${suite}.`);

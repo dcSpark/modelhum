@@ -4,15 +4,19 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Bucket } from "../attachment-bucket.ts";
 import { messageId, relayAndMachines, threadId } from "../harness.ts";
-import { checkDownload, checkExchange, models, pairFor, type ChannelList, type ChannelView } from "./directed-pair.ts";
+import { checkDownload, checkExchange, pairFor, suites, type ChannelList, type ChannelView } from "./directed-pair.ts";
 
-test("E2E runs each direction once on one device and once across two devices", () => {
+test("the E2E workflow runs each suite once, and never the one with real models", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/e2e.yml", import.meta.url), "utf8");
-  const suites = [...workflow.matchAll(/^          - ([a-z-]+)$/gm)].map((m) => m[1]!);
-  const names = Object.keys(models);
-  const expected = names.flatMap((from) => names.filter((to) => from !== to).map((to) => from + "-to-" + to));
-  assert.deepEqual(suites.sort(), ["recovery", "idle", "projects", "own-devices", ...expected, ...expected.map((s) => "remote-" + s)].sort());
-  for (const suite of expected) {
+  // A job runs the suites of one line, with spaces between them, as MODELHUM_E2E_SUITE takes them.
+  const jobs = [...workflow.matchAll(/^ +suites: ([a-z -]+)$/gm)].flatMap((line) => line[1]!.split(" "));
+  assert.deepEqual(jobs.sort(), suites.toSorted());
+});
+
+test("the suites have each direction between two programs, on one device and across two", () => {
+  const directions = ["claude-to-codex", "claude-to-antigravity", "codex-to-claude", "codex-to-antigravity", "antigravity-to-claude", "antigravity-to-codex"];
+  assert.deepEqual(suites.filter((suite) => suite.includes("-to-")).sort(), [...directions, ...directions.map((suite) => "remote-" + suite)].sort());
+  for (const suite of directions) {
     const { from, to } = pairFor(suite);
     assert.equal(`${from}-to-${to}`, suite);
   }
