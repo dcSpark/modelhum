@@ -17,7 +17,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { accessSync, constants, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -29,6 +29,7 @@ import { claudeOn, codexOn, antigravityOn, fakeModel, type Script, type Scripts 
 import { messageId, relayAndMachines, threadId, until, wrapped } from "../harness.ts";
 import { Bucket } from "../attachment-bucket.ts";
 import { onPath as executable } from "../../plugins/commands.ts";
+import { COMMAND_SKILLS } from "../../client/src/flavor.ts";
 import { shellQuote } from "../../client/src/notices.ts";
 import { checkDownload, checkExchange, joining, models, opening, pairFor, type Agent, type ChannelList, type ChannelView } from "./directed-pair.ts";
 import { idleSessions } from "./desktop.ts";
@@ -258,6 +259,20 @@ function nonEmpty<Name extends string>(env: NodeJS.ProcessEnv, names: readonly N
   return Object.fromEntries(names.flatMap((name) => (env[name] ? [[name, env[name]]] : []))) as Partial<Record<Name, string>>;
 }
 
+/** The first request of each CLI lists every skill that Modelhum gave it. Each CLI has its own address at the model's server. */
+function checkSkills(record: string): void {
+  const first = new Map<string, string>();
+  for (const name of readdirSync(record).sort()) {
+    const request = readFileSync(join(record, name), "utf8");
+    const { url } = JSON.parse(request);
+    if (!first.has(url)) first.set(url, request);
+  }
+  for (const [url, request] of first) {
+    const missing = COMMAND_SKILLS.filter((skill) => !new RegExp(`- (?:modelhum:)?${skill}[ :]`).test(request));
+    assert.deepEqual(missing, [], `The first request to ${url} does not list these skills.`);
+  }
+}
+
 const readOr = (file: string, otherwise: string) => (existsSync(file) ? readFileSync(file, "utf8") : otherwise);
 const ending = (name: string, code: number | null) => `${name} ${code === null ? "was stopped" : `ended with exit code ${code}`}.`;
 
@@ -283,7 +298,8 @@ for (const suite of (process.env.MODELHUM_E2E_SUITE ?? "recovery").split(" ")) t
     const transcripts = resolve(transcriptsFolder, suite);
     // Each turn has a script of its own under the API key that its CLI sends.
     const scripts: Scripts = {};
-    const model = await fakeModel(scripts, join(transcripts, "model"));
+    const record = join(transcripts, "model");
+    const model = await fakeModel(scripts, record);
     let failed = false;
     const undo: (() => void | Promise<void>)[] = [];
     let cleaning: Promise<void> | undefined;
@@ -519,6 +535,7 @@ for (const suite of (process.env.MODELHUM_E2E_SUITE ?? "recovery").split(" ")) t
         for (const m of view.messages) console.log(`${m.from.agent} to ${m.to.agent}, ${m.state}, ${m.attachments?.length ?? 0} files`);
         checkExchange(pair, list, view, code, bytes.length, remote);
         for (const side of ["from", "to"]) checkDownload(join(work, side), bytes);
+        checkSkills(record);
       });
       return;
     }
@@ -618,5 +635,6 @@ for (const suite of (process.env.MODELHUM_E2E_SUITE ?? "recovery").split(" ")) t
       modelhum: (args) => must("modelhum", args, base),
       channel: async (thread) => (await channelOf((args) => run("modelhum", args, base), thread)).view,
     });
+    await step("each CLI tells its model about the Modelhum skills", async () => checkSkills(record));
   },
 );
