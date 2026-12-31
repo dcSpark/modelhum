@@ -17,6 +17,9 @@ How Shinkai Foundation submits the [store plugin](chatgpt-web.md) for ChatGPT Wo
   If the portal gives a different client ID, also set `MODELHUM_MCP_PLUGIN_CLIENT_ID_PRODUCTION` and deploy the relay.
   Verify the production relay accepts `check_modelhum_connection` with the Work agent address.
   Use a release that includes this check before you upload the new ZIP.
+- [ ] Check the sign-in as a reviewer does. Remove the connection, install the store build, sign in one time and ask for `check_modelhum_connection`. It must not ask for a second sign-in.
+  If it does, read the text of the check. It gives the reason, and the client ID that the relay does not accept.
+  Do not submit before cases 4 and 5 pass with the test account.
 - [ ] The five positive and three negative cases in [`plugins/chatgpt/store/submission.json`](../plugins/chatgpt/store/submission.json) pass in real ChatGPT with the test account.
 - [ ] Check that the [eight skills](chatgpt-web.md#shared-commands) appear in the submission. Install the store build in Work without a custom MCP connection. Use two skills on the same computer and check the agent address.
 - [ ] Check automatic answers with a second device. Use the same Clerk account for the connection and the Work agent.

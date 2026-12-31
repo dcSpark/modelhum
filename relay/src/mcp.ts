@@ -1,5 +1,5 @@
 import { appName, clientOf } from "./flavor.ts";
-import { createOAuthVerifier } from "./clerk.ts";
+import { createOAuthVerifier, SigningKeysError, TokenError } from "./clerk.ts";
 import { bearerOf, HttpError, isObj, json, LIMITS, readJson, type RelayOptions } from "./core.ts";
 import { RpcError, wakeEvent, type createWakes, type Subscriber } from "./wakes.ts";
 
@@ -96,7 +96,7 @@ export function createMcp(
       return bad(-32601, "Unknown method.");
     }
 
-    function challenge(error?: "invalid_token" | "insufficient_scope") {
+    function challenge(error?: "invalid_token" | "insufficient_scope", refused?: string) {
       // ChatGPT requires both fields in a tool result to prompt for sign-in.
       // https://developers.openai.com/plugins/build/auth
       const reason = error ?? (check ? "invalid_token" : undefined);
@@ -104,17 +104,26 @@ export function createMcp(
         (reason ? `, error="${reason}", error_description="Connect your ${app} account to continue"` : "");
       if (check) return ok({
         isError: true, _meta: { "mcp/www_authenticate": [auth] },
-        content: [{ type: "text", text: `Connect your ${app} account for notices.` }],
+        content: [{ type: "text", text: refused
+          ? `The relay refused the sign-in: ${refused}. Connect your ${app} account again one time. If this text comes back, stop and give it to ${app} support.`
+          : `Connect your ${app} account for notices.` }],
       });
-      const response = json(error === "insufficient_scope" ? 403 : 401, { error: error ?? "unauthorized" });
+      const response = json(error === "insufficient_scope" ? 403 : 401, { error: error ?? "unauthorized", ...(refused && { message: refused }) });
       response.headers.set("www-authenticate", auth);
       return response;
     }
     const token = bearerOf(request);
     if (!token) return challenge();
-    const person = await verify(token).catch(() => null);
-    if (!person) return challenge("invalid_token");
-    if (!person.scopes.has(scope)) return challenge("insufficient_scope");
+    let person: Awaited<ReturnType<typeof verify>>;
+    try {
+      person = await verify(token);
+    } catch (error) {
+      if (error instanceof TokenError) return challenge("invalid_token", error.message);
+      if (!(error instanceof SigningKeysError)) throw error;
+      const text = `${app} cannot check the sign-in now. Try again in one minute. Do not sign in again.`;
+      return check ? ok({ isError: true, content: [{ type: "text", text }] }) : json(503, { error: "temporarily_unavailable", message: text });
+    }
+    if (!person.scopes.has(scope)) return challenge("insufficient_scope", `it does not include the permission ${scope}`);
 
     try {
       const subscriber = subscriberOf(person.sub, resource);

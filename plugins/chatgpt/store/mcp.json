@@ -10,7 +10,9 @@
             "type": "oauth",
             "authorizationUrl": "https://clerk.modelhum.com/oauth/authorize",
             "tokenUrl": "https://clerk.modelhum.com/oauth/token",
-            "client": { "mode": "cimd" }
+            "client": { "mode": "cimd" },
+            "resource": "https://relay.modelhum.com/mcp",
+            "baseScopes": ["modelhum:read"]
           }
         }
       }
