@@ -101,9 +101,11 @@ function claimsVerifier(options: ClerkOptions, now: () => number, kind: "oauth" 
     const [headerPart, payloadPart, signaturePart] = token.split(".") as [string, string, string];
     let header: Record<string, unknown>;
     let claims: Record<string, unknown>;
+    let signature: Uint8Array<ArrayBuffer>;
     try {
       header = parse(headerPart);
       claims = parse(payloadPart);
+      signature = decode(signaturePart);
     } catch {
       throw new TokenError("not a token");
     }
@@ -111,7 +113,7 @@ function claimsVerifier(options: ClerkOptions, now: () => number, kind: "oauth" 
     if (kind === "oauth" && header.typ !== "at+jwt" && header.typ !== "application/at+jwt") throw new TokenError("wrong token type");
     if (kind === "session" && header.typ !== undefined && header.typ !== "JWT") throw new TokenError("wrong token type");
     const signed = new TextEncoder().encode(`${headerPart}.${payloadPart}`);
-    const good = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", await keyFor(header.kid), decode(signaturePart), signed);
+    const good = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", await keyFor(header.kid), signature, signed);
     if (!good) throw new TokenError("the signature does not match");
 
     const time = now();

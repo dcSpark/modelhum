@@ -278,6 +278,8 @@ test("a refused sign-in says why, so that a person does not sign in again and ag
   assert.ok((await text(access({ client_id: other }))).includes(`a ChatGPT client that this relay does not accept: ${other}.`));
   assert.doesNotMatch(await text(access({ client_id: "https://other.test/<b>" })), /other\.test/);
   assert.match(await text(access({ scope: "openid email profile" })), /does not include the permission modelhum:read\./);
+  const [header, payload] = access().split(".");
+  assert.match(await text(`${header}.${payload}.A`), /The relay refused the sign-in: not a token\./);
   assert.match(await text(access({ aud: undefined })), /made for another service\./);
   const denied = await rpc("events/subscribe", {}, access({ scope: "openid" }));
   assert.deepEqual(await denied.json(), { error: "insufficient_scope", message: "it does not include the permission modelhum:read" });
