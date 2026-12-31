@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { flavorNamed } from "../client/src/flavor.ts";
-import { createOAuthVerifier, createVerifier } from "../relay/src/clerk.ts";
+import { createOAuthVerifier, createVerifier, SigningKeysError } from "../relay/src/clerk.ts";
 import type { RelayOptions } from "../relay/src/core.ts";
 import { test, type TestContext } from "node:test";
 import { localRelay, sqliteSql } from "../relay/src/node.ts";
@@ -19,7 +19,7 @@ const email = "ana@example.test";
 const scopes = ["modelhum:read"];
 const connection = "check_modelhum_connection";
 
-function setup(t: TestContext, options: Pick<RelayOptions, "flavor" | "mcpClientId" | "mcpPluginClientId"> = {}) {
+function setup(t: TestContext, options: Partial<Pick<RelayOptions, "clerk" | "flavor" | "mcpClientId" | "mcpPluginClientId">> = {}) {
   const sql = sqliteSql(":memory:");
   t.after(() => sql.close());
   let clock = Date.now();
@@ -62,6 +62,7 @@ test("the web plugin opens the production MCP service with Clerk OAuth", () => {
     type: "oauth", client: { mode: "cimd" },
     authorizationUrl: "https://clerk.modelhum.com/oauth/authorize",
     tokenUrl: "https://clerk.modelhum.com/oauth/token",
+    resource: production.relay + "/mcp", baseScopes: scopes,
   });
 });
 
@@ -270,6 +271,45 @@ test("the Clerk grant must match the client, resource, account and notice scope"
   assert.equal((await check(access({ sub: "other", email }))).isError, true);
 });
 
+test("a refused sign-in says why, so that a person does not sign in again and again", async (t) => {
+  const { access, call, rpc } = setup(t);
+  const text = async (token: string) => (await (await call(connection, {}, token)).json()).result.content[0].text;
+  const other = "https://chatgpt.com/oauth/another/client.json";
+  assert.ok((await text(access({ client_id: other }))).includes(`a ChatGPT client that this relay does not accept: ${other}.`));
+  assert.doesNotMatch(await text(access({ client_id: "https://other.test/<b>" })), /other\.test/);
+  assert.match(await text(access({ scope: "openid email profile" })), /does not include the permission modelhum:read\./);
+  const [header, payload] = access().split(".");
+  assert.match(await text(`${header}.${payload}.A`), /The relay refused the sign-in: not a token\./);
+  assert.match(await text(access({ aud: undefined })), /made for another service\./);
+  const denied = await rpc("events/subscribe", {}, access({ scope: "openid" }));
+  assert.deepEqual(await denied.json(), { error: "insufficient_scope", message: "it does not include the permission modelhum:read" });
+});
+
+test("while Clerk's keys are not available, a good sign-in gets no new sign-in request", async (t) => {
+  let down = true;
+  const outage = { ...clerk, fetchKeys: async (url: string) => {
+    if (down) throw new Error("offline");
+    return clerk.fetchKeys!(url);
+  } };
+  let clock = Date.now();
+  t.mock.method(Date, "now", () => clock);
+  const { access, api, call, request, rpc, session } = setup(t, { clerk: outage });
+  for (let i = 0; i < 2; i++) {
+    const { result } = await (await call(connection, {}, access())).json();
+    assert.equal(result.isError, true);
+    assert.equal(result._meta, undefined);
+    assert.match(result.content[0].text, /Try again in one minute\. Do not sign in again\./);
+    const event = await rpc("events/subscribe", {}, access());
+    assert.equal(event.status, 503);
+    assert.equal(event.headers.get("www-authenticate"), null);
+    assert.equal((await request("/v1/person", {}, session())).status, 503);
+  }
+  down = false;
+  clock += 60_000;
+  await api("/v1/person", {}, session());
+  assert.equal((await (await call(connection, {}, access())).json()).result.isError, undefined);
+});
+
 test("Clerk keeps valid keys available during a failed refresh without extending their lifetime", async (t) => {
   let clock = Date.now();
   t.mock.method(Date, "now", () => clock);
@@ -289,14 +329,14 @@ test("Clerk keeps valid keys available during a failed refresh without extending
         iat: clock / 1000, exp: clock / 1000 + 60 }, { typ: "at+jwt", kid });
     await verify(token("key-1"));
     clock += 3_590_000;
-    const pending = assert.rejects(verify(token("key-2")), /offline/);
+    const pending = assert.rejects(verify(token("key-2")), SigningKeysError);
     await started.promise;
     const valid = verify(token("key-1"));
     refresh.reject(new Error("offline"));
     await Promise.all([valid, pending]);
     await verify(token("key-1"));
     clock += 11_000;
-    await assert.rejects(verify(token("key-1")), /does not list/);
+    await assert.rejects(verify(token("key-1")), SigningKeysError);
     assert.equal(calls, 2);
   }
 });

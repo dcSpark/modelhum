@@ -1,4 +1,4 @@
-import { createVerifier, TokenError, webhookHolds, type Person } from "./clerk.ts";
+import { createVerifier, SigningKeysError, TokenError, webhookHolds, type Person } from "./clerk.ts";
 import {
   answerWithin, AT, agentHashOf, agentsView, agentView, base64urlBytes, bearerOf, CALL_DEADLINE_MS, checkProtocol, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, FIRST_AGENT, fullAddress,
   HOW_TO_UPDATE, HttpError, internalError, json, parseJsonObject, readText, KEY_BYTES, keysOf, LIMITS, NoAnswer, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, SEALED_BYTES, signatureHolds, olderRelayLeft, sha256Hex, signsIn,
@@ -653,6 +653,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       try {
         person = await verifyPerson(bearer);
       } catch (e) {
+        if (e instanceof SigningKeysError) throw new HttpError(503, "sign_in_unavailable", "the relay cannot check the sign-in now; try again in one minute");
         if (!(e instanceof TokenError)) throw e;
         person = e;
       }

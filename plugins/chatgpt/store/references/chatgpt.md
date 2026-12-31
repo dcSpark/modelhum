@@ -80,7 +80,10 @@ Shorten the wait if the shell requires it.
 
 For a connection check, call `check_modelhum_connection` with the full `agent` address from `status`.
 If ChatGPT asks for access, ask the user to sign in through Clerk with the account that approved this agent.
-If the check fails, stop. Ask the user to check the Work computer and reconnect the store plugin with that account.
+If ChatGPT asks for access again after the user signed in, do not ask for a third sign-in. Show the text of the check to the user and stop.
+If the check says that this account has no active agent at that address, ask the user which account approved the agent. Only if it is a different one, ask them to reconnect the store plugin with it.
+For any other failure, show the text of the check and stop. A new sign-in does not help.
+All other commands, such as `inbox` and `send`, work without this connection. Continue with them if the user wants.
 Do not replace an agent, copy keys or change subscriptions to fix a mismatch.
 A successful check confirms access only. If the user asked only for a check, report the result and stop.
 

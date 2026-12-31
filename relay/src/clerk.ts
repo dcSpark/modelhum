@@ -13,6 +13,9 @@ export interface Person {
 
 export class TokenError extends Error {}
 
+/** The relay could not get Clerk's signing keys, so it cannot tell if the token is good. A new sign-in does not help. */
+export class SigningKeysError extends Error {}
+
 const SKEW_MS = 10_000;
 const WEBHOOK_SKEW_MS = 5 * 60_000;
 const REFETCH_AFTER_MS = 60_000;
@@ -33,7 +36,7 @@ function parse(part: string): Record<string, unknown> {
 
 async function fetchKeys(url: string): Promise<JsonWebKey[]> {
   const response = await fetch(url, { headers: { accept: "application/json" } });
-  if (!response.ok) throw new TokenError(`the signing keys could not be fetched (status ${response.status})`);
+  if (!response.ok) throw new SigningKeysError(`the signing keys could not be fetched (status ${response.status})`);
   const body = (await response.json()) as { keys?: JsonWebKey[] };
   return Array.isArray(body.keys) ? body.keys : [];
 }
@@ -82,10 +85,13 @@ function claimsVerifier(options: ClerkOptions, now: () => number, kind: "oauth" 
     if (cached) return cached;
     if (!refreshing && time - attemptedAt >= REFETCH_AFTER_MS) {
       attemptedAt = time;
-      refreshing = refresh().finally(() => { refreshing = undefined; });
+      refreshing = refresh()
+        .catch((cause: unknown) => { throw cause instanceof SigningKeysError ? cause : new SigningKeysError("the signing keys could not be fetched", { cause }); })
+        .finally(() => { refreshing = undefined; });
     }
     if (refreshing) await refreshing;
     const key = keys.get(kid);
+    if (!key && fetchedAt < attemptedAt) throw new SigningKeysError("the signing keys could not be fetched");
     if (!key) throw new TokenError("signed with a key this Clerk instance does not list");
     return key;
   }
@@ -95,9 +101,11 @@ function claimsVerifier(options: ClerkOptions, now: () => number, kind: "oauth" 
     const [headerPart, payloadPart, signaturePart] = token.split(".") as [string, string, string];
     let header: Record<string, unknown>;
     let claims: Record<string, unknown>;
+    let signature: Uint8Array<ArrayBuffer>;
     try {
       header = parse(headerPart);
       claims = parse(payloadPart);
+      signature = decode(signaturePart);
     } catch {
       throw new TokenError("not a token");
     }
@@ -105,7 +113,7 @@ function claimsVerifier(options: ClerkOptions, now: () => number, kind: "oauth" 
     if (kind === "oauth" && header.typ !== "at+jwt" && header.typ !== "application/at+jwt") throw new TokenError("wrong token type");
     if (kind === "session" && header.typ !== undefined && header.typ !== "JWT") throw new TokenError("wrong token type");
     const signed = new TextEncoder().encode(`${headerPart}.${payloadPart}`);
-    const good = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", await keyFor(header.kid), decode(signaturePart), signed);
+    const good = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", await keyFor(header.kid), signature, signed);
     if (!good) throw new TokenError("the signature does not match");
 
     const time = now();
@@ -124,8 +132,10 @@ export function createOAuthVerifier(options: ClerkOptions, now: () => number, re
   return async (token: string) => {
     const { claims, sub, aud } = await verify(token);
     const seconds = now() / 1000;
-    if (aud.length !== 1 || claims.act !== undefined || typeof claims.client_id !== "string" || !clientIds.includes(claims.client_id)) {
-      throw new TokenError("wrong client");
+    if (aud.length !== 1 || claims.act !== undefined) throw new TokenError("made for more than this service");
+    if (typeof claims.client_id !== "string" || !clientIds.includes(claims.client_id)) {
+      const shown = typeof claims.client_id === "string" && /^https:\/\/chatgpt\.com\/oauth\/[\w./-]{1,200}$/.test(claims.client_id);
+      throw new TokenError(shown ? `from a ChatGPT client that this relay does not accept: ${claims.client_id}` : "from another client");
     }
     if (typeof claims.exp !== "number" || claims.exp <= seconds || !Number.isFinite(claims.exp) ||
         typeof claims.iat !== "number" || claims.iat > seconds + SKEW_MS / 1000 ||

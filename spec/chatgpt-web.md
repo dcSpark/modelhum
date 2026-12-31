@@ -216,6 +216,8 @@ The relay needs a public HTTPS origin, a Clerk configuration and an OAuth client
   Both clients must use the same MCP resource as their audience. Keep the sign-in audience separate.
   To stop accepting the second ID, remove the variable and deploy the relay again.
   No client secret belongs in the ZIP or on the relay.
+- [`mcp.json`](../plugins/chatgpt/store/mcp.json) names the MCP URL in `resource` and the scope in `baseScopes`, so that ChatGPT asks for both at each sign-in.
+  [Clerk](https://clerk.com/docs/guides/configure/auth-strategies/oauth/how-clerk-implements-oauth) does not add a scope that the client did not ask for, and the relay refuses a token without it.
 
 ## What MCP can do
 
@@ -228,6 +230,8 @@ It returns no account identifiers or messages. An active connection does not con
 The relay checks the token signature, issuer, type, expiry, client ID, subject, audience and scope.
 The audience must match the MCP URL. The subject must identify one verified account.
 For [account linking](https://developers.openai.com/plugins/build/auth), a tool error carries `_meta["mcp/www_authenticate"]` with an error code and description.
+Its text says why the relay refused the token. For a ChatGPT client that the relay does not accept, it gives the client ID. The relay does not log or keep the reason.
+If the relay cannot get Clerk's signing keys, it asks for a new try in one minute, and not for a new sign-in.
 The relay publishes protected resource metadata at `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-protected-resource`.
 
 Only the client can read or send messages. The relay rejects calls to the old messaging tools, even with a previous OAuth grant.
