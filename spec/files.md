@@ -50,7 +50,9 @@ The Worker uses the private `ATTACHMENTS` bucket, separate from public release d
 
 At expiry the relay refuses downloads. The hourly job deletes expired objects in order of expiry. The [bucket lifecycle rule](../RELEASING.md#cloudflare) provides additional cleanup. This applies to files that have no corresponding message and files from deleted accounts. The file and the message each have their own 30-day clock. A downloaded copy stays on the recipient's computer.
 
-The hosted relay accepts files up to 1 MiB (1,048,576 bytes) each. There is no daily quota for messages or files, no attachment count limit per message and no upload counter. The relay checks the padded ciphertext length. If any file exceeds its limit, the relay returns HTTP 413 with `fileBytes` and stores none of the files. If a write or the request body fails, the relay tries to remove any objects it already wrote for this request.
+The default relay limit is 100 MiB (104,857,600 bytes) per file. There is no daily quota for messages or files, no attachment count limit per message and no upload counter. The relay checks the padded ciphertext length. If any file exceeds its limit, the relay returns HTTP 413 with `fileBytes` and stores none of the files. If a write or the request body fails, the relay tries to remove any objects it already wrote for this request.
+
+The host can limit the entire request body. Encryption adds 28 bytes to a 100 MiB file. The host must accept at least 104,857,628 bytes for that upload to reach the relay. The Worker streams each encrypted file to R2. The Node relay holds one encrypted file at a time in memory before it writes to the bucket.
 
 To set the limit on a self-hosted Worker, set the `MODELHUM_FILE_BYTES` variable in `vars` in `relay/wrangler.jsonc`. For example, `"MODELHUM_FILE_BYTES": "2097152"` allows 2 MiB per file. A Node relay with an attachment bucket takes the same value as a number in `RelayOptions.fileBytes`. Use a positive multiple of 4,096 bytes because the relay can see only whole padded blocks. The setting applies to new uploads. It does not change the format of messages or prevent downloads of existing files.
 
@@ -58,4 +60,4 @@ The client sets no file size or count policy. Available memory, HTTP headers, ho
 
 ## Verification
 
-[File tests](../test/files.test.ts) exercise direct and group delivery, two relays with different file size limits, a batch of 24 files, integrity checks, failed uploads, concurrent requests and expiry before cleanup. The local Worker runs the transfer tests with its R2 binding. The Node tests supply a temporary bucket and a clock. A relay without a bucket returns HTTP 501 for files. Text delivery works independently.
+[File tests](../test/files.test.ts) exercise direct and group delivery, two relays with different file size limits, a batch of 24 files, integrity checks, failed uploads, concurrent requests and expiry before cleanup. The local Worker tests send and save a 100 MiB file through the R2 binding. The Node tests supply a temporary bucket and a clock. A relay without a bucket returns HTTP 501 for files. Text delivery works independently.

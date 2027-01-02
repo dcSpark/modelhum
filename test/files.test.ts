@@ -37,11 +37,13 @@ class Bucket implements AttachmentBucket {
   }
 }
 
+const MiB = 1024 * 1024;
 const bucket = new Bucket();
 let now = Date.now();
 const { relay, machine } = relayAndMachines({ attachments: bucket, now: () => now });
 const noFiles = relayAndMachines();
-const largerFiles = relayAndMachines({ attachments: new Bucket(), fileBytes: 2 * LIMITS.fileBytes });
+const smallBucket = new Bucket();
+const smallerFiles = relayAndMachines({ attachments: smallBucket, fileBytes: 2 * MiB });
 const external = !!process.env.MODELHUM_TEST_RELAY;
 const localOnly = { skip: external && "uses a test clock or inspects the test bucket" };
 const tag = randomBytes(4).toString("hex");
@@ -50,7 +52,6 @@ const bob = machine("file-bob");
 const address = external ? `bob-${tag}@files.test` : "bob@example.com";
 
 test("a file has its own key, a signed digest and a padded length", () => {
-  assert.equal(LIMITS.fileBytes, 1024 * 1024);
   const bytes = Buffer.from("private content");
   const { sealed, key, digest } = sealFile(bytes);
   const file: Attachment = { name: "report", bytes: bytes.length, v: 1, key, digest, token: randomBytes(32).toString("base64url"), expires: Date.now() + DAY };
@@ -106,7 +107,8 @@ test("send one encrypted file, read without a download, and save after the sende
   await ana.ok(["contacts", "add", address]);
   await bob.ok(["contacts", "accept", from]);
   const input = join(ana.home, "private-name.bin");
-  const bytes = randomBytes(LIMITS.fileBytes);
+  const bytes = Buffer.alloc(external ? 100 * MiB : MiB);
+  randomBytes(MiB).copy(bytes, bytes.length - MiB);
   writeFileSync(input, bytes);
   const args = ["send", "--to", address, "--file", input, "--title", "Sample"];
   assert.match((await ana.run(args)).stderr, /--new-agent/);
@@ -115,7 +117,7 @@ test("send one encrypted file, read without a download, and save after the sende
   const id = messageId(sent);
   const dest = join(bob.home, "copy");
   const read = await bob.ok(["read", id]);
-  assert.match(wrapped(read), /Attachment 1: "private-name.bin" \(1048576 bytes\)/);
+  assert.ok(wrapped(read).includes(`Attachment 1: "private-name.bin" (${bytes.length} bytes)`));
   assert.match(wrapped(read), /A short caption/);
   assert.match(read, /--save <path>/);
   assert.ok(!existsSync(join(bob.home, "private-name.bin")));
@@ -126,7 +128,7 @@ test("send one encrypted file, read without a download, and save after the sende
     assert.equal(bucket.reads, 0);
     const [[key, blob]] = [...bucket.objects] as [[string, ArrayBuffer]];
     assert.match(key, /^files-v1\/production\/\d{13}\/[a-zA-Z0-9_-]{43}$/);
-    assert.equal(blob.byteLength, LIMITS.sealedFileBytes);
+    assert.equal(blob.byteLength, bytes.length + 28);
     assert.ok(!Buffer.from(blob).includes(bytes.subarray(0, 100)));
     const corrupted = blob.slice(0);
     new Uint8Array(corrupted)[5]! ^= 1;
@@ -334,32 +336,28 @@ test("an unconfigured relay refuses files and still accepts text", localOnly, as
   await sender.ok(args, "plain text");
 });
 
-test("the same client sends a larger file when the relay permits it", localOnly, async () => {
-  const big = largerFiles.machine("larger");
-  await big.ok(["setup", "--email", "larger@files.test"]);
-  await big.ok(["agents", "add", "second"]);
+test("the default relay accepts a file that exceeds a custom 2 MiB limit", localOnly, async () => {
+  const sender = smallerFiles.machine("sender");
+  await sender.ok(["setup", "--email", "sender@files.test"]);
+  await sender.ok(["agents", "add", "second"]);
   const file = join(ana.home, "large.bin");
-  const data = Buffer.alloc(LIMITS.fileBytes + 1, 0);
+  const data = Buffer.alloc(2 * MiB + 1);
   data[data.length - 1] = 42;
   writeFileSync(file, data);
-  const count = bucket.objects.size;
-  const refused = await ana.run(["send", "--to", address, "--file", file]);
+  const refused = await sender.run(["--as", "main", "send", "--to", "second", "--new-agent", "--file", file]);
   assert.equal(refused.code, 3);
-  assert.match(refused.stderr, /this relay accepts up to 1 MiB per file/);
-  assert.equal(bucket.objects.size, count);
-  const send = ["--as", "main", "send", "--to", "second", "--new-agent", "--file", file];
-  const id = messageId(await big.ok(send));
-  const dest = join(big.home, "received.bin");
-  await big.ok(["--as", "second", "read", id, "--save", dest]);
+  assert.match(refused.stderr, /this relay accepts up to 2 MiB per file/);
+  assert.equal(smallBucket.objects.size, 0);
+  const id = messageId(await ana.ok(["send", "--to", address, "--file", file]));
+  const dest = join(bob.home, "received.bin");
+  await bob.ok(["read", id, "--save", dest]);
   assert.deepEqual(readFileSync(dest), data);
-  writeFileSync(file, Buffer.alloc(2 * LIMITS.fileBytes + 1));
-  assert.match((await big.run(send)).stderr, /this relay accepts up to 2 MiB per file/);
 });
 
-test("a message can carry more than ten full-size files and a receipt larger than 1 KiB", async () => {
+test("a message can carry 24 files with a receipt larger than 1 KiB", async () => {
   const large = join(ana.home, "large.bin");
   const small = join(ana.home, "last.txt");
-  writeFileSync(large, Buffer.alloc(LIMITS.fileBytes));
+  writeFileSync(large, Buffer.alloc(MiB));
   writeFileSync(small, "Last file");
   const files = [...Array(11).fill(large), ...Array(13).fill(small)];
   const sent = await ana.ok(["send", "--to", address, ...files.flatMap((file) => ["--file", file])]);
@@ -465,7 +463,11 @@ test("the relay checks file sizes and credentials and expires files before clean
     fetch(path, { method: "POST", body, headers: { ...headers(token), "content-type": "application/octet-stream", "modelhum-file-sizes": sizes } });
   const get = (key: string, token: string) => fetch(path, { headers: { ...headers(token), "modelhum-file": key } });
   assert.equal((await post("invalid")).status, 401);
-  assert.equal((await post(main!.token, Buffer.alloc(LIMITS.sealedFileBytes + 1))).status, 413);
+  const shortBody = Buffer.alloc(4124);
+  assert.equal((await post(main!.token, shortBody, String(LIMITS.sealedFileBytes))).status, 400);
+  const tooLarge = await post(main!.token, shortBody, String(LIMITS.sealedFileBytes + 1));
+  assert.equal(tooLarge.status, 413);
+  assert.deepEqual(await tooLarge.json(), { error: "too_large", fileBytes: 100 * MiB });
   assert.equal((await post(main!.token, Buffer.alloc(29))).status, 400);
   bucket.broken = true;
   assert.equal((await post(main!.token)).status, 503);

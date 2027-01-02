@@ -209,7 +209,7 @@ export interface RoomDirectory {
 }
 
 const TEXT_BYTES = 256 * 1024;
-const FILE_BYTES = 1024 * 1024;
+const FILE_BYTES = 100 * 1024 * 1024;
 const ATTACHMENT_METADATA_BYTES = 10 * 1024;
 const SEALED_TEXT_BYTES = 40 + 1 + 120 * 4 + 1 + TEXT_BYTES + ATTACHMENT_METADATA_BYTES + 16;
 

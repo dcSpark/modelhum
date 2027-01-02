@@ -14,6 +14,12 @@ declare module "*.ps1" {
   export default text;
 }
 
+declare class FixedLengthStream {
+  constructor(length: number);
+  readonly readable: ReadableStream<Uint8Array>;
+  readonly writable: WritableStream<Uint8Array>;
+}
+
 declare class WebSocketPair {
   0: import("cloudflare:workers").HibernatableWebSocket;
   1: import("cloudflare:workers").HibernatableWebSocket;

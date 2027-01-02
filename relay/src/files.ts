@@ -4,16 +4,17 @@ import type { FlavorName } from "./flavor.ts";
 
 export const FILE_PATH = "/v1/files";
 
+type AttachmentData = ArrayBuffer | ReadableStream<Uint8Array>;
+
 export interface AttachmentBucket {
-  put(key: string, bytes: ArrayBuffer, options: { onlyIf: { etagDoesNotMatch: "*" } }): Promise<object | null>;
+  put(key: string, bytes: AttachmentData, options: { onlyIf: { etagDoesNotMatch: "*" } }): Promise<object | null>;
   get(key: string): Promise<{ body: ReadableStream<Uint8Array>; size: number } | null>;
   list(options: { prefix: string; limit: number }): Promise<{ objects: { key: string }[]; truncated: boolean }>;
   delete(keys: string[]): Promise<void>;
 }
 
 async function* encryptedFiles(request: Request, lengths: number[]) {
-  const reader = request.body?.getReader();
-  if (!reader) throw new HttpError(400, "bad_file");
+  if (!request.body) throw new HttpError(400, "bad_file");
   const declared = request.headers.get("content-length");
   if (declared !== null) {
     const total = lengths.reduce((sum, n) => sum + n, 0);
@@ -21,24 +22,58 @@ async function* encryptedFiles(request: Request, lengths: number[]) {
     if (Number(declared) !== total) throw new HttpError(400, "bad_file");
   }
 
+  const reader = request.body.getReader();
   let chunk: Uint8Array = new Uint8Array();
-  for (const length of lengths) {
-    const file = new Uint8Array(length);
-    let offset = 0;
-    while (offset < length) {
-      if (!chunk.length) {
+  async function* readFile(remaining: number) {
+    while (remaining > 0) {
+      while (!chunk.length) {
         const { done, value } = await reader.read();
         if (done) throw new HttpError(400, "bad_file");
         chunk = value;
       }
-      const take = Math.min(chunk.length, length - offset);
-      file.set(chunk.subarray(0, take), offset);
-      offset += take;
-      chunk = chunk.subarray(take);
+      const part = chunk.subarray(0, remaining);
+      chunk = chunk.subarray(part.length);
+      remaining -= part.length;
+      yield part;
     }
-    yield file.buffer;
   }
-  if (chunk.length || !(await reader.read()).done) throw new HttpError(413, "too_large");
+  try {
+    for (const length of lengths) yield { length, chunks: readFile(length) };
+    if (chunk.length || !(await reader.read()).done) throw new HttpError(413, "too_large");
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function putFile(bucket: AttachmentBucket, key: string, length: number, chunks: AsyncIterable<Uint8Array>) {
+  async function put(data: AttachmentData) {
+    const stored = await bucket.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } });
+    if (!stored) throw new Error("file already exists");
+  }
+
+  if (typeof FixedLengthStream === "undefined") {
+    const file = new Uint8Array(length);
+    let offset = 0;
+    for await (const part of chunks) {
+      file.set(part, offset);
+      offset += part.length;
+    }
+    return put(file.buffer);
+  }
+
+  // R2 needs a stream of known length. https://developers.cloudflare.com/r2/api/workers/workers-api-reference/#r2bucket
+  const { readable, writable } = new FixedLengthStream(length);
+  const writer = writable.getWriter();
+  async function write() {
+    for await (const part of chunks) await writer.write(part);
+    await writer.close();
+  }
+  try {
+    await Promise.all([put(readable), write()]);
+  } catch (error) {
+    void writer.abort(error).catch(() => {});
+    throw error;
+  }
 }
 
 export function fileStorage(bucket: AttachmentBucket, flavor: FlavorName = "production", now = Date.now, fileBytes: number = LIMITS.fileBytes) {
@@ -59,11 +94,10 @@ export function fileStorage(bucket: AttachmentBucket, flavor: FlavorName = "prod
     const tokens: string[] = [];
     const written: string[] = [];
     try {
-      for await (const data of encryptedFiles(request, lengths)) {
+      for await (const { length, chunks } of encryptedFiles(request, lengths)) {
         const token = randomBytes(32).toString("base64url");
         const key = await keyOf(expires, token);
-        const stored = await bucket.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } });
-        if (!stored) throw new Error("file already exists");
+        await putFile(bucket, key, length, chunks);
         written.push(key);
         tokens.push(token);
       }
